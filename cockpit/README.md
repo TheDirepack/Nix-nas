@@ -12,7 +12,7 @@ The NAS interface is a Cockpit Starter Kit-style React application built with Pa
 - `src/view-model.js` — pure labels, filtering, and display-state helpers.
 - `src/api.js` — the narrow Cockpit process bridge.
 - `src/cockpit-dark-theme.js` — vendored Cockpit shell dark-mode sync (`pf-v6-theme-dark`).
-- `src/app.scss` — NAS-specific layout only; PatternFly supplies the design system.
+- `src/app.css` — NAS-specific layout only; PatternFly supplies the design system.
 - `build.js` — esbuild/Sass compilation into the self-contained `dist/` payload.
 
 Destructive operations confirm through a danger PatternFly modal; form controls are

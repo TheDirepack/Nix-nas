@@ -1,4 +1,4 @@
-package documentrule
+package applyrule
 
 // EditFault is the first reason a change of the desired state is refused.
 type EditFault int

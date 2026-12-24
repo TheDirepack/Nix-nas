@@ -1,7 +1,4 @@
-// Package reconcilerule holds the decisions of the reconciler: what the state of
-// a unit means, when a failed step rolls the units back, and what the rollback
-// does to each of them. internal/reconcile observes the units and acts.
-package reconcilerule
+package applyrule
 
 /*@
 ghost
@@ -25,12 +22,12 @@ pure func KnownSpec(code int, state string) bool {
 }
 @*/
 
-// Observed returns the state that systemctl is-active reports, or "" when its
+// ObservedState returns the state that systemctl is-active reports, or "" when its
 // exit status and its output do not belong together.
 //
 // @ ensures res == (KnownSpec(code, state) ? state : "")
 // @ decreases
-func Observed(code int, state string) (res string) {
+func ObservedState(code int, state string) (res string) {
 	known := false
 	switch code {
 	case 0:

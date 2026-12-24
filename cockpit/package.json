@@ -18,14 +18,11 @@
     "@patternfly/patternfly": "6.7.0",
     "@patternfly/react-core": "6.7.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "@patternfly/react-icons": "6.7.0",
-    "@patternfly/react-styles": "6.7.0"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
-    "esbuild-sass-plugin": "3.7.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
-    "@axe-core/playwright": "4.14.1"
+    "esbuild": "0.28.2"
   }
 }

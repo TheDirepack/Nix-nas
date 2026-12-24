@@ -1,4 +1,4 @@
-package peercred
+package hardening
 
 import (
 	"net"
@@ -28,14 +28,14 @@ func TestUIDIsTheUserOfThePeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uid, ok := UID(served); !ok || int(uid) != os.Getuid() {
+	if uid, ok := PeerUID(served); !ok || int(uid) != os.Getuid() {
 		t.Fatalf("UID = %d, %v", uid, ok)
 	}
 	_ = served.Close()
-	if _, ok := UID(served); ok {
+	if _, ok := PeerUID(served); ok {
 		t.Fatal("a closed connection has a peer")
 	}
-	if _, ok := UID(nil); ok {
+	if _, ok := PeerUID(nil); ok {
 		t.Fatal("no connection has a peer")
 	}
 }

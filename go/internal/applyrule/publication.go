@@ -1,6 +1,8 @@
-// Package generationrule decides which generation of native files is published,
-// which one stays, and which desired state a rollback restores.
-package generationrule
+// Package applyrule holds the decisions of an apply: which edit is accepted, which
+// generation is published or kept, which desired state follows a failure, when the
+// guard rolls a change back, and what the rollback does to each unit. The workflows
+// gather the facts and act.
+package applyrule
 
 import (
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
@@ -16,39 +18,39 @@ func MatchesDesiredSnapshot(compiled, observed string) (matches bool) {
 	return compiled != "" && compiled == observed
 }
 
-// Fault is the first reason a generation is not published.
-type Fault int
+// PublishFault is the first reason a generation is not published.
+type PublishFault int
 
 const (
-	OK Fault = iota
-	FaultRevision
-	FaultMixed
-	FaultOutside
-	FaultName
+	PublishOK PublishFault = iota
+	PublishRevision
+	PublishMixed
+	PublishOutside
+	PublishName
 )
 
 // Publish admits a generation: a directory directly in the root of the
 // generations whose name says the revision that it was compiled from, which is
 // still the desired one.
 //
-// @ ensures res == OK ==> revisionSpec(expected) && expected == desired && direct
-// @ ensures res == OK ==> len(expected) <= len(name) && name[:len(expected)] == expected
-// @ ensures res == OK ==> forall i int :: { name[i] } 0 <= i && i < len(name) ==> nameByte(name[i])
+// @ ensures res == PublishOK ==> revisionSpec(expected) && expected == desired && direct
+// @ ensures res == PublishOK ==> len(expected) <= len(name) && name[:len(expected)] == expected
+// @ ensures res == PublishOK ==> forall i int :: { name[i] } 0 <= i && i < len(name) ==> nameByte(name[i])
 // @ decreases
-func Publish(expected, desired, name string, direct bool) (res Fault) {
+func Publish(expected, desired, name string, direct bool) (res PublishFault) {
 	if !inputrule.Revision(expected) {
-		return FaultRevision
+		return PublishRevision
 	}
 	if expected != desired {
-		return FaultMixed
+		return PublishMixed
 	}
 	if !direct {
-		return FaultOutside
+		return PublishOutside
 	}
 	if revision, _, ok := ParseName(name); !ok || revision != expected {
-		return FaultName
+		return PublishName
 	}
-	return OK
+	return PublishOK
 }
 
 // Inside admits the path of a file relative to its generation. It names one

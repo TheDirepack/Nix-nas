@@ -2,12 +2,12 @@ package reconcile
 
 import (
 	"context"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
-	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -16,7 +16,7 @@ func unitStateWithin(ctx context.Context, systemctl nativetool.Systemctl, unit s
 	if err != nil {
 		return ""
 	}
-	return reconcilerule.Observed(code, state)
+	return applyrule.ObservedState(code, state)
 }
 
 func unitState(ctx context.Context, systemctl nativetool.Systemctl, unit string) string {

@@ -1,4 +1,4 @@
-package generationrule
+package applyrule
 
 // Restoration is what follows a failed apply.
 type Restoration int
@@ -15,7 +15,7 @@ const (
 	RestoreRevision
 )
 
-// Restore decides which revision follows a failed apply. applied and previous
+// RestoreDesired decides which revision follows a failed apply. applied and previous
 // are the last two revisions that worked. failed is the revision that did not,
 // or "". current says that the desired state still has the files of the failed
 // revision, and attempted that it has the files that the failed apply read.
@@ -27,7 +27,7 @@ const (
 // @ ensures res != RestoreRevision ==> target == ""
 // @ ensures applied == "" ==> res == RestoreNothing
 // @ decreases
-func Restore(applied, previous, failed string, current, attempted bool) (target string, res Restoration) {
+func RestoreDesired(applied, previous, failed string, current, attempted bool) (target string, res Restoration) {
 	if applied == "" {
 		return "", RestoreNothing
 	}

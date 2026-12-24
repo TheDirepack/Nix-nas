@@ -5,7 +5,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/healthrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitstate"
 )
 
 // A milestone that nothing observed is unknown, never a success.
@@ -15,7 +14,7 @@ const (
 	milestoneUnknown = "unknown"
 )
 
-const statusProperties = unitstate.Properties + ",MemoryCurrent"
+const statusProperties = healthrule.Properties + ",MemoryCurrent"
 
 // observedHealth reports a check that passed: the readiness gate of the running
 // instance, or the last run of a job. A process that merely runs proves nothing.
@@ -32,11 +31,11 @@ func observedHealth(kind string, units []editor.Object, states map[string]map[st
 	}
 	if kind == "job" {
 		return owner["ActiveState"] == "inactive" && owner["Result"] == "success" &&
-			unitstate.Monotonic(owner, "ExecMainStartTimestampMonotonic") != 0
+			healthrule.Monotonic(owner, "ExecMainStartTimestampMonotonic") != 0
 	}
-	passed := unitstate.Monotonic(gate, "ExecMainStartTimestampMonotonic")
+	passed := healthrule.Monotonic(gate, "ExecMainStartTimestampMonotonic")
 	return owner["ActiveState"] == "active" && gate["ActiveState"] == "inactive" && gate["Result"] == "success" &&
-		passed != 0 && passed >= unitstate.Monotonic(owner, "ActiveEnterTimestampMonotonic")
+		passed != 0 && passed >= healthrule.Monotonic(owner, "ActiveEnterTimestampMonotonic")
 }
 
 // observeMilestones answers how far the desired state of one application got:
@@ -73,7 +72,7 @@ func observeMilestones(row editor.Object, states map[string]map[string]string, e
 		}
 		// A gate ends when its check passed; observedHealth reads that result. A
 		// container that only prepares something ends as well.
-		problem, verdict := unitstate.Observe(name, state, needed && role != editor.RoleReadiness, role == editor.RoleContainer)
+		problem, verdict := healthrule.Observe(name, state, needed && role != editor.RoleReadiness, role == editor.RoleContainer)
 		if problem == "" && row["effectiveMode"] == "off" && role != editor.RoleReadiness && state["ActiveState"] != "inactive" {
 			problem, needed = name+" still runs although the application is off", true
 		}

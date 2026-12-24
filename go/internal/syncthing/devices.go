@@ -16,8 +16,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -296,9 +294,8 @@ func NormalizeDevices(values []any) ([]Device, error) {
 		seen[device.DeviceID] = struct{}{}
 		output = append(output, device)
 	}
-	caser := cases.Fold()
 	sort.SliceStable(output, func(i, j int) bool {
-		a, b := caser.String(output[i].Name), caser.String(output[j].Name)
+		a, b := strings.ToLower(output[i].Name), strings.ToLower(output[j].Name)
 		if a != b {
 			return a < b
 		}

@@ -8,13 +8,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -36,7 +36,7 @@ func InstalledOptions() Options {
 		platform = ""
 	}
 	return Options{
-		Spec:     cmp.Or(os.Getenv("NAS_V2_DESIRED"), os.Getenv("NAS_V2_SPEC"), documentrule.DefaultAuthority),
+		Spec:     cmp.Or(os.Getenv("NAS_V2_DESIRED"), os.Getenv("NAS_V2_SPEC"), inputrule.DefaultAuthority),
 		Schema:   cmp.Or(os.Getenv("NAS_V2_SCHEMA"), "/etc/nas-control/managed-services-v3.schema.json"),
 		Platform: platform,
 	}

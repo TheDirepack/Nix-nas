@@ -28,3 +28,7 @@ check_mutation word '/^func UUID(/,/^}/ s/ \&\& run(s, 24, 36, c)//' 'res == UUI
 check_mutation word '/^func HexTail(/,/^}/ s/len(s) == len(prefix)+n/len(s) >= len(prefix)+n/' 'len(s) == len(prefix)+n'
 check_mutation word '/^func Exact(/ s/len(s) == n \&\& //' 'res == ExactSpec(s, c, n)'
 check_mutation word '/^func Revision(/ s/LowerHex, 40/LowerHex, 39/' 'ExactSpec(s, LowerHex, 40)'
+check_mutation authority "s/ || name\[0\] < 'a'//" "allowed ==> 'a' <= name[0]"
+check_mutation authority "s/ && ch != '-' {/ \&\& ch != '-' \&\& ch != '\/' {/" "name[j] == '-'" 'Loop invariant might not be preserved'
+check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
+check_mutation limits 's/case remaining <= 0:/case remaining == 0:/' '(decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining <= 0)'

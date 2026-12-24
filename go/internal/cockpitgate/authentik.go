@@ -3,16 +3,15 @@ package cockpitgate
 import (
 	"context"
 	"encoding/json"
+	"github.com/TheDirepack/Nix-nas/go/internal/identity"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/cockpitgaterule"
-	"github.com/TheDirepack/Nix-nas/go/internal/identity"
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 const (
@@ -49,10 +48,10 @@ func (a *Authentik) Admit(ctx context.Context, user, token string) (*Session, Ve
 	// request refuses the token.
 	sessions, verdict := a.sessions(ctx, user)
 	if verdict == Admin {
-		verdict = cockpitgaterule.Both(verdict, a.administrator(ctx, user))
+		verdict = identityrule.Both(verdict, a.administrator(ctx, user))
 	}
 	if verdict == Admin {
-		verdict = cockpitgaterule.Both(verdict, a.token(ctx, user, token))
+		verdict = identityrule.Both(verdict, a.token(ctx, user, token))
 	}
 	if verdict != Admin {
 		return nil, verdict
@@ -67,7 +66,7 @@ func (a *Authentik) token(ctx context.Context, user, token string) Verdict {
 		Groups []string `json:"groups"`
 	}
 	status := a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, &claims)
-	return cockpitgaterule.AccessToken(status, claims.User == user, cockpitgaterule.Member(claims.Groups, nascommon.AdminGroup))
+	return identityrule.AccessToken(status, claims.User == user, identityrule.Member(claims.Groups, nascommon.AdminGroup))
 }
 
 // administrator asks whether the account is active and still an administrator.
@@ -79,7 +78,7 @@ func (a *Authentik) administrator(ctx context.Context, user string) Verdict {
 		} `json:"results"`
 	}
 	answered := a.api(ctx, "core/users/", query, &found) && found.Results != nil
-	return cockpitgaterule.Account(answered, len(found.Results), len(found.Results) > 0 && found.Results[0].Username == user)
+	return identityrule.Account(answered, len(found.Results), len(found.Results) > 0 && found.Results[0].Username == user)
 }
 
 // Recheck asks again about a session. The access token does not help here: it
@@ -105,7 +104,7 @@ func (a *Authentik) Recheck(ctx context.Context, s *Session) Verdict {
 			delete(s.sessions, id)
 		}
 	}
-	return cockpitgaterule.Both(verdict, cockpitgaterule.Sessions(present, ended))
+	return identityrule.Both(verdict, identityrule.Sessions(present, ended))
 }
 
 // sessions lists the browser sessions of a user. Refused means that there are

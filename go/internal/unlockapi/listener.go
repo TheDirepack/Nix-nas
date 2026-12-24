@@ -3,11 +3,10 @@
 package unlockapi
 
 import (
+	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"net"
 	"sync"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/peercred"
 )
 
 // MaxConnections bounds the open connections of one listener.
@@ -236,7 +235,7 @@ func (l *PeerListener) Accept() (res net.Conn, err error) {
 			// @ fold l.Mem()
 			return nil, err
 		}
-		uid, ok := peercred.UID(c)
+		uid, ok := hardening.PeerUID(c)
 		if !ok || !l.Allowed[uid] {
 			_ = c.Close()
 			continue

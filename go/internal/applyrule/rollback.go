@@ -1,4 +1,4 @@
-package reconcilerule
+package applyrule
 
 // RollsBack decides whether a unit that did not start ends the apply. The first
 // apply after a boot has nothing to return to, so it records the failure and
@@ -32,7 +32,7 @@ pure func runs(prior, now string, activated bool) bool {
 }
 @*/
 
-// Restore decides how a unit gets back to the state that it had before the
+// RestoreUnit decides how a unit gets back to the state that it had before the
 // apply. A unit starts only when its previous files are linked again.
 //
 // @ ensures res == StepStart ==> RunningSpec(prior) && !runs(prior, now, activated) && linked
@@ -42,7 +42,7 @@ pure func runs(prior, now string, activated bool) bool {
 // @ ensures now == "" ==> res == StepUnverified
 // @ ensures StableSpec(now) && linked ==> res == StepStart || res == StepStop || res == StepNone
 // @ decreases
-func Restore(prior, now string, activated, linked bool) (res Step) {
+func RestoreUnit(prior, now string, activated, linked bool) (res Step) {
 	ran := Running(prior)
 	starting := !ran && activated && now == "activating"
 	if !Stable(now) && !starting {

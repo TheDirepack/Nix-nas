@@ -2,11 +2,10 @@ package guard
 
 import (
 	"context"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"math"
 	"strings"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 )
 
 type observation struct {
@@ -27,10 +26,10 @@ func (guard Guard) observe(ctx context.Context, record *guardRecord) (observatio
 	if err != nil {
 		return observed, err
 	}
-	if record == nil || record.State != guardrule.RollbackArmed {
+	if record == nil || record.State != applyrule.RollbackArmed {
 		return observed, nil
 	}
-	facts := guardrule.Armed{
+	facts := applyrule.Armed{
 		TimerPending: record.TimerPending, TimerActive: observed.Timer.active(), TimerAbsent: observed.Timer.absent(),
 		ServiceBusy: observed.Service.active() || observed.Service.failed(), ServiceAbsent: observed.Service.absent(),
 	}
@@ -47,6 +46,6 @@ func (guard Guard) observe(ctx context.Context, record *guardRecord) (observatio
 	facts.ApplyLive = observed.ApplyLive
 	facts.BudgetValid = parsed == nil && record.TimeoutSeconds > 0 && int64(record.TimeoutSeconds) <= math.MaxInt64/int64(time.Second)-30
 	facts.DeadlinePassed = facts.BudgetValid && !time.Now().Before(armedAt.Add(time.Duration(record.TimeoutSeconds)*time.Second))
-	observed.Condition = guardrule.Condition(facts)
+	observed.Condition = applyrule.GuardCondition(facts)
 	return observed, nil
 }

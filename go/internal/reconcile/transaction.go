@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
-	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -53,7 +53,7 @@ func (tx *transaction) snapshot(ctx context.Context) error {
 			state = "failed"
 		}
 		tx.initial[unit] = state
-		if !reconcilerule.Stable(state) {
+		if !applyrule.Stable(state) {
 			unstable = append(unstable, unit)
 		}
 	}
@@ -68,7 +68,7 @@ func (tx *transaction) snapshot(ctx context.Context) error {
 	}
 	for unit := range plan.changed {
 		if appmodel.IsSessionTarget(unit) && plan.previous.Links[unit] == "" &&
-			plan.next.Links[unit] != "" && reconcilerule.Running(tx.initial[unit]) {
+			plan.next.Links[unit] != "" && applyrule.Running(tx.initial[unit]) {
 			tx.activeUnlinked[unit], tx.changedSessions[unit], tx.stop[unit] = true, true, true
 		}
 	}
@@ -135,7 +135,7 @@ func (tx *transaction) detectDependencyStarts(ctx context.Context, includeReadin
 			tx.initial[owner] = initial
 			return fmt.Errorf("unable to inspect dependency activation: %s", owner)
 		}
-		if !reconcilerule.Running(now) && now != "activating" {
+		if !applyrule.Running(now) && now != "activating" {
 			continue
 		}
 		tx.activated[owner], tx.initial[owner] = true, initial
@@ -147,7 +147,7 @@ func (tx *transaction) detectDependencyStarts(ctx context.Context, includeReadin
 				continue
 			}
 			prior := tx.observed[gate]
-			if !reconcilerule.Stable(prior) {
+			if !applyrule.Stable(prior) {
 				return fmt.Errorf("unable to snapshot dependency readiness: %s", gate)
 			}
 			tx.initial[gate], tx.runReadiness[gate] = prior, true
@@ -161,7 +161,7 @@ func (tx *transaction) detectDependencyStarts(ctx context.Context, includeReadin
 // records the failure and continues instead.
 func (tx *transaction) activate(ctx context.Context, verb string, units ...string) error {
 	err := tx.systemctl.Checked(ctx, tx.timeout, append([]string{verb}, units...)...)
-	if reconcilerule.RollsBack(err != nil, tx.stateBytes != nil, ctx.Err() != nil) {
+	if applyrule.RollsBack(err != nil, tx.stateBytes != nil, ctx.Err() != nil) {
 		return err
 	}
 	if err != nil {

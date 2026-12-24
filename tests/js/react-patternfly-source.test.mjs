@@ -6,10 +6,9 @@ import {fileURLToPath} from "node:url";
 
 const source = async (name) => readFile(new URL(`../../cockpit/${name}`, import.meta.url), "utf8");
 
-test("build follows the Starter Kit esbuild and Sass source-to-dist pattern", async () => {
+test("build uses esbuild and its source check passes", async () => {
   const build = await source("build.js");
   assert.match(build, /import\("esbuild"\)/);
-  assert.match(build, /import\("esbuild-sass-plugin"\)/);
   const buildScript = fileURLToPath(new URL("../../cockpit/build.js", import.meta.url));
   const result = spawnSync(process.execPath, [buildScript, "--check-source"], {
     encoding: "utf8",

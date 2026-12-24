@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 )
 
@@ -128,7 +127,7 @@ func (history History) snapshot(ctx context.Context, commit string) (desiredstat
 	for _, entry := range strings.Split(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
 		header, name, named := strings.Cut(entry, "\t")
 		object, regular := strings.CutPrefix(header, "100644 blob ")
-		if !named || !regular || !inputrule.Revision(object) || filepath.Base(name) != name || len(files) == documentrule.MaxAuthorityFiles {
+		if !named || !regular || !inputrule.Revision(object) || filepath.Base(name) != name || len(files) == inputrule.MaxAuthorityFiles {
 			return nil, fmt.Errorf("Git revision %s is not a desired-state snapshot", commit)
 		}
 		if files[name], err = history.execute(ctx, nil, "cat-file", "blob", object); err != nil {

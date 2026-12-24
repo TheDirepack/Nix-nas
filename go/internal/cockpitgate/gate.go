@@ -7,14 +7,13 @@ package cockpitgate
 import (
 	"context"
 	"crypto/sha256"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"sync"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/cockpitgaterule"
 )
 
 // Caddy sets these headers from the answer of forward-auth, and removes what a
@@ -25,12 +24,12 @@ const (
 )
 
 // Verdict is an answer of Authentik about one sign-in.
-type Verdict = cockpitgaterule.Verdict
+type Verdict = identityrule.CockpitVerdict
 
 const (
-	Unknown = cockpitgaterule.Unknown
-	Admin   = cockpitgaterule.Admin
-	Refused = cockpitgaterule.Refused
+	Unknown = identityrule.CockpitUnknown
+	Admin   = identityrule.CockpitAdmin
+	Refused = identityrule.CockpitRefused
 )
 
 // Options are the settings of a Gate.
@@ -180,7 +179,7 @@ func (g *Gate) valid(ctx context.Context, entry *signIn) bool {
 		return false
 	}
 	now := time.Now()
-	allowed, settled := cockpitgaterule.Decide(entry.session != nil, verdict, int64(now.Sub(entry.admitted)), int64(g.options.Grace))
+	allowed, settled := identityrule.DecideCockpit(entry.session != nil, verdict, int64(now.Sub(entry.admitted)), int64(g.options.Grace))
 	if settled {
 		entry.checked = now
 	}

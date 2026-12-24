@@ -1,4 +1,4 @@
-package generationrule
+package applyrule
 
 import "github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 

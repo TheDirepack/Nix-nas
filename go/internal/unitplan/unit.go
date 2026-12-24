@@ -2,13 +2,13 @@ package unitplan
 
 import (
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
@@ -100,7 +100,7 @@ func CheckDefinitions(units, quadlets []string) error {
 	for _, source := range quadlets {
 		defined = append(defined, quadletUnit(source))
 	}
-	if i := reconcilerule.Repeated(defined); i >= 0 {
+	if i := applyrule.Repeated(defined); i >= 0 {
 		return fmt.Errorf("two generated files define the unit %s; rename one of the applications", defined[i])
 	}
 	return nil

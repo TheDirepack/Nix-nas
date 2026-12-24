@@ -2,21 +2,20 @@ package generation
 
 import (
 	"errors"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
 func TestGenerationNameSlots(t *testing.T) {
 	for _, revision := range []string{strings.Repeat("a", 40), strings.Repeat("b", 64)} {
-		for slot := 1; slot <= generationrule.MaxSlot; slot++ {
+		for slot := 1; slot <= applyrule.MaxSlot; slot++ {
 			name := name(revision, slot)
-			gotRevision, gotSlot, ok := generationrule.ParseName(name)
+			gotRevision, gotSlot, ok := applyrule.ParseName(name)
 			if !ok || gotRevision != revision || gotSlot != slot {
 				t.Errorf("generation name %q did not round trip", name)
 			}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"io"
 	"os"
 	"os/exec"
@@ -19,7 +20,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
-	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -320,7 +320,7 @@ func (options Apply) publish(ctx context.Context, effective, plan map[string]any
 		if err != nil {
 			return err
 		}
-		if !generationrule.MatchesDesiredSnapshot(snapshotDigest, latest.Revision()) {
+		if !applyrule.MatchesDesiredSnapshot(snapshotDigest, latest.Revision()) {
 			return errors.New("desired state changed before generation selection")
 		}
 		return nil

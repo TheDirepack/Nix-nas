@@ -76,7 +76,6 @@ FLOORS = {
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,
-    "internal/cockpitgaterule": 100.0,
     "internal/compiler": 80.0,
     "internal/config": 67.0,
     "internal/control": 85.0,
@@ -113,7 +112,6 @@ FLOORS = {
     "internal/osupdate": 88.0,
     "internal/osupdaterule": 100.0,
     "internal/outcome": 100.0,
-    "internal/peercred": 80.0,
     "internal/platform": 86.0,
     "internal/podman": 86.0,
     "internal/privfile": 80.0,
@@ -136,17 +134,13 @@ FLOORS = {
     "internal/systemd": 82.0,
     "internal/txn": 80.0,
     "internal/unitplan": 89.0,
-    "internal/unitstate": 95.0,
     "internal/unittext": 94.0,
     "internal/unlockapi": 88.0,
     "internal/workloadrule": 100.0,
 }
 GOBRA_PACKAGES = {
-    "internal/documentrule",
-    "internal/generationrule",
-    "internal/guardrule",
+    "internal/applyrule",
     "internal/nativerule",
-    "internal/reconcilerule",
 }
 
 

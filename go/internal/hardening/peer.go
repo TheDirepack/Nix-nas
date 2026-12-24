@@ -1,19 +1,18 @@
 // +gobra
 
-// Package peercred reads which user is at the other end of a Unix socket.
-package peercred
+package hardening
 
 import (
 	"net"
 	"syscall"
 )
 
-// UID returns the user that connected, as the kernel recorded it at connect. Of
+// PeerUID returns the user that connected, as the kernel recorded it at connect. Of
 // any other kind of connection it knows nothing.
 //
 // @ trusted
 // @ decreases _
-func UID(c net.Conn) (uid uint32, ok bool) {
+func PeerUID(c net.Conn) (uid uint32, ok bool) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
 		return 0, false

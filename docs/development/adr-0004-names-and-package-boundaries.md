@@ -34,7 +34,7 @@ different records, not when it is long:
   that reads the facts and acts on the answer keeps no second copy of the rule.
 - `storageplanrule` decides about disks and `firststartrule` about the steps and
   the evidence of setup. They share no state.
-- `peercred` is the only place that reads the credential of a socket.
+- `hardening.PeerUID` is the only place that reads the credential of a socket.
 - `identity` stays one package. The Syncthing part works on the accounts that the
   Authentik part reads, with the same configuration, HTTP client and error type.
 - `oplock`, `opjournal`, `setupconfig`, `setupkp` and `stateio` stay as they are:

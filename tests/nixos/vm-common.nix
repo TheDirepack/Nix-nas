@@ -75,7 +75,6 @@ let
       nodejs_26
       openssh
       (python3.withPackages (pythonPackages: [
-        pythonPackages.jsonschema
         pythonPackages.ruamel-yaml
         pythonPackages.selenium
       ]))

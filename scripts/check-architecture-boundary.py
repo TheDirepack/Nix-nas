@@ -58,7 +58,7 @@ REQUIRED_GO_FILES = (
     "go/internal/apply/apply.go",
     "go/internal/appspec/compile.go",
     "go/internal/rootedfs/rootedfs.go",
-    "go/internal/generationrule/publication.go",
+    "go/internal/applyrule/publication.go",
 )
 
 GENERIC_PATHS = (

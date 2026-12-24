@@ -11,8 +11,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
@@ -36,7 +34,7 @@ func canonicalRoute(value, location string) (string, error) {
 	case claimrule.RouteDot:
 		return "", policyError("route-path", location, "route cannot contain dot segments")
 	}
-	canonical := cases.Fold().String(filepath.Clean(decoded))
+	canonical := strings.ToLower(filepath.Clean(decoded))
 	if claimrule.Outpost(canonical) {
 		return "", policyError("route-reserved", location, "route uses the reserved Authentik outpost prefix")
 	}
@@ -161,7 +159,7 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 		return err
 	}
 	for _, hostname := range items(exposure, "hostnames") {
-		key := cases.Fold().String(hostname.(string))
+		key := strings.ToLower(hostname.(string))
 		sites := registry.hostnames[key]
 		if sites == nil {
 			sites = make(map[string]string)

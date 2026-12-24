@@ -1,4 +1,4 @@
-package documentrule
+package inputrule
 
 const (
 	MaxYAMLDepth = 200

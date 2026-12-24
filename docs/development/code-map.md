@@ -40,7 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
-Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `peercred` (the user at the other end of a socket), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
+Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret` and `lineio` (secret input), `hardening` (no memory dumps; the user at the other end of a socket), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`)
 
@@ -48,21 +48,18 @@ These packages take facts and return a decision. They do no I/O. Another package
 
 | Package | Decides about |
 |---|---|
-| `inputrule` | names, numbers, hosts and image references from outside |
-| `identityrule` | changes in Authentik and Syncthing |
+| `inputrule` | names, numbers, hosts and image references from outside, and the names and size of the desired-state files |
+| `identityrule` | changes in Authentik and Syncthing, who may use the root session of Cockpit, and what an outage of Authentik keeps open |
 | `setuprule`, `storageplanrule`, `firststartrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
-| `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
-| `cockpitgaterule` | who may use the root session of Cockpit, and what an outage of Authentik keeps open |
+| `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
-| `documentrule` | names and size of the desired-state files, and which edit is accepted |
 | `claimrule`, `workloadrule` | paths, devices, networks, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
-| `generationrule`, `guardrule` | which generation is published, kept or restored, and when a change is rolled back |
-| `reconcilerule` | the state of a unit, what a rollback does to it, and that one file defines it |
+| `applyrule` | which edit is accepted, which generation is published, kept or restored, when a change is rolled back, what that does to each unit, and that one file defines a unit |
 
 ## Managed Services V2
 

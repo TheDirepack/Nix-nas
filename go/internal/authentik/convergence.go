@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"path/filepath"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
-	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -38,7 +38,7 @@ func (observation Convergence) validate() error {
 	if observation.Attempt < 1 || observation.Attempt > 3 {
 		return errors.New("invalid Authentik convergence attempt")
 	}
-	if _, _, ok := generationrule.ParseName(observation.Generation); !ok &&
+	if _, _, ok := applyrule.ParseName(observation.Generation); !ok &&
 		!(observation.Generation == "" && observation.Outcome == "failed") {
 		return errors.New("invalid Authentik convergence generation")
 	}

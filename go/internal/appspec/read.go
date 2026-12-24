@@ -3,12 +3,11 @@ package appspec
 import (
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"io"
 	"maps"
 	"reflect"
 	"slices"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 )
 
 // ReadYAML reads a bounded snapshot of a desired-state document.
@@ -30,7 +29,7 @@ func ParseFiles(files map[string][]byte) (map[string]any, error) {
 	if len(files) == 0 {
 		return nil, documentError("yaml-empty", "$", errors.New("desired state directory contains no YAML files"))
 	}
-	size, budget := 0, documentrule.MaxYAMLNodes
+	size, budget := 0, inputrule.MaxYAMLNodes
 	result, owners := make(object), map[string]string{}
 	claim := func(location, name string) error {
 		if owner, taken := owners[location]; taken {

@@ -3,10 +3,10 @@ package history
 import (
 	"context"
 	"errors"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -69,15 +69,15 @@ func (history History) restore(ctx context.Context, failed, attempted, message s
 		}
 		unchanged = failedSnapshot.Equal(current.Files)
 	}
-	target, restoration := generationrule.Restore(applied, previous, failed, unchanged, current.Revision() == attempted)
+	target, restoration := applyrule.RestoreDesired(applied, previous, failed, unchanged, current.Revision() == attempted)
 	switch restoration {
-	case generationrule.RestoreRevision: // the target becomes the desired revision
-	case generationrule.RestoreNothing:
+	case applyrule.RestoreRevision: // the target becomes the desired revision
+	case applyrule.RestoreNothing:
 		return nil, errors.New("no last-applied desired-state revision exists")
-	case generationrule.RestoreSuperseded:
+	case applyrule.RestoreSuperseded:
 		return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
 			"restoredFrom": nil, "applied": applied, "head": NullRevision(head)}, nil
-	case generationrule.RestoreUseless:
+	case applyrule.RestoreUseless:
 		// The files are the ones that worked before, so the cause lies elsewhere.
 		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,
 			"restoredFrom": applied, "head": NullRevision(head)}, nil

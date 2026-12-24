@@ -5,6 +5,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"io/fs"
 	"maps"
 	"os"
@@ -14,12 +19,6 @@ import (
 	"strconv"
 	"syscall"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
-	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 // AppliedLink is the link to the last generation that was started
@@ -43,7 +42,7 @@ func Reserve(root, revision string) (string, error) {
 	if err := statefile.EnsureRealDirectory(root); err != nil {
 		return "", err
 	}
-	for slot := 1; slot <= generationrule.MaxSlot; slot++ {
+	for slot := 1; slot <= applyrule.MaxSlot; slot++ {
 		path := filepath.Join(root, name(revision, slot))
 		if err := os.Mkdir(path, 0o700); err == nil {
 			return path, nil
@@ -174,15 +173,15 @@ func (publication Publication) PublishChecked(syncDirectory func(string) error, 
 		return "", errors.New("generation publication requires its root, candidate, and current link")
 	}
 	root, generation, current := filepath.Clean(publication.Root), filepath.Clean(publication.Generation), filepath.Clean(publication.Current)
-	switch generationrule.Publish(publication.ExpectedRevision, publication.DesiredRevision, filepath.Base(generation), filepath.Dir(generation) == root) {
-	case generationrule.OK: // the candidate is admitted
-	case generationrule.FaultRevision:
+	switch applyrule.Publish(publication.ExpectedRevision, publication.DesiredRevision, filepath.Base(generation), filepath.Dir(generation) == root) {
+	case applyrule.PublishOK: // the candidate is admitted
+	case applyrule.PublishRevision:
 		return "", errors.New("invalid desired-state Git revision")
-	case generationrule.FaultMixed:
+	case applyrule.PublishMixed:
 		return "", errors.New("desired state changed while the generation was compiling; refusing to publish a mixed revision")
-	case generationrule.FaultOutside:
+	case applyrule.PublishOutside:
 		return "", errors.New("generation directory is outside the generation root")
-	case generationrule.FaultName:
+	case applyrule.PublishName:
 		return "", errors.New("generation directory is not keyed by the expected desired-state revision")
 	}
 	if err := statefile.EnsureRealDirectory(root); err != nil {
@@ -192,7 +191,7 @@ func (publication Publication) PublishChecked(syncDirectory func(string) error, 
 	links := slices.Sorted(maps.Keys(publication.Compatibility))
 	for _, stable := range links {
 		relative := publication.Compatibility[stable]
-		if !generationrule.Inside(relative) {
+		if !applyrule.Inside(relative) {
 			return "", fmt.Errorf("invalid compatibility target for %s: %s", stable, relative)
 		}
 		if filepath.Dir(stable) != parent {
@@ -275,7 +274,7 @@ func Selected(current string, required bool) (string, error) {
 }
 
 func Discard(path, current string) error {
-	if _, _, ok := generationrule.ParseName(filepath.Base(path)); !ok {
+	if _, _, ok := applyrule.ParseName(filepath.Base(path)); !ok {
 		return fmt.Errorf("invalid generation to discard %s", path)
 	}
 	if err := statefile.EnsureRealDirectory(path); err != nil {
@@ -393,7 +392,7 @@ func Prune(root, current string, retain int) ([]string, error) {
 	}
 	var candidates []candidate
 	for _, entry := range entries {
-		if _, _, ok := generationrule.ParseName(entry.Name()); !entry.IsDir() || !ok {
+		if _, _, ok := applyrule.ParseName(entry.Name()); !entry.IsDir() || !ok {
 			continue
 		}
 		info, err := entry.Info()
@@ -408,7 +407,7 @@ func Prune(root, current string, retain int) ([]string, error) {
 	removed, newer := []string{}, 0
 	for _, candidate := range candidates {
 		live := filepath.Join(canonicalRoot, candidate.name) == selected
-		if !generationrule.Removable(live, used[candidate.name], newer, retain) {
+		if !applyrule.Removable(live, used[candidate.name], newer, retain) {
 			if !live && !used[candidate.name] {
 				newer++
 			}

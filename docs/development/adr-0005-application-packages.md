@@ -43,6 +43,13 @@ runs, which path or unit an application may name, which revision is published, o
 when a change is rolled back, the decision is a function of facts in a rule package
 with a proof and a negative control. The workflow gathers the facts and acts.
 
+**A small part is a file, not a package.** A new package needs one of these reasons:
+several packages use it and none of them can own it, it adapts one native tool, or
+it is a proof that Gobra cannot make where the code is used. Related rules share a
+package: `applyrule` holds the decisions of an apply from the accepted edit to the
+rollback. A proof is cached for each package, so rules stay out of the workflows,
+where each unrelated change would repeat them.
+
 ## Consequences
 
 - The verifier reads small packages. What stays unproved is listed in

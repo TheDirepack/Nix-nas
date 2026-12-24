@@ -46,7 +46,7 @@ probes remain unavailable rather than becoming empty successful results.
 
 `nas-doctor` is the only interpreter of the state of the appliance. It writes nothing. It reads what the owners report (`systemctl`, `nas-v2 control status`, `nas-backup-status`, `nas-update`, the setup state and the journals) and gives one answer for each of eight areas: access, secrets, storage, services, configuration, identity, backup and recovery. Cockpit shows `areas` of `nas-doctor --json` and derives nothing itself. A new source of facts becomes a check of the doctor with an area.
 
-An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or `unknown` (nothing answered, for example because the NAS is locked). The worst check decides; `unknown` never becomes `ok`. The verified package `healthrule` holds this rule and the judgement of a unit; `unitstate` translates the properties of systemd for it.
+An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or `unknown` (nothing answered, for example because the NAS is locked). The worst check decides; `unknown` never becomes `ok`. The verified package `healthrule` holds this rule and the judgement of a unit from the properties that systemd reports.
 
 ### How far a change of an application got
 

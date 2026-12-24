@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"math"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func guardCommand(ctx context.Context, duration time.Duration, executable string, args ...string) (string, int, error) {
@@ -55,7 +54,7 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 	err := guard.transaction(func(record *guardRecord) error {
 		present, matches := record != nil, false
 		if present {
-			if guardrule.Superseded(guard.ExpectedArmedAt, record.ArmedAt) {
+			if applyrule.Superseded(guard.ExpectedArmedAt, record.ArmedAt) {
 				// A transient timer from an earlier arming attempt cannot claim this one.
 				outcome = "superseded"
 				return nil
@@ -63,12 +62,12 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 			outcome = record.State
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
-		next, selected := guardrule.ClaimRollback(present, outcome, matches, recoveryHook)
+		next, selected := applyrule.ClaimRollback(present, outcome, matches, recoveryHook)
 		if !selected {
 			switch outcome {
-			case guardrule.Cancelled, guardrule.Completed, guardrule.Failed, guardrule.Collected:
+			case applyrule.RollbackCancelled, applyrule.RollbackCompleted, applyrule.RollbackFailed, applyrule.RollbackCollected:
 				return nil
-			case guardrule.RollbackArmed:
+			case applyrule.RollbackArmed:
 				return errors.New("rollback command differs from the armed guard")
 			default:
 				return guard.terminalError(outcome)
@@ -90,7 +89,7 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 		claimed = true
 		return persistClaim(record)
 	})
-	if !guardrule.RollbackExecutionAllowed(claimed, err == nil) {
+	if !applyrule.RollbackExecutionAllowed(claimed, err == nil) {
 		if err != nil {
 			return nil, err
 		}
@@ -104,12 +103,12 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 			output = execution.Error()
 		}
 	}
-	outcome = guardrule.Completed
+	outcome = applyrule.RollbackCompleted
 	if exitCode != 0 {
-		outcome = guardrule.Failed
+		outcome = applyrule.RollbackFailed
 	}
 	err = guard.transaction(func(record *guardRecord) error {
-		if record == nil || record.State != guardrule.RollbackClaimed || record.PID != os.Getpid() {
+		if record == nil || record.State != applyrule.RollbackClaimed || record.PID != os.Getpid() {
 			return errors.New("durable rollback claim changed before recording its outcome")
 		}
 		record.State, record.ExitCode, record.OutputTail = outcome, &exitCode, &output

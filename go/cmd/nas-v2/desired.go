@@ -14,7 +14,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/control"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
@@ -154,7 +153,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	var request history.Request
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&versions.Authority, "authority", documentrule.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&versions.Authority, "authority", inputrule.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&versions.Repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
 	flags.StringVar(&versions.Git, "git-bin", "git", "Git executable")
 	flags.StringVar(&request.Commit, "commit", "", "revision to mark or acknowledge")
@@ -195,7 +194,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options compiler.Options
-	flags.StringVar(&options.Spec, "authority", documentrule.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&options.Spec, "authority", inputrule.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&options.Schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.Platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")

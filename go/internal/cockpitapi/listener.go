@@ -16,10 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/peercred"
+	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"golang.org/x/sys/unix"
 )
 
 // The setup API listens on permissioned Unix sockets only: no TCP listener
@@ -43,7 +42,7 @@ func (a *App) defaultPolicy() PeerPolicy {
 }
 
 func peerCredential(conn net.Conn) PeerCredential {
-	uid, ok := peercred.UID(conn)
+	uid, ok := hardening.PeerUID(conn)
 	if !ok {
 		return PeerCredential{}
 	}

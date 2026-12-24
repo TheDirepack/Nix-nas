@@ -13,10 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.yaml.in/yaml/v3"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"go.yaml.in/yaml/v3"
 )
 
 const maxYAMLBytes = 16 << 20
@@ -41,13 +39,13 @@ func Parse(data []byte) (map[string]any, error) {
 
 // ParseWithNode returns the bounded semantic document and its original YAML tree.
 func ParseWithNode(data []byte) (map[string]any, *yaml.Node, error) {
-	budget := documentrule.MaxYAMLNodes
+	budget := inputrule.MaxYAMLNodes
 	return parseYAMLDocument(data, false, &budget)
 }
 
 // ParseComposeDocument applies the same node budget to Compose source and provider model YAML.
 func ParseComposeDocument(data []byte) (map[string]any, error) {
-	budget := documentrule.MaxYAMLNodes
+	budget := inputrule.MaxYAMLNodes
 	value, _, err := parseYAMLDocument(data, true, &budget)
 	return value, err
 }
@@ -132,13 +130,13 @@ func (t *traversal) expand(node *yaml.Node, location string, depth int) (any, er
 	if t.compose && depth > 128 && (node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode) {
 		return nil, documentError("yaml-depth", location, errors.New("Compose YAML nests containers deeper than 128 levels"))
 	}
-	remaining, decision := documentrule.ReserveNode(t.remaining, depth)
+	remaining, decision := inputrule.ReserveNode(t.remaining, depth)
 	switch decision {
-	case documentrule.DepthExceeded:
+	case inputrule.DepthExceeded:
 		return nil, documentError("yaml-depth", location, errors.New("YAML nesting exceeds 200"))
-	case documentrule.NodesExceeded:
+	case inputrule.NodesExceeded:
 		return nil, documentError("yaml-nodes", location, errors.New("YAML exceeds 200,000 expanded nodes"))
-	case documentrule.NodeAccepted:
+	case inputrule.NodeAccepted:
 		t.remaining = remaining
 	}
 	t.ancestors[node] = true

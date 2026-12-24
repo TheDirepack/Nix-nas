@@ -3,12 +3,11 @@ package guard
 import (
 	"context"
 	"errors"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 )
 
 func guardTestSystemctl(t *testing.T, guard Guard, timer, service, apply string) string {
@@ -54,14 +53,14 @@ func TestInterruptedGuardCanBeCollectedOrRearmed(t *testing.T) {
 			guard.systemctl = guardTestSystemctl(t, guard, guardMissingUnit, guardMissingUnit, guardMissingUnit)
 			command := []string{"/bin/false"}
 			old := guard.startedRecord(command)
-			old.State, old.TimerPending, old.TimeoutSeconds = guardrule.RollbackArmed, true, 60
+			old.State, old.TimerPending, old.TimeoutSeconds = applyrule.RollbackArmed, true, 60
 			if err := guard.write(old); err != nil {
 				t.Fatal(err)
 			}
 			ctx := context.Background()
 			if collect {
 				result, err := guard.Collect(ctx)
-				if err != nil || result["state"] != guardrule.Collected || result["priorState"] != guardrule.RollbackArmed {
+				if err != nil || result["state"] != applyrule.RollbackCollected || result["priorState"] != applyrule.RollbackArmed {
 					t.Fatalf("collect = %v, %v", result, err)
 				}
 			}
@@ -101,7 +100,7 @@ func TestGuardPreservesLiveAndUnconfirmedTimerState(t *testing.T) {
 			guard.systemctl = guardTestSystemctl(t, guard, tc.timer, tc.service, tc.apply)
 			command := []string{"/bin/false"}
 			record := guard.startedRecord(command)
-			record.State, record.TimeoutSeconds, record.TimerPending = guardrule.RollbackArmed, 60, tc.pending
+			record.State, record.TimeoutSeconds, record.TimerPending = applyrule.RollbackArmed, 60, tc.pending
 			if tc.expired {
 				record.ArmedAt = time.Now().Add(-time.Hour).Format(time.RFC3339Nano)
 			}
@@ -130,13 +129,13 @@ func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
 	marker := filepath.Join(guard.directory, "ran")
 	command := []string{"/bin/sh", "-c", "touch \"$1\"", "rollback", marker}
 	armed := guard.startedRecord(command)
-	armed.State = guardrule.RollbackArmed
+	armed.State = applyrule.RollbackArmed
 	if err := guard.write(armed); err != nil {
 		t.Fatal(err)
 	}
 	failed := errors.New("injected claim write failure")
 	if _, err := guard.fireWithClaimWriter(ctx, MinimumRollbackSeconds, command, true, func(record *guardRecord) error {
-		if record.State != guardrule.RollbackClaimed {
+		if record.State != applyrule.RollbackClaimed {
 			t.Errorf("attempted to persist state %q", record.State)
 		}
 		return failed
@@ -147,7 +146,7 @@ func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
 		t.Fatalf("rollback ran without a durable claim: %v", err)
 	}
 	persisted, err := guard.read()
-	if err != nil || persisted == nil || persisted.State != guardrule.RollbackArmed {
+	if err != nil || persisted == nil || persisted.State != applyrule.RollbackArmed {
 		t.Fatalf("record after failed claim = %v, %v", persisted, err)
 	}
 }
@@ -161,7 +160,7 @@ func TestCompetingRollbackCallsExecuteOnce(t *testing.T) {
 			command := []string{"/bin/sh", "-c", "printf x >> \"$1\"", "rollback", marker}
 			if initial == "armed" {
 				record := guard.startedRecord(command)
-				record.State = guardrule.RollbackArmed
+				record.State = applyrule.RollbackArmed
 				if err := guard.write(record); err != nil {
 					t.Fatal(err)
 				}

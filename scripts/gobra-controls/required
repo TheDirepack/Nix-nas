@@ -8,6 +8,15 @@ cmd/nas-unlock-api policy caddyUIDs policy.requireRoot
 cmd/nas-zfs create app.cleanupCreate app.createFrom
 cmd/nas-zfs lifecycle app.export app.retryZFS app.unlock
 cmd/nas-zfs main run settings.validate validProperty
+internal/applyrule claim ClaimRollback RollbackExecutionAllowed
+internal/applyrule edit Edit
+internal/applyrule guard ArmGuard CancelGuard CollectGuard GuardCondition Superseded
+internal/applyrule name ParseName plain slot
+internal/applyrule publication Inside MatchesDesiredSnapshot Publish Removable
+internal/applyrule restore RestoreDesired
+internal/applyrule rollback RestoreUnit RollsBack
+internal/applyrule state ObservedState Recover Running Stable
+internal/applyrule units Repeated
 internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Ready Under UnescapeMountField number snapshotName
 internal/backuprule evidence Configured Current Either OffAppliance Successful
 internal/claimrule names Contains Declared
@@ -16,22 +25,13 @@ internal/claimrule route Appliance DotSegment Outpost Register Route RouteAuth U
 internal/cmdexec cmdexec Command.Argv OS.Run OS.run permitsSecretStdin
 internal/cockpitapi auth PeerPolicy.Authorize admit authorityEnd capabilityLive originPermitted sameOrigin surface.serves
 internal/cockpitapi ids NewActionName NewCapability NewDevice NewDevices NewJobID NewNote NewPlanDigest NewServiceID NewSourceOperation NewUpdateOperation
-internal/cockpitgaterule cockpitgaterule AccessToken Account Both Decide Member Sessions
 internal/config config Parse abs newEmail
-internal/documentrule authority AuthorityFile
-internal/documentrule edit Edit
-internal/documentrule limits ReserveNode
 internal/firewallrule egress LocalBlocks Reach
 internal/firewallrule firewallrule AdmitAdmin AdmitOther ClaimsManagement ClaimsSensitive Management ParsePort parseNumber
 internal/firststartrule accounts AccountOK AdministratorOK FirstLoginOpen
 internal/firststartrule admit Admit JobWrite Resume lowerHex
 internal/firststartrule completion Enter FindEvidence Settle ending
 internal/firststartrule steps Abandonable Complete ManualRecovery Repeatable hasAll
-internal/generationrule name ParseName plain slot
-internal/generationrule publication Inside MatchesDesiredSnapshot Publish Removable
-internal/generationrule restore Restore
-internal/guardrule rollback ClaimRollback RollbackExecutionAllowed
-internal/guardrule transition Arm Cancel Collect Condition Superseded
 internal/hardening process DisableDumps
 internal/healthrule healthrule Area Worse
 internal/healthrule unit Broken Judge
@@ -41,16 +41,19 @@ internal/identityplan authentik Read.ApproveApplication Read.ApproveBootstrapMem
 internal/identityplan syncthing Read.ApproveDeleteDevice Read.ApproveDeleteFolder Read.ApprovePutDevice Read.ApprovePutFolder Read.ApproveRestart
 internal/identityrule accounts AnotherAdministrator Assign Effective
 internal/identityrule address DialAddress remoteName routableV4 routableV6
+internal/identityrule cockpit AccessToken Account Both DecideCockpit Member Sessions
 internal/identityrule endpoint LocalEndpoint ParseEndpoint ValidPublicHost decimalPort
 internal/identityrule groups ValidGroup
 internal/identityrule interrupted DecideInterrupted
 internal/identityrule names ManagedFolder Reserved ValidDevice ValidKey
 internal/identityrule ownership DeviceOwner Foreign MayDelete SharedExactly
 internal/identityrule retry Backoff Classify MayResend
+internal/inputrule authority AuthorityFile
 internal/inputrule class member
 internal/inputrule compose Substitutes
 internal/inputrule device CDI
 internal/inputrule field BasicPassword DevicePath Line Mail
+internal/inputrule limits ReserveNode
 internal/inputrule names Binary Capability Dataset FileName Generated Hostname Interface Unit
 internal/inputrule number Integer Version exponent
 internal/inputrule source Image NamedVolume UnknownKey skipGap
@@ -76,9 +79,6 @@ internal/opjournalrule transition Next Parse
 internal/oplockrule oplockrule Admit Classes Covers Known Normalize OverrideAllowed TokenValid TrustedRoot presence sortedNames
 internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending
-internal/reconcilerule rollback Restore RollsBack
-internal/reconcilerule state Observed Recover Running Stable
-internal/reconcilerule units Repeated
 internal/restorerule admission Admit Settled
 internal/restorerule gate CompatibleVersion Prune SupportedFormat digits prefix
 internal/restorerule member Member MemberKey

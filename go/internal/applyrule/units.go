@@ -1,4 +1,4 @@
-package reconcilerule
+package applyrule
 
 // Repeated returns the first position whose unit stands earlier in the list, or
 // -1. A generation is published only without one: of two files that define one

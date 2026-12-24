@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"io"
 	"maps"
 	"os"
@@ -19,7 +21,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
@@ -79,12 +80,12 @@ func compileChange(options compiler.Options, current desiredstate.Snapshot, chan
 
 // admitEdit refuses a change that was not made from the present desired state.
 func admitEdit(exists bool, expected, current string) error {
-	switch documentrule.Edit(exists, expected, current) {
-	case documentrule.EditOK:
+	switch applyrule.Edit(exists, expected, current) {
+	case applyrule.EditOK:
 		return nil
-	case documentrule.EditUnnamed:
+	case applyrule.EditUnnamed:
 		return errors.New("desired-state revision is required to replace an existing authority")
-	case documentrule.EditConflict: // reported below
+	case applyrule.EditConflict: // reported below
 	}
 	return fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current)
 }
@@ -330,7 +331,7 @@ func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {
 // applicationFile returns the file name of an application in the authority.
 func applicationFile(application string) (string, error) {
 	name := application + ".yaml"
-	if !documentrule.AuthorityFile(name) {
+	if !inputrule.AuthorityFile(name) {
 		return "", fmt.Errorf("invalid application file %q: use lowercase letters, digits and hyphens", application)
 	}
 	return name, nil

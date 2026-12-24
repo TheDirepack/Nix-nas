@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"io/fs"
 	"maps"
 	"os"
@@ -18,7 +19,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 )
 
 // Files maps file names in the authority to their exact bytes.
@@ -31,18 +31,18 @@ func (files Files) check() error {
 	if len(files) == 0 {
 		return errors.New("desired authority contains no YAML files")
 	}
-	if len(files) > documentrule.MaxAuthorityFiles {
+	if len(files) > inputrule.MaxAuthorityFiles {
 		return errTooMany
 	}
 	for name := range files {
-		if !documentrule.AuthorityFile(name) {
+		if !inputrule.AuthorityFile(name) {
 			return fmt.Errorf("invalid desired-state file name %q: use lowercase letters, digits and hyphens, ending in .yaml", name)
 		}
 	}
 	return nil
 }
 
-var errTooMany = fmt.Errorf("desired authority has more than %d files", documentrule.MaxAuthorityFiles)
+var errTooMany = fmt.Errorf("desired authority has more than %d files", inputrule.MaxAuthorityFiles)
 
 // Snapshot is the authority as it was read once.
 type Snapshot struct {
@@ -113,7 +113,7 @@ func readOnce(path string) (Snapshot, error) {
 			snapshot.hidden = append(snapshot.hidden, name)
 			continue
 		}
-		if !documentrule.AuthorityFile(name) || !entry.Type().IsRegular() {
+		if !inputrule.AuthorityFile(name) || !entry.Type().IsRegular() {
 			snapshot.Ignored = append(snapshot.Ignored, name)
 			continue
 		}
@@ -125,7 +125,7 @@ func readOnce(path string) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	if len(snapshot.Files) > documentrule.MaxAuthorityFiles {
+	if len(snapshot.Files) > inputrule.MaxAuthorityFiles {
 		return Snapshot{}, errTooMany
 	}
 	return snapshot, nil

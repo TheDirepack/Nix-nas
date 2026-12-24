@@ -63,10 +63,8 @@ function copyAssets() {
 async function build() {
   sourceCheck();
   let esbuild;
-  let sassPlugin;
   try {
     ({default: esbuild} = await import("esbuild"));
-    ({sassPlugin} = await import("esbuild-sass-plugin"));
   } catch (error) {
     throw new Error(`Cockpit build dependencies are unavailable. Run npm ci before building. ${error.message}`);
   }
@@ -86,7 +84,6 @@ async function build() {
     outdir: output,
     sourcemap: process.env.NODE_ENV === "production" ? false : "linked",
     target: ["es2020"],
-    plugins: [sassPlugin({loadPaths: [join(root, "node_modules")], quietDeps: true})],
   };
   if (mode === "--watch") {
     const context = await esbuild.context(options);

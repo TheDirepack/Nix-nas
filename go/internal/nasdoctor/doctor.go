@@ -10,7 +10,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
@@ -95,7 +94,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
-		ManagedSpec:      pick("NAS_V2_SPEC", documentrule.DefaultAuthority),
+		ManagedSpec:      pick("NAS_V2_SPEC", inputrule.DefaultAuthority),
 		ManagedSchema:    pick("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		Platform:         pick("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json"),
 		PlatformFallback: "/etc/nas-control/platform-capabilities.json",

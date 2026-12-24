@@ -5,13 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func restoreReconcileState(path string, initial []byte) error {
@@ -50,7 +49,7 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 	recordRollbackFailure(&failures, linksErr)
 	if linksErr == nil {
 		for _, unit := range tx.activated.Without(tx.disrupted).Sorted() {
-			if reconcilerule.Running(tx.initial[unit]) {
+			if applyrule.Running(tx.initial[unit]) {
 				recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, "restart", unit))
 			}
 		}
@@ -61,15 +60,15 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 		}
 		now := unitState(ctx, tx.systemctl, unit)
 		var err error
-		switch reconcilerule.Restore(tx.initial[unit], now, tx.activated[unit], linksErr == nil) {
-		case reconcilerule.StepNone: // the unit is as before
-		case reconcilerule.StepStart:
+		switch applyrule.RestoreUnit(tx.initial[unit], now, tx.activated[unit], linksErr == nil) {
+		case applyrule.StepNone: // the unit is as before
+		case applyrule.StepStart:
 			err = tx.systemctl.Checked(ctx, tx.timeout, "start", unit)
-		case reconcilerule.StepStop:
+		case applyrule.StepStop:
 			err = tx.systemctl.Checked(ctx, tx.timeout, "stop", unit)
-		case reconcilerule.StepUnverified:
+		case applyrule.StepUnverified:
 			err = fmt.Errorf("unable to verify rollback active state for %s", unit)
-		case reconcilerule.StepUnsafe:
+		case applyrule.StepUnsafe:
 			err = fmt.Errorf("cannot safely start %s without restored links", unit)
 		}
 		recordRollbackFailure(&failures, err)
@@ -80,7 +79,7 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 			priorFailures = append(priorFailures, gate)
 			continue
 		}
-		if len(failures) != 0 || reconcilerule.Running(tx.initial[gate]) {
+		if len(failures) != 0 || applyrule.Running(tx.initial[gate]) {
 			continue
 		}
 		switch state := unitState(ctx, tx.systemctl, gate); state {

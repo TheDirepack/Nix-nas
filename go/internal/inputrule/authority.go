@@ -1,6 +1,4 @@
-// Package documentrule bounds the desired-state documents: the names of their
-// files and the work that one of them may cause.
-package documentrule
+package inputrule
 
 const (
 	// DefaultAuthority is the desired state of an installed appliance.

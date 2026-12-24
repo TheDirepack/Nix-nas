@@ -1,5 +1,4 @@
-// Package guardrule decides when a guarded change is rolled back.
-package guardrule
+package applyrule
 
 const (
 	RollbackArmed   = "armed"

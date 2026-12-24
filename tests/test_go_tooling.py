@@ -267,9 +267,18 @@ class GoToolingTests(unittest.TestCase):
         minimum_files = {
             "internal/statefile": {"cleanup.go"},
             "internal/rootedfs": {"rootedfs.go"},
-            "internal/documentrule": {"authority.go", "edit.go", "limits.go"},
-            "internal/generationrule": {"name.go", "publication.go", "restore.go"},
-            "internal/guardrule": {"rollback.go", "transition.go"},
+            "internal/applyrule": {
+                "claim.go",
+                "edit.go",
+                "guard.go",
+                "name.go",
+                "publication.go",
+                "restore.go",
+                "rollback.go",
+                "state.go",
+                "units.go",
+            },
+            "internal/inputrule": {"authority.go", "limits.go"},
             "internal/nativerule": {
                 "blueprint.go",
                 "directive.go",
@@ -278,7 +287,6 @@ class GoToolingTests(unittest.TestCase):
                 "session.go",
                 "systemd.go",
             },
-            "internal/reconcilerule": {"rollback.go", "state.go", "units.go"},
         }
         go = ROOT / "go"
         for package, files in minimum_files.items():
@@ -298,6 +306,7 @@ class GoToolingTests(unittest.TestCase):
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
             "internal/statefile": {"cleanup.go"},
+            "internal/healthrule": {"healthrule.go", "unit.go"},
             "internal/cockpitapi": {"auth.go", "ids.go", "surrogates.go"},
         }
         selected = {}
@@ -635,7 +644,8 @@ func second() (res int) {
                     f"""#!/bin/sh
 printf '%s\\n' "$1" >> "$GOBRA_TEST_LOG"
 source=$2/process.go status={package}
-[ "$1" != --input ] || {{ source=${{2%@*}}; status={member}; }}
+[ "$1" != --input ] || status={member}
+for argument; do case $argument in *.go@*) source=${{argument%@*}} ;; esac; done
 assertion=ProcessNotDumpable
 ! grep -q 'Cur: 1' "$source" || assertion=CoreLimitZero
 [ "$status" != 1 ] || printf "{conclusive}Gobra found 1 error.\\n"

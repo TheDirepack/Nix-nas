@@ -10,7 +10,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/healthrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitstate"
 )
 
 const protectedTarget = "nas-protected-services.target"
@@ -45,14 +44,14 @@ func unitArea(unit string) string {
 // observedUnits is one look at the protected target and its members. The unit
 // graph itself says which members are essential: the target requires them.
 type observedUnits struct {
-	states             map[string]unitstate.State
+	states             map[string]healthrule.UnitState
 	essential, members []string
 	err                error
 }
 
 func (d *Doctor) observeUnits() observedUnits {
-	show := func(units ...string) (map[string]unitstate.State, error) {
-		argv := []string{"systemctl", "show", "--property=" + unitstate.Properties + ",RemainAfterExit,Requires,Wants", "--"}
+	show := func(units ...string) (map[string]healthrule.UnitState, error) {
+		argv := []string{"systemctl", "show", "--property=" + healthrule.Properties + ",RemainAfterExit,Requires,Wants", "--"}
 		out, err := d.output(append(argv, units...)...)
 		if err != nil {
 			return nil, err
@@ -100,7 +99,7 @@ func (d *Doctor) unitChecks(seen observedUnits) []Check {
 			state, essential := seen.states[unit], slices.Contains(seen.essential, unit)
 			// An optional member that ended cleanly was stopped or is idle.
 			finite := !essential || state["Type"] == "oneshot" && state["RemainAfterExit"] != "yes"
-			problem, verdict := unitstate.Observe(unit, state, true, finite)
+			problem, verdict := healthrule.Observe(unit, state, true, finite)
 			switch {
 			case verdict == healthrule.Fine:
 			case verdict == healthrule.NotObserved:
@@ -167,7 +166,7 @@ func (d *Doctor) secretsChecks(seen observedUnits) []Check {
 func (d *Doctor) identitySyncCheck(seen observedUnits) Check {
 	const id = "identity.sync"
 	state := seen.states[identitySync]
-	problem, verdict := unitstate.Observe(identitySync, state, true, true)
+	problem, verdict := healthrule.Observe(identitySync, state, true, true)
 	switch {
 	case seen.err != nil:
 		return check(id, Indeterminate, "The identity check cannot be inspected").detail(seen.err.Error())
