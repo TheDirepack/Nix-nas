@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 from tests.go_binaries import binary
 
@@ -41,6 +42,35 @@ ADMIN = {
     "richRules": [],
 }
 
+# A firewalld that lists a file by its content and runs what its last reload read.
+FAKE_FIREWALLD = """\
+import json, os, pathlib, sys
+root = pathlib.Path(sys.argv[0]).parent
+arguments = sys.argv[1:]
+with (root / 'trace').open('a') as log:
+    log.write(json.dumps(arguments) + '\\n')
+running, fault = root / 'running', root / 'fault'
+if fault.exists() and arguments[-1] == fault.read_text():
+    fault.unlink()
+    sys.exit('injected failure')
+def files():
+    return {str(p.relative_to(root / 'firewalld')): p.read_text() for p in (root / 'firewalld').glob('*/*.xml')}
+if arguments == ['--reload']:
+    state = files()
+    if os.environ.get('OMIT_RUNTIME'):
+        state = {name: text for name, text in state.items() if '/nv2h' not in name}
+    if os.environ.get('CHANGE_RUNTIME'):
+        state = {name: text.replace('443', '444') for name, text in state.items()}
+    running.write_text(json.dumps(state))
+if arguments[-1] == '--check-config' and os.environ.get('EDIT_DURING_CHECK'):
+    (root / 'firewalld/zones/operator.xml').write_text('<zone/>')
+if arguments[-1].startswith('--list-all-'):
+    state = files() if '--permanent' in arguments else json.loads(running.read_text())
+    for name, text in state.items():
+        if name.startswith(arguments[-1].removeprefix('--list-all-')):
+            print(pathlib.Path(name).stem + ' (active)\\n  ' + text.replace('\\n', '') + '\\n')
+"""
+
 
 class V2NativeFirewalldTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -48,38 +78,35 @@ class V2NativeFirewalldTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
         self.trace = self.root / "trace"
-        self.state = self.root / "state"
-        self.state.write_text(
-            json.dumps({"zones": ["nas-lan", "nv2zffffffffffff"], "policies": ["operator", "nv2hffffffffffff"]}),
-            encoding="utf-8",
-        )
+        self.config = self.root / "firewalld"
+        for name, content in {
+            "firewalld.conf": "DefaultZone=drop\n",
+            "zones/nas-lan.xml": "<zone/>",
+            "zones/nv2zffffffffffff.xml": "<zone/>",
+            "zones/nv2zffffffffffff.xml.old": "<zone/>",
+            "policies/operator.xml": "<policy/>",
+            "policies/nv2hffffffffffff.xml": "<policy/>",
+        }.items():
+            path = self.config / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         self.cli = self.root / "firewall-cmd"
-        self.cli.write_text(
-            f"#!{sys.executable}\n"
-            + """\
-import json, os, pathlib, sys
-root = pathlib.Path(sys.argv[0]).parent
-with (root / 'trace').open('a') as log:
-    log.write(json.dumps(sys.argv[1:]) + '\\n')
-state_file = root / 'state'
-state = json.loads(state_file.read_text())
-for argument in sys.argv[1:]:
-    if argument.startswith('--get-'):
-        kind = argument.removeprefix('--get-')
-        omit = os.environ.get('OMIT_RUNTIME') and '--permanent' not in sys.argv
-        print(' '.join([] if omit else state[kind]))
-    if argument == os.environ.get('FAIL_FIREWALL_STEP'):
-        sys.exit('injected failure')
-    for kind, suffix in (('zone', 'zones'), ('policy', 'policies')):
-        if argument.startswith(f'--new-{kind}='):
-            state[suffix].append(argument.split('=', 1)[1])
-        if argument.startswith(f'--delete-{kind}='):
-            state[suffix].remove(argument.split('=', 1)[1])
-state_file.write_text(json.dumps(state))
-""",
-            encoding="utf-8",
-        )
+        self.cli.write_text(f"#!{sys.executable}\n" + FAKE_FIREWALLD, encoding="utf-8")
         self.cli.chmod(0o755)
+        self.offline = self.root / "firewall-offline-cmd"
+        self.offline.symlink_to(self.cli)
+        subprocess.run([self.cli, "--reload"], check=True)
+        self.trace.unlink()
+
+    def tree(self) -> dict[str, str]:
+        return {
+            str(path.relative_to(self.config)): path.read_text(encoding="utf-8")
+            for path in self.config.rglob("*")
+            if path.is_file()
+        }
+
+    def running(self) -> dict[str, str]:
+        return json.loads((self.root / "running").read_text(encoding="utf-8"))
 
     def run_reconcile(self, objects: list[dict], *, version: int = 2, admin: bool = True, **variables: str):
         manifest = self.root / "manifest.json"
@@ -93,6 +120,10 @@ state_file.write_text(json.dumps(state))
                 manifest,
                 "--firewall-cmd",
                 self.cli,
+                "--firewall-offline-cmd",
+                self.offline,
+                "--config-root",
+                self.config,
                 "--lan-zone",
                 "nas-lan",
             ],
@@ -106,36 +137,58 @@ state_file.write_text(json.dumps(state))
     def commands(self) -> list[list[str]]:
         return [json.loads(line) for line in self.trace.read_text().splitlines()]
 
-    def test_reconcile_orders_native_objects_and_verifies_runtime(self) -> None:
-        result = self.run_reconcile([POLICY, ZONE])
+    def test_reconcile_replaces_only_the_objects_of_v2(self) -> None:
+        policy = {
+            **POLICY,
+            "ports": [["9000", "tcp"], ["8990-9010", "tcp"], ["443", "tcp"]],
+            "forwardPorts": [["8022", "tcp", "8023"]],
+        }
+        result = self.run_reconcile([policy, ZONE])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(json.loads(result.stdout)["runtimeVerified"])
-        commands = self.commands()
-        self.assertLess(
-            commands.index(["--permanent", "--delete-policy=nv2hffffffffffff"]),
-            commands.index(["--permanent", "--delete-zone=nv2zffffffffffff"]),
-        )
-        self.assertLess(
-            commands.index(["--permanent", "--new-zone=nv2z0123456789ab"]),
-            commands.index(["--permanent", "--new-policy=nv2h0123456789ab"]),
-        )
-        self.assertIn(["--permanent", "--zone=nv2z0123456789ab", "--add-interface=nv20123456789a"], commands)
-        self.assertIn(["--permanent", "--policy=nv2h0123456789ab", "--set-priority=-50"], commands)
-        self.assertIn(["--permanent", "--policy=nv2h0123456789ab", "--add-port=443/tcp"], commands)
-        self.assertIn(
-            [
-                "--permanent",
-                "--policy=nv2h0123456789ab",
-                '--add-rich-rule=rule family="ipv4" priority="-10" destination address="10.0.0.0/8" '
-                'port port="53" protocol="udp" accept',
-            ],
-            commands,
-        )
+        self.assertTrue(json.loads(result.stdout)["changed"])
+        tree = self.tree()
         self.assertEqual(
-            commands[-5:], [["--check-config"], ["--reload"], ["--state"], ["--get-zones"], ["--get-policies"]]
+            set(tree),
+            {
+                "firewalld.conf",
+                "zones/nas-lan.xml",
+                "zones/nv2z0123456789ab.xml",
+                "policies/operator.xml",
+                "policies/nv2h0123456789ab.xml",
+                f"policies/{ADMIN['name']}.xml",
+            },
         )
-        self.assertIn("nas-lan", json.loads(self.state.read_text())["zones"])
-        self.assertIn("operator", json.loads(self.state.read_text())["policies"])
+        rendered = ElementTree.fromstring(tree["policies/nv2h0123456789ab.xml"])
+        self.assertEqual(rendered.attrib, {"target": "DROP", "priority": "-50"})
+        self.assertEqual(
+            [(child.tag, child.attrib) for child in rendered.iter() if child is not rendered],
+            [
+                ("port", {"port": "443", "protocol": "tcp"}),
+                ("port", {"port": "8990-9010", "protocol": "tcp"}),
+                ("forward-port", {"port": "8022", "protocol": "tcp", "to-port": "8023"}),
+                ("rule", {"family": "ipv4", "priority": "-10"}),
+                ("destination", {"address": "10.0.0.0/8"}),
+                ("port", {"port": "53", "protocol": "udp"}),
+                ("accept", {}),
+                ("ingress-zone", {"name": ZONE["name"]}),
+                ("egress-zone", {"name": "HOST"}),
+            ],
+        )
+        self.assertIn('<interface name="nv20123456789a">', tree["zones/nv2z0123456789ab.xml"])
+        self.assertEqual(self.running(), {name: text for name, text in tree.items() if name.endswith(".xml")})
+        self.assertFalse((self.root / "firewalld.next").exists())
+
+        self.trace.unlink()
+        repeated = self.run_reconcile([policy, ZONE])
+        self.assertFalse(json.loads(repeated.stdout)["changed"])
+        self.assertNotIn(["--reload"], self.commands())
+
+        # An interrupted run leaves its staging directory, and firewalld may
+        # still run the rules from before.
+        (self.root / "firewalld.next").mkdir()
+        resumed = self.run_reconcile([policy, ZONE])
+        self.assertTrue(json.loads(resumed.stdout)["changed"])
+        self.assertIn(["--reload"], self.commands())
 
     def test_invalid_manifest_rejected_before_any_native_call(self) -> None:
         cases = (
@@ -189,19 +242,34 @@ state_file.write_text(json.dumps(state))
         self.assertIn("manifest is invalid", result.stderr)
         self.assertFalse(self.trace.exists())
 
-    def test_retry_removes_partial_owned_state(self) -> None:
-        first = self.run_reconcile([ZONE, POLICY], FAIL_FIREWALL_STEP="--add-interface=nv20123456789a")
-        self.assertEqual(first.returncode, 1)
-        self.assertIn("injected failure", first.stderr)
-        self.assertNotIn(["--reload"], self.commands())
-        result = self.run_reconcile([ZONE, POLICY])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(["--permanent", "--delete-zone=nv2z0123456789ab"], self.commands())
+    def test_a_failure_keeps_the_previous_firewall(self) -> None:
+        self.assertEqual(self.run_reconcile([]).returncode, 0)
+        tree, running = self.tree(), self.running()
+        for step in ("--check-config", "--reload", "--state", "--list-all-policies"):
+            with self.subTest(step=step):
+                (self.root / "fault").write_text(step, encoding="utf-8")
+                result = self.run_reconcile([ZONE, POLICY])
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("injected failure", result.stderr)
+                self.assertEqual(self.tree(), tree)
+                self.assertEqual(self.running(), running)
+                self.assertFalse((self.root / "firewalld.next").exists())
 
-    def test_runtime_verification_rejects_missing_objects(self) -> None:
-        result = self.run_reconcile([ZONE, POLICY], OMIT_RUNTIME="1")
+    def test_runtime_verification_compares_the_objects(self) -> None:
+        for fault, expected in (("OMIT_RUNTIME", "omitted projected objects"), ("CHANGE_RUNTIME", "differently")):
+            with self.subTest(fault=fault):
+                tree = self.tree()
+                result = self.run_reconcile([ZONE, POLICY], **{fault: "1"})
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(expected, result.stderr)
+                self.assertEqual(self.tree(), tree)
+
+    def test_a_rule_added_during_the_apply_survives(self) -> None:
+        tree = self.tree()
+        result = self.run_reconcile([ZONE, POLICY], EDIT_DURING_CHECK="1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("omitted projected objects", result.stderr)
+        self.assertIn("changed during the apply", result.stderr)
+        self.assertEqual(self.tree(), {**tree, "zones/operator.xml": "<zone/>"})
 
     def test_projection_to_native_reconciler_contract(self) -> None:
         effective = {

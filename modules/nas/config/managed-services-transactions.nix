@@ -53,6 +53,10 @@ let
     firewalldManifestPath
     "--firewall-cmd"
     "${firewalldPackage}/bin/firewall-cmd"
+    "--firewall-offline-cmd"
+    "${firewalldPackage}/bin/firewall-offline-cmd"
+    "--config-root"
+    "/var/lib/nas-firewall/firewalld"
     "--lan-zone"
     cfg.networking.firewall.zone
   ];
