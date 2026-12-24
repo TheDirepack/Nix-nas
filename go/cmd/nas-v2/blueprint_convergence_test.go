@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 )
 
 func TestBlueprintConvergenceTracksSelectedGeneration(t *testing.T) {
@@ -20,10 +22,10 @@ func TestBlueprintConvergenceTracksSelectedGeneration(t *testing.T) {
 	if err := os.Symlink(first, current); err != nil {
 		t.Fatal(err)
 	}
-	if got := blueprintConvergenceStatus(state, current)["outcome"]; got != "unobserved" {
+	if got := authentik.ConvergenceStatus(state, current)["outcome"]; got != "unobserved" {
 		t.Fatalf("initial outcome = %v", got)
 	}
-	for _, observation := range []blueprintConvergence{
+	for _, observation := range []authentik.Convergence{
 		{Generation: first, Attempt: 1, Outcome: "retrying"},
 		{Generation: first, Attempt: 2, Outcome: "applying"},
 		{Generation: first, Attempt: 2, Outcome: "converged"},
@@ -32,12 +34,12 @@ func TestBlueprintConvergenceTracksSelectedGeneration(t *testing.T) {
 		if observation.Outcome == "retrying" {
 			phase = "import"
 		}
-		if err := recordBlueprintConvergence(state, observation, phase, 17); err != nil {
+		if err := authentik.RecordConvergence(state, observation, phase, 17); err != nil {
 			t.Fatal(err)
 		}
 	}
-	report := blueprintConvergenceStatus(state, current)
-	got, ok := report["observation"].(*blueprintConvergence)
+	report := authentik.ConvergenceStatus(state, current)
+	got, ok := report["observation"].(*authentik.Convergence)
 	if !ok || report["outcome"] != "converged" || got.LastError != "import (exit 17)" || got.UpdatedAt == "" {
 		t.Fatalf("convergence report = %+v", report)
 	}
@@ -47,13 +49,13 @@ func TestBlueprintConvergenceTracksSelectedGeneration(t *testing.T) {
 	if err := os.Symlink(next, current); err != nil {
 		t.Fatal(err)
 	}
-	if report := blueprintConvergenceStatus(state, current); report["current"] != false || report["outcome"] != "generation-not-observed" {
+	if report := authentik.ConvergenceStatus(state, current); report["current"] != false || report["outcome"] != "generation-not-observed" {
 		t.Fatalf("stale convergence was reported as current: %+v", report)
 	}
-	if err := recordBlueprintConvergence(state, blueprintConvergence{Generation: next, Attempt: 3, Outcome: "exhausted"}, "import", 23); err != nil {
+	if err := authentik.RecordConvergence(state, authentik.Convergence{Generation: next, Attempt: 3, Outcome: "exhausted"}, "import", 23); err != nil {
 		t.Fatal(err)
 	}
-	if report := blueprintConvergenceStatus(state, current); report["current"] != true || report["outcome"] != "exhausted" {
+	if report := authentik.ConvergenceStatus(state, current); report["current"] != true || report["outcome"] != "exhausted" {
 		t.Fatalf("retry exhaustion missing from current status: %+v", report)
 	}
 }

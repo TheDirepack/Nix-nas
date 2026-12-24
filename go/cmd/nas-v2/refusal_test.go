@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 )
 
 // mutateDocument sets the value at a slash-separated path; a nil value deletes it.
@@ -28,6 +30,7 @@ func mutateDocument(t *testing.T, document map[string]any, path string, value an
 }
 
 type list = []any
+
 type fields = map[string]any
 
 // A projection reads a compiled document that another process wrote, so each
@@ -167,11 +170,11 @@ func TestBlueprintRefusesAlteredAuthorization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var state blueprintEffective
+			var state authentik.State
 			if err := json.Unmarshal(raw, &state); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := renderBlueprint(state, "nas.test", blueprintManifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, _, err := authentik.Render(state, "nas.test", authentik.Manifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v: error = %v, want %q", tc.value, err, tc.want)
 			}
 		})

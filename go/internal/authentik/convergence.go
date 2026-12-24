@@ -1,4 +1,4 @@
-package main
+package authentik
 
 import (
 	"encoding/json"
@@ -11,9 +11,9 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
-const blueprintConvergencePath = "/var/lib/nas-control/authentik-v2-convergence.json"
+const ConvergencePath = "/var/lib/nas-control/authentik-v2-convergence.json"
 
-type blueprintConvergence struct {
+type Convergence struct {
 	Generation string `json:"generation,omitempty"`
 	Attempt    int    `json:"attempt"`
 	Outcome    string `json:"outcome"`
@@ -21,8 +21,8 @@ type blueprintConvergence struct {
 	LastError  string `json:"lastError,omitempty"`
 }
 
-func readBlueprintConvergence(path string) (*blueprintConvergence, error) {
-	var observation blueprintConvergence
+func readBlueprintConvergence(path string) (*Convergence, error) {
+	var observation Convergence
 	raw, err := statefile.Decode(path, false, &observation)
 	if err != nil || raw == nil {
 		return nil, err
@@ -33,7 +33,7 @@ func readBlueprintConvergence(path string) (*blueprintConvergence, error) {
 	return &observation, nil
 }
 
-func (observation blueprintConvergence) validate() error {
+func (observation Convergence) validate() error {
 	if observation.Attempt < 1 || observation.Attempt > 3 {
 		return errors.New("invalid Authentik convergence attempt")
 	}
@@ -49,7 +49,7 @@ func (observation blueprintConvergence) validate() error {
 	}
 }
 
-func recordBlueprintConvergence(path string, observation blueprintConvergence, phase string, exitCode int) error {
+func RecordConvergence(path string, observation Convergence, phase string, exitCode int) error {
 	if err := observation.validate(); err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func recordBlueprintConvergence(path string, observation blueprintConvergence, p
 	return statefile.WritePrivate(path, raw)
 }
 
-func blueprintConvergenceStatus(path, current string) map[string]any {
+func ConvergenceStatus(path, current string) map[string]any {
 	observation, err := readBlueprintConvergence(path)
 	if err != nil {
 		return map[string]any{"outcome": "unavailable"}

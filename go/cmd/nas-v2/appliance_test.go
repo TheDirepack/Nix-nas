@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -107,11 +108,11 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var identity blueprintEffective
+	var identity authentik.State
 	if err := json.Unmarshal(raw, &identity); err != nil {
 		t.Fatal(err)
 	}
-	blueprint, _, err := renderBlueprint(identity, "nas.test", blueprintManifest{})
+	blueprint, _, err := authentik.Render(identity, "nas.test", authentik.Manifest{})
 	if err != nil {
 		t.Fatal(err)
 	}

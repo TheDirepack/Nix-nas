@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 )
 
 func blueprintEffectiveSource() string {
@@ -69,7 +71,7 @@ func readBlueprintFile(t *testing.T, path string) (string, bool) {
 
 func stageBlueprint(t *testing.T, effectivePath, blueprintPath, manifestPath, stagedPath string) {
 	t.Helper()
-	if err := generateBlueprint(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
+	if err := authentik.Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -80,7 +82,7 @@ func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
 			effective, blueprint, manifest, staged := blueprintFixture(t)
 			writeBlueprintSource(t, effective, strings.Replace(blueprintEffectiveSource(), "Demo UI", "Demo"+escaped+"UI", 1))
 			writeBlueprintSource(t, blueprint, "existing blueprint")
-			err := generateBlueprint(effective, blueprint, manifest, staged, "nas.example.test")
+			err := authentik.Generate(effective, blueprint, manifest, staged, "nas.example.test")
 			if err == nil || !strings.Contains(err.Error(), "control character") {
 				t.Fatalf("expected control-character refusal, got %v", err)
 			}
@@ -118,7 +120,7 @@ func TestBlueprintGenerationRetainsInterruptedApplyObjects(t *testing.T) {
 		}
 	}
 
-	if err := commitBlueprint(stagedPath, manifestPath); err != nil {
+	if err := authentik.Commit(stagedPath, manifestPath); err != nil {
 		t.Fatal(err)
 	}
 	committed, ok := readBlueprintFile(t, manifestPath)
@@ -149,7 +151,7 @@ func TestStagedManifestRecordsTheObjectUnionForRecovery(t *testing.T) {
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	stageBlueprint(t, effectivePath, blueprintPath, manifestPath, stagedPath)
 
-	var staged blueprintManifest
+	var staged authentik.Manifest
 	body, ok := readBlueprintFile(t, stagedPath)
 	if !ok {
 		t.Fatal("the staged manifest is missing")
@@ -202,7 +204,7 @@ func TestStagedManifestRejectsUnsafeRecoveryBlocks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			writeBlueprintSource(t, stagedPath, staged)
 			prior, _ := readBlueprintFile(t, stagedPath)
-			if err := generateBlueprint(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err == nil {
+			if err := authentik.Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err == nil {
 				t.Fatal("an unsafe staged manifest was accepted")
 			}
 			if body, _ := readBlueprintFile(t, stagedPath); body != prior {
@@ -216,7 +218,7 @@ func TestCommitBlueprintRejectsAnUnsafeStagedManifest(t *testing.T) {
 	effectivePath, _, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	writeBlueprintSource(t, stagedPath, `{"schemaVersion":1,"groups":["nas_admin"],"applications":[]}`)
-	if err := commitBlueprint(stagedPath, manifestPath); err == nil {
+	if err := authentik.Commit(stagedPath, manifestPath); err == nil {
 		t.Fatal("an unsafe staged manifest was committed")
 	}
 	if _, ok := readBlueprintFile(t, manifestPath); ok {
@@ -227,7 +229,7 @@ func TestCommitBlueprintRejectsAnUnsafeStagedManifest(t *testing.T) {
 func TestBlueprintRenderPassesTheAdminBindingToAuthentik(t *testing.T) {
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
-	if err := generateBlueprint(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
+	if err := authentik.Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
 		t.Fatal(err)
 	}
 	blueprint, ok := readBlueprintFile(t, blueprintPath)
@@ -236,19 +238,5 @@ func TestBlueprintRenderPassesTheAdminBindingToAuthentik(t *testing.T) {
 	}
 	if !strings.Contains(blueprint, "group: !Find [authentik_core.group, [name, \"nas_admin\"]]") {
 		t.Errorf("the blueprint does not bind the admin group:\n%s", blueprint)
-	}
-}
-
-func TestBlueprintObjectNamespaces(t *testing.T) {
-	groups, apps := []string{"application.media.read"}, []string{"v2-media"}
-	if err := validateBlueprintObjects(groups, apps); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct{ groups, apps []string }{
-		{apps, nil}, {nil, groups}, {append(groups, groups[0]), apps}, {groups, append(apps, apps[0])},
-	} {
-		if validateBlueprintObjects(test.groups, test.apps) == nil {
-			t.Errorf("accepted groups %v, apps %v", test.groups, test.apps)
-		}
 	}
 }

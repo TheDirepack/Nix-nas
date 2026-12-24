@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -235,8 +236,8 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
 	}
 	result["controller"] = "managed-services-v2"
-	result["authentikProjection"] = blueprintConvergenceStatus(
-		cmp.Or(os.Getenv("NAS_V2_BLUEPRINT_STATUS"), blueprintConvergencePath), appliedLink)
+	result["authentikProjection"] = authentik.ConvergenceStatus(
+		cmp.Or(os.Getenv("NAS_V2_BLUEPRINT_STATUS"), authentik.ConvergencePath), appliedLink)
 	return result, nil
 }
 
