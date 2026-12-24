@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -107,7 +108,7 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 	slices.Sort(serviceIDs)
 	for _, id := range serviceIDs {
 		service := state.Services[id]
-		if !networkEnabled(service.Managed) || !networkEnabled(service.Enabled) {
+		if !appmodel.Enabled(service.Managed) || !appmodel.Enabled(service.Enabled) {
 			continue
 		}
 		var readsSource bool

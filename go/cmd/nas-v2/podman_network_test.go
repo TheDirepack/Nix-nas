@@ -3,13 +3,15 @@ package main
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 func TestPodmanNetworkReferenceDefaultAndNone(t *testing.T) {
-	effective := networkEffective{}
-	service := networkService{}
-	policy, err := effective.policy(service)
-	if err != nil || policy.mode() != "host" || policy.defaultEgress() != "allow" || !policy.externallyRoutable() {
+	effective := appmodel.Network{}
+	service := appmodel.NetworkService{}
+	policy, err := effective.Policy(service)
+	if err != nil || policy.EffectiveMode() != "host" || policy.DefaultEgress() != "allow" || !policy.ExternallyRoutable() {
 		t.Fatalf("default policy = %+v (%v)", policy, err)
 	}
 	for _, mode := range []string{"host", "none"} {
@@ -18,18 +20,18 @@ func TestPodmanNetworkReferenceDefaultAndNone(t *testing.T) {
 			t.Errorf("network reference for %s = %q (%v)", mode, got, err)
 		}
 	}
-	service.Listeners = map[string]networkListener{"demo": {}}
+	service.Listeners = map[string]appmodel.Listener{"demo": {}}
 	if _, err := podmanNetworkRef("demo", service, policy, "", false); err == nil {
 		t.Error("network=none accepted a listener")
 	}
-	if got, err := networkVRF(networkPolicy{}); err != nil || got != "" {
+	if got, err := appmodel.VRF(appmodel.NetworkPolicy{}); err != nil || got != "" {
 		t.Errorf("unset VLAN returned %q (%v)", got, err)
 	}
 }
 
 func TestPodmanNetworkVRFMatchesNMState(t *testing.T) {
 	raw := []byte(`{"schemaVersion":3,"services":{"demo":{"network":{"mode":"isolated","vlanParent":"enp1s0","vlanId":42}}}}`)
-	var effective networkEffective
+	var effective appmodel.Network
 	if err := json.Unmarshal(raw, &effective); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +43,7 @@ func TestPodmanNetworkVRFMatchesNMState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vrf, err := networkVRF(effective.Services["demo"].Network)
+	vrf, err := appmodel.VRF(effective.Services["demo"].Network)
 	if err != nil || vrf == "" {
 		t.Fatalf("Podman VRF = %q (%v)", vrf, err)
 	}

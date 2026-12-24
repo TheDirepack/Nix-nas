@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 const composeWeb = "services:\n  web:\n    image: example.invalid/web:1\n    "
@@ -17,12 +19,12 @@ func projectComposeSource(t *testing.T, source string, change func(*composeProje
 	if err != nil {
 		return nil, err
 	}
-	service := sessionService{Sandbox: sessionSandbox{Mode: "inherit"}}
-	network := networkService{Network: networkPolicy{Mode: "isolated"}}
+	service := appmodel.Service{Sandbox: appmodel.Sandbox{Mode: "inherit"}}
+	network := appmodel.NetworkService{Network: appmodel.NetworkPolicy{Mode: "isolated"}}
 	network.Runtime.Type = "compose"
 	project := composeProject{id: "app", owner: "nas-v2-app.target", model: model}
-	project.state.Services = map[string]sessionService{"app": service}
-	project.network.Services = map[string]networkService{"app": network}
+	project.state.Services = map[string]appmodel.Service{"app": service}
+	project.network.Services = map[string]appmodel.NetworkService{"app": network}
 	if change != nil {
 		change(&project)
 	}
@@ -118,23 +120,23 @@ func TestComposeSourceRefusals(t *testing.T) {
 
 func TestComposePolicyRefusals(t *testing.T) {
 	const pair = composeWeb + "init: true\n  db: {image: db}\n"
-	service := func(change func(*sessionService)) func(*composeProject) {
+	service := func(change func(*appmodel.Service)) func(*composeProject) {
 		return func(project *composeProject) {
 			value := project.state.Services["app"]
 			change(&value)
 			project.state.Services["app"] = value
 		}
 	}
-	network := func(change func(*networkService)) func(*composeProject) {
+	network := func(change func(*appmodel.NetworkService)) func(*composeProject) {
 		return func(project *composeProject) {
 			value := project.network.Services["app"]
-			value.Routes, value.Listeners = map[string]networkRoute{}, map[string]networkListener{}
+			value.Routes, value.Listeners = map[string]appmodel.ContainerRoute{}, map[string]appmodel.Listener{}
 			change(&value)
 			project.network.Services["app"] = value
 		}
 	}
-	route := func(target string, port int) networkRoute {
-		result := networkRoute{RuntimeTarget: target}
+	route := func(target string, port int) appmodel.ContainerRoute {
+		result := appmodel.ContainerRoute{RuntimeTarget: target}
 		result.Target.Type, result.Target.Port = "http", port
 		return result
 	}
@@ -143,17 +145,17 @@ func TestComposePolicyRefusals(t *testing.T) {
 		change       func(*composeProject)
 	}{
 		"strict conflict": {composeWeb + "read_only: true\n", "strict sandbox sets itself",
-			service(func(value *sessionService) { value.Sandbox.Mode = "strict" })},
+			service(func(value *appmodel.Service) { value.Sandbox.Mode = "strict" })},
 		"storage target": {pair, `storage of Compose application "app" names container "x"`,
-			service(func(value *sessionService) {
+			service(func(value *appmodel.Service) {
 				value.Storage = []struct{ Resource, MountPath, Access, Target string }{{Target: "x"}}
 			})},
 		"credential target": {pair, `credential of Compose application "app" names container ""`,
-			service(func(value *sessionService) {
+			service(func(value *appmodel.Service) {
 				value.Credentials = []struct{ Credential, Use, MountPath, Target string }{{Credential: "key"}}
 			})},
 		"route target": {pair, `route main of Compose application "app" names container "x"`,
-			network(func(value *networkService) { value.Routes["main"] = route("x", 80) })},
+			network(func(value *appmodel.NetworkService) { value.Routes["main"] = route("x", 80) })},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := projectComposeSource(t, test.source, test.change)

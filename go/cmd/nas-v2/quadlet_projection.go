@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -24,12 +25,12 @@ import (
 )
 
 type quadletProjectionInput struct {
-	sessionProjectionInput
+	appmodel.State
 	UnitLines, ServiceLines []string
 }
 
-func listenerPublication(id string, listener networkListener) (string, error) {
-	port, err := listener.port()
+func listenerPublication(id string, listener appmodel.Listener) (string, error) {
+	port, err := listener.Port()
 	if err != nil {
 		return "", fmt.Errorf("listener %q exposure or protocol is invalid: %w", id, err)
 	}
@@ -48,19 +49,19 @@ func listenerPublication(id string, listener networkListener) (string, error) {
 
 // quadletPublishLines publishes each listener on every address of the host, and
 // each container port that a route names on a loopback address of its own.
-func quadletPublishLines(service string, network networkService, policy networkPolicy) ([]string, error) {
-	if policy.mode() != "isolated" {
+func quadletPublishLines(service string, network appmodel.NetworkService, policy appmodel.NetworkPolicy) ([]string, error) {
+	if policy.EffectiveMode() != "isolated" {
 		return nil, nil
 	}
 	var lines []string
-	for _, id := range network.listenerIDs() {
+	for _, id := range network.ListenerIDs() {
 		value, err := listenerPublication(id, network.Listeners[id])
 		if err != nil {
 			return nil, err
 		}
 		lines = append(lines, "PublishPort="+value)
 	}
-	for _, id := range network.routeIDs() {
+	for _, id := range network.RouteIDs() {
 		route := network.Routes[id]
 		target := route.Target
 		if target.Type == "unix-http" {
@@ -102,7 +103,7 @@ func quadletPath(value, field string) (string, error) {
 	return path.String(), nil
 }
 
-func quadletStorageLines(state quadletProjectionInput, service sessionService) ([]string, error) {
+func quadletStorageLines(state quadletProjectionInput, service appmodel.Service) ([]string, error) {
 	var lines []string
 	for _, attachment := range service.Storage {
 		resource, found := state.StorageResources[attachment.Resource]
@@ -135,7 +136,7 @@ func quadletStorageLines(state quadletProjectionInput, service sessionService) (
 	return lines, nil
 }
 
-func quadletCredentialLines(state quadletProjectionInput, service sessionService) ([]string, error) {
+func quadletCredentialLines(state quadletProjectionInput, service appmodel.Service) ([]string, error) {
 	var lines []string
 	for _, attachment := range service.Credentials {
 		id := attachment.Credential
@@ -179,7 +180,7 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 	return lines, nil
 }
 
-func quadletResourceLines(resources sessionResources) []string {
+func quadletResourceLines(resources appmodel.Resources) []string {
 	var lines []string
 	if resources.CPUQuotaPercent != nil {
 		lines = append(lines, "PodmanArgs=--cpus="+strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
@@ -196,7 +197,7 @@ func quadletResourceLines(resources sessionResources) []string {
 	return lines
 }
 
-func quadletSandboxLines(sandbox sessionSandbox, isolated bool) ([]string, error) {
+func quadletSandboxLines(sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -210,7 +211,7 @@ func quadletSandboxLines(sandbox sessionSandbox, isolated bool) ([]string, error
 	if sandbox.NoNewPrivileges == nil || *sandbox.NoNewPrivileges {
 		lines = append(lines, "NoNewPrivileges=true")
 	}
-	added, err := sandbox.capabilities(true, isolated)
+	added, err := sandbox.Capabilities(true, isolated)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +256,7 @@ func quadletDevicePath(value, field string) (string, error) {
 	return path, nil
 }
 
-func quadletAcceleratorLines(resources sessionResources) ([]string, error) {
+func quadletAcceleratorLines(resources appmodel.Resources) ([]string, error) {
 	var lines []string
 	for _, accelerator := range resources.Accelerators {
 		if cmp.Or(accelerator.Mode, "shared") != "shared" {
@@ -296,13 +297,13 @@ func quadletAcceleratorLines(resources sessionResources) ([]string, error) {
 	return lines, nil
 }
 
-func quadletPolicyLines(state quadletProjectionInput, network networkEffective, id string, service sessionService) ([]string, error) {
+func quadletPolicyLines(state quadletProjectionInput, network appmodel.Network, id string, service appmodel.Service) ([]string, error) {
 	networkService := network.Services[id]
-	policy, err := network.policy(networkService)
+	policy, err := network.Policy(networkService)
 	if err != nil {
 		return nil, err
 	}
-	vrf, err := networkVRF(policy)
+	vrf, err := appmodel.VRF(policy)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +323,7 @@ func quadletPolicyLines(state quadletProjectionInput, network networkEffective, 
 	if err != nil {
 		return nil, err
 	}
-	sandbox, err := quadletSandboxLines(service.Sandbox, policy.mode() == "isolated")
+	sandbox, err := quadletSandboxLines(service.Sandbox, policy.EffectiveMode() == "isolated")
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +402,7 @@ func quadletCommand(command []string) (string, error) {
 	return "Exec=" + strings.Join(argv, " "), nil
 }
 
-func projectQuadlet(state quadletProjectionInput, network networkEffective, appRoot, id string) (string, error) {
+func projectQuadlet(state quadletProjectionInput, network appmodel.Network, appRoot, id string) (string, error) {
 	service, found := state.Services[id]
 	if !found || !routerule.ValidID(id) {
 		return "", fmt.Errorf("Quadlet service %q is missing or invalid", id)
@@ -429,7 +430,7 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 		}
 		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
 	case "python":
-		container, err := pythonContainerLines(id, service.Runtime.pythonRuntime)
+		container, err := pythonContainerLines(id, service.Runtime.PythonRuntime)
 		if err != nil {
 			return "", err
 		}
@@ -471,7 +472,7 @@ func runQuadletProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
-	var network networkEffective
+	var network appmodel.Network
 	if err == nil {
 		err = json.Unmarshal(raw, &network)
 	}

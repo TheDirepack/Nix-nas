@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -43,22 +44,7 @@ const (
 // apply alike.
 type caddyEffective struct {
 	Services map[string]struct{ Enabled bool }
-	Derived  struct{ Routes []caddyRoute }
-}
-
-type caddyRoute struct {
-	Service, Route, AuthMode, RequiredCapability string
-	OnDemandWake                                 bool
-	Exposure                                     compiledExposure
-	Target                                       struct {
-		Type, Host, Socket string
-		Port               int
-	}
-	Proxy struct {
-		StripPrefix, AddPrefix                          string
-		RequestHeaders, ResponseHeaders, RequireHeaders map[string]string
-		RemoveRequestHeaders, TrustedIdentityHeaders    []string
-	}
+	Derived  struct{ Routes []appmodel.Route }
 }
 
 type caddyPolicy struct {
@@ -67,7 +53,7 @@ type caddyPolicy struct {
 }
 
 type caddyPlacement struct {
-	route          caddyRoute
+	route          appmodel.Route
 	hostname, path string
 }
 
@@ -125,13 +111,13 @@ func (tokens *caddyTokens) quote(value string) string {
 	return string(token)
 }
 
-func caddyRouteUpstream(route caddyRoute) (string, error) {
+func caddyRouteUpstream(route appmodel.Route) (string, error) {
 	if route.OnDemandWake {
-		name, err := activationRouteName(route.Service, route.Route)
+		name, err := appmodel.ActivationName(route.Service, route.Route)
 		if err != nil {
 			return "", err
 		}
-		return "unix/" + activationRoot + name + ".sock", nil
+		return "unix/" + appmodel.ActivationRoot + name + ".sock", nil
 	}
 	switch route.Target.Type {
 	case "http", "https":
@@ -199,7 +185,7 @@ func (policy caddyPolicy) forwardAuth(out *strings.Builder) {
 `, policy.upstream)
 }
 
-func routeFaultError(route caddyRoute, fault routerule.Fault, static, trusted []string, at int) error {
+func routeFaultError(route appmodel.Route, fault routerule.Fault, static, trusted []string, at int) error {
 	switch fault {
 	case routerule.FaultNone:
 		return nil

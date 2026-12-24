@@ -2,13 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -19,24 +18,8 @@ type podmanNetworkProjection struct {
 	Source    string `json:"source"`
 }
 
-func networkVRF(policy networkPolicy) (string, error) {
-	if policy.VLANID == nil && policy.VLANParent == "" {
-		return "", nil
-	}
-	if policy.VLANID == nil || policy.VLANParent == "" {
-		return "", errors.New("network vlanId and vlanParent must be specified together")
-	}
-	if *policy.VLANID < 1 || *policy.VLANID > 4094 {
-		return "", errors.New("network vlanId must be an integer from 1 through 4094")
-	}
-	if !inputrule.Interface(policy.VLANParent) {
-		return "", errors.New("network vlanParent is not a safe interface name")
-	}
-	return "nv2vrf" + vlanKey(policy.VLANParent, *policy.VLANID)[:7], nil
-}
-
-func podmanNetworkRef(id string, service networkService, policy networkPolicy, vrf string, firewalld bool) (string, error) {
-	switch policy.mode() {
+func podmanNetworkRef(id string, service appmodel.NetworkService, policy appmodel.NetworkPolicy, vrf string, firewalld bool) (string, error) {
+	switch policy.EffectiveMode() {
 	case "none":
 		if len(service.Routes) != 0 || len(service.Listeners) != 0 {
 			return "", fmt.Errorf("service %q network=none cannot expose listeners/routes", id)
@@ -46,7 +29,7 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 		}
 		return "none", nil
 	case "host":
-		if policy.defaultEgress() != "allow" || len(policy.AllowedHostPorts) != 0 ||
+		if policy.DefaultEgress() != "allow" || len(policy.AllowedHostPorts) != 0 ||
 			len(policy.AllowedEgress) != 0 || policy.LanAccess || vrf != "" {
 			return "", fmt.Errorf("host-network service %q restrictions are not safely attributable to one workload", id)
 		}
@@ -63,7 +46,7 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 				return "", fmt.Errorf("session service %q cannot expose fixed routes/listeners", id)
 			}
 		}
-		if !firewalld && policy.needsIsolationFirewall(service) {
+		if !firewalld && policy.NeedsIsolationFirewall(service) {
 			return "", fmt.Errorf("isolated service %q requires the V2 firewalld policy projection in the same apply transaction", id)
 		}
 		prefix := "nas-v2-net-"
@@ -72,20 +55,20 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 		}
 		return prefix + id + ".network", nil
 	default:
-		return "", fmt.Errorf("unsupported network mode %q", policy.mode())
+		return "", fmt.Errorf("unsupported network mode %q", policy.EffectiveMode())
 	}
 }
 
 // blackholeDNS is a loopback address on which nothing answers.
 const blackholeDNS = "127.200.0.53"
 
-func podmanNetworkUnit(id, owner, name, vrf string, service networkService, policy networkPolicy) string {
+func podmanNetworkUnit(id, owner, name, vrf string, service appmodel.NetworkService, policy appmodel.NetworkPolicy) string {
 	published := len(service.Routes) != 0 || len(service.Listeners) != 0
-	restricted := !policy.externallyRoutable()
+	restricted := !policy.ExternallyRoutable()
 	var unit strings.Builder
 	fmt.Fprintf(&unit, "[Unit]\nDescription=Managed Services V2 isolated network for %s\nPartOf=%s\n\n", id, owner)
 	fmt.Fprintf(&unit, "[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=%t\nOptions=isolate=strict\n",
-		name, bridgeName(id), restricted && !published)
+		name, appmodel.BridgeName(id), restricted && !published)
 	if restricted && published {
 		// Podman publishes no port of an internal network. firewalld stops the
 		// traffic instead, and Podman's resolver gets no server to ask.
@@ -103,28 +86,28 @@ func podmanNetworkUnit(id, owner, name, vrf string, service networkService, poli
 	return unit.String()
 }
 
-func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podmanNetworkProjection, error) {
+func projectPodmanNetworks(effective appmodel.Network, firewalld bool) ([]podmanNetworkProjection, error) {
 	networks := []podmanNetworkProjection{}
-	for _, id := range effective.serviceIDs() {
+	for _, id := range effective.ServiceIDs() {
 		service := effective.Services[id]
-		if !workloadrule.ManagedBridge(networkEnabled(service.Managed), service.Runtime.Type) {
+		if !workloadrule.ManagedBridge(appmodel.Enabled(service.Managed), service.Runtime.Type) {
 			continue
 		}
 		if !routerule.ValidID(id) {
 			return nil, fmt.Errorf("invalid V2 service ID %q", id)
 		}
-		policy, err := effective.policy(service)
+		policy, err := effective.Policy(service)
 		if err != nil {
 			return nil, err
 		}
-		vrf, err := networkVRF(policy)
+		vrf, err := appmodel.VRF(policy)
 		if err != nil {
 			return nil, err
 		}
 		// A disabled application keeps its stopped container unit, and Quadlet
 		// rejects a container whose network unit is missing. Nothing starts the
 		// network, so it needs no firewall policy.
-		reference, err := podmanNetworkRef(id, service, policy, vrf, firewalld || !networkEnabled(service.Enabled))
+		reference, err := podmanNetworkRef(id, service, policy, vrf, firewalld || !appmodel.Enabled(service.Enabled))
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +120,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 			name = "nas-v2-session-" + id
 			owner = name + ".target"
 		}
-		if !serviceOrTarget(owner) {
+		if !appmodel.ServiceOrTarget(owner) {
 			return nil, fmt.Errorf("isolated container service %q has an invalid owner unit", id)
 		}
 		networks = append(networks, podmanNetworkProjection{
@@ -154,7 +137,7 @@ func runPodmanNetworks(args []string, input io.Reader, stdout, stderr io.Writer)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	state, err := readNetworkEffective(input)
+	state, err := appmodel.ReadNetwork(input)
 	if err == nil {
 		var result []podmanNetworkProjection
 		result, err = projectPodmanNetworks(state, *firewalld)

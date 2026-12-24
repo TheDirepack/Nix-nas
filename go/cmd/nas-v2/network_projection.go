@@ -14,123 +14,14 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
-type networkPolicy struct {
-	vlanPolicy
-	Mode, OutboundDefault string
-	LanAccess             bool
-	AllowedHostPorts      []int
-	AllowedEgress         []struct {
-		CIDR  string
-		Ports []int
-	}
-}
-
-type networkListener struct {
-	Protocol      string
-	RuntimeTarget string
-	Firewall      *bool
-	TargetPort    *int
-	Exposure      struct {
-		Port, Start, End *int
-	}
-}
-
-type networkRoute struct {
-	RuntimeTarget string
-	Target        struct {
-		Type, Host string
-		Port       int
-	}
-}
-
-type networkService struct {
-	Enabled, Managed *bool
-	Network          networkPolicy
-	NetworkProfile   string
-	Runtime          struct{ Type string }
-	Workload         struct{ Kind string }
-	Listeners        map[string]networkListener
-	Routes           map[string]networkRoute
-}
-
-type networkEffective struct {
-	NetworkProfiles map[string]networkPolicy
-	Services        map[string]networkService
-	Derived         struct {
-		Runtime map[string]struct{ OwnerUnit string }
-	}
-}
-
-func (effective networkEffective) policy(service networkService) (networkPolicy, error) {
-	if service.NetworkProfile == "" {
-		return service.Network, nil
-	}
-	policy, found := effective.NetworkProfiles[service.NetworkProfile]
-	if !found {
-		return networkPolicy{}, errors.New("compiled network profile is missing")
-	}
-	return policy, nil
-}
-
-func (policy networkPolicy) mode() string {
-	return cmp.Or(policy.Mode, "host")
-}
-
-func (policy networkPolicy) defaultEgress() string {
-	return cmp.Or(policy.OutboundDefault, "allow")
-}
-
-func (policy networkPolicy) externallyRoutable() bool {
-	return policy.defaultEgress() == "allow" || policy.LanAccess || len(policy.AllowedEgress) != 0
-}
-
-func (policy networkPolicy) needsIsolationFirewall(service networkService) bool {
-	return policy.defaultEgress() != "deny" || policy.LanAccess || len(policy.AllowedEgress) != 0 ||
-		len(policy.AllowedHostPorts) != 0 || len(service.Routes) != 0 || len(service.Listeners) != 0
-}
-
-func networkEnabled(flag *bool) bool {
-	return flag == nil || *flag
-}
-
-func (effective networkEffective) requiresFirewall() (bool, error) {
-	for _, id := range effective.serviceIDs() {
-		service := effective.Services[id]
-		if !networkEnabled(service.Enabled) {
-			continue
-		}
-		policy, err := effective.policy(service)
-		if err != nil {
-			return false, err
-		}
-		switch policy.mode() {
-		case "isolated":
-			if networkEnabled(service.Managed) && policy.needsIsolationFirewall(service) {
-				return true, nil
-			}
-		case "host":
-			for _, listener := range service.Listeners {
-				if networkEnabled(listener.Firewall) {
-					return true, nil
-				}
-			}
-		}
-	}
-	return false, nil
-}
-
 func firewallName(kind, id string) string {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
 	return "nv2" + kind + digest[:12]
-}
-
-func bridgeName(id string) string {
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
-	return "nv2" + digest[:11]
 }
 
 type nativePolicy struct {
@@ -268,7 +159,7 @@ func parseNetworkCIDR(raw string) (netip.Prefix, error) {
 	return netip.PrefixFrom(address, address.BitLen()), nil
 }
 
-func egressRules(policy networkPolicy) ([]map[string]string, error) {
+func egressRules(policy appmodel.NetworkPolicy) ([]map[string]string, error) {
 	rules := []map[string]string{}
 	for _, allowed := range policy.AllowedEgress {
 		prefix, err := parseNetworkCIDR(allowed.CIDR)
@@ -314,42 +205,14 @@ func uniquePorts(ports []int) []int {
 	return unique[:n]
 }
 
-func (listener networkListener) port() (string, error) {
-	var port string
-	if listener.Exposure.Port != nil {
-		port = strconv.Itoa(*listener.Exposure.Port)
-	} else if listener.Exposure.Start != nil && listener.Exposure.End != nil {
-		port = fmt.Sprintf("%d-%d", *listener.Exposure.Start, *listener.Exposure.End)
-	}
-	parsed, err := firewallrule.ParsePort(port, listener.Protocol)
-	if err != nil {
-		return "", errors.New("compiled listener exposure or protocol is invalid")
-	}
-	if firewallrule.ClaimsManagement(parsed.First, parsed.Last, parsed.Protocol) {
-		return "", fmt.Errorf("listener port %s/%s belongs to the appliance management plane", port, listener.Protocol)
-	}
-	return port, nil
-}
-
-func uniquePortPairs(ports [][2]string) [][2]string {
-	if len(ports) < 2 {
-		return ports
-	}
-	result := slices.Clone(ports)
-	slices.SortFunc(result, func(a, b [2]string) int {
-		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
-	})
-	return slices.Compact(result)
-}
-
-func firewallListeners(service networkService, host bool) ([][2]string, [][3]string, error) {
+func firewallListeners(service appmodel.NetworkService, host bool) ([][2]string, [][3]string, error) {
 	ports := [][2]string{}
 	forwards := [][3]string{}
 	for _, listener := range service.Listeners {
-		if !networkEnabled(listener.Firewall) {
+		if !appmodel.Enabled(listener.Firewall) {
 			continue
 		}
-		port, err := listener.port()
+		port, err := listener.Port()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -375,12 +238,12 @@ func firewallListeners(service networkService, host bool) ([][2]string, [][3]str
 		}
 		ports = append(ports, [2]string{port, listener.Protocol})
 	}
-	return uniquePortPairs(ports), forwards, nil
+	return appmodel.UniquePortPairs(ports), forwards, nil
 }
 
-func firewallRoutes(service networkService) ([][2]string, error) {
+func firewallRoutes(service appmodel.NetworkService) ([][2]string, error) {
 	ports := [][2]string{}
-	for _, id := range service.routeIDs() {
+	for _, id := range service.RouteIDs() {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
 			return nil, fmt.Errorf("isolated container route %q cannot use a host Unix-socket target", id)
@@ -391,11 +254,11 @@ func firewallRoutes(service networkService) ([][2]string, error) {
 		// Podman redirects the publication before the policy sees the packet.
 		ports = append(ports, [2]string{strconv.Itoa(target.Port), "tcp"})
 	}
-	return uniquePortPairs(ports), nil
+	return appmodel.UniquePortPairs(ports), nil
 }
 
-func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, service networkService, policy networkPolicy) error {
-	if !networkEnabled(service.Managed) {
+func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, service appmodel.NetworkService, policy appmodel.NetworkPolicy) error {
+	if !appmodel.Enabled(service.Managed) {
 		return fmt.Errorf("unmanaged isolated service %q has no V2-owned bridge to receive firewalld policy", id)
 	}
 	if !workloadrule.ManagedBridge(true, service.Runtime.Type) {
@@ -414,12 +277,12 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		return err
 	}
 	zone := firewallName("z", id)
-	if err := projection.addZone(id, zone, bridgeName(id)); err != nil {
+	if err := projection.addZone(id, zone, appmodel.BridgeName(id)); err != nil {
 		return err
 	}
 	host := projectedPolicy(firewallName("h", id), "DROP", -50, zone, "HOST")
 	allowed := policy.AllowedHostPorts
-	if policy.externallyRoutable() || service.Runtime.Type == "compose" {
+	if policy.ExternallyRoutable() || service.Runtime.Type == "compose" {
 		// Podman's resolver answers on the bridge address of the host.
 		allowed = append([]int{53}, allowed...)
 	}
@@ -429,7 +292,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		}
 		host.Ports = append(host.Ports, [2]string{strconv.Itoa(port), "tcp"}, [2]string{strconv.Itoa(port), "udp"})
 	}
-	reach := firewallrule.Reach(policy.defaultEgress() == "allow", policy.LanAccess)
+	reach := firewallrule.Reach(policy.DefaultEgress() == "allow", policy.LanAccess)
 	policies := []nativePolicy{host, outboundPolicy(firewallName("w", id), zone, rules, reach)}
 	if len(routes) != 0 {
 		route := projectedPolicy(firewallName("r", id), "DROP", -50, "HOST", zone)
@@ -449,21 +312,21 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	return nil
 }
 
-func (projection *nativeFirewallProjection) serveApplications(effective networkEffective, lanZone string) error {
+func (projection *nativeFirewallProjection) serveApplications(effective appmodel.Network, lanZone string) error {
 	// CONTINUE leaves the other ports to the zone, which rejects what it does
 	// not list. DROP would close ports that only the zone opens, such as NUT.
 	host := projectedPolicy(firewallName("i", ":host-listeners"), "CONTINUE", -50, lanZone, "HOST")
 	var owners []string
-	for _, id := range effective.serviceIDs() {
+	for _, id := range effective.ServiceIDs() {
 		service := effective.Services[id]
-		if !networkEnabled(service.Enabled) {
+		if !appmodel.Enabled(service.Enabled) {
 			continue
 		}
-		policy, err := effective.policy(service)
+		policy, err := effective.Policy(service)
 		if err != nil {
 			return err
 		}
-		switch policy.mode() {
+		switch policy.EffectiveMode() {
 		case "isolated":
 			if err := projection.serveIsolated(id, lanZone, service, policy); err != nil {
 				return err
@@ -487,13 +350,13 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 				return fmt.Errorf("network=none service %q cannot expose listeners", id)
 			}
 		default:
-			return fmt.Errorf("unsupported network mode %q", policy.mode())
+			return fmt.Errorf("unsupported network mode %q", policy.EffectiveMode())
 		}
 	}
 	if len(owners) == 0 {
 		return nil
 	}
-	host.Ports = uniquePortPairs(host.Ports)
+	host.Ports = appmodel.UniquePortPairs(host.Ports)
 	slices.SortFunc(host.ForwardPorts, func(a, b [3]string) int {
 		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
 	})
@@ -506,16 +369,6 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 		projection.owners = append(projection.owners, nativeOwner{owner, target})
 	}
 	return nil
-}
-
-func readNetworkEffective(input io.Reader) (networkEffective, error) {
-	var state networkEffective
-	const maxBytes = 64 << 20
-	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
-	if err != nil || len(raw) > maxBytes || json.Unmarshal(raw, &state) != nil || state.Services == nil {
-		return networkEffective{}, errors.New("compiled effective state is missing or has invalid services")
-	}
-	return state, nil
 }
 
 func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer) int {
@@ -534,10 +387,10 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 	var err error
 	switch *scope {
 	case "required":
-		var state networkEffective
-		state, err = readNetworkEffective(input)
+		var state appmodel.Network
+		state, err = appmodel.ReadNetwork(input)
 		if err == nil {
-			result, err = state.requiresFirewall()
+			result, err = state.RequiresFirewall()
 		}
 	case "all", "remote", "applications":
 		projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
@@ -545,8 +398,8 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 			err = projection.addAppliance(*lan)
 		}
 		if err == nil && *scope != "remote" {
-			var state networkEffective
-			state, err = readNetworkEffective(input)
+			var state appmodel.Network
+			state, err = appmodel.ReadNetwork(input)
 			if err == nil {
 				err = projection.serveApplications(state, *lan)
 			}
@@ -563,28 +416,4 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 	return 0
-}
-
-func (effective networkEffective) serviceIDs() (keys []string) {
-	for key := range effective.Services {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func (service networkService) listenerIDs() (keys []string) {
-	for key := range service.Listeners {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func (service networkService) routeIDs() (keys []string) {
-	for key := range service.Routes {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }

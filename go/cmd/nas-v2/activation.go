@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,28 +13,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-const activationRoot = "/run/nas-control/activate/"
-
-func activationRouteName(service, route string) (string, error) {
-	if !routerule.ValidID(service) || !routerule.ValidID(route) {
-		return "", errors.New("invalid activation service or route identifier")
-	}
-	name := service + "-" + route
-	// Hash ambiguous pairs and paths beyond the Linux sockaddr_un limit.
-	if strings.ContainsRune(service, '-') || strings.ContainsRune(route, '-') || len(activationRoot+name+".sock") > 107 {
-		name = fmt.Sprintf("h_%x", sha256.Sum256([]byte(service+"\x00"+route)))
-	}
-	return name, nil
-}
-
-func activationBackend(route caddyRoute) (string, error) {
+func activationBackend(route appmodel.Route) (string, error) {
 	switch route.Target.Type {
 	case "http", "https":
 		host := route.Target.Host
@@ -85,7 +70,7 @@ type activationInput struct {
 	IdleSeconds    int
 	HasReadiness   bool
 	RouteIDs       map[string]json.RawMessage
-	DerivedRoutes  []caddyRoute
+	DerivedRoutes  []appmodel.Route
 }
 
 func systemdExecQuote(value string) string {
@@ -93,12 +78,12 @@ func systemdExecQuote(value string) string {
 	return string(nativerule.QuoteUnit(value, true))
 }
 
-func renderActivationRoute(input activationInput, proxyd string, route caddyRoute) (activationUnits, error) {
+func renderActivationRoute(input activationInput, proxyd string, route appmodel.Route) (activationUnits, error) {
 	var out activationUnits
 	if route.AuthMode == "upstream" {
 		return out, fmt.Errorf("on-demand service %q route %q uses upstream-native authentication; activation must be authorized before the backend starts", input.Service, route.Route)
 	}
-	name, err := activationRouteName(input.Service, route.Route)
+	name, err := appmodel.ActivationName(input.Service, route.Route)
 	if err != nil {
 		return out, err
 	}
@@ -125,10 +110,10 @@ Service=%s
 
 [Install]
 WantedBy=sockets.target
-`, input.Service, route.Route, activationRoot+name+".sock", out.ProxyName)
+`, input.Service, route.Route, appmodel.ActivationRoot+name+".sock", out.ProxyName)
 	deps := input.Owner + " " + out.SocketName
 	if input.HasReadiness {
-		deps += " " + readinessUnitName(input.Service)
+		deps += " " + appmodel.ReadinessUnit(input.Service)
 	}
 	out.Proxy = fmt.Sprintf(`[Unit]
 Description=Managed Services V2 socket proxy for %s.%s
@@ -164,7 +149,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 	if len(input.RouteIDs) == 0 {
 		return nil, fmt.Errorf("on-demand service %q requires at least one Caddy route for native activation", input.Service)
 	}
-	routes := map[string]caddyRoute{}
+	routes := map[string]appmodel.Route{}
 	for _, route := range input.DerivedRoutes {
 		if route.Service != input.Service {
 			continue

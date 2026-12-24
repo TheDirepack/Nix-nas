@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
@@ -61,7 +62,7 @@ func runSessionSystemdProjection(t *testing.T, effective map[string]any, output 
 	if err != nil {
 		return projected, err
 	}
-	var network networkEffective
+	var network appmodel.Network
 	if err := json.Unmarshal(raw, &network); err != nil {
 		t.Fatal(err)
 	}

@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
-func withTmpfs(path, size string) sessionSandbox {
-	var sandbox sessionSandbox
+func withTmpfs(path, size string) appmodel.Sandbox {
+	var sandbox appmodel.Sandbox
 	sandbox.Tmpfs = append(sandbox.Tmpfs, struct {
 		Path      string
 		SizeBytes json.Number
@@ -17,7 +19,7 @@ func withTmpfs(path, size string) sessionSandbox {
 }
 
 func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
-	for name, sandbox := range map[string]sessionSandbox{
+	for name, sandbox := range map[string]appmodel.Sandbox{
 		"tmpfs option injection": withTmpfs("/var/tmp:exec,suid,dev,mode=4777", ""),
 		"tmpfs relative":         withTmpfs("var/tmp", ""),
 		"tmpfs root":             withTmpfs("/", ""),

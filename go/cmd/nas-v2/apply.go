@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
@@ -243,11 +244,11 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 		return nil, err
 	}
 	files := []rootedfs.File{file}
-	var network networkEffective
+	var network appmodel.Network
 	if err := json.Unmarshal(file.Data, &network); err != nil {
 		return nil, err
 	}
-	firewall, err := network.requiresFirewall()
+	firewall, err := network.RequiresFirewall()
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +271,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	var boundNetwork networkEffective
+	var boundNetwork appmodel.Network
 	if err := json.Unmarshal(bound, &boundNetwork); err != nil {
 		return nil, err
 	}

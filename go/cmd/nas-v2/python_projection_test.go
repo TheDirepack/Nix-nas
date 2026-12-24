@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 // pythonFixture writes files below the source directory of service "demo".
@@ -108,7 +110,7 @@ func TestContainerfileInstallsOnlyPinnedDependencies(t *testing.T) {
 			if test.image == "" {
 				test.image = "python:3-slim"
 			}
-			got, err := source.containerfile(test.image, pythonRuntime{RequireHashes: test.requireHashes})
+			got, err := source.containerfile(test.image, appmodel.PythonRuntime{RequireHashes: test.requireHashes})
 			if test.refusal != "" {
 				if err == nil || !strings.Contains(err.Error(), test.refusal) {
 					t.Fatalf("error = %v, want %q", err, test.refusal)
@@ -123,23 +125,25 @@ func TestContainerfileInstallsOnlyPinnedDependencies(t *testing.T) {
 }
 
 func TestPythonContainerRefusesRootAndInjection(t *testing.T) {
-	base := func() pythonRuntime {
-		runtime := pythonRuntime{UID: 1500, GID: 1500}
+	base := func() appmodel.PythonRuntime {
+		runtime := appmodel.PythonRuntime{UID: 1500, GID: 1500}
 		runtime.Entrypoint.Module = "demo"
 		return runtime
 	}
 	if _, err := pythonContainerLines("demo", base()); err != nil {
 		t.Fatal(err)
 	}
-	for name, change := range map[string]func(*pythonRuntime){
-		"root user":           func(runtime *pythonRuntime) { runtime.UID = 0 },
-		"root group":          func(runtime *pythonRuntime) { runtime.GID = 0 },
-		"script outside":      func(runtime *pythonRuntime) { runtime.Entrypoint.Module, runtime.Entrypoint.Script = "", "../demo.py" },
-		"no entrypoint":       func(runtime *pythonRuntime) { runtime.Entrypoint.Module = "" },
-		"argument injection":  func(runtime *pythonRuntime) { runtime.Entrypoint.Args = []string{"a\nUser=0"} },
-		"environment name":    func(runtime *pythonRuntime) { runtime.Environment = map[string]string{"A=B": "c"} },
-		"environment newline": func(runtime *pythonRuntime) { runtime.Environment = map[string]string{"A": "b\nUser=0"} },
-		"empty variable name": func(runtime *pythonRuntime) { runtime.Environment = map[string]string{"": "b"} },
+	for name, change := range map[string]func(*appmodel.PythonRuntime){
+		"root user":  func(runtime *appmodel.PythonRuntime) { runtime.UID = 0 },
+		"root group": func(runtime *appmodel.PythonRuntime) { runtime.GID = 0 },
+		"script outside": func(runtime *appmodel.PythonRuntime) {
+			runtime.Entrypoint.Module, runtime.Entrypoint.Script = "", "../demo.py"
+		},
+		"no entrypoint":       func(runtime *appmodel.PythonRuntime) { runtime.Entrypoint.Module = "" },
+		"argument injection":  func(runtime *appmodel.PythonRuntime) { runtime.Entrypoint.Args = []string{"a\nUser=0"} },
+		"environment name":    func(runtime *appmodel.PythonRuntime) { runtime.Environment = map[string]string{"A=B": "c"} },
+		"environment newline": func(runtime *appmodel.PythonRuntime) { runtime.Environment = map[string]string{"A": "b\nUser=0"} },
+		"empty variable name": func(runtime *appmodel.PythonRuntime) { runtime.Environment = map[string]string{"": "b"} },
 	} {
 		runtime := base()
 		change(&runtime)

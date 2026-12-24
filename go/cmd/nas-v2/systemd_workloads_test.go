@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
@@ -45,10 +46,10 @@ func TestActivationSocketsCarryTheProtectedScope(t *testing.T) {
 	input.Service, input.Owner = "demo-web", "nas-v2-demo.service"
 	input.IdleSeconds = 90
 	input.RouteIDs = map[string]json.RawMessage{"root": nil}
-	var route caddyRoute
+	var route appmodel.Route
 	route.Service, route.Route = "demo-web", "root"
 	route.Target.Type, route.Target.Host, route.Target.Port = "http", "127.0.0.1", 8080
-	input.DerivedRoutes = []caddyRoute{route}
+	input.DerivedRoutes = []appmodel.Route{route}
 	units, err := projectActivation(input, "/usr/bin/systemctl")
 	if err != nil {
 		t.Fatal(err)

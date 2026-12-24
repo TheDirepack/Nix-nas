@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -34,7 +35,7 @@ type systemdProjectionEffective struct {
 	Services map[string]json.RawMessage
 	Derived  struct {
 		Runtime map[string]struct{ OwnerUnit string }
-		Routes  []caddyRoute
+		Routes  []appmodel.Route
 		// Readiness replaces the probes of an application whose container ports
 		// have a publication.
 		Readiness map[string]*readinessDescriptor
@@ -49,7 +50,7 @@ type systemdProjector struct {
 	owned, start, stop, protected                reconcileSet
 	members                                      map[string][]string
 	vm                                           vmProjectEffective
-	network                                      networkEffective
+	network                                      appmodel.Network
 	quadlet                                      quadletProjectionInput
 	attachments                                  systemdAttachmentInput
 }
@@ -120,7 +121,7 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 			if !routerule.ValidID(dep.Service) {
 				return nil, errors.New("invalid dependency service identifier")
 			}
-			gate := readinessUnitName(dep.Service)
+			gate := appmodel.ReadinessUnit(dep.Service)
 			requiredUnits[gate], after[gate] = true, true
 		} else {
 			after[owner] = true
@@ -205,9 +206,9 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 	for _, unit := range units {
 		projector.owned[unit] = true
 		switch {
-		case !networkEnabled(service.Enabled):
+		case !appmodel.Enabled(service.Enabled):
 			projector.stop[unit] = true
-		case networkEnabled(service.Managed) && service.Workload.Activation == "persistent":
+		case appmodel.Enabled(service.Managed) && service.Workload.Activation == "persistent":
 			projector.start[unit] = true
 		}
 	}
@@ -233,7 +234,7 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if err != nil {
 		return "", err
 	}
-	content, err := source.containerfile(runtime.Image, runtime.pythonRuntime)
+	content, err := source.containerfile(runtime.Image, runtime.PythonRuntime)
 	if err != nil {
 		return "", err
 	}
@@ -289,7 +290,7 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
 		} else if service.Runtime.Type == "oci" {
-			quadlet.ServiceLines = append(quadlet.ServiceLines, containerStartLimit)
+			quadlet.ServiceLines = append(quadlet.ServiceLines, appmodel.ContainerStartLimit)
 		}
 		if service.Runtime.Type == "python" {
 			hash, err := projector.pythonBuild(id, service.Runtime)
@@ -318,8 +319,6 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 		return nil, fmt.Errorf("runtime %q for service %q has no native adapter", service.Runtime.Type, id)
 	}
 }
-
-func readinessUnitName(id string) string { return "nas-v2-ready-" + id + ".service" }
 
 func (projector *systemdProjector) readinessUnit(id, owner string, service systemdService) (string, error) {
 	if service.Readiness == nil {
@@ -363,7 +362,7 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	if err != nil {
 		return "", err
 	}
-	ready := readinessUnitName(id)
+	ready := appmodel.ReadinessUnit(id)
 	unit := []string{"Description=Managed Services V2 readiness gate for " + id, "Requires=" + owner, "After=" + owner, "PartOf=" + owner}
 	process := []string{"Type=oneshot", fmt.Sprintf("TimeoutStartSec=%d", timeout+10),
 		"ExecStart=" + systemdExecQuote(runner) + " readiness --config " + systemdExecQuote(descriptor) + " --systemctl " + systemdExecQuote(control),
@@ -372,7 +371,7 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 		return "", err
 	}
 	projector.fingerprints[ready], err = projectionFingerprint(map[string]any{"probe": probe, "runner": runner, "systemctl": control})
-	if networkEnabled(service.Managed) {
+	if appmodel.Enabled(service.Managed) {
 		projector.owned[ready] = true
 	}
 	return ready, err
@@ -398,7 +397,7 @@ func (projector *systemdProjector) activationUnits(id, owner string, service sys
 			return err
 		}
 		projector.owned[entry.SocketName], projector.owned[entry.ProxyName] = true, true
-		if networkEnabled(service.Enabled) {
+		if appmodel.Enabled(service.Enabled) {
 			projector.start[entry.SocketName] = true
 		} else {
 			projector.stop[entry.SocketName], projector.stop[entry.ProxyName] = true, true
@@ -433,7 +432,7 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	if err := projector.activationUnits(id, owner, service, ready); err != nil {
 		return err
 	}
-	managed, enabled := networkEnabled(service.Managed), networkEnabled(service.Enabled)
+	managed, enabled := appmodel.Enabled(service.Managed), appmodel.Enabled(service.Enabled)
 	if service.Workload.Kind == "job" {
 		for index, schedule := range service.Workload.Schedules {
 			name, content, err := renderProjectionTimer(id, owner, index, schedule, managed)
@@ -507,7 +506,7 @@ func orderedProjectionLinks(links map[string]string) []reconcileLink {
 func (projector *systemdProjector) absent(id string) bool {
 	var service systemdService
 	return json.Unmarshal(projector.effective.Services[id], &service) == nil &&
-		!networkEnabled(service.Enabled) && service.Runtime.Type != "systemd"
+		!appmodel.Enabled(service.Enabled) && service.Runtime.Type != "systemd"
 }
 
 func (projector *systemdProjector) maps() []*map[string]string {
@@ -551,7 +550,7 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 	if projector.effective.Services == nil {
 		return result, errors.New("effective systemd state is missing services")
 	}
-	sessions, err := projectSessions(projector.quadlet.sessionProjectionInput, projector.network, options.systemctl, options.podman)
+	sessions, err := projectSessions(projector.quadlet.State, projector.network, options.systemctl, options.podman)
 	if err != nil {
 		return result, err
 	}

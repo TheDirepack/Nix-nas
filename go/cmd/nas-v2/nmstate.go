@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,23 +16,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
-type vlanPolicy struct {
-	VLANID     *int   `json:"vlanId"`
-	VLANParent string `json:"vlanParent"`
-}
-
 type vlanEffective struct {
-	SchemaVersion   int                   `json:"schemaVersion"`
-	NetworkProfiles map[string]vlanPolicy `json:"networkProfiles"`
+	SchemaVersion   int                            `json:"schemaVersion"`
+	NetworkProfiles map[string]appmodel.VLANPolicy `json:"networkProfiles"`
 	Services        map[string]struct {
-		Enabled        *bool      `json:"enabled"`
-		Managed        *bool      `json:"managed"`
-		Network        vlanPolicy `json:"network"`
-		NetworkProfile string     `json:"networkProfile"`
+		Enabled        *bool               `json:"enabled"`
+		Managed        *bool               `json:"managed"`
+		Network        appmodel.VLANPolicy `json:"network"`
+		NetworkProfile string              `json:"networkProfile"`
 	} `json:"services"`
 }
 
@@ -60,11 +54,6 @@ type nmstateInterface struct {
 
 type nmstateInterfaces struct {
 	Interfaces []nmstateInterface `json:"interfaces"`
-}
-
-func vlanKey(parent string, id int) string {
-	hash := sha256.Sum256([]byte(parent + "\x00" + strconv.Itoa(id)))
-	return hex.EncodeToString(hash[:5])
 }
 
 func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfaces, error) {
@@ -112,7 +101,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 			return nmstateInterfaces{}, errors.New("network vlanParent is not a safe interface name")
 		}
 		id := *policy.VLANID
-		key := vlanKey(parent, id)
+		key := appmodel.VLANKey(parent, id)
 		number, err := strconv.ParseUint(key, 16, 64)
 		if err != nil {
 			return nmstateInterfaces{}, err

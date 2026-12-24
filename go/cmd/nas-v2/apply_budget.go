@@ -11,18 +11,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-)
-
-const (
-	minimumActivationSeconds = 180
-	// containerStartSeconds is the start limit of a container unit. Podman
-	// downloads a missing image within that start.
-	containerStartSeconds = 900
-	// guardLimitSeconds bounds the guard timer. Every step of an apply has its
-	// own limit; the timer only has to notice an apply that hangs.
-	guardLimitSeconds = 7200
 )
 
 type budgetService struct {
@@ -66,9 +57,9 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 		visited[name] = true
 		switch service.Runtime.Type {
 		case "python":
-			cost += pythonBuildSeconds
+			cost += appmodel.PythonBuildSeconds
 		case "oci", "compose", "quadlet":
-			cost += containerStartSeconds
+			cost += appmodel.ContainerStartSeconds
 		}
 		for _, edge := range service.Dependencies {
 			if edge.Condition == "" || edge.Condition == "ready" {
@@ -77,7 +68,7 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			pending = append(pending, edge.Service)
 		}
 	}
-	cost += minimumActivationSeconds * int64(len(visited))
+	cost += appmodel.MinimumActivationSeconds * int64(len(visited))
 	for name := range gates {
 		if service, present := services[name]; present {
 			cost += service.probeSeconds()
@@ -88,19 +79,19 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 
 func calculateApplyBudget(services map[string]budgetService, previous budgetPrevious) (applyBudget, error) {
 	const maxSeconds = math.MaxInt64/int64(time.Second) - 30
-	previousCommand := int64(minimumActivationSeconds)
+	previousCommand := int64(appmodel.MinimumActivationSeconds)
 	if previous.ActivationTimeoutSeconds != nil {
 		previousCommand = *previous.ActivationTimeoutSeconds
 	}
 	priorUnits := int64(len(previous.OwnedUnits))
-	if previousCommand < minimumActivationSeconds || previousCommand > maxSeconds ||
-		priorUnits > maxSeconds/(previousCommand+minimumActivationSeconds) {
+	if previousCommand < appmodel.MinimumActivationSeconds || previousCommand > maxSeconds ||
+		priorUnits > maxSeconds/(previousCommand+appmodel.MinimumActivationSeconds) {
 		return applyBudget{}, errors.New("invalid previous activation budget")
 	}
 	var total, probes, schedules int64
-	command := int64(minimumActivationSeconds)
+	command := int64(appmodel.MinimumActivationSeconds)
 	services = maps.Clone(services)
-	maps.DeleteFunc(services, func(_ string, service budgetService) bool { return !networkEnabled(service.Enabled) })
+	maps.DeleteFunc(services, func(_ string, service budgetService) bool { return !appmodel.Enabled(service.Enabled) })
 	for _, service := range services {
 		if service.Readiness != nil {
 			seconds := service.probeSeconds()
@@ -121,10 +112,10 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 			command = cost
 		}
 	}
-	transaction := int64(300) + 2*total + minimumActivationSeconds*(priorUnits+2*schedules) +
+	transaction := int64(300) + 2*total + appmodel.MinimumActivationSeconds*(priorUnits+2*schedules) +
 		command + 2*probes + priorUnits*previousCommand
 	command = max(command+probes, previousCommand)
-	transaction = min(transaction, max(guardLimitSeconds, 600+2*command))
+	transaction = min(transaction, max(appmodel.GuardLimitSeconds, 600+2*command))
 	if transaction > maxSeconds {
 		return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 	}
@@ -159,7 +150,7 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 		// The compiler refuses these files with its own message. That has to
 		// happen under the guard, which then restores the ones before them.
 		budget, err = calculateApplyBudget(nil, previous)
-		budget.TransactionSeconds = guardLimitSeconds
+		budget.TransactionSeconds = appmodel.GuardLimitSeconds
 	}
 	budget.DesiredSHA256 = snapshot.Revision()
 	return budget, err

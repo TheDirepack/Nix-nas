@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -117,7 +118,7 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 	}
 	for _, units := range [][]string{{descriptor.TargetUnit}, descriptor.Requires, descriptor.After} {
 		for _, unit := range units {
-			if !serviceOrTarget(unit) {
+			if !appmodel.ServiceOrTarget(unit) {
 				return sessionDescriptor{}, errors.New("session descriptor unit name is invalid")
 			}
 		}

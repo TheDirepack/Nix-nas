@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 )
@@ -119,33 +120,6 @@ func compileNetworkEffective(t *testing.T, document string) string {
 	return string(raw)
 }
 
-func networkServiceJSON(t *testing.T, raw string) networkService {
-	t.Helper()
-	var service networkService
-	if err := json.Unmarshal([]byte(raw), &service); err != nil {
-		t.Fatal(raw, err)
-	}
-	return service
-}
-
-func networkPolicyJSON(t *testing.T, raw string) networkPolicy {
-	t.Helper()
-	var policy networkPolicy
-	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
-		t.Fatal(raw, err)
-	}
-	return policy
-}
-
-func networkEffectiveJSON(t *testing.T, raw string) networkEffective {
-	t.Helper()
-	var effective networkEffective
-	if err := json.Unmarshal([]byte(raw), &effective); err != nil {
-		t.Fatal(raw, err)
-	}
-	return effective
-}
-
 func networkNameExpectation(kind, id string) string {
 	return "nv2" + kind + fmt.Sprintf("%x", sha256.Sum256([]byte(id)))[:12]
 }
@@ -162,6 +136,14 @@ type networkFirewallObject struct {
 	ForwardPorts [][3]string         `json:"forwardPorts"`
 	RichRules    []map[string]string `json:"richRules"`
 	Interface    string              `json:"interface"`
+}
+
+func decoded[T any](t *testing.T, raw string) (value T) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		t.Fatal(raw, err)
+	}
+	return value
 }
 
 func decodeFirewallManifest(t *testing.T, raw string) (map[string]networkFirewallObject, []nativeOwner) {
@@ -234,7 +216,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 	objects, owners := firewallProjectionManifest(t, effective)
 
 	zone := objects["zone/"+firewallName("z", "app")]
-	if zone.Kind != "zone" || zone.Name != firewallName("z", "app") || zone.Interface != bridgeName("app") {
+	if zone.Kind != "zone" || zone.Name != firewallName("z", "app") || zone.Interface != appmodel.BridgeName("app") {
 		t.Fatalf("isolated zone = %+v", zone)
 	}
 	hostPolicy := objects["policy/"+firewallName("h", "app")]
@@ -423,7 +405,7 @@ func TestPodmanNetworksProjectsIsolatedBridges(t *testing.T) {
 	if app.Reference != "nas-v2-net-app.network" || app.Owner != "nas-v2-app.service" ||
 		!strings.Contains(app.Source, "Description=Managed Services V2 isolated network for app\n") ||
 		!strings.Contains(app.Source, "NetworkName=nas-v2-app\n") ||
-		!strings.Contains(app.Source, "InterfaceName="+bridgeName("app")+"\n") ||
+		!strings.Contains(app.Source, "InterfaceName="+appmodel.BridgeName("app")+"\n") ||
 		!strings.Contains(app.Source, "Driver=bridge\n") || !strings.Contains(app.Source, "Internal=false\n") ||
 		!strings.Contains(app.Source, "Options=isolate=strict\n") ||
 		!strings.Contains(app.Source, "NetworkDeleteOnStop=true\n") {
@@ -452,7 +434,7 @@ func TestPodmanNetworksIsolatedRuntimeVariants(t *testing.T) {
 		t.Fatalf("compose network = %+v", stack)
 	}
 	vlan := entries[2]
-	vrf := "nv2vrf" + vlanKey("enp1s0", 42)[:7]
+	vrf := "nv2vrf" + appmodel.VLANKey("enp1s0", 42)[:7]
 	if vlan.Reference != "nas-v2-net-vlan.network" || !strings.Contains(vlan.Source, "Options=vrf="+vrf+"\n") {
 		t.Fatalf("VLAN network = %+v", vlan)
 	}
@@ -543,8 +525,8 @@ func TestPodmanNetworkReferenceModes(t *testing.T) {
 		{"unsupported", `{"runtime":{"type":"oci"}}`, `{"mode":"macvlan"}`, true, "", `unsupported network mode "macvlan"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := networkServiceJSON(t, tc.service)
-			got, err := podmanNetworkRef("app", service, networkPolicyJSON(t, tc.policy), "", tc.firewalld)
+			service := decoded[appmodel.NetworkService](t, tc.service)
+			got, err := podmanNetworkRef("app", service, decoded[appmodel.NetworkPolicy](t, tc.policy), "", tc.firewalld)
 			if tc.failure != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.failure) {
 					t.Fatalf("podmanNetworkRef error = %v, want %q", err, tc.failure)
@@ -555,112 +537,6 @@ func TestPodmanNetworkReferenceModes(t *testing.T) {
 				t.Fatalf("podmanNetworkRef = %q (%v), want %q", got, err, tc.want)
 			}
 		})
-	}
-}
-
-func TestNetworkPolicyExposureAndIsolation(t *testing.T) {
-	sealed := networkService{}
-	exposed := networkServiceJSON(t, `{"listeners":{"api":{}}}`)
-	routed := networkServiceJSON(t, `{"routes":{"web":{}}}`)
-	for _, tc := range []struct {
-		name, policy string
-		service      networkService
-		routable     bool
-		isolation    bool
-	}{
-		{"defaults", `{}`, sealed, true, true},
-		{"denied", `{"mode":"isolated","outboundDefault":"deny"}`, sealed, false, false},
-		{"denied with listener", `{"mode":"isolated","outboundDefault":"deny"}`, exposed, false, true},
-		{"denied with route", `{"mode":"isolated","outboundDefault":"deny"}`, routed, false, true},
-		{"denied with lan", `{"mode":"isolated","outboundDefault":"deny","lanAccess":true}`, sealed, true, true},
-		{"denied with egress", `{"mode":"isolated","outboundDefault":"deny","allowedEgress":[{"cidr":"10.0.0.0/8"}]}`, sealed, true, true},
-		{"denied with host ports", `{"mode":"isolated","outboundDefault":"deny","allowedHostPorts":[443]}`, sealed, false, true},
-		{"open host policy", `{"mode":"host"}`, exposed, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			policy := networkPolicyJSON(t, tc.policy)
-			if got := policy.externallyRoutable(); got != tc.routable {
-				t.Errorf("%s externallyRoutable = %v, want %v", tc.policy, got, tc.routable)
-			}
-			if got := policy.needsIsolationFirewall(tc.service); got != tc.isolation {
-				t.Errorf("%s needsIsolationFirewall = %v, want %v", tc.policy, got, tc.isolation)
-			}
-		})
-	}
-	sealedPolicy := networkPolicyJSON(t, `{"outboundDefault":"deny"}`)
-	if sealedPolicy.needsIsolationFirewall(sealed) || sealedPolicy.defaultEgress() != "deny" || sealedPolicy.mode() != "host" {
-		t.Errorf("sealed policy = %+v", sealedPolicy)
-	}
-	if (networkPolicyJSON(t, `{"mode":"none"}`)).mode() != "none" {
-		t.Error("explicit mode was replaced by the host default")
-	}
-	for _, tc := range []struct {
-		raw  string
-		want bool
-	}{{`null`, true}, {`true`, true}, {`false`, false}} {
-		var flag *bool
-		if err := json.Unmarshal([]byte(tc.raw), &flag); err != nil {
-			t.Fatal(err)
-		}
-		if got := networkEnabled(flag); got != tc.want {
-			t.Errorf("networkEnabled(%s) = %v, want %v", tc.raw, got, tc.want)
-		}
-	}
-	if networkEnabled(nil) != true {
-		t.Error("absent enablement flags must default to enabled")
-	}
-}
-
-func TestNetworkEffectivePolicyResolution(t *testing.T) {
-	effective := networkEffectiveJSON(t, `{
-      "networkProfiles":{"lan":{"mode":"isolated","outboundDefault":"deny","lanAccess":true}},
-      "services":{"app":{"networkProfile":"lan"},"web":{"network":{"mode":"host"}},"bare":{}}}`)
-	app := effective.Services["app"]
-	policy, err := effective.policy(app)
-	if err != nil || policy.mode() != "isolated" || !policy.LanAccess || policy.defaultEgress() != "deny" {
-		t.Fatalf("profile policy = %+v (%v)", policy, err)
-	}
-	web := effective.Services["web"]
-	if policy, err = effective.policy(web); err != nil || policy.mode() != "host" {
-		t.Fatalf("inline policy = %+v (%v)", policy, err)
-	}
-	bare := effective.Services["bare"]
-	if policy, err = effective.policy(bare); err != nil || policy.mode() != "host" || policy.defaultEgress() != "allow" {
-		t.Fatalf("absent policy = %+v (%v)", policy, err)
-	}
-	orphan := networkService{NetworkProfile: "lost"}
-	if _, err := effective.policy(orphan); err == nil || err.Error() != "compiled network profile is missing" {
-		t.Fatalf("orphan profile error = %v", err)
-	}
-}
-
-func TestNetworkEffectiveRequiresFirewall(t *testing.T) {
-	for _, tc := range []struct {
-		name, raw string
-		want      bool
-	}{
-		{"exposed host listener", `{"services":{"web":{"network":{"mode":"host"},"listeners":{"site":{"firewall":true}}}}}`, true},
-		{"private host listener", `{"services":{"web":{"network":{"mode":"host"},"listeners":{"site":{"firewall":false}}}}}`, false},
-		{"host without listeners", `{"services":{"web":{"network":{"mode":"host"}}}}`, false},
-		{"isolated sealed", `{"services":{"app":{"network":{"mode":"isolated","outboundDefault":"deny"}}}}`, false},
-		{"isolated open", `{"services":{"app":{"network":{"mode":"isolated"}}}}`, true},
-		{"isolated unmanaged", `{"services":{"app":{"managed":false,"network":{"mode":"isolated"}}}}`, false},
-		{"isolated disabled", `{"services":{"app":{"enabled":false,"network":{"mode":"isolated"}}}}`, false},
-		{"isolated session", `{"services":{"agent":{"network":{"mode":"isolated","outboundDefault":"deny"},"workload":{"kind":"session"}}}}`, false},
-		{"disabled host listener", `{"services":{"web":{"enabled":false,"network":{"mode":"host"},"listeners":{"site":{}}}}}`, false},
-		{"none mode", `{"services":{"app":{"network":{"mode":"none"}}}}`, false},
-		{"empty", `{"services":{}}`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := networkEffectiveJSON(t, tc.raw).requiresFirewall()
-			if err != nil || got != tc.want {
-				t.Errorf("requiresFirewall(%s) = %v (%v), want %v", tc.raw, got, err, tc.want)
-			}
-		})
-	}
-	effective := networkEffectiveJSON(t, `{"services":{"app":{"networkProfile":"lost","network":{"mode":"isolated"}}}}`)
-	if _, err := effective.requiresFirewall(); err == nil {
-		t.Error("requiresFirewall accepted a missing network profile")
 	}
 }
 
@@ -687,18 +563,18 @@ func TestNetworkCIDRParsing(t *testing.T) {
 }
 
 func TestNetworkEgressRules(t *testing.T) {
-	rules, err := egressRules(networkPolicy{})
+	rules, err := egressRules(appmodel.NetworkPolicy{})
 	if err != nil || rules == nil || len(rules) != 0 {
 		t.Fatalf("absent egress rules = %v (%v)", rules, err)
 	}
-	rules, err = egressRules(networkPolicyJSON(t, `{"allowedEgress":[{"cidr":"10.0.0.0/8"},{"cidr":"2001:db8::/32"}]}`))
+	rules, err = egressRules(decoded[appmodel.NetworkPolicy](t, `{"allowedEgress":[{"cidr":"10.0.0.0/8"},{"cidr":"2001:db8::/32"}]}`))
 	if err != nil || !slices.EqualFunc(rules, []map[string]string{
 		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8"},
 		{"action": "accept", "family": "ipv6", "destination": "2001:db8::/32"},
 	}, maps.Equal) {
 		t.Fatalf("destination rules = %v (%v)", rules, err)
 	}
-	rules, err = egressRules(networkPolicyJSON(t, `{"allowedEgress":[{"cidr":"10.0.0.0/8","ports":[443,80,443]}]}`))
+	rules, err = egressRules(decoded[appmodel.NetworkPolicy](t, `{"allowedEgress":[{"cidr":"10.0.0.0/8","ports":[443,80,443]}]}`))
 	want := []map[string]string{
 		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "tcp"},
 		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "udp"},
@@ -714,7 +590,7 @@ func TestNetworkEgressRules(t *testing.T) {
 		{`{"allowedEgress":[{"cidr":"10.0.0.0/8","ports":[-1]}]}`, "allowedEgress ports are invalid"},
 		{`{"allowedEgress":[{"cidr":"10.0.0.0/-8"}]}`, `invalid allowedEgress CIDR "10.0.0.0/-8"`},
 	} {
-		if _, err := egressRules(networkPolicyJSON(t, tc.policy)); err == nil || err.Error() != tc.want {
+		if _, err := egressRules(decoded[appmodel.NetworkPolicy](t, tc.policy)); err == nil || err.Error() != tc.want {
 			t.Errorf("egressRules(%s) error = %v, want %q", tc.policy, err, tc.want)
 		}
 	}
@@ -737,8 +613,8 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 		{`{"protocol":"tcp","exposure":{"port":70000}}`, "compiled listener exposure or protocol is invalid", ""},
 		{`{"protocol":"tcp","exposure":{"start":1,"end":70000}}`, "compiled listener exposure or protocol is invalid", ""},
 	} {
-		listener := networkServiceJSON(t, `{"listeners":{"web":`+tc.raw+`}}`).Listeners["web"]
-		port, err := listener.port()
+		listener := decoded[appmodel.NetworkService](t, `{"listeners":{"web":`+tc.raw+`}}`).Listeners["web"]
+		port, err := listener.Port()
 		if tc.want != "" {
 			if err == nil || err.Error() != tc.want {
 				t.Errorf("%s port error = %v, want %q", tc.raw, err, tc.want)
@@ -749,7 +625,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 			t.Errorf("%s port = %q (%v), want %q", tc.raw, port, err, tc.port)
 		}
 	}
-	service := networkServiceJSON(t, `{"listeners":{
+	service := decoded[appmodel.NetworkService](t, `{"listeners":{
       "site":{"protocol":"tcp","exposure":{"port":8443}},
       "remap":{"protocol":"tcp","exposure":{"port":8444},"targetPort":8443},
       "identity":{"protocol":"tcp","exposure":{"port":8443},"targetPort":8443},
@@ -761,7 +637,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 	if err != nil || !slices.Equal(ports, wantPorts) || !slices.Equal(forwards, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listeners = %v %v (%v)", ports, forwards, err)
 	}
-	isolated := networkServiceJSON(t, `{"listeners":{
+	isolated := decoded[appmodel.NetworkService](t, `{"listeners":{
       "site":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22},
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
@@ -771,7 +647,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 		t.Fatalf("isolated listeners = %v (%v)", ports, err)
 	}
 	for _, raw := range []string{`{"protocol":"sctp","exposure":{"port":8443}}`, `{"protocol":"tcp"}`} {
-		broken := networkServiceJSON(t, `{"listeners":{"site":`+raw+`}}`)
+		broken := decoded[appmodel.NetworkService](t, `{"listeners":{"site":`+raw+`}}`)
 		for _, host := range []bool{true, false} {
 			if _, _, err := firewallListeners(broken, host); err == nil ||
 				err.Error() != "compiled listener exposure or protocol is invalid" {
@@ -786,13 +662,13 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":70000}`, "listener targetPort is invalid"},
 	} {
 		for _, host := range []bool{true, false} {
-			remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
+			remap := decoded[appmodel.NetworkService](t, `{"listeners":{"remap":`+tc.raw+`}}`)
 			if _, _, err := firewallListeners(remap, host); err == nil || err.Error() != tc.want {
 				t.Errorf("%s firewallListeners(%v) error = %v, want %q", tc.raw, host, err, tc.want)
 			}
 		}
 	}
-	remap := networkServiceJSON(t, `{"listeners":{"remap":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}}}`)
+	remap := decoded[appmodel.NetworkService](t, `{"listeners":{"remap":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}}}`)
 	if _, _, err := firewallListeners(remap, true); err == nil ||
 		err.Error() != "listener targetPort 22/tcp belongs to the appliance management plane" {
 		t.Errorf("a host listener redirected to a management port: %v", err)
@@ -800,7 +676,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 }
 
 func TestNetworkRouteFirewallPorts(t *testing.T) {
-	service := networkServiceJSON(t, `{"listeners":{
+	service := decoded[appmodel.NetworkService](t, `{"listeners":{
       "site":{"protocol":"tcp","exposure":{"port":9443},"targetPort":8443,"firewall":false},
       "udp":{"protocol":"udp","exposure":{"port":9000}}},
     "routes":{
@@ -816,7 +692,7 @@ func TestNetworkRouteFirewallPorts(t *testing.T) {
 		{`{"routes":{"web":{"target":{"type":"http","host":"127.0.0.1","port":0}}}}`, `compiled route "web" is missing a TCP port`},
 		{`{"routes":{"web":{"target":{"type":"http","host":"127.0.0.1","port":70000}}}}`, `compiled route "web" is missing a TCP port`},
 	} {
-		broken := networkServiceJSON(t, tc.raw)
+		broken := decoded[appmodel.NetworkService](t, tc.raw)
 		if _, err := firewallRoutes(broken); err == nil || err.Error() != tc.want {
 			t.Errorf("%s routes error = %v, want %q", tc.raw, err, tc.want)
 		}
@@ -854,8 +730,8 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 		t.Fatalf("projection output = %+v", manifest)
 	}
 
-	service := networkServiceJSON(t, `{"enabled":true,"managed":true,"runtime":{"type":"oci"},"workload":{"kind":"daemon"}}`)
-	sealed := networkPolicyJSON(t, `{"mode":"isolated","outboundDefault":"deny"}`)
+	service := decoded[appmodel.NetworkService](t, `{"enabled":true,"managed":true,"runtime":{"type":"oci"},"workload":{"kind":"daemon"}}`)
+	sealed := decoded[appmodel.NetworkPolicy](t, `{"mode":"isolated","outboundDefault":"deny"}`)
 	sealedProjection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 	if err := sealedProjection.serveIsolated("app", "public", service, sealed); err != nil {
 		t.Fatal(err)
@@ -869,15 +745,15 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 		}
 	}
 	want := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
-	if err := want.serveIsolated("app", "public", networkServiceJSON(t, `{"managed":false,"runtime":{"type":"oci"}}`), sealed); err == nil ||
+	if err := want.serveIsolated("app", "public", decoded[appmodel.NetworkService](t, `{"managed":false,"runtime":{"type":"oci"}}`), sealed); err == nil ||
 		err.Error() != `unmanaged isolated service "app" has no V2-owned bridge to receive firewalld policy` {
 		t.Fatalf("unmanaged error = %v", err)
 	}
-	if err := want.serveIsolated("app", "public", networkServiceJSON(t, `{"runtime":{"type":"vm"}}`), sealed); err == nil ||
+	if err := want.serveIsolated("app", "public", decoded[appmodel.NetworkService](t, `{"runtime":{"type":"vm"}}`), sealed); err == nil ||
 		err.Error() != `isolated service "app" requires a runtime with a stable V2 bridge` {
 		t.Fatalf("runtime error = %v", err)
 	}
-	open := networkPolicyJSON(t, `{"mode":"isolated"}`)
+	open := decoded[appmodel.NetworkPolicy](t, `{"mode":"isolated"}`)
 	openProjection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 	if err := openProjection.serveIsolated("app", "public", service, open); err != nil {
 		t.Fatal(err)
@@ -887,7 +763,7 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 		slices.ContainsFunc(outbound.RichRules, func(rule map[string]string) bool { return rule["action"] != "drop" }) {
 		t.Fatalf("default outbound policy = %+v", outbound)
 	}
-	ports := networkPolicyJSON(t, `{"mode":"isolated","allowedHostPorts":[70000]}`)
+	ports := decoded[appmodel.NetworkPolicy](t, `{"mode":"isolated","allowedHostPorts":[70000]}`)
 	if err := want.serveIsolated("app", "public", service, ports); err == nil ||
 		err.Error() != "allowedHostPorts values are invalid" {
 		t.Fatalf("host port error = %v", err)
@@ -913,7 +789,7 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 func TestFirewallApplicationProjectionModes(t *testing.T) {
 	aggregate := func(effective string) *nativeFirewallProjection {
 		projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
-		if err := projection.serveApplications(networkEffectiveJSON(t, effective), "public"); err != nil {
+		if err := projection.serveApplications(decoded[appmodel.Network](t, effective), "public"); err != nil {
 			t.Fatal(err)
 		}
 		return &projection
@@ -956,7 +832,7 @@ func TestFirewallApplicationProjectionModes(t *testing.T) {
 		{`{"services":{"app":{"networkProfile":"lost","network":{"mode":"isolated"}}}}`, "compiled network profile is missing"},
 	} {
 		broken := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
-		err := broken.serveApplications(networkEffectiveJSON(t, tc.effective), "public")
+		err := broken.serveApplications(decoded[appmodel.Network](t, tc.effective), "public")
 		if err == nil || err.Error() != tc.want {
 			t.Errorf("serveApplications(%s) error = %v, want %q", tc.effective, err, tc.want)
 		}
@@ -980,16 +856,16 @@ func TestFirewallObjectNamesFollowNativeConvention(t *testing.T) {
 		t.Error("distinct services share a host policy name")
 	}
 	bridge := regexp.MustCompile(`^nv2[0-9a-f]{11}$`)
-	if !bridge.MatchString(bridgeName("app")) || bridgeName("app") != "nv2"+fmt.Sprintf("%x", sha256.Sum256([]byte("app")))[:11] {
-		t.Errorf("bridgeName(app) = %q", bridgeName("app"))
+	if !bridge.MatchString(appmodel.BridgeName("app")) || appmodel.BridgeName("app") != "nv2"+fmt.Sprintf("%x", sha256.Sum256([]byte("app")))[:11] {
+		t.Errorf("bridgeName(app) = %q", appmodel.BridgeName("app"))
 	}
 }
 
 func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
 	network := func(vrf, service, policy string) string {
 		var state struct {
-			Service networkService
-			Policy  networkPolicy
+			Service appmodel.NetworkService
+			Policy  appmodel.NetworkPolicy
 		}
 		if err := json.Unmarshal([]byte(`{"service":`+service+`,"policy":`+policy+`}`), &state); err != nil {
 			t.Fatal(err)
@@ -1008,38 +884,15 @@ func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
 	}
 	unit := network("", "{}", deny)
 	if !strings.HasPrefix(unit, "[Unit]\nDescription=Managed Services V2 isolated network for app\nPartOf=nas-v2-app.service\n\n[Network]\n") ||
-		!strings.Contains(unit, "InterfaceName="+bridgeName("app")+"\n") ||
+		!strings.Contains(unit, "InterfaceName="+appmodel.BridgeName("app")+"\n") ||
 		!strings.HasSuffix(unit, "Internal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n") ||
 		strings.Contains(unit, "vrf=") {
 		t.Fatalf("unit without VRF = %q", unit)
 	}
-	vrf := "nv2vrf" + vlanKey("enp1s0", 42)[:7]
+	vrf := "nv2vrf" + appmodel.VLANKey("enp1s0", 42)[:7]
 	routed := network(vrf, "{"+route+"}", "{}")
 	if !strings.Contains(routed, "Internal=false\nOptions=isolate=strict\nOptions=vrf="+vrf+"\nNetworkDeleteOnStop=true\n") {
 		t.Fatalf("unit with VRF = %q", routed)
-	}
-	for _, tc := range []struct {
-		policy, want string
-		value        string
-	}{
-		{`{}`, "", ""},
-		{`{"vlanId":7}`, "network vlanId and vlanParent must be specified together", ""},
-		{`{"vlanParent":"enp1s0"}`, "network vlanId and vlanParent must be specified together", ""},
-		{`{"vlanId":0,"vlanParent":"enp1s0"}`, "network vlanId must be an integer from 1 through 4094", ""},
-		{`{"vlanId":4095,"vlanParent":"enp1s0"}`, "network vlanId must be an integer from 1 through 4094", ""},
-		{`{"vlanId":7,"vlanParent":"bad parent"}`, "network vlanParent is not a safe interface name", ""},
-		{`{"vlanId":42,"vlanParent":"enp1s0"}`, "", vrf},
-	} {
-		got, err := networkVRF(networkPolicyJSON(t, tc.policy))
-		if tc.want != "" {
-			if err == nil || err.Error() != tc.want {
-				t.Errorf("networkVRF(%s) error = %v, want %q", tc.policy, err, tc.want)
-			}
-			continue
-		}
-		if err != nil || got != tc.value {
-			t.Errorf("networkVRF(%s) = %q (%v), want %q", tc.policy, got, err, tc.value)
-		}
 	}
 }
 
@@ -1062,19 +915,8 @@ func TestUniquePortsPreservesInput(t *testing.T) {
 	}
 }
 
-func TestUniquePortPairsUsesLexicalPortThenProtocol(t *testing.T) {
-	input := [][2]string{{"80", "udp"}, {"443", "tcp"}, {"80", "tcp"}, {"80", "udp"}, {"443", "tcp"}}
-	want := [][2]string{{"443", "tcp"}, {"80", "tcp"}, {"80", "udp"}}
-	if got := uniquePortPairs(input); !slices.Equal(got, want) {
-		t.Fatalf("port pairs = %v, want %v", got, want)
-	}
-	if uniquePortPairs(nil) != nil || uniquePortPairs([][2]string{}) == nil {
-		t.Fatal("empty port pairs changed JSON representation")
-	}
-}
-
 func TestApplyFirewalldProjectionKeepsRemoteAdminAheadOfHostListeners(t *testing.T) {
-	network, err := readNetworkEffective(strings.NewReader(networkEffectivePacket))
+	network, err := appmodel.ReadNetwork(strings.NewReader(networkEffectivePacket))
 	if err != nil {
 		t.Fatal(err)
 	}

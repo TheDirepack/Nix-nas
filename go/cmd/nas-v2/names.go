@@ -7,15 +7,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
-func serviceOrTarget(unit string) bool { return inputrule.Unit(unit, ".service", ".target", ".target") }
-
 func firewallZone(name string) bool {
 	return inputrule.Word(name, inputrule.AlnumUnder, inputrule.ZoneBytes, 17)
-}
-
-func isSessionTarget(unit string) bool {
-	_, ok := inputrule.Generated(unit, "nas-v2-session-", ".target")
-	return ok
 }
 
 // capabilityGroup admits application.<service>.<capability>. A service ID has

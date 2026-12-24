@@ -11,14 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
-
-type compiledExposure struct {
-	Type, Path       string
-	Paths, Hostnames []string
-}
 
 type portalEffective struct {
 	SchemaVersion int
@@ -29,7 +25,7 @@ type portalEffective struct {
 	Derived struct {
 		Routes []struct {
 			Service, Route, AuthMode, RequiredCapability string
-			Exposure                                     *compiledExposure
+			Exposure                                     *appmodel.Exposure
 			Portal                                       struct {
 				Visible                                 bool
 				Title, Description, Category, Icon, URL string
@@ -70,7 +66,7 @@ func localPortalPath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
 }
 
-func portalURL(exposure compiledExposure, explicit string) (string, error) {
+func portalURL(exposure appmodel.Exposure, explicit string) (string, error) {
 	var address string
 	switch {
 	case localPortalPath(explicit):

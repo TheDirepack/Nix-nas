@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -22,22 +23,7 @@ const (
 	maxPythonSourceBytes = 256 << 20
 )
 
-// pythonBuildSeconds bounds one image build, which may download the base image
-// and the dependencies.
-const pythonBuildSeconds = 900
-
 const pythonUV = "uv==0.14.0"
-
-type pythonRuntime struct {
-	Entrypoint struct {
-		Module, Script string
-		Args           []string
-	}
-	RequireHashes *bool
-	Environment   map[string]string
-	UID, GID      uint32
-	Restart       string
-}
 
 type pythonSource struct {
 	path, hash  string
@@ -99,7 +85,7 @@ func readPythonSource(appRoot, id, source string) (pythonSource, error) {
 
 // containerfile installs the locked dependencies before it copies the source,
 // so that a source change does not install them again.
-func (source pythonSource) containerfile(image string, runtime pythonRuntime) (string, error) {
+func (source pythonSource) containerfile(image string, runtime appmodel.PythonRuntime) (string, error) {
 	if !inputrule.Image(image) {
 		return "", errors.New("Python base image is not an image reference")
 	}
@@ -142,14 +128,14 @@ func pythonBuildUnit(id, containerfile, source string, unit []string) (string, e
 	return strings.Join(slices.Concat([]string{"[Unit]", "Description=Image build of Managed Services V2 application " + id}, unit, []string{
 		"", "[Build]", "ImageTag=" + pythonImage(id), "Label=" + label, "Pull=newer",
 		"File=" + strings.ReplaceAll(file, "%", "%%"), "SetWorkingDirectory=" + strings.ReplaceAll(directory, "%", "%%"),
-		"", "[Service]", "RemainAfterExit=no", fmt.Sprintf("TimeoutStartSec=%d", pythonBuildSeconds),
+		"", "[Service]", "RemainAfterExit=no", fmt.Sprintf("TimeoutStartSec=%d", appmodel.PythonBuildSeconds),
 		"ExecStartPost=-/run/current-system/sw/bin/podman image prune --force --filter label=" + label, "",
 	}), "\n"), nil
 }
 
 func pythonImage(id string) string { return "localhost/nas-v2-python-" + id + ":latest" }
 
-func pythonContainerLines(id string, runtime pythonRuntime) ([]string, error) {
+func pythonContainerLines(id string, runtime appmodel.PythonRuntime) ([]string, error) {
 	if !workloadrule.PythonIdentity(int(runtime.UID), int(runtime.GID), false) {
 		return nil, errors.New("a Python application may not run as root")
 	}

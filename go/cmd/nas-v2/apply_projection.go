@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
@@ -109,7 +110,7 @@ func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File
 	return []rootedfs.File{inventoryFile, {Path: paths, Data: []byte(projection.Paths), Mode: 0o640}}, nil
 }
 
-func applyFirewalldProjection(network networkEffective, path, zone string) ([]rootedfs.File, error) {
+func applyFirewalldProjection(network appmodel.Network, path, zone string) ([]rootedfs.File, error) {
 	if !firewallZone(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
@@ -170,7 +171,7 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 	return json.Marshal(modified)
 }
 
-func augmentV2Networks(projection *systemdProjection, network networkEffective, output string, firewall bool) error {
+func augmentV2Networks(projection *systemdProjection, network appmodel.Network, output string, firewall bool) error {
 	entries, err := projectPodmanNetworks(network, firewall)
 	if err != nil {
 		return err
@@ -254,7 +255,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 	return nil
 }
 
-func applySystemdProjection(ctx context.Context, raw []byte, network networkEffective, options systemdProjectionOptions,
+func applySystemdProjection(ctx context.Context, raw []byte, network appmodel.Network, options systemdProjectionOptions,
 	tools systemdValidationTools, firewalld bool) ([]rootedfs.File, error) {
 	projection, err := projectSystemd(raw, options)
 	if err != nil {

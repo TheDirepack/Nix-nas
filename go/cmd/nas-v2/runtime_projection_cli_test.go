@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
@@ -325,7 +326,7 @@ func packetService(packet map[string]any, id string) map[string]any {
 	return packet["services"].(map[string]any)[id].(map[string]any)
 }
 
-// isolatedNetworkFields builds the networkEffective fields of an isolated
+// isolatedNetworkFields builds the appmodel.Network fields of an isolated
 // service: one TCP listener and one loopback route, both targeting the
 // "web" container. The effective document carries network and session
 // aspects in the same service entry.
@@ -721,7 +722,7 @@ func TestQuadletProjectCLISourceRejections(t *testing.T) {
 
 func TestCPUQuotaProjections(t *testing.T) {
 	for _, percent := range []float64{0.0000123, 0.1, 33.33333333333333, 50, 125, 800} {
-		resources := sessionResources{CPUQuotaPercent: &percent}
+		resources := appmodel.Resources{CPUQuotaPercent: &percent}
 		want := strconv.FormatFloat(percent/100, 'g', 12, 64)
 		args, err := sessionResourceArgs(resources)
 		if err != nil || !slices.Equal(args, []string{"--cpus", want}) {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
@@ -160,9 +161,9 @@ func sourceFaults(effective map[string]any, appRoot string) (map[string]error, e
 			Enabled bool
 			Runtime struct {
 				Type, Source, Image string
-				pythonRuntime
+				appmodel.PythonRuntime
 			}
-			Sandbox sessionSandbox
+			Sandbox appmodel.Sandbox
 		}
 	}
 	var machines vmProjectEffective
@@ -185,7 +186,7 @@ func sourceFaults(effective map[string]any, appRoot string) (map[string]error, e
 		case "python":
 			var source pythonSource
 			if source, err = readPythonSource(appRoot, id, service.Runtime.Source); err == nil {
-				_, err = source.containerfile(service.Runtime.Image, service.Runtime.pythonRuntime)
+				_, err = source.containerfile(service.Runtime.Image, service.Runtime.PythonRuntime)
 			}
 		case "compose":
 			_, err = readComposeSource(appRoot, id, service.Runtime.Source)

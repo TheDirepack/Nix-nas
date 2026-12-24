@@ -14,70 +14,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
-
-type sessionStorageResource struct {
-	Path, PathTemplate, Scope string
-}
-
-type sessionCredentialResource struct {
-	Path     string
-	Required *bool
-}
-
-type sessionResources struct {
-	CPUQuotaPercent *float64
-	MemoryHighBytes json.Number
-	MemoryMaxBytes  json.Number
-	PidsMax         json.Number
-	Accelerators    []struct {
-		Mode, Device string
-		Quantity     json.RawMessage
-		Target       *string
-	}
-}
-
-type sessionSandbox struct {
-	Mode                              string
-	ReadOnlyRoot, NoNewPrivileges     *bool
-	WritablePaths                     []string
-	AddCapabilities, DropCapabilities []string
-	Tmpfs                             []struct {
-		Path      string
-		SizeBytes json.Number
-	}
-}
-
-type sessionService struct {
-	Workload struct {
-		Kind      string
-		Schedules []json.RawMessage
-	}
-	Runtime struct {
-		Type, Image, Pull, Source string
-		Command                   []string
-		pythonRuntime
-	}
-	Dependencies []sessionDependency
-	Readiness    json.RawMessage
-	Resources    sessionResources
-	Sandbox      sessionSandbox
-	Storage      []struct{ Resource, MountPath, Access, Target string }
-	Credentials  []struct{ Credential, Use, MountPath, Target string }
-}
-
-type sessionDependency struct{ Service, Condition string }
-
-type sessionProjectionInput struct {
-	StorageResources map[string]sessionStorageResource
-	Credentials      map[string]sessionCredentialResource
-	Services         map[string]sessionService
-}
 
 type projectedSession struct {
 	ServiceID   string             `json:"serviceId"`
@@ -91,7 +33,7 @@ type sessionFingerprintBinding struct {
 	Name, Path, Template, Scope string
 }
 
-func sessionStorage(state sessionProjectionInput, service sessionService) ([]string, []sessionVolume, []sessionFingerprintBinding, bool, error) {
+func sessionStorage(state appmodel.State, service appmodel.Service) ([]string, []sessionVolume, []sessionFingerprintBinding, bool, error) {
 	var args []string
 	var bindings []sessionFingerprintBinding
 	volumes := []sessionVolume{}
@@ -129,7 +71,7 @@ func sessionStorage(state sessionProjectionInput, service sessionService) ([]str
 	return args, volumes, bindings, requiresUser, nil
 }
 
-func sessionCredentials(state sessionProjectionInput, service sessionService) ([]string, []sessionFingerprintBinding, error) {
+func sessionCredentials(state appmodel.State, service appmodel.Service) ([]string, []sessionFingerprintBinding, error) {
 	var args []string
 	var bindings []sessionFingerprintBinding
 	for _, attachment := range service.Credentials {
@@ -162,7 +104,7 @@ func sessionCredentials(state sessionProjectionInput, service sessionService) ([
 	return args, bindings, nil
 }
 
-func sessionResourceArgs(resources sessionResources) ([]string, error) {
+func sessionResourceArgs(resources appmodel.Resources) ([]string, error) {
 	var args []string
 	if resources.CPUQuotaPercent != nil {
 		args = append(args, "--cpus", strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
@@ -208,21 +150,7 @@ func sessionResourceArgs(resources sessionResources) ([]string, error) {
 	return args, nil
 }
 
-// capabilities returns the Linux capabilities of the classes in
-// addCapabilities. A class that the compiler would refuse is refused here too.
-func (sandbox sessionSandbox) capabilities(container, isolated bool) ([]string, error) {
-	var names []string
-	for _, class := range sandbox.AddCapabilities {
-		granted, ok := workloadrule.Grants(class, container, isolated)
-		if !ok {
-			return nil, fmt.Errorf("sandbox capability class %q is not available to this application", class)
-		}
-		names = append(names, granted...)
-	}
-	return names, nil
-}
-
-func sessionSandboxArgs(sandbox sessionSandbox, isolated bool) ([]string, error) {
+func sessionSandboxArgs(sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -236,7 +164,7 @@ func sessionSandboxArgs(sandbox sessionSandbox, isolated bool) ([]string, error)
 	if sandbox.NoNewPrivileges != nil && *sandbox.NoNewPrivileges {
 		args = append(args, "--security-opt", "no-new-privileges")
 	}
-	added, err := sandbox.capabilities(true, isolated)
+	added, err := sandbox.Capabilities(true, isolated)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +188,7 @@ func sessionSandboxArgs(sandbox sessionSandbox, isolated bool) ([]string, error)
 	return args, nil
 }
 
-func sessionDependencyUnits(state sessionProjectionInput, network networkEffective, id, target, networkUnit string) ([]string, []string, error) {
+func sessionDependencyUnits(state appmodel.State, network appmodel.Network, id, target, networkUnit string) ([]string, []string, error) {
 	requiredUnits := map[string]bool{target: true}
 	after := map[string]bool{target: true}
 	if networkUnit != "" {
@@ -271,7 +199,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			return nil, nil, fmt.Errorf("session service %q may not depend on another session template %q", id, dependency.Service)
 		}
 		owner := network.Derived.Runtime[dependency.Service].OwnerUnit
-		if !serviceOrTarget(owner) {
+		if !appmodel.ServiceOrTarget(owner) {
 			return nil, nil, fmt.Errorf("invalid dependency owner for %q", dependency.Service)
 		}
 		requiredUnits[owner] = true
@@ -279,7 +207,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			if !routerule.ValidID(dependency.Service) {
 				return nil, nil, fmt.Errorf("invalid readiness dependency for %q", id)
 			}
-			ready := readinessUnitName(dependency.Service)
+			ready := appmodel.ReadinessUnit(dependency.Service)
 			requiredUnits[ready], after[ready] = true, true
 		} else {
 			after[owner] = true
@@ -288,7 +216,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 	return slices.Sorted(maps.Keys(requiredUnits)), slices.Sorted(maps.Keys(after)), nil
 }
 
-func projectSession(state sessionProjectionInput, network networkEffective, projection *projectedSession, systemctl, podman string) error {
+func projectSession(state appmodel.State, network appmodel.Network, projection *projectedSession, systemctl, podman string) error {
 	id := projection.ServiceID
 	service := state.Services[id]
 	networkService := network.Services[id]
@@ -313,11 +241,11 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 		return errors.New("session container image is invalid")
 	}
 
-	policy, err := network.policy(networkService)
+	policy, err := network.Policy(networkService)
 	if err != nil {
 		return err
 	}
-	vrf, err := networkVRF(policy)
+	vrf, err := appmodel.VRF(policy)
 	if err != nil {
 		return err
 	}
@@ -343,7 +271,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	if err != nil {
 		return err
 	}
-	sandbox, err := sessionSandboxArgs(service.Sandbox, policy.mode() == "isolated")
+	sandbox, err := sessionSandboxArgs(service.Sandbox, policy.EffectiveMode() == "isolated")
 	if err != nil {
 		return err
 	}
@@ -368,9 +296,9 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	fingerprint, err := json.Marshal(struct {
 		Description          *sessionDescriptor
 		Storage, Credentials []sessionFingerprintBinding
-		Dependencies         []sessionDependency
+		Dependencies         []appmodel.Dependency
 		NetworkProfile       string
-		Network              networkPolicy
+		Network              appmodel.NetworkPolicy
 	}{description, storageBindings, credentialBindings, service.Dependencies, networkService.NetworkProfile, policy})
 	if err != nil {
 		return err
@@ -381,7 +309,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	return nil
 }
 
-func projectSessions(state sessionProjectionInput, network networkEffective, systemctl, podman string) ([]projectedSession, error) {
+func projectSessions(state appmodel.State, network appmodel.Network, systemctl, podman string) ([]projectedSession, error) {
 	out := []projectedSession{}
 	var serviceIDs []string
 	for id := range state.Services {
@@ -399,14 +327,14 @@ func projectSessions(state sessionProjectionInput, network networkEffective, sys
 			continue
 		}
 		policy := network.Services[id]
-		if !networkEnabled(policy.Managed) {
+		if !appmodel.Enabled(policy.Managed) {
 			continue
 		}
 		if !routerule.ValidID(id) {
 			return nil, fmt.Errorf("invalid V2 session service ID %q", id)
 		}
 		projection := projectedSession{ServiceID: id, Target: "nas-v2-session-" + id + ".target"}
-		if networkEnabled(policy.Enabled) {
+		if appmodel.Enabled(policy.Enabled) {
 			if err := projectSession(state, network, &projection, systemctl, podman); err != nil {
 				return nil, err
 			}
@@ -428,11 +356,11 @@ func runSessionProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	if err == nil && len(raw) > statefile.MaxBytes {
 		err = errors.New("effective session state exceeds its size limit")
 	}
-	var state sessionProjectionInput
+	var state appmodel.State
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
-	var network networkEffective
+	var network appmodel.Network
 	if err == nil {
 		err = json.Unmarshal(raw, &network)
 	}

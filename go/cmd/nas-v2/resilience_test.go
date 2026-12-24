@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 const resilienceInput = `{"services":{
@@ -101,13 +103,13 @@ func TestBudgetCountsImagesButBoundsTheGuard(t *testing.T) {
 		services[id] = service
 	}
 	budget, err := calculateApplyBudget(services, budgetPrevious{})
-	if err != nil || budget.CommandSeconds < containerStartSeconds || budget.TransactionSeconds != guardLimitSeconds {
+	if err != nil || budget.CommandSeconds < appmodel.ContainerStartSeconds || budget.TransactionSeconds != appmodel.GuardLimitSeconds {
 		t.Fatalf("%+v %v", budget, err)
 	}
 	disabled := budgetService{Enabled: new(bool)}
 	disabled.Runtime.Type = "oci"
 	budget, err = calculateApplyBudget(map[string]budgetService{"off": disabled}, budgetPrevious{})
-	if err != nil || budget.CommandSeconds != minimumActivationSeconds {
+	if err != nil || budget.CommandSeconds != appmodel.MinimumActivationSeconds {
 		t.Fatalf("a disabled application was charged: %+v %v", budget, err)
 	}
 }

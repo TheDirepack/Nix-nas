@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 )
 
@@ -19,7 +20,7 @@ type composeProject struct {
 	id, owner string
 	model     composeModel
 	state     quadletProjectionInput
-	network   networkEffective
+	network   appmodel.Network
 }
 
 func (project composeProject) unit(name string) string { return "nas-v2-" + project.id + "-" + name }
@@ -82,12 +83,12 @@ func (project composeProject) checkTargets() error {
 		}
 	}
 	network := project.network.Services[project.id]
-	for _, id := range network.routeIDs() {
+	for _, id := range network.RouteIDs() {
 		if err := check("route "+id, network.Routes[id].RuntimeTarget); err != nil {
 			return err
 		}
 	}
-	for _, id := range network.listenerIDs() {
+	for _, id := range network.ListenerIDs() {
 		if err := check("listener "+id, network.Listeners[id].RuntimeTarget); err != nil {
 			return err
 		}
@@ -130,13 +131,13 @@ func (project composeProject) policy(name string) ([]string, error) {
 		}
 	}
 	network := project.network
-	network.Services = map[string]networkService{project.id: exposed}
+	network.Services = map[string]appmodel.NetworkService{project.id: exposed}
 	lines, err := quadletPolicyLines(project.state, network, project.id, service)
 	if err != nil {
 		return nil, err
 	}
-	policy, err := network.policy(exposed)
-	if err == nil && policy.mode() == "isolated" {
+	policy, err := network.Policy(exposed)
+	if err == nil && policy.EffectiveMode() == "isolated" {
 		// The containers of one application find each other by name.
 		lines = append(lines, "NetworkAlias="+name)
 	}
@@ -186,13 +187,13 @@ func (project composeProject) lifecycle(name string, source composeContainer) (c
 		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
 		restart = cmp.Or(restart, "no")
 	}
-	service = append(service, containerStartLimit)
+	service = append(service, appmodel.ContainerStartLimit)
 	switch restart {
 	case "no", "false": // YAML 1.1 reads no as a boolean
 	case "always", "unless-stopped":
-		service = append(service, "Restart=always", restartDelay)
+		service = append(service, "Restart=always", appmodel.RestartDelay)
 	case "", "on-failure":
-		service = append(service, "Restart=on-failure", restartDelay)
+		service = append(service, "Restart=on-failure", appmodel.RestartDelay)
 	default:
 		return nil, nil, fmt.Errorf("restart policy %q is not supported", source.Restart)
 	}

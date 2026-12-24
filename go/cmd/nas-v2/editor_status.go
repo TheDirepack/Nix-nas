@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -162,13 +163,13 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 	}
 	if desiredMode(active) == "on-demand" {
 		for _, route := range slices.Sorted(maps.Keys(statusMap(active["routes"]))) {
-			if name, err := activationRouteName(id, route); err == nil {
+			if name, err := appmodel.ActivationName(id, route); err == nil {
 				units = append(units, statusObject{"unit": "nas-v2-activate-" + name + ".socket", "role": roleActivation})
 			}
 		}
 	}
 	if active["readiness"] != nil {
-		units = append(units, statusObject{"unit": readinessUnitName(id), "role": roleReadiness})
+		units = append(units, statusObject{"unit": appmodel.ReadinessUnit(id), "role": roleReadiness})
 	}
 	return units
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -56,7 +57,7 @@ type systemdSchedule struct {
 
 type systemdRuntime struct {
 	Type, Unit, Image, Source string
-	pythonRuntime
+	appmodel.PythonRuntime
 }
 
 type systemdService struct {
@@ -68,15 +69,15 @@ type systemdService struct {
 		IdleSeconds      int
 		Schedules        []systemdSchedule
 	}
-	Dependencies []sessionDependency
+	Dependencies []appmodel.Dependency
 	Readiness    *readinessDescriptor
 	Routes       map[string]json.RawMessage
-	Resources    sessionResources
-	Sandbox      sessionSandbox
+	Resources    appmodel.Resources
+	Sandbox      appmodel.Sandbox
 }
 
 func (service systemdService) onDemand() bool {
-	return networkEnabled(service.Managed) && service.Workload.Kind == "daemon" && service.Workload.Activation == "on-demand"
+	return appmodel.Enabled(service.Managed) && service.Workload.Kind == "daemon" && service.Workload.Activation == "on-demand"
 }
 
 func systemdDescription(value, label string) (string, error) {
@@ -94,7 +95,7 @@ func systemdExecutable(value, label string) (string, error) {
 	return path.String(), nil
 }
 
-func resourceDirectives(resources sessionResources) []string {
+func resourceDirectives(resources appmodel.Resources) []string {
 	var lines []string
 	if resources.CPUQuotaPercent != nil {
 		lines = append(lines, "CPUQuota="+strconv.FormatFloat(*resources.CPUQuotaPercent, 'f', -1, 64)+"%")
@@ -111,7 +112,7 @@ func resourceDirectives(resources sessionResources) []string {
 	return lines
 }
 
-func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
+func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -141,7 +142,7 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 		}
 		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
 	}
-	added, err := sandbox.capabilities(false, false)
+	added, err := sandbox.Capabilities(false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -164,13 +165,6 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	return lines, nil
 }
 
-// containerStartLimit leaves time to download an image.
-var containerStartLimit = fmt.Sprintf("TimeoutStartSec=%d", containerStartSeconds)
-
-// restartDelay keeps a daemon that fails at once below the start limit, so that
-// it recovers when a dependency such as the network returns.
-const restartDelay = "RestartSec=10"
-
 // workloadRestart leaves a failed job for its next schedule, unless the
 // application asks for more.
 func workloadRestart(service systemdService) ([]string, error) {
@@ -187,7 +181,7 @@ func workloadRestart(service systemdService) ([]string, error) {
 	if restart != "always" && restart != "on-failure" {
 		return nil, fmt.Errorf("unsupported service restart policy %q", restart)
 	}
-	return []string{"Restart=" + restart, restartDelay}, nil
+	return []string{"Restart=" + restart, appmodel.RestartDelay}, nil
 }
 
 func renderSystemdSections(unit, service []string) []byte {
