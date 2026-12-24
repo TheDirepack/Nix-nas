@@ -94,6 +94,31 @@ bus address. Netavark's own nftables rules for NAT and port mapping stay.
 Use the locked upstream `pkgs.authentik`. Its `ak migrate` runs only the Django
 migrations, and since Authentik 2026.5 those fail on a new database without the
 tables that `lifecycle.migrate` creates first. The migration unit runs that
+## Supported Authentik version
+
+This release supports **Authentik 2026.5**, with every patch release of it.
+`modules/nas/config/validation.nix` refuses another major or minor version, so an
+update of nixpkgs that brings one fails the evaluation in CI. Before you raise
+the version there, read its release notes and check these assumptions, which the
+documented API of Authentik does not cover:
+
+- `scripts/authentik-apply-blueprint.py` runs in the process of `ak shell`. It
+  needs `Importer.from_string`, `validate()` that returns a result and logs, and
+  `apply()` that returns a boolean (`authentik.blueprints.v1.importer`).
+- `validate()` leaves the database unchanged, and `apply()` writes all entries
+  in one transaction or none.
+- `Tenant.objects.filter(ready=True)` lists the tenants, and each is a context
+  manager that selects its schema (`authentik.tenants.models`).
+- The script uses the settings and the database role of the server. It therefore
+  runs as the user `authentik`, after the migrations, and while PostgreSQL runs.
+- The blueprints keep the format `version: 1`, and the models and fields that
+  `authentik/blueprints/` and `go/cmd/nas-v2/blueprint*.go` name.
+- `nas-identity-sync` uses the REST API v3 (`go/internal/identity`).
+
+The VM test is the qualification: sign-in, groups, routes, an applied blueprint
+and an outpost. Raise the version, this section and the fixture
+`tests/nixos/invalid/authentik-unqualified-version.nix` together.
+
 module instead. Return to `ak migrate` when it does both itself.
 
 The dedicated outpost uses the identity of the embedded outpost. Since Authentik

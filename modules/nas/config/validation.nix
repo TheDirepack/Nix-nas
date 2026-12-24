@@ -148,8 +148,9 @@ in
         message = "Caddy must be version 2.11.3 or newer.";
       }
       {
-        assertion = lib.versionAtLeast pkgs.authentik.version "2025.12.4";
-        message = "Authentik 2025.12.4 or newer is required for the patched Caddy forward-auth implementation.";
+        # docs/development/dependencies.md says what a new version needs.
+        assertion = lib.versions.majorMinor pkgs.authentik.version == "2026.5";
+        message = "This release supports Authentik 2026.5; the package set has ${pkgs.authentik.version}.";
       }
       {
         assertion =
