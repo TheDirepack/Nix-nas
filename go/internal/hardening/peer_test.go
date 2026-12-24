@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestUIDIsTheUserOfThePeer(t *testing.T) {
+func TestPeerUIDIsTheUserOfThePeer(t *testing.T) {
 	dir, err := os.MkdirTemp("", "nas")
 	if err != nil {
 		t.Fatal(err)
