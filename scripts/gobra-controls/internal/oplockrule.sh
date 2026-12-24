@@ -9,7 +9,7 @@ check_mutation oplockrule 's/if len(token) != 32 {/if len(token) != 31 {/' 'res 
 check_mutation oplockrule "s/(c < 'a' || c > 'f')/(c < 'A' || c > 'f')/" 'hexSpec(token[j])' 'Loop invariant might not be preserved'
 check_mutation oplockrule '/^func Covers/,/^}/ s/if contains(held, Appliance) {/if false {/; /invariant !(Appliance elem seq(held))/d' 'res == CoverSpec(seq(held), seq(requested))'
 check_mutation oplockrule '/^func Covers/,/^}/ s/if !contains(held, requested\[i\]) {/if false {/' 'seq(requested)[j] elem seq(held)' 'Loop invariant might not be preserved'
-check_mutation oplockrule 's/if recordToken != token {/if false {/' 'res == AdmitSpec('
+check_mutation oplockrule 's/if recordDigest != tokenDigest {/if false {/' 'res == AdmitSpec('
 check_mutation oplockrule 's/if !lockHeld {/if false {/' 'res == AdmitSpec('
 check_mutation oplockrule 's/if !heldOK || !Covers(held, requested) {/if !Covers(held, requested) {/' 'res == AdmitSpec('
 check_mutation oplockrule '/^func TrustedRoot/,/^}/ s/ \&\& mode == RootMode//' 'res == TrustedRootSpec('

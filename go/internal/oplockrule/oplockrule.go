@@ -124,10 +124,10 @@ pure func OverrideSpec(euid int, unprivilegedMode bool) bool {
 
 ghost
 decreases
-pure func AdmitSpec(lockHeld bool, recordToken, token string, held seq[string], heldOK bool, requested seq[string]) Verdict {
+pure func AdmitSpec(lockHeld bool, recordDigest, tokenDigest, token string, held seq[string], heldOK bool, requested seq[string]) Verdict {
 	return !TokenSpec(token) ? TokenMalformed :
 		!lockHeld ? LockNotHeld :
-		recordToken != token ? OtherOwner :
+		recordDigest != tokenDigest ? OtherOwner :
 		!heldOK || !CoverSpec(held, requested) ? NotCovered :
 		Admitted
 }
@@ -356,23 +356,23 @@ func Covers(held, requested []string) (res bool) {
 }
 
 // Admit decides whether a presented coordination token authorises requested.
-// lockHeld says another process holds the flock; recordToken, held and heldOK
-// come from the owner record (heldOK is false when its class list is absent
-// or malformed). The first failing condition names the verdict.
+// lockHeld says another process holds the flock; tokenDigest is the digest of
+// token; recordDigest, held and heldOK come from the owner record (heldOK is
+// false when its class list is absent or malformed). The first failing condition names the verdict.
 //
 // @ preserves forall j int :: { &held[j] } 0 <= j && j < len(held) ==> acc(&held[j], 1/4)
 // @ preserves forall j int :: { &requested[j] } 0 <= j && j < len(requested) ==> acc(&requested[j], 1/4)
 // @ ensures seq(held) == old(seq(held)) && seq(requested) == old(seq(requested))
-// @ ensures res == AdmitSpec(lockHeld, recordToken, token, seq(held), heldOK, seq(requested))
+// @ ensures res == AdmitSpec(lockHeld, recordDigest, tokenDigest, token, seq(held), heldOK, seq(requested))
 // @ decreases
-func Admit(lockHeld bool, recordToken, token string, held []string, heldOK bool, requested []string) (res Verdict) {
+func Admit(lockHeld bool, recordDigest, tokenDigest, token string, held []string, heldOK bool, requested []string) (res Verdict) {
 	if !TokenValid(token) {
 		return TokenMalformed
 	}
 	if !lockHeld {
 		return LockNotHeld
 	}
-	if recordToken != token {
+	if recordDigest != tokenDigest {
 		return OtherOwner
 	}
 	if !heldOK || !Covers(held, requested) {

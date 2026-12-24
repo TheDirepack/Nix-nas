@@ -1,7 +1,6 @@
 package nassetup
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,12 +26,7 @@ func useRealLock(t *testing.T, s *Setup) {
 func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
 	useRealLock(t, f.s)
-	ticket, err := oplock.ReserveOperation("first-start-v2", OperationClasses)
-	mustOK(t, err)
-	request := validRequest()
-	request["reservationToken"] = ticket.Token
-	encoded, _ := json.Marshal(request)
-	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
+	mustOK(t, oplock.CheckFree("first-start-v2"))
 	var observed oplock.State
 	f.s.RunFirstRun = func(args FirstRunArgs) (*setupReport, error) {
 		err := f.s.Acquire("first-start-v2", OperationClasses, false, func() error {
@@ -49,7 +43,7 @@ func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 		report := completedReport("c")
 		return &report, err
 	}
-	_, err = f.s.RunFirstStartJob(f.request, f.password)
+	_, err := f.s.RunFirstStartJob(f.request, f.password)
 	mustOK(t, err)
 	if len(observed.Active) != 1 || observed.Active[0].Action != "first-start-v2" || strings.Join(observed.BusyClasses, ",") != "appliance,first-start,identity,runtime,secrets,state,storage,update" {
 		t.Fatalf("%+v", observed)
@@ -72,12 +66,7 @@ func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 func TestRealWorkerFailsClosedIfAnotherOwnerWinsAfterAdmission(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
 	useRealLock(t, f.s)
-	ticket, err := oplock.ReserveOperation("first-start-v2", OperationClasses)
-	mustOK(t, err)
-	request := validRequest()
-	request["reservationToken"] = ticket.Token
-	encoded, _ := json.Marshal(request)
-	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
+	mustOK(t, oplock.CheckFree("first-start-v2"))
 	competing, err := oplock.Acquire("competing-operation", []string{"appliance"}, oplock.Options{})
 	mustOK(t, err)
 	defer competing.Release()

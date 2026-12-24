@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
 func TestRunMapsResultsTimeoutsAndFailures(t *testing.T) {
@@ -125,7 +123,7 @@ func TestPrivilegedRunnerBranches(t *testing.T) {
 	runner.calls = nil
 	_, err = s.runRoot([]string{"x"}, RunOpts{})
 	mustOK(t, err)
-	if got := runner.lines(); len(got) != 2 || got[0] != "sudo -n -v" || got[1] != "sudo -n -- x" {
+	if got := runner.lines(); len(got) != 2 || got[0] != "sudo -n -v" || got[1] != "sudo -n --preserve-env=NAS_OPERATION_COORDINATION_TOKEN -- x" {
 		t.Fatalf("sudo path: %v", got)
 	}
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return exit(1, "expired"), nil }
@@ -194,7 +192,7 @@ func TestCoordinationRequiresActiveToken(t *testing.T) {
 	s.CoordinationToken = func() (string, error) { return "abc", nil }
 	command, err := s.coordinatedChild([]string{"x"})
 	mustOK(t, err)
-	if want := "env " + oplock.CoordinationTokenEnv + "=abc x"; strings.Join(command, " ") != want {
+	if strings.Join(command, " ") != "x" {
 		t.Fatalf("%v", command)
 	}
 }
@@ -311,18 +309,6 @@ func TestConfigFromEnvReadsLimits(t *testing.T) {
 	}
 	if cfg.StorageBin != "/nix/store/x-nas-setup-storage" {
 		t.Fatalf("storage helper %s", cfg.StorageBin)
-	}
-}
-
-func TestFailureMessagesRedactTheCoordinationToken(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	runner.handler = func([]string, RunOpts, string) (Completed, error) {
-		return Completed{ReturnCode: 3, Stderr: "refused"}, nil
-	}
-	_, err := s.run([]string{"env", oplock.CoordinationTokenEnv + "=token-value", "nas-secrets", "init"}, RunOpts{})
-	mustErr(t, err, "nas-secrets init: refused")
-	if strings.Contains(err.Error(), "token-value") {
-		t.Fatalf("the token reached the message: %v", err)
 	}
 }
 

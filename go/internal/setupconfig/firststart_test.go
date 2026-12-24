@@ -11,7 +11,6 @@ func validRequest() map[string]any {
 	return map[string]any{
 		"schemaVersion":           1,
 		"jobId":                   strings.Repeat("a", 24),
-		"reservationToken":        strings.Repeat("b", 32),
 		"config":                  "/etc/nas-control/setup.json",
 		"planDigest":              strings.Repeat("c", 64),
 		"devices":                 []any{"/dev/disk/by-id/example"},
@@ -47,7 +46,7 @@ func TestValidRequestKeepsExactAuthorizedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &FirstStartRequest{
-		JobID: strings.Repeat("a", 24), ReservationToken: strings.Repeat("b", 32),
+		JobID:  strings.Repeat("a", 24),
 		Config: "/etc/nas-control/setup.json", PlanDigest: strings.Repeat("c", 64),
 		Devices: []string{"/dev/disk/by-id/example"}, EncryptStorage: true,
 	}
@@ -62,8 +61,6 @@ func TestRequestRejectsMissingExtraOrIncorrectFields(t *testing.T) {
 	cases := []map[string]any{
 		changed("jobId", missing), extra,
 		changed("schemaVersion", 2), changed("schemaVersion", true), changed("schemaVersion", "1"), changed("schemaVersion", 1.5),
-		changed("reservationToken", "wrong"), changed("reservationToken", strings.Repeat("B", 32)),
-		changed("reservationToken", 7),
 		changed("jobId", "wrong"), changed("jobId", "../escape"), changed("jobId", strings.Repeat("a", 25)),
 		changed("jobId", strings.Repeat("A", 24)), changed("jobId", nil),
 		changed("jobId", strings.Repeat("a", 24)+"\n"),
@@ -86,7 +83,7 @@ func TestRequestRejectsMissingExtraOrIncorrectFields(t *testing.T) {
 func TestRequestMessagesNameTheFailingField(t *testing.T) {
 	for field, want := range map[string]string{
 		"config": "configuration path", "planDigest": "plan digest", "jobId": "identifier",
-		"reservationToken": "reservation token", "devices": "devices", "encryptStorage": "confirmation flags",
+		"devices": "devices", "encryptStorage": "confirmation flags",
 	} {
 		_, err := ParseFirstStartRequest(encode(t, changed(field, 3)))
 		wantError(t, err, want)

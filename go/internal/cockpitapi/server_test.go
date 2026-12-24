@@ -594,11 +594,11 @@ func TestFirstRunRejectsLooseSubmissionsBeforeAnyState(t *testing.T) {
 	}
 }
 
-func TestFirstRunRouteRejectsStaleDigestBeforeReservation(t *testing.T) {
+func TestFirstRunRouteRejectsStaleDigestBeforeTheLockProbe(t *testing.T) {
 	env := newTestEnv(t)
 	env.idleHost()
 	env.prepare(map[string]any{"status": "ready", "planDigest": repeat("c", 64)})
-	env.app.ReserveOperation = nil
+	env.app.OperationFree = nil
 	_, socket := liveServer(t, env)
 	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
 	if got.status != 400 || !strings.Contains(got.body["error"].(string), "plan is stale") {
@@ -1141,15 +1141,14 @@ func TestManualRecoveryIsVisibleAndBlocksSubmissionUntilAcknowledged(t *testing.
 	env.idleHost()
 	status := map[string]any{"status": "manual-recovery-required", "message": "Setup needs manual recovery", "setupJournal": map[string]any{"step": "identity-database-regeneration"}}
 	env.prepare(status)
-	reserved := 0
-	env.app.ReserveOperation = nil
+	env.app.OperationFree = nil
 	_, socket := liveServer(t, env)
 	got := exchange(t, socket, "GET", "/setup/api/first-start", nil, "", "")
 	if got.status != 200 || got.body["status"] != "manual-recovery-required" || got.body["planDigest"] != nil {
 		t.Fatalf("%+v", got)
 	}
 	got = exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
-	if got.status != 400 || !strings.Contains(got.body["error"].(string), "needs manual recovery") || reserved != 0 {
+	if got.status != 400 || !strings.Contains(got.body["error"].(string), "needs manual recovery") {
 		t.Fatalf("%+v", got)
 	}
 	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status != 404 {

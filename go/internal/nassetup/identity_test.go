@@ -24,7 +24,7 @@ func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, error) {
 func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
 	proof, runner, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
 	mustOK(t, err)
-	if !proof.retired() || runner.calls[0].line() != "env "+oplockEnv()+" nas-identity-sync retire-setup-application" {
+	if !proof.retired() || runner.calls[0].line() != "nas-identity-sync retire-setup-application" {
 		t.Fatalf("%+v %v", proof, runner.lines())
 	}
 }

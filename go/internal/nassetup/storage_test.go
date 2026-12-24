@@ -284,8 +284,6 @@ func TestStorageRuntimeUnlocksOnlyWhenEncryptionWasSelected(t *testing.T) {
 	}
 }
 
-func oplockEnv() string { return "NAS_OPERATION_COORDINATION_TOKEN=" + testToken }
-
 func TestStorageReadinessFailsClosed(t *testing.T) {
 	probe := func(pool, dataset bool, mountCode int) (*Setup, *fakeRunner) {
 		s, runner, _ := newTestSetup(t)
