@@ -115,7 +115,7 @@ record managed-apply-journal journalctl -b --no-pager -n 2000 -o short-iso-preci
   -u nas-managed-services-reconcile.service -u nas-v2-apply-failed.service \
   -u 'nas-v2-apply-rollback-*.service' \
   -u nas-managed-services-dirty.service -u caddy.service -u nas-caddy.service \
-  -u nas-cockpit-sso.service -u cockpit.service -u 'cockpit-wsinstance*.service'
+  -u nas-cockpit-sso.service -u nas-cockpit-gate.service -u cockpit.service -u 'cockpit-wsinstance*.service'
 record process-waits ps -eo user,pid,ppid,stat,wchan:32,comm
 record pending-systemd-jobs systemctl list-jobs --no-pager
 record failed-units systemctl --failed --no-legend --plain --no-pager

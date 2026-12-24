@@ -11,7 +11,7 @@ in
     title = "NAS Cockpit";
     handler = adminPage {
       name = "cockpit";
-      upstream = "unix//run/nas-cockpit-sso/ws.sock";
+      upstream = "unix//run/nas-cockpit-sso/gate.sock";
       proxy = ''
         header_up X-Forwarded-Proto https
         header_up X-Forwarded-Prefix /cockpit

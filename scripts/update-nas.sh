@@ -400,7 +400,7 @@ health_check() {
 
   listener_present 22 || { echo "sshd is not listening" >&2; return 1; }
   if $protected_was_active; then
-    for unit in postgresql.service authentik-worker.service authentik.service nas-cockpit-sso.socket nas-cockpit-sso.service caddy.service; do
+    for unit in postgresql.service authentik-worker.service authentik.service nas-cockpit-sso.socket nas-cockpit-sso.service nas-cockpit-gate.service caddy.service; do
       systemctl is-active --quiet "$unit" || { echo "$unit is not active" >&2; return 1; }
     done
     application_health --wait || return 1

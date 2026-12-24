@@ -19,4 +19,6 @@ entries:
         - authentik_core.change_group
         - authentik_core.enable_group_superuser
         - authentik_core.view_token
+        # nas-cockpit-gate ends a root session when its sign-in ends.
+        - authentik_core.view_authenticatedsession
         - authentik_outposts.view_outpost
