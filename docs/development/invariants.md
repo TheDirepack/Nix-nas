@@ -20,9 +20,13 @@ Runtime-managed upstream state is authoritative in appliance-managed mode. `nas-
 
 Local console, SSH, or hardware KVM and a local PAM administrator are the recovery plane. CopyParty, Cockpit, and protected services remain stopped until secret activation and storage validation succeed.
 
-After setup, a locked boot runs Authentik in a reduced mode as the first layer in front of unlock. Its secret key is generated per boot under `/run/nas-authentik` and never written to disk. Its only boot-side credential is the least-privilege embedded-outpost token. Caddy serves only Authentik sign-in and the `/unlock/` page and API; both sit behind forward-auth and an explicit `nas_admin` check. The Authentik user and admin interfaces redirect to `/unlock/`, and no other route is proxied.
+After setup, a locked boot runs Authentik in a reduced mode as the first layer in front of unlock. Its secret key is generated per boot under `/run/nas-authentik` and never written to disk. Its only boot-side credential is the least-privilege embedded-outpost token. Caddy serves only Authentik sign-in and the `/unlock/` page and API; both sit behind forward-auth and an explicit `nas_admin` check. Authentik answers only on the paths a sign-in needs (`signInMatcher` in `modules/nas/config/caddy-bootstrap.nix`): the flow pages and their executor, static files, branding, the entry and exit of the sign-in flow, and the two addresses the outpost sends the browser to. Every other path, its user and admin interfaces and the rest of its API included, redirects to `/unlock/`. Extend that list only after checking the Authentik source of the pinned version.
 
 `nas-unlock-api` accepts one bounded password as the raw request body, requires a same-origin request, serializes attempts, backs off after failures, and passes the password to `nas-secrets activate-stdin` on stdin. Activation layers the KeePass environment over the boot key and restarts Authentik, which ends every pre-unlock session. If Authentik or the outpost is unavailable, Caddy falls back to the static notice that points to the recovery console.
+
+`nas-unlock-api` trusts Caddy for the identity. It accepts connections only from UID 0 and the user of Caddy (`SO_PEERCRED`), on a socket that only root and the group of Caddy can open. The headers `Remote-User` and `Remote-Groups` carry no signature, so whoever controls Caddy or root can claim any administrator. Such an attacker could also read the password, because Caddy ends the TLS connection. The checks of `nas_admin`, of `Origin` and of the body limit hold against a browser and against every other local user. `nas-cockpit-api` checks its peer in the same way.
+
+The unlock body, cookies and credentials must not reach a log. Caddy logs no bodies and redacts `Cookie` and `Authorization`; `caddyLogFormat` removes the setup capability and the ntfy login from every log of Caddy, its error log included. `nas-unlock-api` logs the name of the Authentik user, the outcome and the error lines of `nas-secrets`, never the request.
 
 An Authentik administrator is not automatically a Linux/PAM administrator. Browser unlock lets `nas_admin` members supply the KeePass password; it grants no PAM or shell authority.
 
@@ -31,13 +35,15 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - `nas_admin` is the only Authentik superuser group and must retain at least one enabled explicit member.
 - Identity-protected V2 routes require `application.<service>.<capability>` membership or `nas_admin`; the compiler never assigns membership.
 - Authentik and the identity synchronizer own disabled-account enforcement; retired allow/deny groups are not V2 route grants.
-- Caddy strips client-supplied identity headers before trusted forward-auth headers are used.
+- Caddy strips client-supplied identity headers before trusted forward-auth headers are used. It also strips what a client says about the original request (`Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`); a backend gets those values from Caddy alone.
+- The cookies of Authentik (`authentik_*`) reach only Authentik and its outpost. Every route to another backend removes them after forward-auth, because a backend that sees them can act as the user everywhere.
+- The rules shared by all sites are in `services/nas_policy/proxy-policy.caddy`. A rule that must run before the routes needs a directive that Caddy sorts before `handle`; the order in the file does not decide it.
 - Cockpit privileged actions use a fixed allow-list and validated arguments.
 - `nas-v2` is one binary with several names. Nix grants each caller one name with fixed arguments; a sudo or Cockpit entry for one of them must never allow another subcommand.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
 - Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. The V2 compiler rejects every route to its socket and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
-- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table limits who may connect to credential-less loopback admin APIs.
+- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table admits only the listed service users to loopback listeners without a login. A new client of such a listener must be added there. Authentik believes the forwarding headers of `127.0.0.2` alone, an address only Caddy may use. Grafana listens on a Unix socket that only its group, which Caddy joins, can open.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
 
 ## Secrets and privileged input
