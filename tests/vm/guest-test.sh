@@ -1638,7 +1638,7 @@ for unit in \
 done
 wait_http http://127.0.0.1:8428/victoriametrics/ping
 wait_http http://127.0.0.1:9093/-/ready
-wait_http http://127.0.0.1:3000/api/health
+wait_http http://grafana/api/health --unix-socket /run/grafana/grafana.sock
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:2586/v1/health || fail "ntfy is not healthy"
 curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
   "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \

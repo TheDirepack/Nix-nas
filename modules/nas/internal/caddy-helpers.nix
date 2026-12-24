@@ -1,6 +1,6 @@
 args:
 let
-  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg;
+  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath caddyLoopbackAddress cfg;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
   caddyForwardAuth = ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}
@@ -44,6 +44,9 @@ let
         header_up Host {http.request.host}
         header_up X-Forwarded-Proto https
         header_up X-Forwarded-For {remote_host}
+        transport http {
+          local_address ${caddyLoopbackAddress}
+        }
       }
     '';
   in ''

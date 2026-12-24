@@ -8,12 +8,17 @@ let
   cockpit = services.nas-cockpit-sso.serviceConfig;
   bindsLowPort = unit: lib.elem "CAP_NET_BIND_SERVICE" (lib.toList (unit.serviceConfig.AmbientCapabilities or [ ]));
   guard = config.networking.nftables.tables.nas-loopback-guard.content;
-  onlyGuarded = port: lib.hasInfix "tcp dport ${toString port} meta skuid != { 0," guard;
+  uid = name: toString config.users.users.${name}.uid;
+  admits = port: users: lib.hasInfix "tcp dport ${toString port} meta skuid != { ${lib.concatStringsSep ", " ([ "0" ] ++ map uid users)} } reject with tcp reset" guard;
+  obs = config.nas.observability;
 in
 {
   nas.syncthing.enable = lib.mkForce true;
   nas.observability.enable = lib.mkForce true;
   nas.observability.grafana.enable = lib.mkForce true;
+  nas.alerting.enable = lib.mkForce true;
+  nas.observability.ntfy.enable = lib.mkForce true;
+  nas.power.ups.enable = lib.mkForce true;
 
   assertions = [
     {
@@ -32,8 +37,27 @@ in
       message = "boundary: Authentik and its outpost need privileged ports, which local users cannot take over.";
     }
     {
-      assertion = onlyGuarded config.nas.observability.grafana.port && lib.hasInfix "reject with tcp reset" guard;
+      assertion =
+        admits 8384 [ "caddy" "syncthing" ]
+        && admits config.nas.identity.authentikOutpostPort [ "caddy" ]
+        && admits obs.victoriaMetricsPort [ "caddy" "telegraf" "victoriametrics" "grafana" "vmalert-nas" ]
+        && admits obs.vmalertPort [ ]
+        && admits obs.alertmanagerPort [ "caddy" "vmalert-nas" ]
+        && admits obs.alertNtfyBridgePort [ "alertmanager" ]
+        && admits config.nas.power.ups.web.port [ "caddy" ];
       message = "boundary: loopback services without a login must refuse other local users.";
+    }
+    {
+      assertion = lib.all (site: site.logFormat == null) (lib.attrValues config.services.caddy.virtualHosts);
+      message = "boundary: the default log of a Caddy site keeps the setup capability and the ntfy login.";
+    }
+    {
+      # Grafana believes the identity headers of whoever reaches its socket.
+      assertion =
+        config.services.grafana.settings.server.protocol == "socket"
+        && config.services.grafana.settings.server.socket_mode == "0660"
+        && services.caddy.serviceConfig.SupplementaryGroups == [ "grafana" ];
+      message = "boundary: only Caddy may reach Grafana, which has no login of its own.";
     }
     {
       assertion =

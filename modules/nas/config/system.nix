@@ -28,23 +28,50 @@ let
     nasZfsMountCheck
     nasZfsUnlock
     syncthingGuiPort
+    authentikOutpostPort
+    authentikPort
+    caddyLoopbackAddress
+    vaultwardenPort
   ;
   uidOf = name: toString config.users.users.${name}.uid;
-  # Syncthing's GUI/REST API has no credentials and Grafana's auth proxy trusts
-  # identity headers from any 127.0.0.1 client. Only the listed local users may
-  # connect; root stays allowed for reconcilers, readiness probes, and the
-  # on-demand socket proxy.
+  obs = cfg.observability;
+  upsWeb = cfg.power.ups.web;
+  caddyUser = config.services.caddy.user;
+  # These listeners ask no local client for a credential, or believe what it says
+  # about the original request. Only the listed users may connect. Root stays
+  # allowed for reconcilers and readiness probes. A service that probes itself
+  # lists its own user.
   loopbackClientGuards =
     lib.optional cfg.syncthing.enable {
       port = syncthingGuiPort;
-      users = [ config.services.caddy.user config.services.syncthing.user ];
+      users = [ caddyUser config.services.syncthing.user ];
     }
-    ++ lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) {
-      port = cfg.observability.grafana.port;
-      users = [ config.services.caddy.user ];
-    };
+    ++ [ { port = authentikOutpostPort; users = [ caddyUser ]; } ]
+    ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; }
+    ++ lib.optional obs.enable {
+      port = obs.victoriaMetricsPort;
+      users = [ caddyUser "telegraf" "victoriametrics" ]
+        ++ lib.optional obs.grafana.enable "grafana"
+        ++ lib.optional cfg.alerting.enable "vmalert-nas";
+    }
+    ++ lib.optionals (obs.enable && cfg.alerting.enable) [
+      { port = obs.vmalertPort; users = [ ]; }
+      { port = obs.alertmanagerPort; users = [ caddyUser "vmalert-nas" ]; }
+      { port = obs.alertNtfyBridgePort; users = [ "alertmanager" ]; }
+    ]
+    ++ lib.optional (cfg.power.ups.enable && upsWeb.enable) { port = upsWeb.port; users = [ caddyUser ]; };
   loopbackGuardRule = guard: ''
-    oifname "lo" tcp dport ${toString guard.port} meta skuid != { 0, ${lib.concatMapStringsSep ", " uidOf guard.users} } reject with tcp reset
+    oifname "lo" tcp dport ${toString guard.port} meta skuid != { ${lib.concatStringsSep ", " ([ "0" ] ++ map uidOf guard.users)} } reject with tcp reset
+  '';
+  # Authentik believes the forwarding headers of this source address alone.
+  authentikProxyRule = ''
+    oifname "lo" ip saddr ${caddyLoopbackAddress} tcp dport ${toString authentikPort} meta skuid != { 0, ${uidOf caddyUser} } reject with tcp reset
+  '';
+  # The NUT web interface shares the host network, because upsd listens on
+  # loopback only. It may open connections to upsd and to nothing else.
+  upsWebNeedsDns = builtins.match "[0-9.]+|[0-9a-fA-F:]+" upsWeb.upsdAddress == null;
+  upsWebRules = lib.optionalString (cfg.power.ups.enable && upsWeb.enable) ''
+    meta skuid ${uidOf "nut-webgui"} ct state new meta l4proto . th dport != { tcp . ${toString upsWeb.upsdPort}${lib.optionalString upsWebNeedsDns ", udp . 53, tcp . 53"} } reject
   '';
   copypartyUserSeed = pkgs.writeText "00-local-overrides.conf" ''
     # Mutable seed; edit through /shares/admin/copyparty-config and reload CopyParty.
@@ -100,13 +127,15 @@ in
     };
     # The loopback guard protects local authority, not network exposure, so it
     # stays on when the operator disables the NAS firewall.
-    networking.nftables.enable = lib.mkIf (cfg.networking.firewall.enable || loopbackClientGuards != [ ]) true;
-    networking.nftables.tables.nas-loopback-guard = lib.mkIf (loopbackClientGuards != [ ]) {
+    networking.nftables.enable = true;
+    networking.nftables.tables.nas-loopback-guard = {
       family = "inet";
       content = ''
         chain output {
           type filter hook output priority filter; policy accept;
           ${lib.concatMapStrings loopbackGuardRule loopbackClientGuards}
+          ${authentikProxyRule}
+          ${upsWebRules}
         }
       '';
     };

@@ -18,6 +18,7 @@ let
     authentikApiTokenFile
     authentikPort
     authentikOutpostPort
+    caddyLoopbackAddress
     nasAuthentikBlueprints
     cockpitNasPlugin
     cockpitPort
@@ -58,7 +59,7 @@ let
       http = [ ];
       https = [ ];
       metrics = [ ];
-      trusted_proxy_cidrs = [ "127.0.0.1/32" "::1/128" ];
+      trusted_proxy_cidrs = [ "${caddyLoopbackAddress}/32" ];
     };
     web.path = cfg.identity.authentikPath;
     storage = {
