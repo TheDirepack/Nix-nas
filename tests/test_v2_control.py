@@ -181,6 +181,42 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             )
             self.assertEqual(repaired.returncode, 0, repaired.stderr)
 
+    def test_review_names_new_access_and_saves_nothing(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            systemctl = systemctl_fixture(root)
+            before = desired.read_text()
+            document = json.loads(control_call(desired, effective, "document").stdout)
+            changed = document["files"][0]["document"]
+            changed["services"]["web"] = {
+                "name": "Web",
+                "workload": {"kind": "daemon"},
+                "runtime": {"type": "oci", "image": "example"},
+                "routes": {
+                    "web": {
+                        "target": {"type": "http", "port": 8080},
+                        "exposure": {"type": "path", "paths": ["/web"]},
+                        "auth": {"mode": "public"},
+                    }
+                },
+            }
+            command = ("review-json-document", "-", document["revision"])
+            result = control_call(desired, effective, *command, data=json.dumps(changed), systemctl=systemctl)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # The accepted rights of the other service are no news.
+            self.assertEqual(
+                [(fact["service"], fact["kind"]) for fact in json.loads(result.stdout)["review"]],
+                [("web", "public-route")],
+            )
+            stale = control_call(desired, effective, command[0], "-", "0" * 64, data=json.dumps(changed))
+            self.assertIn("revision conflict", stale.stderr)
+            changed["services"]["web"]["runtime"] = {"type": "unknown"}
+            refused = control_call(desired, effective, *command, data=json.dumps(changed))
+            self.assertEqual(refused.returncode, 1)
+            self.assertEqual(desired.read_text(), before)
+            self.assertFalse((root / "calls").exists())
+
     def test_document_and_replace_require_exact_revision(self):
         for command in ("replace-document", "replace-json-document"):
             with self.subTest(command=command), tempfile.TemporaryDirectory() as raw:

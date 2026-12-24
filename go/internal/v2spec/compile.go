@@ -196,5 +196,6 @@ func Plan(effective map[string]any) map[string]any {
 	return object{
 		"schemaVersion": 1, "generation": effective["generation"], "runtime": runtimes, "systemd": systemd,
 		"authentik": authentik, "caddy": caddy, "network": networking, "storageBackup": storage,
+		"review": Review(effective),
 	}
 }
