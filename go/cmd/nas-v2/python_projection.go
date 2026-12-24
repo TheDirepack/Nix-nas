@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 // The application source is copied into its image, so it stays small enough to
@@ -150,7 +150,7 @@ func pythonBuildUnit(id, containerfile, source string, unit []string) (string, e
 func pythonImage(id string) string { return "localhost/nas-v2-python-" + id + ":latest" }
 
 func pythonContainerLines(id string, runtime pythonRuntime) ([]string, error) {
-	if !v2service.PythonIdentity(int(runtime.UID), int(runtime.GID), false) {
+	if !workloadrule.PythonIdentity(int(runtime.UID), int(runtime.GID), false) {
 		return nil, errors.New("a Python application may not run as root")
 	}
 	argv := []string{"-m", runtime.Entrypoint.Module}

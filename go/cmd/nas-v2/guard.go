@@ -16,9 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const (
@@ -98,7 +99,7 @@ func normalizeGuardUnit(unit string) (string, error) {
 	case ".timer", ".service":
 		unit = strings.TrimSuffix(unit, extension)
 	}
-	if !v2request.SafeSystemdUnitToken(unit) || unit == "." || unit == ".." {
+	if !nativerule.SafeSystemdUnitToken(unit) || unit == "." || unit == ".." {
 		return "", fmt.Errorf("unsafe guard unit name: %q", unit)
 	}
 	return unit, nil
@@ -133,7 +134,7 @@ func (guard rollbackGuard) write(record *guardRecord) error {
 }
 
 func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) {
-	lock, err := v2store.Lock(guard.path(), -1)
+	lock, err := desiredstate.Lock(guard.path(), -1)
 	if err != nil {
 		return err
 	}
@@ -204,7 +205,7 @@ func (guard rollbackGuard) observe(ctx context.Context, record *guardRecord) (gu
 	if err != nil {
 		return observed, err
 	}
-	if record == nil || record.State != v2request.RollbackArmed {
+	if record == nil || record.State != guardrule.RollbackArmed {
 		return observed, nil
 	}
 	if suffix, managed := strings.CutPrefix(guard.unit, defaultGuardUnit+"-"); managed && len(suffix) == 12 {
@@ -240,7 +241,7 @@ func (guard rollbackGuard) observe(ctx context.Context, record *guardRecord) (gu
 
 func (guard rollbackGuard) terminalError(state string) error {
 	switch state {
-	case v2request.RollbackClaimed:
+	case guardrule.RollbackClaimed:
 		return fmt.Errorf("rollback already claimed/running for guard: %s", guard.unit)
 	case guardCompleted, guardFailed:
 		return fmt.Errorf("rollback already %s for guard: %s", state, guard.unit)
@@ -261,7 +262,7 @@ func normalizedRollbackCommand(command []string) ([]string, error) {
 	}
 	command[0] = pinned.String()
 	for _, arg := range command {
-		if !v2request.SafeDirectiveValue(arg) {
+		if !nativerule.SafeDirectiveValue(arg) {
 			return nil, errors.New("rollback command contains a forbidden control character")
 		}
 	}
@@ -293,11 +294,11 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 		}
 		if prior != nil {
 			switch prior.State {
-			case v2request.RollbackArmed:
+			case guardrule.RollbackArmed:
 				if observed.Condition != guardOrphaned {
 					return fmt.Errorf("guard already armed (%s): %s", observed.Condition, guard.unit)
 				}
-			case v2request.RollbackClaimed:
+			case guardrule.RollbackClaimed:
 				return fmt.Errorf("guard already active (state=%s): %s", prior.State, guard.unit)
 			case guardCompleted, guardFailed:
 				return fmt.Errorf("unresolved prior guard outcome (state=%s): %s; collect it first", prior.State, guard.unit)
@@ -316,7 +317,7 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 			return fmt.Errorf("rollback timer is already armed: %s", guard.timer())
 		}
 		record := guard.startedRecord(command)
-		record.State, record.TimeoutSeconds, record.TimerPending = v2request.RollbackArmed, seconds, true
+		record.State, record.TimeoutSeconds, record.TimerPending = guardrule.RollbackArmed, seconds, true
 		if err := guard.write(record); err != nil {
 			return err
 		}
@@ -336,7 +337,7 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 		return nil, err
 	}
 	return map[string]any{"ok": true, "armed": true, "unit": guard.unit, "timer": guard.timer(),
-		"state": v2request.RollbackArmed, "stateDir": guard.directory, "timeoutSeconds": seconds, "rollbackCommand": command}, nil
+		"state": guardrule.RollbackArmed, "stateDir": guard.directory, "timeoutSeconds": seconds, "rollbackCommand": command}, nil
 }
 
 func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
@@ -344,7 +345,7 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 		if record == nil {
 			return fmt.Errorf("no durable guard state for %s; refusing to report success from unit activity alone", guard.unit)
 		}
-		if record.State != v2request.RollbackArmed {
+		if record.State != guardrule.RollbackArmed {
 			return guard.terminalError(record.State)
 		}
 		check := func() error {
@@ -439,12 +440,12 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			outcome = record.State
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
-		next, selected := v2request.ClaimRollback(present, outcome, matches, recoveryHook)
+		next, selected := guardrule.ClaimRollback(present, outcome, matches, recoveryHook)
 		if !selected {
 			switch outcome {
 			case guardCancelled, guardCompleted, guardFailed, guardCollected:
 				return nil
-			case v2request.RollbackArmed:
+			case guardrule.RollbackArmed:
 				return errors.New("rollback command differs from the armed guard")
 			default:
 				return guard.terminalError(outcome)
@@ -466,7 +467,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 		claimed = true
 		return persistClaim(record)
 	})
-	if !v2request.RollbackExecutionAllowed(claimed, err == nil) {
+	if !guardrule.RollbackExecutionAllowed(claimed, err == nil) {
 		if err != nil {
 			return nil, err
 		}
@@ -485,7 +486,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 		outcome = guardFailed
 	}
 	err = guard.transaction(func(record *guardRecord) error {
-		if record == nil || record.State != v2request.RollbackClaimed || record.PID != os.Getpid() {
+		if record == nil || record.State != guardrule.RollbackClaimed || record.PID != os.Getpid() {
 			return errors.New("durable rollback claim changed before recording its outcome")
 		}
 		record.State, record.ExitCode, record.OutputTail = outcome, &exitCode, &output
@@ -505,11 +506,11 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 		}
 		prior = record.State
 		switch prior {
-		case v2request.RollbackClaimed:
+		case guardrule.RollbackClaimed:
 			return fmt.Errorf("cannot collect active guard (state=%s): %s", prior, guard.unit)
 		case guardCollected:
 			return guard.terminalError(prior)
-		case v2request.RollbackArmed, guardCancelled, guardCompleted, guardFailed:
+		case guardrule.RollbackArmed, guardCancelled, guardCompleted, guardFailed:
 		default:
 			return guard.terminalError(prior)
 		}
@@ -517,7 +518,7 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 		if err != nil {
 			return err
 		}
-		if (prior == v2request.RollbackArmed && observed.Condition != guardOrphaned) || observed.Service.active() {
+		if (prior == guardrule.RollbackArmed && observed.Condition != guardOrphaned) || observed.Service.active() {
 			return fmt.Errorf("cannot collect guard (state=%s, condition=%s): %s", prior, observed.Condition, guard.unit)
 		}
 		if observed.Timer.active() {

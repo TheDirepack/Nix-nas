@@ -12,13 +12,13 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 func safeReconcileUnit(unit string) bool {
-	return projectionUnit(unit) && len(unit) > len(filepath.Ext(unit)) && v2request.SafeSystemdUnitToken(unit)
+	return projectionUnit(unit) && len(unit) > len(filepath.Ext(unit)) && nativerule.SafeSystemdUnitToken(unit)
 }
 
 // protectedTarget is the one appliance unit the projection itself drops into.
@@ -27,7 +27,7 @@ const protectedTarget = "nas-protected-services.target"
 // reconcileOwnable reports whether the reconciler may link, start or stop the
 // unit: one V2 generated or a document adopted, never an appliance unit.
 func reconcileOwnable(unit string) bool {
-	return safeReconcileUnit(unit) && v2service.Owned(unit)
+	return safeReconcileUnit(unit) && workloadrule.Owned(unit)
 }
 
 type reconcileLink struct {
@@ -118,7 +118,7 @@ func (runtime runtimeProjection) unit(relative string) (string, error) {
 	if id, ok := inputrule.Generated(relative, "nas-v2-snet-", ".network"); ok {
 		return "nas-v2-session-" + id + ".target", nil
 	}
-	if !projectionQuadlet(relative) || !strings.HasPrefix(relative, "nas-v2-") || !v2request.SafeSystemdUnitToken(relative) {
+	if !projectionQuadlet(relative) || !strings.HasPrefix(relative, "nas-v2-") || !nativerule.SafeSystemdUnitToken(relative) {
 		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)
 	}
 	suffix := filepath.Ext(relative)

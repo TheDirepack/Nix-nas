@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // composeModel is the part of the Compose specification that V2 translates to
@@ -336,7 +336,7 @@ func readComposeSource(appRoot, id, source string) (composeModel, error) {
 	if err != nil {
 		return fault(err)
 	}
-	document, err := v2spec.ParseComposeDocument(raw)
+	document, err := appspec.ParseComposeDocument(raw)
 	if err != nil {
 		return fault(err)
 	}

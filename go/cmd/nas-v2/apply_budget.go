@@ -11,7 +11,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 )
 
 const (
@@ -130,7 +130,7 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 	return applyBudget{CommandSeconds: command, TransactionSeconds: transaction}, nil
 }
 
-func budgetServices(snapshot v2store.Snapshot) (map[string]budgetService, error) {
+func budgetServices(snapshot desiredstate.Snapshot) (map[string]budgetService, error) {
 	document, err := snapshot.Document()
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func budgetServices(snapshot v2store.Snapshot) (map[string]budgetService, error)
 }
 
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
-	snapshot, err := v2store.Read(desired)
+	snapshot, err := desiredstate.Read(desired)
 	if err != nil {
 		return applyBudget{}, err
 	}

@@ -38,11 +38,11 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
-| `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
+| `nas-v2` | `appspec`, `desiredstate`, `rootedfs` | Managed Services V2, see below |
 
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
-## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
+## Verified rules (`go/internal/*rule`)
 
 These packages take facts and return a decision. They do no I/O. Another package gathers the facts and acts on the answer. Put a new decision here and a new grammar for input in `inputrule`; do not write a regular expression.
 
@@ -57,7 +57,10 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
-| `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
+| `documentrule` | names and size of the desired-state files |
+| `claimrule`, `workloadrule` | paths, devices, networks, routes and units of applications |
+| `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
+| `generationrule`, `guardrule` | which generation is published, and when a change is rolled back |
 
 ## Managed Services V2 (`go/cmd/nas-v2/`)
 
@@ -74,7 +77,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
 | `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
 
-`v2spec` parses, validates and normalizes the documents; `v2store` reads and replaces the files under a lock.
+`appspec` parses, validates and normalizes the documents; `desiredstate` reads and replaces the files under a lock.
 
 An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 

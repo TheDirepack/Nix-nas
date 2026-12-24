@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 type seedOptions struct {
@@ -38,7 +38,7 @@ func removeDurableMarker(path string) error {
 
 // seedAuthority creates the first authority. An existing one always wins.
 func seedAuthority(options seedOptions) (seedResult, error) {
-	lock, err := v2store.Lock(options.Desired, -1)
+	lock, err := desiredstate.Lock(options.Desired, -1)
 	if err != nil {
 		return seedResult{}, err
 	}
@@ -66,11 +66,11 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	if err != nil {
 		return seedResult{}, err
 	}
-	files, err := v2store.Applications(baseline)
+	files, err := desiredstate.Applications(baseline)
 	if err != nil {
 		return seedResult{}, err
 	}
-	if _, err := v2store.Create(options.Desired, files, gid); err != nil {
+	if _, err := desiredstate.Create(options.Desired, files, gid); err != nil {
 		return seedResult{}, err
 	}
 	services := len(statusMap(effective["services"]))

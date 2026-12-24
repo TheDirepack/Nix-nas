@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 // sandboxProtectedPrefixes are host paths a sandbox may never make writable or
@@ -28,7 +28,7 @@ var sandboxProtectedPrefixes = []string{
 // validateSandboxPath rejects mount-option injection, traversal and host
 // control-plane paths in a sandbox writable path or tmpfs mount.
 func validateSandboxPath(label, value string) (string, error) {
-	if !v2request.SafeSandboxMount(value) {
+	if !nativerule.SafeSandboxMount(value) {
 		if value == "/" {
 			return "", fmt.Errorf("%s may not be the filesystem root", label)
 		}
@@ -80,7 +80,7 @@ func (service systemdService) onDemand() bool {
 }
 
 func systemdDescription(value, label string) (string, error) {
-	if !v2request.SafeDirectiveValue(value) {
+	if !nativerule.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", label)
 	}
 	return strings.ReplaceAll(value, "%", "%%"), nil

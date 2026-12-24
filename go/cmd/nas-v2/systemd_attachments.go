@@ -9,8 +9,8 @@ import (
 	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 type systemdAttachmentInput struct {
@@ -30,7 +30,7 @@ type systemdAttachmentInput struct {
 }
 
 func systemdAttachmentPath(value, field string) (string, error) {
-	if !v2request.SafeDirectiveValue(value) {
+	if !nativerule.SafeDirectiveValue(value) {
 		return "", errors.New("systemd attachment path contains a forbidden control character")
 	}
 	path, err := syspath.NewAbs(value)
@@ -44,7 +44,7 @@ func systemdAttachmentPath(value, field string) (string, error) {
 }
 
 func systemdAttachmentQuote(line string) string {
-	return string(v2request.QuoteUnit(line, false))
+	return string(nativerule.QuoteUnit(line, false))
 }
 
 // systemdBind quotes each path of a bind pair on its own: systemd does not

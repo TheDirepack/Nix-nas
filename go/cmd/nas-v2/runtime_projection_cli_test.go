@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 // writeRuntimeProjectionFixture writes a service source file beneath root and
@@ -410,7 +410,7 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 		"Network=nas-v2-net-web.network\n",
 		"PublishPort=9090:9091/tcp\n",
 		"PublishPort=6000-6010:6000-6010/udp\n",
-		"PublishPort=" + v2spec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
+		"PublishPort=" + appspec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
 		"Volume=/srv/nas/demo/data:/srv/data:rw\n",
 		"EnvironmentFile=\"/run/nas-secrets/token\"\n",
 		"PodmanArgs=--cpus=0.5\n",

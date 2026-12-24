@@ -12,9 +12,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 )
 
 var managedSchemaSHA256 string
@@ -42,7 +42,7 @@ func initialOfflineOptions() offlineOptions {
 		platform = ""
 	}
 	return offlineOptions{
-		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2request.DefaultAuthority)),
+		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", documentrule.DefaultAuthority)),
 		schema:   environmentOr("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		platform: platform,
 	}
@@ -54,12 +54,12 @@ func compileDocument(document map[string]any, options offlineOptions, resolveDev
 
 // compileAvailable leaves out the applications that tolerate accepts when the
 // platform lacks a capability or a GPU that they need.
-func compileAvailable(document map[string]any, options offlineOptions, resolveDevices bool, tolerate v2spec.Tolerate) (map[string]any, error) {
+func compileAvailable(document map[string]any, options offlineOptions, resolveDevices bool, tolerate appspec.Tolerate) (map[string]any, error) {
 	schema, err := loadOfflineSchema(options.schema)
 	if err != nil {
 		return nil, err
 	}
-	var inventory v2spec.Platform
+	var inventory appspec.Platform
 	if options.platform != "" {
 		if err := readDescriptor(options.platform, &inventory); err != nil {
 			return nil, fmt.Errorf("unable to read platform capability inventory: %w", err)
@@ -73,19 +73,19 @@ func compileAvailable(document map[string]any, options offlineOptions, resolveDe
 		return nil, err
 	}
 	if resolveDevices && options.platform != "" {
-		if err := v2spec.ResolveAccelerators(effective, inventory, tolerate); err != nil {
+		if err := appspec.ResolveAccelerators(effective, inventory, tolerate); err != nil {
 			return nil, err
 		}
 	}
 	return effective, nil
 }
 
-func loadOfflineSchema(path string) (*v2spec.Schema, error) {
+func loadOfflineSchema(path string) (*appspec.Schema, error) {
 	raw, err := readInstalledSchema(path)
 	if err != nil {
 		return nil, err
 	}
-	return v2spec.LoadSchema(bytes.NewReader(raw))
+	return appspec.LoadSchema(bytes.NewReader(raw))
 }
 
 func readInstalledSchema(path string) ([]byte, error) {
@@ -118,7 +118,7 @@ func readOfflineDocument(path string) (map[string]any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	snapshot, err := v2store.Read(resolved)
+	snapshot, err := desiredstate.Read(resolved)
 	if err != nil {
 		return nil, "", err
 	}
@@ -142,7 +142,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	var appRoot string
 	if command == "validate" {
 		flags.BoolVar(&sources, "sources", false, "also check the Quadlet, Compose and VM sources")
-		flags.StringVar(&appRoot, "app-root", v2spec.AppRoot, "root of per-service source directories")
+		flags.StringVar(&appRoot, "app-root", appspec.AppRoot, "root of per-service source directories")
 	}
 	noPlatform := flags.Bool("no-platform", false, "compile without platform capabilities")
 	if err := flags.Parse(args); err != nil {
@@ -167,10 +167,10 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	var err error
 	if options.spec == "" {
 		var raw []byte
-		if raw, err = v2spec.ReadYAML(input); err == nil {
+		if raw, err = appspec.ReadYAML(input); err == nil {
 			digest := sha256.Sum256(raw)
 			revision = hex.EncodeToString(digest[:])
-			document, err = v2spec.Parse(raw)
+			document, err = appspec.Parse(raw)
 		}
 	} else {
 		document, revision, err = readOfflineDocument(options.spec)
@@ -189,13 +189,13 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		output := effective
 		switch command {
 		case "validate":
-			output = map[string]any{"ok": true, "schemaVersion": effective["schemaVersion"], "review": v2spec.Review(effective)}
+			output = map[string]any{"ok": true, "schemaVersion": effective["schemaVersion"], "review": appspec.Review(effective)}
 		case "plan":
-			output = v2spec.Plan(effective)
+			output = appspec.Plan(effective)
 		case "compile-snapshot":
 			provenance := map[string]string{"desiredSha256": revision}
 			effective["provenance"] = provenance
-			plan := v2spec.Plan(effective)
+			plan := appspec.Plan(effective)
 			plan["provenance"] = provenance
 			output = map[string]any{"effective": effective, "plan": plan}
 		}
@@ -209,7 +209,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	}
 	if err != nil {
 		details := map[string]any{"message": err.Error()}
-		var documentErr *v2spec.DocumentError
+		var documentErr *appspec.DocumentError
 		if errors.As(err, &documentErr) {
 			details["type"] = "ManagedServicesV2Error"
 			details["code"] = documentErr.Code

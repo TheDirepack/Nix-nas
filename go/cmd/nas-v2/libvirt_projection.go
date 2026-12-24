@@ -16,7 +16,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 type vmProjectEffective struct {
@@ -215,7 +215,7 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService) error 
 	}
 	used := make(map[[4]string]bool)
 	for _, accelerator := range accelerators {
-		if accelerator.Mode != "passthrough" || !v2service.PCISelector(accelerator.Device) {
+		if accelerator.Mode != "passthrough" || !workloadrule.PCISelector(accelerator.Device) {
 			return errors.New("VM accelerators require passthrough mode and an explicit PCI selector")
 		}
 		var key [4]string

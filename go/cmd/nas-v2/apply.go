@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 type applyOutputs struct {
@@ -133,7 +133,7 @@ func (options managedApply) readApplied() (*reconcileState, error) {
 // runs yet, and one application that is broken must not stop the others. Later
 // applies refuse a change that breaks an application, but still leave out the
 // ones that the boot could not start.
-func (options *managedApply) tolerate(applied *reconcileState) v2spec.Tolerate {
+func (options *managedApply) tolerate(applied *reconcileState) appspec.Tolerate {
 	options.systemd.skipped = map[string]string{}
 	options.systemd.tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
 	return func(id string, reason error) bool {
@@ -162,7 +162,7 @@ func (state *reconcileState) generationsInUse(root string) reconcileSet {
 	return used
 }
 
-func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions, tolerate v2spec.Tolerate) (effective, plan map[string]any, err error) {
+func compileApplySnapshot(snapshot desiredstate.Snapshot, options offlineOptions, tolerate appspec.Tolerate) (effective, plan map[string]any, err error) {
 	source, err := snapshot.Document()
 	if err != nil {
 		return nil, nil, err
@@ -173,7 +173,7 @@ func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions, tol
 	}
 	provenance := map[string]string{"desiredSha256": snapshot.Revision()}
 	effective["provenance"] = provenance
-	plan = v2spec.Plan(effective)
+	plan = appspec.Plan(effective)
 	plan["provenance"] = provenance
 	return effective, plan, nil
 }
@@ -234,12 +234,12 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	return directories, nil
 }
 
-func collectApplyFiles(ctx context.Context, options managedApply, effective map[string]any) ([]v2apply.File, error) {
+func collectApplyFiles(ctx context.Context, options managedApply, effective map[string]any) ([]rootedfs.File, error) {
 	file, err := projectionJSONFile(options.output.effective, 0o640, effective)
 	if err != nil {
 		return nil, err
 	}
-	files := []v2apply.File{file}
+	files := []rootedfs.File{file}
 	var network networkEffective
 	if err := json.Unmarshal(file.Data, &network); err != nil {
 		return nil, err
@@ -307,7 +307,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if err != nil {
 		return err
 	}
-	if err := v2apply.PrepareStorage(ctx, options.systemd.appRoot, storage); err != nil {
+	if err := rootedfs.PrepareStorage(ctx, options.systemd.appRoot, storage); err != nil {
 		return err
 	}
 	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
@@ -334,7 +334,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if err != nil {
 		return err
 	}
-	if err := v2apply.Write(ctx, allocated, append(files, planFile)); err != nil {
+	if err := rootedfs.Write(ctx, allocated, append(files, planFile)); err != nil {
 		return err
 	}
 	publication := generationPublication{Generation: allocated, Root: generations, Current: current,
@@ -343,11 +343,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		latest, err := v2store.Read(options.spec)
+		latest, err := desiredstate.Read(options.spec)
 		if err != nil {
 			return err
 		}
-		if !v2request.MatchesDesiredSnapshot(snapshotDigest, latest.Revision()) {
+		if !generationrule.MatchesDesiredSnapshot(snapshotDigest, latest.Revision()) {
 			return errors.New("desired state changed before generation selection")
 		}
 		return nil
@@ -371,12 +371,12 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 }
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
-	lock, err := v2store.Lock(options.spec, -1)
+	lock, err := desiredstate.Lock(options.spec, -1)
 	if err != nil {
 		return err
 	}
 	defer closeInto(&err, lock)
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil {
 		return err
 	}

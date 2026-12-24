@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
-	snapshot, err := v2store.Read(path)
+	snapshot, err := desiredstate.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
@@ -26,14 +26,14 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := v2spec.LoadSchema(bytes.NewReader(schema)); err != nil {
+	if _, err := appspec.LoadSchema(bytes.NewReader(schema)); err != nil {
 		return nil, err
 	}
 	files := []map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
 		file := map[string]any{"application": strings.TrimSuffix(name, ".yaml"), "yaml": string(snapshot.Files[name])}
 		// The editor can repair a broken file only if it can open it.
-		if content, err := v2spec.Parse(snapshot.Files[name]); err != nil {
+		if content, err := appspec.Parse(snapshot.Files[name]); err != nil {
 			file["error"] = err.Error()
 		} else {
 			file["document"] = editableDocument(content)
@@ -55,7 +55,7 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 
 // editableDocument keeps non-default retired settings so an operator can correct them.
 func editableDocument(document map[string]any) map[string]any {
-	if migrated, err := v2spec.RetireBackupRemote(document); err == nil {
+	if migrated, err := appspec.RetireBackupRemote(document); err == nil {
 		return migrated
 	}
 	return document
@@ -204,7 +204,7 @@ func effectiveStatus(value, desiredServices statusObject) (statusObject, statusO
 }
 
 func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, error) {
-	snapshot, err := v2store.Read(path)
+	snapshot, err := desiredstate.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
@@ -214,7 +214,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 		readable := snapshot
 		readable.Files = maps.Clone(snapshot.Files)
 		maps.DeleteFunc(readable.Files, func(_ string, content []byte) bool {
-			_, err := v2spec.Parse(content)
+			_, err := appspec.Parse(content)
 			return err != nil
 		})
 		if document, err = readable.Document(); err != nil || len(readable.Files) == 0 {
@@ -229,7 +229,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err != nil {
 		return nil, err
 	}
-	document, err = v2spec.RetireBackupRemote(document)
+	document, err = appspec.RetireBackupRemote(document)
 	if err != nil {
 		return nil, err
 	}

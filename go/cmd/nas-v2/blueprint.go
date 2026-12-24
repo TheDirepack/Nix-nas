@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 type blueprintManifest struct {
@@ -65,7 +65,7 @@ func validateBlueprintObjects(groups, applications []string) error {
 	}
 	seenApplications := make(map[string]bool)
 	for _, app := range applications {
-		if !v2request.OwnsBlueprintApplication(app) || seenApplications[app] {
+		if !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
 			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
 		seenApplications[app] = true
@@ -122,7 +122,7 @@ func quotedBlueprint(value string) (string, error) {
 	// PyYAML refuses C0, DEL and C1 controls, and a raw line/paragraph
 	// separator would break the blueprint scalar.
 	if strings.IndexFunc(value, func(character rune) bool {
-		return !v2request.SafeBlueprintRune(character)
+		return !nativerule.SafeBlueprintRune(character)
 	}) >= 0 {
 		return "", errors.New("Authentik blueprint string contains a control character")
 	}
@@ -177,7 +177,7 @@ func blueprintObjects(effective blueprintEffective, publicHost string) (map[stri
 			return nil, nil, errors.New("compiled identity route has an invalid service capability")
 		}
 		slug := "v2-" + route.Service + "-" + route.Route
-		if !v2request.OwnsBlueprintApplication(slug) {
+		if !nativerule.OwnsBlueprintApplication(slug) {
 			return nil, nil, errors.New("generated Authentik application slug is unsafe")
 		}
 		if _, found := applications[slug]; found {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 func TestManagedTimersCarryTheProtectedScope(t *testing.T) {
@@ -79,7 +79,7 @@ func protectedScopeFixture(t *testing.T) (string, systemdProjection) {
 	}
 	root := t.TempDir()
 	appRoot := filepath.Join(root, "apps")
-	document, err := v2spec.Parse(fmt.Appendf(nil, `
+	document, err := appspec.Parse(fmt.Appendf(nil, `
 schemaVersion: 3
 storageResources:
   workspace:

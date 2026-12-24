@@ -174,7 +174,7 @@ class GoToolingTests(unittest.TestCase):
         for include in module["includes"]:
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
-        self.assertIn(go / "internal/v2request", jobs)
+        self.assertIn(go / "internal/nativerule", jobs)
         self.assertIn(go / "internal/hardening", jobs)
         self.assertIn(go / "internal/syspath", jobs)
         self.assertIn(go / "internal/hostfs", jobs)
@@ -229,15 +229,15 @@ class GoToolingTests(unittest.TestCase):
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
             "cmd/nas-v2": {"cleanup.go"},
-            "internal/v2apply": {"v2apply.go"},
-            "internal/v2request": {
+            "internal/rootedfs": {"rootedfs.go"},
+            "internal/documentrule": {"authority.go", "limits.go"},
+            "internal/generationrule": {"publication.go"},
+            "internal/guardrule": {"rollback.go"},
+            "internal/nativerule": {
                 "blueprint.go",
                 "directive.go",
                 "firewall.go",
-                "limits.go",
                 "placeholder.go",
-                "publication.go",
-                "rollback.go",
                 "session.go",
                 "systemd.go",
             },
@@ -655,12 +655,12 @@ exit "$status"
         self.assertEqual(required, sorted(set(required)))
         self.assertEqual(set(required) - self.controlled(controls), set())
         with tempfile.TemporaryDirectory() as raw:
-            copy = pathlib.Path(raw) / "internal/v2service.sh"
+            copy = pathlib.Path(raw) / "internal/workloadrule.sh"
             copy.parent.mkdir()
-            lines = (controls / "internal/v2service.sh").read_text(encoding="utf-8").splitlines(keepends=True)
+            lines = (controls / "internal/workloadrule.sh").read_text(encoding="utf-8").splitlines(keepends=True)
             copy.write_text("".join(line for line in lines if "ComposeTarget" not in line), encoding="utf-8")
-            here = {entry for entry in required if entry.startswith("internal/v2service ")}
-            self.assertEqual(here - self.controlled(pathlib.Path(raw)), {"internal/v2service storage ComposeTarget"})
+            here = {entry for entry in required if entry.startswith("internal/workloadrule ")}
+            self.assertEqual(here - self.controlled(pathlib.Path(raw)), {"internal/workloadrule storage ComposeTarget"})
 
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
@@ -795,23 +795,23 @@ exit "$status"
                 updated = key()
                 self.assertNotEqual(original, updated, changed)
                 original = updated
-            (tree / "internal/v2spec/zz.go").write_text("package v2spec\n", encoding="utf-8")
+            (tree / "internal/appspec/zz.go").write_text("package appspec\n", encoding="utf-8")
             self.assertEqual(original, key(), "packages outside the import closure do not invalidate the unit")
             (tree / "cmd/nas-setup-storage/zz.go").write_text(
-                "package main\nimport _ `github.com/TheDirepack/Nix-nas/go/internal/v2spec`\n",
+                "package main\nimport _ `github.com/TheDirepack/Nix-nas/go/internal/appspec`\n",
                 encoding="utf-8",
             )
             original = key()
-            (tree / "internal/v2spec/zz.go").write_text("package v2spec\n// cached dependency\n", encoding="utf-8")
+            (tree / "internal/appspec/zz.go").write_text("package appspec\n// cached dependency\n", encoding="utf-8")
             self.assertNotEqual(original, key(), "raw string imports enter the cache key")
             (tree / "cmd/nas-setup-storage/zz.go").unlink()
             (tree / "cmd/nas-setup-storage/zz.gobra").write_text(
-                'package main\nimport "github.com/TheDirepack/Nix-nas/go/internal/v2spec"\n',
+                'package main\nimport "github.com/TheDirepack/Nix-nas/go/internal/appspec"\n',
                 encoding="utf-8",
             )
             original = key()
-            (tree / "internal/v2spec/zz.go").write_text(
-                "package v2spec\n// local specification dependency\n", encoding="utf-8"
+            (tree / "internal/appspec/zz.go").write_text(
+                "package appspec\n// local specification dependency\n", encoding="utf-8"
             )
             self.assertNotEqual(original, key(), "imports in local Gobra files enter the cache key")
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 func splitEditorFixture(t *testing.T) offlineOptions {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "services")
-	if _, err := v2store.Create(path, v2store.Files{"alpha.yaml": []byte(editorAlpha), "beta.yaml": []byte(editorBeta)}, os.Getegid()); err != nil {
+	if _, err := desiredstate.Create(path, desiredstate.Files{"alpha.yaml": []byte(editorAlpha), "beta.yaml": []byte(editorBeta)}, os.Getegid()); err != nil {
 		t.Fatal(err)
 	}
 	return offlineOptions{spec: path, schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
@@ -26,7 +26,7 @@ func splitEditorFixture(t *testing.T) offlineOptions {
 
 func editorRevision(t *testing.T, options offlineOptions) string {
 	t.Helper()
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestApplicationEditChangesOnlyItsFile(t *testing.T) {
 	if _, err := replaceDesiredInput(strings.NewReader(edited), options, documentInput{revision: stale, application: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil || string(snapshot.Files["alpha.yaml"]) != edited || string(snapshot.Files["beta.yaml"]) != editorBeta {
 		t.Fatalf("%v %q", err, snapshot.Files)
 	}
@@ -103,7 +103,7 @@ func TestModeEditSpansApplicationFiles(t *testing.T) {
 	if _, err := editDesiredModes(map[string]string{"alpha": "off", "beta": "off"}, options); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestWholeJSONReplacementKeepsUnchangedApplicationFiles(t *testing.T) {
 	if _, err := replaceDesiredInput(strings.NewReader(string(raw)), options, documentInput{revision: revision, json: true}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil || len(snapshot.Files) != 3 || string(snapshot.Files["beta.yaml"]) != editorBeta ||
 		!strings.Contains(string(snapshot.Files["alpha.yaml"]), "Renamed") || !strings.Contains(string(snapshot.Files["gamma.yaml"]), "Gamma") {
 		t.Fatalf("%v %q", err, snapshot.Files)

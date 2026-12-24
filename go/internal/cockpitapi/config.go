@@ -4,7 +4,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 )
 
 // Config holds every path and name the worker consults. Production reads it
@@ -61,7 +61,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		authority = setting("NAS_V2_SPEC", "")
 	}
 	if authority == "" {
-		authority = v2request.DefaultAuthority
+		authority = documentrule.DefaultAuthority
 	}
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
 	// #nosec G101 -- the token warning setting names a runtime marker file.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[string]any {
@@ -17,7 +17,7 @@ func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[st
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := v2spec.Parse(fmt.Appendf(nil, `
+	document, err := appspec.Parse(fmt.Appendf(nil, `
 schemaVersion: 3
 storageResources:
   workspace:

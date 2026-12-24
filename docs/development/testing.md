@@ -33,7 +33,7 @@ go -C go test ./...
 - `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
   ```bash
-  go -C go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
+  go -C go test ./internal/appspec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
   ```
 
 `go/cmd/nas-v2/appliance_test.go` projects one appliance with every runtime and compares all published files with `testdata/appliance/published.golden`. Add a feature to that fixture instead of a new test, regenerate the file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files.

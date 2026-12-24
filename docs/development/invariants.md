@@ -59,7 +59,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - No container opens a port that another container publishes. firewalld and Netavark accept redirected connections unseen, so `nas-loopback-guard` drops them.
 - `nas-v2 firewalld-reconcile` exchanges the whole firewalld configuration at once and keeps the previous one until the running rules are verified. It changes only objects in the V2 namespace.
 - An application asks for named classes of capabilities. No class may contain a capability that owns the host (GOBRA-V2P-16).
-- The access that a change adds is computed by the compiler (`v2spec.Review`) and shown before it is saved. JavaScript does not derive it.
+- The access that a change adds is computed by the compiler (`appspec.Review`) and shown before it is saved. JavaScript does not derive it.
 
 ## Secrets and privileged input
 

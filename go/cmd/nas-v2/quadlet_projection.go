@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 type quadletProjectionInput struct {
@@ -65,13 +65,13 @@ func quadletPublishLines(service string, network networkService, policy networkP
 		if target.Type == "unix-http" {
 			return nil, fmt.Errorf("isolated container route %q cannot target a host Unix socket; use a TCP route target", id)
 		}
-		if target.Host != "" && !v2spec.Loopback(target.Host) {
+		if target.Host != "" && !appspec.Loopback(target.Host) {
 			return nil, fmt.Errorf("isolated container route %q must use a loopback host target so Caddy cannot expose an unintended bind", id)
 		}
 		if target.Port < 1 || target.Port > 65535 {
 			return nil, fmt.Errorf("isolated container route %q is missing its TCP target port", id)
 		}
-		line := fmt.Sprintf("PublishPort=%s:%d:%d/tcp", v2spec.Publication(service, route.RuntimeTarget, target.Port), v2spec.PublicationPort, target.Port)
+		line := fmt.Sprintf("PublishPort=%s:%d:%d/tcp", appspec.Publication(service, route.RuntimeTarget, target.Port), appspec.PublicationPort, target.Port)
 		if !slices.Contains(lines, line) { // two routes can lead to one port
 			lines = append(lines, line)
 		}
@@ -80,7 +80,7 @@ func quadletPublishLines(service string, network networkService, policy networkP
 }
 
 func quadletValue(value, field string) (string, error) {
-	if !v2request.SafeDirectiveValue(value) {
+	if !nativerule.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", field)
 	}
 	// Quadlet copies the value into ExecStart=, where systemd expands both.
@@ -88,7 +88,7 @@ func quadletValue(value, field string) (string, error) {
 }
 
 func quadletPath(value, field string) (string, error) {
-	if !v2request.SafeDirectiveValue(value) {
+	if !nativerule.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", field)
 	}
 	path, err := syspath.NewAbs(value)
@@ -266,7 +266,7 @@ func quadletAcceleratorLines(resources sessionResources) ([]string, error) {
 		if accelerator.Device == "" {
 			return nil, errors.New("OCI accelerator request was not resolved to a concrete selector")
 		}
-		if v2spec.IsCDISelector(accelerator.Device) {
+		if appspec.IsCDISelector(accelerator.Device) {
 			if accelerator.Target != nil {
 				return nil, errors.New("CDI accelerator selectors may not declare a device-path target")
 			}
@@ -392,7 +392,7 @@ func renderQuadletSections(unit, container, service []string) string {
 func quadletCommand(command []string) (string, error) {
 	argv := make([]string, 0, len(command))
 	for _, arg := range command {
-		if !v2request.SafeDirectiveValue(arg) {
+		if !nativerule.SafeDirectiveValue(arg) {
 			return "", errors.New("container command argument contains a forbidden control character")
 		}
 		argv = append(argv, systemdExecQuote(arg))

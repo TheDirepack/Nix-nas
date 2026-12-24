@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 func TestBackupProjectionCLI(t *testing.T) {
@@ -68,7 +68,7 @@ func TestPlatformInventoryCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	gpu := inventory.Accelerators["NVIDIA"]
-	if gpu == nil || len(gpu.Selectors) != 2 || gpu.Selectors[1].Value != v2spec.NVIDIASelectorPrefix+uuid || len(gpu.Selectors[0].Values) != 2 || len(inventory.Accelerators["AMD"].Selectors) != 1 {
+	if gpu == nil || len(gpu.Selectors) != 2 || gpu.Selectors[1].Value != appspec.NVIDIASelectorPrefix+uuid || len(gpu.Selectors[0].Values) != 2 || len(inventory.Accelerators["AMD"].Selectors) != 1 {
 		t.Fatalf("%+v", inventory)
 	}
 	writeProjectionFixture(t, root, "driver/pci1/information", metadata)

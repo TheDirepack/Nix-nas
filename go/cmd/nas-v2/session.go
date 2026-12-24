@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 type sessionVolume struct {
@@ -48,7 +48,7 @@ type sessionDescriptor struct {
 
 func cleanSessionPath(value string) (string, error) {
 	path, err := syspath.NewAbs(value)
-	if err != nil || strings.ContainsRune(value, ':') || !v2request.SafeDirectiveValue(value) {
+	if err != nil || strings.ContainsRune(value, ':') || !nativerule.SafeDirectiveValue(value) {
 		return "", errors.New("session volume paths must be absolute without parent traversal or colon")
 	}
 	return path.String(), nil
@@ -156,11 +156,11 @@ func sessionVolumeArgs(volumes []sessionVolume, instance sessionInstance) ([]str
 		if err != nil {
 			return nil, err
 		}
-		resolved, err := v2spec.ResolveExisting(source)
+		resolved, err := appspec.ResolveExisting(source)
 		if err != nil {
 			return nil, err
 		}
-		root, err := v2spec.ResolveExisting(volume.Root)
+		root, err := appspec.ResolveExisting(volume.Root)
 		if err != nil {
 			return nil, err
 		}
@@ -310,7 +310,7 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 	} else {
 		instance.Instance = *explicitInstance
 	}
-	if !v2request.ValidSessionInstance(instance.Instance) {
+	if !nativerule.ValidSessionInstance(instance.Instance) {
 		fmt.Fprintln(stderr, "session instance identifier must match [a-z0-9][a-z0-9-]{0,47}")
 		return 2
 	}

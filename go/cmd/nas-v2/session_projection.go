@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 type sessionStorageResource struct {
@@ -182,7 +182,7 @@ func (resources sessionResources) args() ([]string, error) {
 		if accelerator.Mode != "shared" || (len(accelerator.Quantity) != 0 && string(accelerator.Quantity) != "1") {
 			return nil, errors.New("resolved direct-OCI session accelerators must be one shared device selector")
 		}
-		if v2spec.IsCDISelector(accelerator.Device) {
+		if appspec.IsCDISelector(accelerator.Device) {
 			if accelerator.Target != nil {
 				return nil, errors.New("CDI accelerator selectors may not declare a device-path target")
 			}
@@ -212,7 +212,7 @@ func (resources sessionResources) args() ([]string, error) {
 func (sandbox sessionSandbox) capabilities(container, isolated bool) ([]string, error) {
 	var names []string
 	for _, class := range sandbox.AddCapabilities {
-		granted, ok := v2service.Grants(class, container, isolated)
+		granted, ok := workloadrule.Grants(class, container, isolated)
 		if !ok {
 			return nil, fmt.Errorf("sandbox capability class %q is not available to this application", class)
 		}

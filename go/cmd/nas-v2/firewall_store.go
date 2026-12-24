@@ -17,7 +17,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 )
 
 type firewallNameXML struct {
@@ -130,7 +130,7 @@ func readFirewallTree(root string) (firewallTree, error) {
 func ownedFirewallFile(name string) bool {
 	directory, file := filepath.Split(name)
 	object, isObject := strings.CutSuffix(strings.TrimSuffix(file, ".old"), ".xml")
-	return isObject && (directory == "zones/" || directory == "policies/") && v2request.OwnsFirewallObject(object)
+	return isObject && (directory == "zones/" || directory == "policies/") && nativerule.OwnsFirewallObject(object)
 }
 
 // withObjects returns the tree with exactly the given objects of V2.

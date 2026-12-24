@@ -12,9 +12,9 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 func projectionJSON(value any) ([]byte, error) {
@@ -25,9 +25,9 @@ func projectionJSON(value any) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-func projectionJSONFile(path string, mode fs.FileMode, value any) (v2apply.File, error) {
+func projectionJSONFile(path string, mode fs.FileMode, value any) (rootedfs.File, error) {
 	data, err := projectionJSON(value)
-	return v2apply.File{Path: path, Data: data, Mode: mode}, err
+	return rootedfs.File{Path: path, Data: data, Mode: mode}, err
 }
 
 type caddyApplyOptions struct {
@@ -39,8 +39,8 @@ type caddyApplyOptions struct {
 // generated file needs only for its validation.
 func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
 	policy := caddyPolicy{upstream: options.upstream}
-	if !inputrule.Hostname(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
-		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
+	if !inputrule.Hostname(options.lanHost) || !nativerule.SafeCaddyWord(options.upstream) ||
+		!strings.HasPrefix(options.authentikPath, "/") || !nativerule.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
 	if err := readDescriptor(options.identityRegistry, &policy.identityHeaders); err != nil {
@@ -48,7 +48,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	}
 	if len(policy.identityHeaders) == 0 || !routerule.Covers(policy.identityHeaders) ||
 		slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
-			return !v2request.SafeHeaderName(header)
+			return !nativerule.SafeHeaderName(header)
 		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
 	}
@@ -60,39 +60,39 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	return policy, shared, err
 }
 
-func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (v2apply.File, error) {
+func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (rootedfs.File, error) {
 	var state caddyEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
 	policy, shared, err := readCaddyProjectionPolicy(config)
 	if err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
 	source, err := policy.render(state, config.lanHost)
 	if err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
 	content := []byte(source)
 	if err := validateNativeArtifact(ctx, config.executable, "caddy-validate", config.lanHost, shared, content); err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
-	return v2apply.File{Path: config.output, Data: content, Mode: 0o644}, nil
+	return rootedfs.File{Path: config.output, Data: content, Mode: 0o644}, nil
 }
 
-func applyPortalProjection(raw []byte, path string) (v2apply.File, error) {
+func applyPortalProjection(raw []byte, path string) (rootedfs.File, error) {
 	var state portalEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
 	portal, err := projectPortal(state)
 	if err != nil {
-		return v2apply.File{}, err
+		return rootedfs.File{}, err
 	}
 	return projectionJSONFile(path, 0o644, portal)
 }
 
-func applyBackupProjection(raw []byte, inventory, paths string) ([]v2apply.File, error) {
+func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
 	effective, err := decodeBackupEffective(raw)
 	if err != nil {
 		return nil, err
@@ -105,10 +105,10 @@ func applyBackupProjection(raw []byte, inventory, paths string) ([]v2apply.File,
 	if err != nil {
 		return nil, err
 	}
-	return []v2apply.File{inventoryFile, {Path: paths, Data: []byte(projection.Paths), Mode: 0o640}}, nil
+	return []rootedfs.File{inventoryFile, {Path: paths, Data: []byte(projection.Paths), Mode: 0o640}}, nil
 }
 
-func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2apply.File, error) {
+func applyFirewalldProjection(network networkEffective, path, zone string) ([]rootedfs.File, error) {
 	if !firewallZone(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
@@ -123,7 +123,7 @@ func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2
 	if err != nil {
 		return nil, err
 	}
-	return []v2apply.File{manifest}, nil
+	return []rootedfs.File{manifest}, nil
 }
 
 func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
@@ -254,7 +254,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 }
 
 func applySystemdProjection(ctx context.Context, raw []byte, network networkEffective, options systemdProjectionOptions,
-	tools systemdValidationTools, firewalld bool) ([]v2apply.File, error) {
+	tools systemdValidationTools, firewalld bool) ([]rootedfs.File, error) {
 	projection, err := projectSystemd(raw, options)
 	if err != nil {
 		return nil, err
@@ -268,9 +268,9 @@ func applySystemdProjection(ctx context.Context, raw []byte, network networkEffe
 	if err := verifySystemdProjection(ctx, tools, projection.Files, false); err != nil {
 		return nil, err
 	}
-	files := make([]v2apply.File, 0, len(projection.Files)+1)
+	files := make([]rootedfs.File, 0, len(projection.Files)+1)
 	for _, path := range slices.Sorted(maps.Keys(projection.Files)) {
-		files = append(files, v2apply.File{Path: path, Data: projection.Files[path], Mode: 0o644})
+		files = append(files, rootedfs.File{Path: path, Data: projection.Files[path], Mode: 0o644})
 	}
 	manifest, err := projectionJSONFile(filepath.Join(options.output, "manifest.json"), 0o644, projection.Manifest)
 	if err != nil {

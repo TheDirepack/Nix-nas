@@ -21,13 +21,13 @@ APPLICATION_NAMES = (
     "nut-webgui",
 )
 
-GENERIC_GO_PACKAGES = ("go/cmd/nas-v2", "go/internal/v2apply", "go/internal/v2request", "go/internal/v2spec")
+GENERIC_GO_PACKAGES = ("go/cmd/nas-v2", "go/internal/rootedfs", "go/internal/nativerule", "go/internal/appspec")
 REQUIRED_GO_FILES = (
     "go/cmd/nas-v2/main.go",
     "go/cmd/nas-v2/apply.go",
-    "go/internal/v2spec/compile.go",
-    "go/internal/v2apply/v2apply.go",
-    "go/internal/v2request/publication.go",
+    "go/internal/appspec/compile.go",
+    "go/internal/rootedfs/rootedfs.go",
+    "go/internal/generationrule/publication.go",
 )
 
 GENERIC_PATHS = (

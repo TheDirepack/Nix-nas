@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // A compiled desired-state document exercising both isolation directions: a
@@ -104,7 +104,7 @@ func compileNetworkEffective(t *testing.T, document string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := v2spec.Parse([]byte(document))
+	parsed, err := appspec.Parse([]byte(document))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 	"strconv"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 type networkPolicy struct {
@@ -398,7 +398,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if !networkEnabled(service.Managed) {
 		return fmt.Errorf("unmanaged isolated service %q has no V2-owned bridge to receive firewalld policy", id)
 	}
-	if !v2service.ManagedBridge(true, service.Runtime.Type) {
+	if !workloadrule.ManagedBridge(true, service.Runtime.Type) {
 		return fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 	}
 	listeners, _, err := service.firewallListeners(false)

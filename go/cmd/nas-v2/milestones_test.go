@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 )
 
 // observedAppliance is the reference appliance after one complete apply.
@@ -31,7 +31,7 @@ func applied(t *testing.T) *observedAppliance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil {
 		t.Fatal(err)
 	}

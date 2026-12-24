@@ -16,10 +16,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 func createDesiredFile(path string, raw []byte) error {
@@ -44,15 +44,15 @@ type uncertainError struct{ error }
 
 func (e uncertainError) Unwrap() error { return e.error }
 
-type desiredChange func(v2store.Snapshot) (v2store.Files, error)
+type desiredChange func(desiredstate.Snapshot) (desiredstate.Files, error)
 
 // compileChange checks the complete desired state that a change would make.
-func compileChange(options offlineOptions, current v2store.Snapshot, change desiredChange) (v2store.Files, map[string]any, error) {
+func compileChange(options offlineOptions, current desiredstate.Snapshot, change desiredChange) (desiredstate.Files, map[string]any, error) {
 	files, err := change(current)
 	if err != nil {
 		return nil, nil, err
 	}
-	document, err := v2spec.ParseFiles(files)
+	document, err := appspec.ParseFiles(files)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -62,7 +62,7 @@ func compileChange(options offlineOptions, current v2store.Snapshot, change desi
 		// A GPU that is absent now is reported by the apply.
 		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
 		if err == nil {
-			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", v2spec.AppRoot))
+			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", appspec.AppRoot))
 		}
 	}
 	if err != nil {
@@ -74,7 +74,7 @@ func compileChange(options offlineOptions, current v2store.Snapshot, change desi
 // reviewDesiredChange compiles a change without saving it and returns the facts
 // that the saved desired state does not have yet.
 func reviewDesiredChange(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
-	current, err := v2store.Read(options.spec)
+	current, err := desiredstate.Read(options.spec)
 	if err != nil {
 		return nil, err
 	}
@@ -90,14 +90,14 @@ func reviewDesiredChange(options offlineOptions, expected string, change desired
 	// A saved state that no longer compiles has no accepted facts.
 	if document, err := current.Document(); err == nil {
 		if saved, err := compileDocument(document, options, false); err == nil {
-			known = v2spec.Review(saved)
+			known = appspec.Review(saved)
 			services = saved["services"].(map[string]any)
 		}
 	}
-	added := slices.DeleteFunc(v2spec.Review(effective), func(fact map[string]string) bool {
+	added := slices.DeleteFunc(appspec.Review(effective), func(fact map[string]string) bool {
 		// Every new application reaches the internet unless it says otherwise.
 		// Asking each time would only teach people to confirm.
-		if services[fact["service"]] == nil && fact["kind"] == v2spec.ReachesInternet {
+		if services[fact["service"]] == nil && fact["kind"] == appspec.ReachesInternet {
 			return true
 		}
 		return slices.ContainsFunc(known, func(other map[string]string) bool { return maps.Equal(fact, other) })
@@ -109,15 +109,15 @@ func reviewDesiredChange(options offlineOptions, expected string, change desired
 // must be the one that the caller edited.
 func changeDesiredState(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
 	path := options.spec
-	lock, err := v2store.Lock(path, -1)
+	lock, err := desiredstate.Lock(path, -1)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Close()
-	current, err := v2store.Read(path)
+	current, err := desiredstate.Read(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && expected == "":
-		current = v2store.Snapshot{}
+		current = desiredstate.Snapshot{}
 	case err != nil:
 		return nil, err
 	case expected == "":
@@ -130,10 +130,10 @@ func changeDesiredState(options offlineOptions, expected string, change desiredC
 		return nil, err
 	}
 	if current.Files == nil {
-		if err := createDesiredFile(path, files[v2store.SingleName(path)]); err != nil {
+		if err := createDesiredFile(path, files[desiredstate.SingleName(path)]); err != nil {
 			return nil, err
 		}
-		current, err = v2store.Read(path)
+		current, err = desiredstate.Read(path)
 	} else {
 		current, err = current.Replace(files)
 	}
@@ -145,7 +145,7 @@ func changeDesiredState(options offlineOptions, expected string, change desiredC
 }
 
 func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
-	if current := v2store.MapEntry(node, key); current != nil {
+	if current := desiredstate.MapEntry(node, key); current != nil {
 		value.HeadComment, value.LineComment, value.FootComment = current.HeadComment, current.LineComment, current.FootComment
 		value.Anchor = current.Anchor
 		if value.Tag == current.Tag && value.Kind == yaml.ScalarNode {
@@ -158,15 +158,15 @@ func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
 }
 
 func editableYAMLMap(parent *yaml.Node, key string, semantic map[string]any) (*yaml.Node, error) {
-	if current := v2store.MapEntry(parent, key); current != nil && current.Kind == yaml.MappingNode {
+	if current := desiredstate.MapEntry(parent, key); current != nil && current.Kind == yaml.MappingNode {
 		return current, nil
 	}
-	replacement, err := v2store.ValueNode(semantic)
+	replacement, err := desiredstate.ValueNode(semantic)
 	if err != nil {
 		return nil, err
 	}
 	setYAMLMapEntry(parent, key, replacement)
-	return v2store.MapEntry(parent, key), nil
+	return desiredstate.MapEntry(parent, key), nil
 }
 
 func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mode string) error {
@@ -215,7 +215,7 @@ func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mod
 
 // editModesInFile changes the modes of the services that one file owns.
 func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) ([]byte, error) {
-	semantic, document, err := v2spec.ParseWithNode(raw)
+	semantic, document, err := appspec.ParseWithNode(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +239,11 @@ func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) 
 	if nodes == nil {
 		return raw, nil
 	}
-	rendered, err := v2store.Encode(document)
+	rendered, err := desiredstate.Encode(document)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := v2spec.Parse(rendered)
+	updated, err := appspec.Parse(rendered)
 	if err != nil {
 		return nil, err
 	}
@@ -260,12 +260,12 @@ func editDesiredModes(modes map[string]string, options offlineOptions) (map[stri
 	if len(ids) == 0 {
 		return result, nil
 	}
-	current, err := v2store.Read(options.spec)
+	current, err := desiredstate.Read(options.spec)
 	if err != nil {
 		return nil, err
 	}
-	_, err = changeDesiredState(options, current.Revision(), func(current v2store.Snapshot) (v2store.Files, error) {
-		seen, files := map[string]bool{}, v2store.Files{}
+	_, err = changeDesiredState(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+		seen, files := map[string]bool{}, desiredstate.Files{}
 		for name, raw := range current.Files {
 			edited, err := editModesInFile(raw, modes, seen)
 			if err != nil {
@@ -297,23 +297,23 @@ func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {
 	if value == nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, nil, errors.New("desired JSON input must be one object")
 	}
-	node, err := v2store.ValueNode(value)
+	node, err := desiredstate.ValueNode(value)
 	if err != nil {
 		return nil, nil, err
 	}
-	rendered, err := v2store.Encode(node)
+	rendered, err := desiredstate.Encode(node)
 	if err != nil {
 		return nil, nil, err
 	}
 	// The YAML parser owns number and depth rules for both input formats.
-	document, err := v2spec.Parse(rendered)
-	return document, append([]byte(v2store.Preamble), rendered...), err
+	document, err := appspec.Parse(rendered)
+	return document, append([]byte(desiredstate.Preamble), rendered...), err
 }
 
 // applicationFile returns the file name of an application in the authority.
 func applicationFile(application string) (string, error) {
 	name := application + ".yaml"
-	if !v2request.AuthorityFile(name) {
+	if !documentrule.AuthorityFile(name) {
 		return "", fmt.Errorf("invalid application file %q: use lowercase letters, digits and hyphens", application)
 	}
 	return name, nil
@@ -335,7 +335,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 
 // replacement reads the new content of one file or of the whole document.
 func replacement(input io.Reader, options offlineOptions, request documentInput) (desiredChange, error) {
-	raw, err := v2spec.ReadYAML(input)
+	raw, err := appspec.ReadYAML(input)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +343,7 @@ func replacement(input io.Reader, options offlineOptions, request documentInput)
 	if request.json {
 		document, raw, err = decodeJSONDocument(raw)
 	} else {
-		document, err = v2spec.Parse(raw)
+		document, err = appspec.Parse(raw)
 	}
 	if err != nil {
 		return nil, err
@@ -351,19 +351,19 @@ func replacement(input io.Reader, options offlineOptions, request documentInput)
 	// JSON carries no comments, so apply its values to the YAML that is there.
 	render := func(previous []byte) []byte {
 		if request.json && previous != nil {
-			if edited, ok := v2store.Edit(previous, document); ok {
+			if edited, ok := desiredstate.Edit(previous, document); ok {
 				return edited
 			}
 		}
 		return raw
 	}
-	return func(current v2store.Snapshot) (v2store.Files, error) {
-		single := v2store.SingleName(options.spec)
+	return func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+		single := desiredstate.SingleName(options.spec)
 		if !current.Split {
 			if request.application != "" && request.application+".yaml" != single {
 				return nil, errors.New("the desired state is one file; split it before editing application files")
 			}
-			return v2store.Files{single: render(current.Files[single])}, nil
+			return desiredstate.Files{single: render(current.Files[single])}, nil
 		}
 		if request.application == "" {
 			if !request.json {
@@ -386,7 +386,7 @@ func removeDesiredApplication(options offlineOptions, revision, application stri
 	if err != nil {
 		return nil, err
 	}
-	return changeDesiredState(options, revision, func(current v2store.Snapshot) (v2store.Files, error) {
+	return changeDesiredState(options, revision, func(current desiredstate.Snapshot) (desiredstate.Files, error) {
 		if _, present := current.Files[name]; !present || !current.Split {
 			return nil, fmt.Errorf("the desired state has no application file %q", name)
 		}
@@ -397,14 +397,14 @@ func removeDesiredApplication(options offlineOptions, revision, application stri
 }
 
 func splitDesiredState(options offlineOptions, revision string) (map[string]any, error) {
-	return changeDesiredState(options, revision, v2store.Snapshot.SplitByApplication)
+	return changeDesiredState(options, revision, desiredstate.Snapshot.SplitByApplication)
 }
 
 func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options offlineOptions
-	flags.StringVar(&options.spec, "authority", v2request.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&options.spec, "authority", documentrule.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")

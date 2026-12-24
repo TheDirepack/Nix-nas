@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 type restoredResourceChecks struct {
@@ -82,7 +82,7 @@ func (verifier backupRestoreVerifier) restoredPath(source, label string) (string
 
 func (verifier backupRestoreVerifier) resolve(relative string) (string, error) {
 	candidate := filepath.Join(verifier.resolved, relative)
-	resolved, err := v2spec.ResolveExisting(candidate)
+	resolved, err := appspec.ResolveExisting(candidate)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("restored source %s is missing: %w", candidate, err)
 	}

@@ -18,7 +18,7 @@ check_mutation field "s/return Line(s) \&\& indexFrom(s, ':', 0) == len(s) }/ret
 check_mutation field "s/ || indexFrom(s, '@', sign+1) != len(s) ||/ ||/" 'MailSpec(s, at, dot)'
 check_mutation field 's/return len(s) > 5 \&\& .*/return len(s) > 5/' 'syspath.CleanSpec(s) && 5 < len(s)'
 check_mutation source '/^func skipGap/,/^}/ s/s\[n\] < 0x7f/s[n] <= 0x7f/' 'res == gapEnd(s, i)'
-check_mutation source 's/after < len(s) \&\& s\[after\] == .=. \&\& !v2policy.Contains/i == 0 \&\& after < len(s) \&\& s[after] == 0x3d \&\& !v2policy.Contains/' '!foreignAt(s, j, known)' 'Loop invariant might not be preserved'
+check_mutation source 's/after < len(s) \&\& s\[after\] == .=. \&\& !claimrule.Contains/i == 0 \&\& after < len(s) \&\& s[after] == 0x3d \&\& !claimrule.Contains/' '!foreignAt(s, j, known)' 'Loop invariant might not be preserved'
 check_mutation source "s/s\[i\] != ':' \&\& s\[i\] != '\/' \&\& s\[i\] != '@' {/s[i] != ':' \&\& s[i] != '\/' \&\& s[i] != '@' \&\& s[i] != ' ' {/" 'imageByte(s[j])' 'Loop invariant might not be preserved'
 check_mutation source "s/if i > 0 \&\& s\[i\] == '\/' \&\& (s\[i-1\] == ':' || s\[i-1\] == '\/') {/if false {/" "s[j-1] != ':' && s[j-1] != '/'" 'Loop invariant might not be preserved'
 check_mutation source 's/ \&\& wordIn(s, 0, at, Alnum, FileBytes)$//' 'WordInSpec(s, 0, colon, Alnum, FileBytes)'

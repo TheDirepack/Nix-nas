@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 type sourceWatchService struct {
@@ -29,7 +29,7 @@ type sourceWatchService struct {
 }
 
 func sourceWatchPathValue(path string) (string, error) {
-	if !v2request.SafeDirectiveValue(path) {
+	if !nativerule.SafeDirectiveValue(path) {
 		return "", errors.New("managed source path contains a forbidden control character")
 	}
 	if strings.TrimRight(path, " \t\v\f\\") != path {

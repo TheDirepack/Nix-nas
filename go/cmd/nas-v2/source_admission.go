@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // An application may bring a Quadlet, Compose or libvirt source. These lists
@@ -272,7 +272,7 @@ func admitVMPath(element, value string) error {
 	if !strings.HasPrefix(value, "/") {
 		return nil
 	}
-	if v2policy.Path(value) != v2policy.PathOK {
+	if claimrule.Path(value) != claimrule.PathOK {
 		return fmt.Errorf("VM domain XML path %q is not a clean absolute path", value)
 	}
 	switch element {
@@ -281,15 +281,15 @@ func admitVMPath(element, value string) error {
 			return nil
 		}
 	case "loader", "nvram":
-		if v2policy.Beneath("/nix/store", value) || v2policy.Beneath("/run/libvirt/nix-ovmf", value) ||
-			v2policy.Beneath("/var/lib/libvirt/qemu/nvram", value) {
+		if claimrule.Beneath("/nix/store", value) || claimrule.Beneath("/run/libvirt/nix-ovmf", value) ||
+			claimrule.Beneath("/var/lib/libvirt/qemu/nvram", value) {
 			return nil
 		}
 	}
-	if v2policy.Beneath("/var/lib/libvirt/images", value) {
+	if claimrule.Beneath("/var/lib/libvirt/images", value) {
 		return nil
 	}
-	if err := v2spec.CheckWorkloadPath(value); err != nil {
+	if err := appspec.CheckWorkloadPath(value); err != nil {
 		return fmt.Errorf("VM domain XML: %w", err)
 	}
 	return nil

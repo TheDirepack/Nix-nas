@@ -19,7 +19,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 )
 
 type firewallObject struct {
@@ -96,7 +96,7 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return firewallObject{}, err
 	}
-	if !v2request.OwnsFirewallObject(header.Name) {
+	if !nativerule.OwnsFirewallObject(header.Name) {
 		return firewallObject{}, errors.New("outside the V2 ownership namespace")
 	}
 	result := firewallObject{kind: header.Kind, name: header.Name}
@@ -270,7 +270,7 @@ func ownedBlocks(listing string) map[string][]string {
 		}
 		if line[0] != ' ' && line[0] != '\t' {
 			name = words[0]
-			if v2request.OwnsFirewallObject(name) {
+			if nativerule.OwnsFirewallObject(name) {
 				blocks[name] = []string{}
 			}
 			continue

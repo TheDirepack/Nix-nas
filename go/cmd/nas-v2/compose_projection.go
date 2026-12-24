@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 )
 
 // composeProject translates one Compose application to Quadlet files. Each
@@ -352,10 +352,10 @@ func (container composeContainer) health() ([]string, error) {
 func quadletPairs(key string, pairs map[string]string) ([]string, error) {
 	lines := make([]string, 0, len(pairs))
 	for _, name := range slices.Sorted(maps.Keys(pairs)) {
-		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
+		if name == "" || strings.ContainsRune(name, '=') || !nativerule.SafeDirectiveValue(name) {
 			return nil, fmt.Errorf("invalid %s name %q", strings.ToLower(key), name)
 		}
-		if !v2request.SafeDirectiveValue(pairs[name]) {
+		if !nativerule.SafeDirectiveValue(pairs[name]) {
 			return nil, fmt.Errorf("invalid %s value for %q", strings.ToLower(key), name)
 		}
 		lines = append(lines, key+"="+systemdExecQuote(name+"="+pairs[name]))

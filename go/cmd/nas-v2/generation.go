@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const maxGenerationSlot = 9999
@@ -245,7 +245,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 	links := slices.Sorted(maps.Keys(publication.Compatibility))
 	for _, stable := range links {
 		relative := publication.Compatibility[stable]
-		if !v2request.SafeDirectiveValue(relative) || !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
+		if !nativerule.SafeDirectiveValue(relative) || !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
 			return "", fmt.Errorf("invalid compatibility target for %s: %s", stable, relative)
 		}
 		if filepath.Dir(stable) != parent {

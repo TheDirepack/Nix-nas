@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 )
 
 const applianceFixture = "testdata/appliance"
@@ -65,7 +65,7 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	options.systemd.systemctl = "/bin/systemctl"
 	options.systemd.podman = "/bin/podman"
 	options.systemd.virsh = "/bin/virsh"
-	snapshot, err := v2store.Read(desired)
+	snapshot, err := desiredstate.Read(desired)
 	if err != nil {
 		t.Fatal(err)
 	}

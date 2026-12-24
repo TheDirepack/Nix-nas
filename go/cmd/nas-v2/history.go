@@ -16,9 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 )
 
 const (
@@ -29,8 +30,8 @@ const (
 	restoreMessage     = "Automatic rollback to last applied Managed Services V2 state"
 )
 
-func (history desiredHistory) bootstrapFiles() v2store.Files {
-	return v2store.Files{v2store.SingleName(history.authority): []byte("schemaVersion: 3\nservices: {}\n")}
+func (history desiredHistory) bootstrapFiles() desiredstate.Files {
+	return desiredstate.Files{desiredstate.SingleName(history.authority): []byte("schemaVersion: 3\nservices: {}\n")}
 }
 
 type desiredHistory struct {
@@ -135,7 +136,7 @@ func nullRevision(value string) *string {
 	return &value
 }
 
-func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2store.Files, error) {
+func (history desiredHistory) snapshot(ctx context.Context, commit string) (desiredstate.Files, error) {
 	if !inputrule.Revision(commit) {
 		return nil, fmt.Errorf("invalid Git revision %q", commit)
 	}
@@ -143,11 +144,11 @@ func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2st
 	if err != nil {
 		return nil, err
 	}
-	files := v2store.Files{}
+	files := desiredstate.Files{}
 	for _, entry := range strings.Split(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
 		header, name, named := strings.Cut(entry, "\t")
 		object, regular := strings.CutPrefix(header, "100644 blob ")
-		if !named || !regular || !inputrule.Revision(object) || filepath.Base(name) != name || len(files) == v2request.MaxAuthorityFiles {
+		if !named || !regular || !inputrule.Revision(object) || filepath.Base(name) != name || len(files) == documentrule.MaxAuthorityFiles {
 			return nil, fmt.Errorf("Git revision %s is not a desired-state snapshot", commit)
 		}
 		if files[name], err = history.execute(ctx, nil, "cat-file", "blob", object); err != nil {
@@ -157,7 +158,7 @@ func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2st
 	return files, nil
 }
 
-func (history desiredHistory) tree(ctx context.Context, files v2store.Files) (string, error) {
+func (history desiredHistory) tree(ctx context.Context, files desiredstate.Files) (string, error) {
 	var listing strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		hashed, err := history.execute(ctx, files[name], "hash-object", "-w", "--stdin")
@@ -238,14 +239,14 @@ func (history desiredHistory) bootstrap(ctx context.Context) (map[string]any, er
 }
 
 func (history desiredHistory) record(ctx context.Context, message string) (map[string]any, error) {
-	current, err := v2store.Read(history.authority)
+	current, err := desiredstate.Read(history.authority)
 	if err != nil {
 		return nil, err
 	}
 	return history.recordSnapshot(ctx, current.Files, message)
 }
 
-func (history desiredHistory) recordSnapshot(ctx context.Context, files v2store.Files, message string) (map[string]any, error) {
+func (history desiredHistory) recordSnapshot(ctx context.Context, files desiredstate.Files, message string) (map[string]any, error) {
 	head, err := history.revision(ctx, desiredRef)
 	if err != nil {
 		return nil, err
@@ -321,7 +322,7 @@ func (history desiredHistory) matches(ctx context.Context, commit string) (bool,
 	if err != nil {
 		return false, err
 	}
-	live, err := v2store.Read(history.authority)
+	live, err := desiredstate.Read(history.authority)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -370,7 +371,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 	if applied == "" {
 		return nil, errors.New("no last-applied desired-state revision exists")
 	}
-	current, err := v2store.Read(history.authority)
+	current, err := desiredstate.Read(history.authority)
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +491,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	var history desiredHistory
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&history.authority, "authority", v2request.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&history.authority, "authority", documentrule.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
 	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
 	commit := flags.String("commit", "", "revision to mark or acknowledge")
@@ -507,12 +508,12 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 	for _, path := range []string{history.authority, history.repository} {
-		if !filepath.IsAbs(path) || filepath.Clean(path) == "/" || !v2request.SafeDirectiveValue(path) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) == "/" || !nativerule.SafeDirectiveValue(path) {
 			fmt.Fprintln(stderr, "invalid V2 history path")
 			return 2
 		}
 	}
-	if action == "ack-pending" && (*commit == "" || !filepath.IsAbs(*pending) || !v2request.SafeDirectiveValue(*pending)) {
+	if action == "ack-pending" && (*commit == "" || !filepath.IsAbs(*pending) || !nativerule.SafeDirectiveValue(*pending)) {
 		fmt.Fprintln(stderr, "ack-pending requires --commit and --pending")
 		return 2
 	}
@@ -542,7 +543,7 @@ func (history desiredHistory) perform(ctx context.Context, action string, inheri
 	default:
 		return nil, errors.New("invalid history action")
 	}
-	lock, err := v2store.Lock(history.authority, inherited)
+	lock, err := desiredstate.Lock(history.authority, inherited)
 	if err != nil {
 		return nil, err
 	}

@@ -15,12 +15,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // identityStreamLimit closes a WebSocket after this time. Caddy checks access
@@ -93,10 +93,10 @@ func compareCaddyPlacement(a, b caddyPlacement) int {
 }
 
 func caddyPathPatterns(path string, mainSite bool) ([]string, error) {
-	if err := v2spec.CheckRoutePath(path, mainSite); err != nil {
+	if err := appspec.CheckRoutePath(path, mainSite); err != nil {
 		return nil, fmt.Errorf("unsafe route path %q: %w", path, err)
 	}
-	if !strings.HasPrefix(path, "/") || !v2request.SafeDirectiveValue(path) || strings.ContainsAny(path, "{}*") {
+	if !strings.HasPrefix(path, "/") || !nativerule.SafeDirectiveValue(path) || strings.ContainsAny(path, "{}*") {
 		return nil, fmt.Errorf("unsafe route path %q", path)
 	}
 	const outpost = "/outpost.goauthentik.io"
@@ -117,7 +117,7 @@ func caddyPathPatterns(path string, mainSite bool) ([]string, error) {
 type caddyTokens struct{ err error }
 
 func (tokens *caddyTokens) quote(value string) string {
-	token, ok := v2request.QuoteCaddy(value)
+	token, ok := nativerule.QuoteCaddy(value)
 	if !ok && tokens.err == nil {
 		tokens.err = fmt.Errorf("Caddy value %q contains both a backslash and a backquote", value)
 	}
@@ -135,13 +135,13 @@ func caddyRouteUpstream(route caddyRoute) (string, error) {
 	switch route.Target.Type {
 	case "http", "https":
 		host := route.Target.Host
-		if !v2request.SafeCaddyWord(host) || strings.ContainsAny(host, "/@") || route.Target.Port < 1 || route.Target.Port > 65535 {
+		if !nativerule.SafeCaddyWord(host) || strings.ContainsAny(host, "/@") || route.Target.Port < 1 || route.Target.Port > 65535 {
 			return "", fmt.Errorf("unsafe upstream host or port for %q", route.Service)
 		}
 		return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(route.Target.Port)), nil
 	case "unix-http":
 		socket, err := syspath.NewAbs(route.Target.Socket)
-		if err == nil && v2request.SafeCaddyWord(socket.String()) {
+		if err == nil && nativerule.SafeCaddyWord(socket.String()) {
 			return "unix/" + socket.String(), nil
 		}
 		return "", errors.New("Unix HTTP target socket must be an absolute safe path")
@@ -168,11 +168,11 @@ func caddyGroupsPattern(groups ...string) string {
 
 func validateCaddyHeaders(values map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if !v2request.SafeHeaderName(name) {
+		if !nativerule.SafeHeaderName(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
-		if !v2request.SafeHeaderValue(values[name]) {
-			return fmt.Errorf("HTTP header %s may contain only %s placeholders and no control characters", name, v2request.RequestPlaceholder+"*}")
+		if !nativerule.SafeHeaderValue(values[name]) {
+			return fmt.Errorf("HTTP header %s may contain only %s placeholders and no control characters", name, nativerule.RequestPlaceholder+"*}")
 		}
 	}
 	return nil
@@ -231,7 +231,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		}
 	}
 	for _, name := range proxy.RemoveRequestHeaders {
-		if !v2request.SafeHeaderName(name) {
+		if !nativerule.SafeHeaderName(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
 	}
@@ -246,13 +246,13 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 			return errors.New("identity route is missing its compiled required capability")
 		}
 	}
-	if proxy.StripPrefix != "" && (!v2request.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}")) {
+	if proxy.StripPrefix != "" && (!nativerule.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}")) {
 		return errors.New("stripPrefix may not contain control characters or Caddy placeholders")
 	}
 	if proxy.AddPrefix != "" {
 		// Caddy reads the prefix as part of a URI and of a regular expression's replacement.
 		_, err := syspath.NewAbs(proxy.AddPrefix)
-		if err != nil || proxy.AddPrefix == "/" || !v2request.SafeCaddyWord(proxy.AddPrefix) || strings.ContainsAny(proxy.AddPrefix, "?%$") {
+		if err != nil || proxy.AddPrefix == "/" || !nativerule.SafeCaddyWord(proxy.AddPrefix) || strings.ContainsAny(proxy.AddPrefix, "?%$") {
 			return errors.New("addPrefix must be a plain path without a slash at its end")
 		}
 	}
@@ -415,14 +415,14 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		return 2
 	}
 	policy := caddyPolicy{upstream: *upstream}
-	if !inputrule.Hostname(*lanHost) || !v2request.SafeCaddyWord(*upstream) ||
-		!strings.HasPrefix(*identityPath, "/") || !v2request.SafeDirectiveValue(*identityPath) {
+	if !inputrule.Hostname(*lanHost) || !nativerule.SafeCaddyWord(*upstream) ||
+		!strings.HasPrefix(*identityPath, "/") || !nativerule.SafeDirectiveValue(*identityPath) {
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")
 		return 2
 	}
 	err := readDescriptor(*identityRegistry, &policy.identityHeaders)
 	if err == nil && (!routerule.Covers(policy.identityHeaders) || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
-		return !v2request.SafeHeaderName(header)
+		return !nativerule.SafeHeaderName(header)
 	})) {
 		err = errors.New("invalid trusted identity header registry")
 	}

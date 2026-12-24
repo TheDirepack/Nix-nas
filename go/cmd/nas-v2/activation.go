@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const activationRoot = "/run/nas-control/activate/"
@@ -38,7 +38,7 @@ func activationBackend(route caddyRoute) (string, error) {
 	switch route.Target.Type {
 	case "http", "https":
 		host := route.Target.Host
-		if host == "" || !v2request.SafeDirectiveValue(host) || strings.ContainsAny(host, " {}") {
+		if host == "" || !nativerule.SafeDirectiveValue(host) || strings.ContainsAny(host, " {}") {
 			return "", fmt.Errorf("unsafe on-demand upstream host %q", host)
 		}
 		if route.Target.Port < 1 || route.Target.Port > 65535 {
@@ -89,7 +89,7 @@ type activationInput struct {
 
 func systemdExecQuote(value string) string {
 	// Exec directives expand dollars even inside quotes.
-	return string(v2request.QuoteUnit(value, true))
+	return string(nativerule.QuoteUnit(value, true))
 }
 
 func renderActivationRoute(input activationInput, proxyd string, route caddyRoute) (activationUnits, error) {
