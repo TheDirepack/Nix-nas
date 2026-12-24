@@ -8,6 +8,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 )
 
 // journalRecord is the restore journal. Unknown fields make the journal
@@ -30,13 +31,6 @@ type journalRecord struct {
 	RollbackError          *string         `json:"rollbackError,omitempty"`
 	RecoveryAcknowledgedAt *int64          `json:"recoveryAcknowledgedAt,omitempty"`
 	Evidence               *string         `json:"evidence,omitempty"`
-}
-
-var restoreTerminalStatuses = map[string]bool{
-	// Nothing on the appliance changes before the writers are stopped.
-	"preparing": true, "capturing-rollback": true, "rollback-captured": true,
-	"failed": true, "failed-before-apply": true, "failed-rolled-back": true, "skipped-unchanged": true,
-	"committed": true, "recovery-acknowledged": true,
 }
 
 // loadRestoreJournal returns the stored record; a missing journal is the
@@ -65,7 +59,7 @@ func (m *Manager) loadRestoreJournal() (journalRecord, error) {
 // unresolved treats unknown and interrupted phases as unresolved: they
 // cannot prove compensation completed.
 func (r journalRecord) unresolved() bool {
-	return r.Status != "" && !restoreTerminalStatuses[r.Status]
+	return r.Status != "" && !restorerule.Settled(r.Status)
 }
 
 func (m *Manager) requireResolvedRestore() error {
@@ -84,7 +78,7 @@ func (m *Manager) restoreJournalUpdate(status string, apply func(*journalRecord)
 	if err != nil {
 		return err
 	}
-	if status == "preparing" {
+	if status == restorerule.PhasePreparing {
 		if record.unresolved() {
 			return stateErrorf("Unresolved state restore; inspect %s, recover and use acknowledge-recovery", m.cfg.RestoreJournal)
 		}
@@ -138,7 +132,7 @@ func (m *Manager) acknowledgeRestoreRecovery(restoreID, confirmHost string) (Ack
 		return AckResult{}, err
 	}
 	now := m.now().Unix()
-	if err := m.journal("recovery-acknowledged", func(r *journalRecord) {
+	if err := m.journal(restorerule.PhaseAcknowledged, func(r *journalRecord) {
 		r.RecoveryAcknowledgedAt, r.Evidence = &now, &evidence
 	}); err != nil {
 		return AckResult{}, err
