@@ -10,7 +10,7 @@ import (
 func allSteps() []string {
 	return []string{StepDatabase, StepAuthority, StepSecrets, StepStorage, StepRuntime, StepAdministrator, StepIdentityDatabases,
 		StepPermanentAuthority, StepActivation, StepIdentityBootstrap, StepToken, StepAccounts, StepSetupApplication,
-		StepBootstrapAuthority, StepBootstrapLinux, StepShares, StepVerification}
+		StepBootstrapAuthority, StepFirstLogin, StepShares, StepVerification}
 }
 
 func TestComplete(t *testing.T) {

@@ -10,7 +10,7 @@ Three locks coordinate changes of the appliance. Each has one purpose, and they 
 
 All are kernel `flock` locks. They end with the process that holds them, so a crash leaves none behind.
 
-Other locks guard one file inside one command (`/run/nas-control/caddy-bootstrap.lock`, the guard file of an apply, the state of the backup runtime, the alert queue, the setup capabilities and submissions). Take one only as the innermost lock, with one exception: the Caddy selector holds its own lock while it takes the lock of the desired state, and nothing takes them the other way round.
+Other locks guard one file inside one command (`/run/nas-control/caddy-select.lock`, the guard file of an apply, the state of the backup runtime, the alert queue, the setup capabilities and submissions). Take one only as the innermost lock, with one exception: the Caddy selector holds its own lock while it takes the lock of the desired state, and nothing takes them the other way round.
 
 ## Rules
 

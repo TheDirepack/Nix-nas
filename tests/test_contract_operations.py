@@ -20,7 +20,7 @@ class RuntimeSelectRelinkTests(unittest.TestCase):
 
     def guard(self, root: pathlib.Path):
         applications = text("modules/nas/config/application-services.nix")
-        script = applications.split("ExecStart = pkgs.writeShellScript \"nas-bootstrap-runtime-select\" ''", 1)[
+        script = applications.split("ExecStart = pkgs.writeShellScript \"nas-control-plane-prepare\" ''", 1)[
             1
         ].split("\n      '';", 1)[0]
         start = script.index("link_root=")

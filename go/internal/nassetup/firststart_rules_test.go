@@ -163,7 +163,7 @@ func TestUnrecognizedStorageIntentCountsAsStarted(t *testing.T) {
 
 func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 	steps := []string{firstrunrule.StepDatabase, firstrunrule.StepStorage, firstrunrule.StepAccounts, firstrunrule.StepIdentityDatabases,
-		firstrunrule.StepBootstrapAuthority, firstrunrule.StepBootstrapLinux, firstrunrule.StepShares}
+		firstrunrule.StepBootstrapAuthority, firstrunrule.StepFirstLogin, firstrunrule.StepShares}
 	for _, step := range steps {
 		t.Run(step, func(t *testing.T) {
 			s, _, _ := newTestSetup(t)

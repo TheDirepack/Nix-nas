@@ -19,7 +19,7 @@ import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BOOTSTRAP_NIX = ROOT / "modules/nas/config/caddy-bootstrap.nix"
+CADDY_SELECT_NIX = ROOT / "modules/nas/config/caddy-select.nix"
 HELPERS_NIX = ROOT / "modules/nas/internal/caddy-helpers.nix"
 SETUP_API_NIX = ROOT / "modules/nas/internal/setup-api-routes.nix"
 POLICY_DIR = ROOT / "services/nas_policy"
@@ -46,9 +46,9 @@ def nix_string(source: str, start_marker: str) -> str:
 
 
 def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, root: pathlib.Path) -> str:
-    """Fill the Nix values of a site of caddy-bootstrap.nix in with loopback stubs."""
+    """Fill the Nix values of a site of caddy-select.nix in with loopback stubs."""
     helpers = HELPERS_NIX.read_text()
-    source = BOOTSTRAP_NIX.read_text()
+    source = CADDY_SELECT_NIX.read_text()
     identity_headers = json.loads((POLICY_DIR / "identity-headers.json").read_text())
     forward_auth = nix_string(helpers, "caddyForwardAuth =")
     csp = helpers.split('authentikCsp = "', 1)[1].split('";\n', 1)[0]

@@ -47,7 +47,7 @@ func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
 	// @ assert unfolding v.postMem() in runtimeMode(v.mode)
 	a := v.a
 	// @ unfold acc(a.Inv(), _)
-	bootEnv := a.S.BootstrapAuthentikDir.Join(syspath.MustName("environment"))
+	bootEnv := a.S.AuthentikCredentialDir.Join(syspath.MustName("environment"))
 	if !a.rootTest(ctx, "-e", bootEnv) || a.rootTest(ctx, "-L", a.S.AuthentikRuntimeEnvironmentFile) {
 		return nil
 	}
@@ -122,7 +122,7 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	}
 	// @ assert runtimeMode(v.mode)
 	// @ unfold acc(a.Inv(), _)
-	boot := a.S.BootstrapAuthentikDir
+	boot := a.S.AuthentikCredentialDir
 	bootOutpost := boot.Join(syspath.MustName("outpost-token"))
 	liveOutpost := done.Root().Join(syspath.MustName("authentik")).Join(syspath.MustName("outpost-token"))
 	if v.outpost && a.installOutpost(ctx, liveOutpost, bootOutpost) == nil {

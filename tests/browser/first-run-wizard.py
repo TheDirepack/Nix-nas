@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Complete appliance first start through the GUI bootstrap system.
+"""Complete appliance first start through the GUI.
 
 Drives the standalone First start wizard (behind the Authentik gate) exactly as an
 operator would: sign in with the documented bootstrap identity, review the

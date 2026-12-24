@@ -193,7 +193,7 @@ in
         "installationReady relies on the operator-attested console/KVM recovery path because no administrator SSH key recovery path is configured.";
 
     systemd.services.nas-installation-input-validation = lib.mkIf (cfg.installationReady && !nasInstallationReadyTestFixture) {
-      description = "Validate installation-ready NAS secret and bootstrap inputs";
+      description = "Validate installation-ready NAS secret and setup inputs";
       before = [ "nas-protected-services.target" ];
       serviceConfig = {
         Type = "oneshot";

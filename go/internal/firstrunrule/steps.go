@@ -21,7 +21,7 @@ const (
 	StepAccounts           = "identity-accounts"
 	StepSetupApplication   = "setup-application-retirement"
 	StepBootstrapAuthority = "bootstrap-authority-retirement"
-	StepBootstrapLinux     = "bootstrap-linux-retirement"
+	StepFirstLogin         = "first-login-retirement"
 	StepShares             = "share-directories"
 	StepSyncthing          = "syncthing"
 	StepVerification       = "verification"
@@ -44,7 +44,7 @@ pure func CompleteSpec(done seq[string], syncthing bool) bool {
 		StepRuntime elem done && StepAdministrator elem done && StepIdentityDatabases elem done &&
 		StepPermanentAuthority elem done && StepActivation elem done && StepIdentityBootstrap elem done &&
 		StepToken elem done && StepAccounts elem done && StepSetupApplication elem done &&
-		StepBootstrapAuthority elem done && StepBootstrapLinux elem done && StepShares elem done &&
+		StepBootstrapAuthority elem done && StepFirstLogin elem done && StepShares elem done &&
 		StepVerification elem done &&
 		(!syncthing || StepSyncthing elem done)
 }
@@ -73,7 +73,7 @@ func ManualRecovery(step string) (res bool) {
 func Repeatable(step string) (res bool) {
 	switch step {
 	case StepStorage, StepRuntime, StepAdministrator, StepActivation, StepIdentityBootstrap, StepAccounts,
-		StepSetupApplication, StepBootstrapLinux, StepShares, StepSyncthing, StepVerification:
+		StepSetupApplication, StepFirstLogin, StepShares, StepSyncthing, StepVerification:
 		return true
 	}
 	return false
@@ -136,7 +136,7 @@ func Complete(done []string, syncthing bool) (res bool) {
 	if !hasAll(done, StepActivation, StepIdentityBootstrap, StepToken, StepAccounts) {
 		return false
 	}
-	if !hasAll(done, StepSetupApplication, StepBootstrapAuthority, StepBootstrapLinux, StepShares) {
+	if !hasAll(done, StepSetupApplication, StepBootstrapAuthority, StepFirstLogin, StepShares) {
 		return false
 	}
 	if !contains(done, StepVerification) {

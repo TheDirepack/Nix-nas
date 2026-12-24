@@ -6,7 +6,7 @@ cmd/nas-setup-storage devices verifyDisk
 cmd/nas-setup-storage main createPool number plan.validate
 cmd/nas-unlock-api policy caddyUIDs policy.requireRoot
 cmd/nas-v2 cleanup closeInto
-cmd/nas-zfs create app.bootstrap app.cleanupCreate
+cmd/nas-zfs create app.cleanupCreate app.createFrom
 cmd/nas-zfs lifecycle app.export app.retryZFS app.unlock
 cmd/nas-zfs main run settings.validate validProperty
 internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Ready Under UnescapeMountField number snapshotName

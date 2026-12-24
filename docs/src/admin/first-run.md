@@ -53,7 +53,7 @@ KeePassXC, Authentik, CopyParty, or ZFS.
 
 The setup wizard and its submission and resume APIs require an authenticated
 member of `nas_admin`, including when a failed Managed Services reconciliation
-returns the appliance to its bootstrap routes. Job polling and the completed-job
+returns the appliance to its setup pages. Job polling and the completed-job
 reboot action use the wizard's temporary capability so setup can finish while
 Authentik's bootstrap identity is being replaced.
 
@@ -61,7 +61,7 @@ Group names are case sensitive. Cockpit admits only members of
 `nas_admin`, before and after setup.
 
 The first-boot Authentik setup identity is `akadmin`. Its **Authentik password is
-randomly generated on first boot**, independently of the Linux bootstrap login.
+randomly generated on first boot**, independently of the first Linux login.
 It is kept in a private, root-owned boot-side environment file rather than in the
 Nix store, release notes, or the installer image. From a trusted local console or
 a previously authorized SSH recovery session, retrieve only the password:
@@ -73,11 +73,9 @@ sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/aut
 Do not share the full environment file: it also contains the signing secret and
 bootstrap API token. Setup replaces this password while it runs. If setup stops
 and asks you to sign in again, read the password again with the same command.
-Setup retires the bootstrap identity at the end. An incomplete upgrade with an older
-password-less boot environment must be recovered locally; it will not start
-Authentik's initial-setup flow anonymously.
+Setup retires the bootstrap identity at the end.
 
-The separate **Linux bootstrap login** also uses username `akadmin`. Its
+The separate **first Linux login** also uses username `akadmin`. Its
 password is random and appears only on the local console (monitor or serial
 line), above the login prompt. Linux requires a new password at that first
 login. Until you chose one, every start of the NAS replaces the random password,
@@ -90,10 +88,10 @@ The setup workflow creates the administrator you choose, verifies that account
 as the first permanent Linux recovery administrator and as an enabled
 Authentik `nas_admin` member. Its Linux home is
 `<nas.zfsRoot>/homes/<username>`, never `/home/<username>`. Setup then removes
-the disposable local bootstrap account and retires the bootstrap Authentik
-identity. Do not use either bootstrap identity for normal administration.
+the disposable local account and retires the bootstrap Authentik
+identity. Do not use either `akadmin` for normal administration.
 
-The initial Linux and Authentik logins have separate bootstrap passwords. The
+The first Linux login and the Authentik bootstrap identity have separate passwords. The
 wizard asks separately for the KeePassXC database password because it only
 unlocks the appliance secret database; it is not an account credential.
 KeePassXC, Authentik, and PostgreSQL remain under
@@ -269,7 +267,7 @@ The workflow prompts once for the KeePass database password. It then:
 3. verifies existing ZFS storage or creates the explicitly confirmed pool and
    managed dataset;
 4. creates the permanent local recovery administrator with a private home on
-   that ZFS dataset and removes the disposable local bootstrap account;
+   that ZFS dataset and removes the disposable local account;
 5. activates secrets and starts the protected service target;
 6. bootstraps reserved Authentik groups;
 7. creates or updates configured accounts and passwords, including the chosen
@@ -299,7 +297,7 @@ authorized root operation without exposing the KeePass or administrator
 passwords to a shell. Any account `passwordFile` referenced by the JSON must
 exist when the job runs.
 
-## Browser bootstrap and locked boot
+## Browser access before setup and while locked
 
 Open the wizard directly on the appliance's HTTPS origin. Browser submissions
 from another origin are rejected, including a sibling application hostname.

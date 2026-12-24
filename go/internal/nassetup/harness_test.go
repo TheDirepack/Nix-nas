@@ -152,7 +152,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 	runner := &fakeRunner{}
 	cfg := Config{
 		AdminStatePath:         filepath.Join(root, "local-administrator.json"),
-		BootstrapRuntimeRoot:   filepath.Join(root, "control-plane"),
+		ControlPlaneRoot:       filepath.Join(root, "control-plane"),
 		KeepassDatabase:        filepath.Join(root, "control-plane/nas-secrets/NAS.kdbx"),
 		ZFSPool:                testPool,
 		ZFSDataset:             testDataset,

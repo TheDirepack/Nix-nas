@@ -247,7 +247,7 @@ in
       };
     };
 
-    # Reconciliation is optional during bootstrap. Caddy cannot require it:
+    # Reconciliation is optional before setup. Caddy cannot require it:
     # managed services may need Caddy's CA before their state is available.
     systemd.services.caddy.wants = [
       "nas-managed-services-reconcile.service"

@@ -60,5 +60,5 @@ preserving root ownership and restrictive permissions. Then inspect
 first-run recovery instructions for an incomplete or contradictory journal.
 Verify identity, secrets activation, storage mounts and the normal browser
 route using the runbook before resuming operation. If no trustworthy evidence
-survives, keep bootstrap blocked and investigate through the recovery plane;
+survives, keep setup blocked and investigate through the recovery plane;
 absence of files alone does not prove a clean installation.

@@ -179,8 +179,8 @@
       ]
     },
     {
-      "id": "encrypted-bootstrap-faults",
-      "label": "Fault-inject every encrypted dataset bootstrap transition",
+      "id": "encrypted-create-faults",
+      "label": "Fault-inject every encrypted dataset creation step",
       "ordinaryWaits": 7,
       "fixedSeconds": 60,
       "timeoutKeys": [

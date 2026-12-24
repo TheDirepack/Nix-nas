@@ -203,7 +203,7 @@ type adminState struct {
 }
 
 // finalizeLocalAdministrator persists the permanent administrator identity
-// and removes the disposable bootstrap Linux account and home.
+// and removes the disposable Linux account and home.
 func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error) {
 	name := username.String()
 	owner := name + ":users"
@@ -222,19 +222,19 @@ func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error
 	if _, err := s.runRoot([]string{"chown", owner, s.Cfg.AdminStatePath}, RunOpts{}); err != nil {
 		return adminState{}, err
 	}
-	existing, err := s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
+	existing, err := s.runRoot([]string{"id", "--user", SetupAdministrator}, RunOpts{NoCheck: true})
 	if err != nil {
 		return adminState{}, err
 	}
 	if existing.ReturnCode == 0 {
 		// The owner may still be logged in on the console with this account.
-		command := append(retirementUnit("nas-bootstrap-account-retirement.service", "read-only"), "--", "userdel", "--force", BootstrapAdminUser)
+		command := append(retirementUnit("nas-first-login-account-retirement.service", "read-only"), "--", "userdel", "--force", SetupAdministrator)
 		if _, err := s.runRoot(command, RunOpts{}); err != nil {
 			return adminState{}, err
 		}
 	}
-	command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
-	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser, s.Cfg.FirstLoginIssue)
+	command := retirementUnit("nas-first-login-home-retirement.service", "no", "--property=ReadWritePaths=/home")
+	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+SetupAdministrator, s.Cfg.FirstLoginIssue)
 	if _, err := s.runRoot(command, RunOpts{}); err != nil {
 		return adminState{}, err
 	}
@@ -244,7 +244,7 @@ func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error
 // localAdministratorReady reports whether the permanent administrator
 // exists with its ZFS-backed home.
 // The persisted administrator state is written only by the later
-// bootstrap-linux-retirement phase, so it cannot be part of this check.
+// first-login-retirement phase, so it cannot be part of this check.
 func (s *Setup) localAdministratorReady(username Username) bool {
 	account, err := s.LookupUser(username.String())
 	if err != nil || account.Home != filepath.Join(s.Cfg.LocalHomeRoot(), username.String()) {

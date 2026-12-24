@@ -460,9 +460,9 @@ func (r *firstRun) identityDatabases(prev adminReady) (identityDatabasesReady, e
 		if info, err := os.Stat(r.s.Cfg.AuthentikEnvironment()); err != nil || !info.Mode().IsRegular() {
 			return false
 		}
-		info, err := os.Stat(filepath.Join(r.s.Cfg.BootstrapRuntimeRoot, "postgresql"))
+		info, err := os.Stat(filepath.Join(r.s.Cfg.ControlPlaneRoot, "postgresql"))
 		return err == nil && info.IsDir()
-	}}, func() (regenerated, error) { return r.s.regenerateBootIdentityDatabases(r.s.Cfg.BootstrapRuntimeRoot) })
+	}}, func() (regenerated, error) { return r.s.regenerateBootIdentityDatabases(r.s.Cfg.ControlPlaneRoot) })
 	return identityDatabasesReady{prev}, err
 }
 
@@ -548,18 +548,18 @@ func (r *firstRun) retireSetupApplication(prev accountsApplied) (setupAppRetired
 func (r *firstRun) retireBootstrap(prev setupAppRetired) (bootstrapRetiredH, error) {
 	_, err := runStage(r.journal, firstrunrule.StepBootstrapAuthority, stage[bootstrapRetired]{postcondition: func(b bootstrapRetired) bool { return b.BootstrapRetired }},
 		func() (bootstrapRetired, error) {
-			return r.s.retireBootstrapRuntime(r.s.Cfg.BootstrapRuntimeRoot, prev.user.Username, r.keepass)
+			return r.s.retireBootstrapAuthority(r.s.Cfg.ControlPlaneRoot, prev.user.Username, r.keepass)
 		})
 	return bootstrapRetiredH{prev}, err
 }
 
 func (r *firstRun) linuxRetirement(prev bootstrapRetiredH) (linuxRetired, error) {
 	name := prev.user.Username
-	_, err := runStage(r.journal, firstrunrule.StepBootstrapLinux, stage[adminState]{postcondition: func(adminState) bool {
+	_, err := runStage(r.journal, firstrunrule.StepFirstLogin, stage[adminState]{postcondition: func(adminState) bool {
 		if r.s.localAdministratorUsername() != name.String() {
 			return false
 		}
-		gone, err := r.s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
+		gone, err := r.s.runRoot([]string{"id", "--user", SetupAdministrator}, RunOpts{NoCheck: true})
 		return err == nil && gone.ReturnCode != 0
 	}}, func() (adminState, error) { return r.s.finalizeLocalAdministrator(name) })
 	return linuxRetired{prev}, err

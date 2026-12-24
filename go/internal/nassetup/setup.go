@@ -227,16 +227,16 @@ func (s *Setup) currentUsername() string { return s.Username() }
 func (s *Setup) localAdministratorUsername() string {
 	raw, err := os.ReadFile(s.Cfg.AdminStatePath)
 	if err != nil {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	var state struct {
 		Username Username `json:"username"`
 	}
 	if err := decodeStrict(raw, &state); err != nil {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	if state.Username.String() == "" {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	return state.Username.String()
 }

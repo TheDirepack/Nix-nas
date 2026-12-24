@@ -36,7 +36,7 @@ func TestFirstLoginPasswordIsRandomAndShownOnlyOnTheConsole(t *testing.T) {
 	prepare := func() string {
 		t.Helper()
 		runner.calls = nil
-		code, stdout, stderr := runCLI(t, s, "", "prepare-bootstrap-login")
+		code, stdout, stderr := runCLI(t, s, "", "prepare-first-login")
 		password := shown()
 		if code != 0 || password != "" && strings.Contains(stdout+stderr+strings.Join(runner.lines(), "\n"), password) {
 			t.Fatalf("%d %q %q %v", code, stdout, stderr, runner.lines())
@@ -74,7 +74,7 @@ func TestFirstLoginPasswordIsRandomAndShownOnlyOnTheConsole(t *testing.T) {
 		}
 		return Completed{}, nil
 	}
-	if code, _, _ := runCLI(t, s, "", "prepare-bootstrap-login"); code == 0 || shown() != "" {
+	if code, _, _ := runCLI(t, s, "", "prepare-first-login"); code == 0 || shown() != "" {
 		t.Fatal("a password that need not be changed was shown")
 	}
 	runner.handler = nil

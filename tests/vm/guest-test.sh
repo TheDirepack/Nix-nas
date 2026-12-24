@@ -414,27 +414,27 @@ wait_http http://127.0.0.1:1021/identity/-/health/ready/
 # evaluate the regex against PAM's capitalised prompts.
 first_login_issue=/run/issue.d/90-nas-first-login.issue
 [[ "$(stat -c '%a %U' "$first_login_issue")" == "600 root" ]] || fail "the first-login password is readable by others"
-bootstrap_linux_password="$(sed -n 's/^    //p' "$first_login_issue")"
-[[ "$bootstrap_linux_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
+first_login_password="$(sed -n 's/^    //p' "$first_login_issue")"
+[[ "$first_login_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
 script -qec "agetty --show-issue" /dev/null </dev/null | \
-  grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null || \
+  grep -F -f <(printf '%s\n' "$first_login_password") >/dev/null || \
   fail "the console login does not print the first-login password"
-if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null; then
+if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$first_login_password") >/dev/null; then
   fail "the journal holds the first-login password"
 fi
 rotated_linux_password='Rotated-VM-Password-2026'
-bootstrap_login_log=/tmp/nas-bootstrap-login.log
-rm -f -- "$bootstrap_login_log"
-bootstrap_login_status=0
-NAS_BOOTSTRAP_LOG="$bootstrap_login_log" \
-  NAS_BOOTSTRAP_PASSWORD="$bootstrap_linux_password" \
+first_login_log=/tmp/nas-first-login-test.log
+rm -f -- "$first_login_log"
+first_login_status=0
+NAS_FIRST_LOGIN_LOG="$first_login_log" \
+  NAS_FIRST_LOGIN_PASSWORD="$first_login_password" \
   NAS_ROTATED_PASSWORD="$rotated_linux_password" \
-  expect <<'EXPECT_LINUX_BOOTSTRAP' || bootstrap_login_status=$?
+  expect <<'EXPECT_FIRST_LOGIN' || first_login_status=$?
 set timeout 60
 log_user 0
-log_file -a $env(NAS_BOOTSTRAP_LOG)
+log_file -a $env(NAS_FIRST_LOGIN_LOG)
 proc end_login {message} {
-  puts stderr "bootstrap login: $message"
+  puts stderr "first login: $message"
   catch {exec kill -KILL [exp_pid]}
   catch {wait}
   exit 99
@@ -460,7 +460,7 @@ expect {
   -re {.*[Cc]urrent [Pp]assword:} {
     incr prompts
     if {$prompts > 12} { end_login "password change repeated prompts" }
-    send "$env(NAS_BOOTSTRAP_PASSWORD)\r"
+    send "$env(NAS_FIRST_LOGIN_PASSWORD)\r"
     exp_continue
   }
   -re {.*[Pp]assword:} {
@@ -469,7 +469,7 @@ expect {
     if {$rotated} {
       send "$env(NAS_ROTATED_PASSWORD)\r"
     } else {
-      send "$env(NAS_BOOTSTRAP_PASSWORD)\r"
+      send "$env(NAS_FIRST_LOGIN_PASSWORD)\r"
     }
     exp_continue
   }
@@ -477,19 +477,19 @@ expect {
   timeout { end_login "timed out after $prompts prompt(s)" }
 }
 exit [lindex [wait] 3]
-EXPECT_LINUX_BOOTSTRAP
-if ((bootstrap_login_status != 0)); then
-  tail -n 40 -- "$bootstrap_login_log" >&2 || true
-  fail "the bootstrap Linux credential did not complete its forced first-login password change (status $bootstrap_login_status)"
+EXPECT_FIRST_LOGIN
+if ((first_login_status != 0)); then
+  tail -n 40 -- "$first_login_log" >&2 || true
+  fail "the first-login password did not complete its forced change (status $first_login_status)"
 fi
-bootstrap_last_change="$(getent shadow akadmin | cut -d: -f3)"
-[[ "$bootstrap_last_change" =~ ^[0-9]+$ && "$bootstrap_last_change" != 0 ]] || \
+first_login_change="$(getent shadow akadmin | cut -d: -f3)"
+[[ "$first_login_change" =~ ^[0-9]+$ && "$first_login_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
 # A restart of the unit would also restart Authentik, which depends on it.
-nas-setup prepare-bootstrap-login
-[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$bootstrap_last_change" ]] || \
+nas-setup prepare-first-login
+[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$first_login_change" ]] || \
   fail "a later start replaced the password that the owner of akadmin chose"
-pass "the bootstrap Linux credential authenticates and its forced first-login password change succeeds"
+pass "the first-login password works once and its forced change succeeds"
 AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
 # This credential is created at runtime, never stored in a fixed development
 # or release artifact. Read only the password and never expose the other
@@ -617,7 +617,7 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection was skipped after secret activation"
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first run"
 # Capability bytes must never reach backend or proxy logs.
 if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
   fail "setup capability bytes reached the backend log"
@@ -651,12 +651,12 @@ findmnt -n -o FSTYPE -T /tank/homes/nasadmin | grep -x zfs >/dev/null || \
 administrator_login_log=/tmp/nas-administrator-login.log
 rm -f -- "$administrator_login_log"
 administrator_login_status=0
-NAS_BOOTSTRAP_LOG="$administrator_login_log" \
+NAS_FIRST_LOGIN_LOG="$administrator_login_log" \
   NAS_ADMINISTRATOR_PASSWORD="nasadmin-vm-password" \
   expect <<'EXPECT_LINUX_ADMINISTRATOR' || administrator_login_status=$?
 set timeout 60
 log_user 0
-log_file -a $env(NAS_BOOTSTRAP_LOG)
+log_file -a $env(NAS_FIRST_LOGIN_LOG)
 proc end_login {message} {
   puts stderr "administrator login: $message"
   catch {exec kill -KILL [exp_pid]}

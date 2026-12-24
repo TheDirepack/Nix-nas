@@ -128,7 +128,7 @@ ${caddySiteHeaders}
   }
 }
 '';
-  bootstrapCaddyfileGen = pkgs.writeShellScript "bootstrap-caddyfile-gen" ''
+  setupCaddyfileGen = pkgs.writeShellScript "setup-caddyfile-gen" ''
     cat <<'EOCF'
 ${caddyGlobalOptions}
 https://${siteHost} {
@@ -148,7 +148,7 @@ ${caddySiteHeaders}
     route {
       ${caddyForwardAuth}
       # Setup retires its Authentik application before the final V2 transition;
-      # a later bootstrap fallback must still enforce appliance administration.
+      # a later fallback to these routes must still enforce appliance administration.
       @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
       ${setupApi.submissionProxy}
@@ -185,10 +185,10 @@ ${caddySiteHeaders}
 }
 EOCF
   '';
-  bootstrapCaddyfile = pkgs.runCommand "bootstrap-caddyfile" {
-    nativeBuildInputs = [ bootstrapCaddyfileGen ];
+  setupCaddyfile = pkgs.runCommand "setup-caddyfile" {
+    nativeBuildInputs = [ setupCaddyfileGen ];
   } ''
-    ${bootstrapCaddyfileGen} > $out
+    ${setupCaddyfileGen} > $out
   '';
   fullCaddyImport = "import /etc/caddy/caddy_config";
   caddyPackage = config.services.caddy.package;
@@ -198,8 +198,8 @@ EOCF
   desiredPath = "/var/lib/nas-control/services";
   authorityLockPath = "/var/lib/nas-control/.services.lock";
   historyRepoPath = "${cfg.zfsRoot}/nas-control/config-history.git";
-  selectorLockPath = "/run/nas-control/caddy-bootstrap.lock";
-  renderActive = pkgs.writeShellScript "nas-caddy-bootstrap-select" ''
+  selectorLockPath = "/run/nas-control/caddy-select.lock";
+  renderActive = pkgs.writeShellScript "nas-caddy-select" ''
     set -euo pipefail
     activeCaddyPath="${activeCaddyPath}"
     managedPath="${managedPath}"
@@ -207,7 +207,7 @@ EOCF
     desiredPath="${desiredPath}"
     authorityLockPath="${authorityLockPath}"
     historyRepoPath="${historyRepoPath}"
-    bootstrapImport="import ${bootstrapCaddyfile}"
+    setupImport="import ${setupCaddyfile}"
     lockedImport="import ${lockedCaddyfile}"
     fullImport=${lib.escapeShellArg fullCaddyImport}
 
@@ -225,8 +225,8 @@ EOCF
         return 1
       fi
     }
-    select_bootstrap() {
-      write_active "$bootstrapImport"
+    select_setup() {
+      write_active "$setupImport"
     }
     select_locked() {
       write_active "$lockedImport"
@@ -237,8 +237,8 @@ EOCF
     reload_caddy() {
       ${caddyPackage}/bin/caddy reload ${runOptions} --force
     }
-    reload_bootstrap() {
-      reload_selected select_bootstrap
+    reload_setup() {
+      reload_selected select_setup
     }
     # A failed reload cannot safely leave other routes in memory, so stop Caddy.
     reload_selected() {
@@ -294,9 +294,9 @@ EOCF
     fi
 
     # An unlocked NAS that already serves the full configuration keeps it while
-    # the next one is prepared; every other state starts from bootstrap.
+    # the next one is prepared; every other state starts from the setup pages.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
-      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_bootstrap
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_setup
       if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
@@ -309,7 +309,7 @@ EOCF
             select_full
             if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service \
               && ! reload_caddy; then
-              reload_bootstrap
+              reload_setup
               exit 1
             fi
             exit 0
@@ -325,7 +325,7 @@ EOCF
       fi
       echo "The application routes are not current; serving only the sign-in routes." >&2
     fi
-    reload_bootstrap
+    reload_setup
   '';
 in
 {
@@ -352,8 +352,8 @@ in
     && !nasInstallationReadyTestFixture
   ) [ "nas-management-network-guard.service" ];
 
-  systemd.services.nas-caddy-bootstrap = {
-    description = "Select the active Caddy configuration (bootstrap vs full)";
+  systemd.services.nas-caddy-select = {
+    description = "Select the active Caddy configuration (setup, locked or managed)";
     wantedBy = [ "multi-user.target" ];
     before = [ "caddy.service" ];
     serviceConfig = {
@@ -369,7 +369,7 @@ in
     };
   };
 
-  systemd.paths.nas-caddy-bootstrap = {
+  systemd.paths.nas-caddy-select = {
     description = "Rebuild the active Caddy config when secret activation changes";
     wantedBy = [ "multi-user.target" ];
     pathConfig = {
@@ -378,7 +378,7 @@ in
         "/var/lib/nas-setup/state.json"
         "/run/nas-control/caddy-managed.conf"
       ];
-      Unit = "nas-caddy-bootstrap.service";
+      Unit = "nas-caddy-select.service";
     };
   };
 }

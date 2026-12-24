@@ -255,7 +255,7 @@ pass "managed Authentik projection executes after secret activation"
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first run"
 wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
@@ -280,7 +280,7 @@ pass "nas-setup created and activated the encrypted storage stack"
 grep -q 'already exists' /tmp/nas-zfs-create-existing.log
 pass "direct encrypted-dataset command refuses to modify an existing encryption root"
 
-log "Fault-inject every encrypted dataset bootstrap transition"
+log "Fault-inject every encrypted dataset creation step"
 # Keep the known-good encryption root out of the command's configured name while the
 # failure matrix repeatedly creates and tears down a brand-new tank/nas. Locking first
 # means the preserved dataset is unmounted and no protected consumer can write to it.
@@ -292,22 +292,22 @@ zfs rename tank/nas tank/nas-preserved
 for step in create keylocation fingerprint canmount unmount unload-key; do
   rm -f "/tmp/nas-zfs-fault-$step.out" "/tmp/nas-zfs-fault-$step.err"
   if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
-    env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_BOOTSTRAP_FAIL_AFTER="$step" \
+    env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_CREATE_FAIL_AFTER="$step" \
     nas-zfs-create-encrypted-dataset \
     >"/tmp/nas-zfs-fault-$step.out" 2>"/tmp/nas-zfs-fault-$step.err"; then
-    fail "ZFS bootstrap fault injection unexpectedly succeeded after $step"
+    fail "ZFS creation fault injection unexpectedly succeeded after $step"
   fi
-  grep -Fq "Injected ZFS bootstrap failure after $step" "/tmp/nas-zfs-fault-$step.err" || {
+  grep -Fq "Injected ZFS creation failure after $step" "/tmp/nas-zfs-fault-$step.err" || {
     cat "/tmp/nas-zfs-fault-$step.err" >&2
-    fail "ZFS bootstrap did not reach injected failure point $step"
+    fail "ZFS creation did not reach injected failure point $step"
   }
   ! zfs list -H tank/nas >/dev/null 2>&1 || {
     zfs list -r tank >&2 || true
-    fail "failed ZFS bootstrap after $step left the transient tank/nas dataset behind"
+    fail "failed ZFS creation after $step left the transient tank/nas dataset behind"
   }
   zfs list -H tank/nas-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
-  if find /run -maxdepth 1 -name 'nas-zfs-bootstrap.*' -type f -print -quit | grep . >/dev/null; then
-    fail "failed ZFS bootstrap after $step leaked a temporary root key file"
+  if find /run -maxdepth 1 -name 'nas-zfs-create.*' -type f -print -quit | grep . >/dev/null; then
+    fail "failed ZFS creation after $step leaked a temporary root key file"
   fi
   pass "failure after $step removes the newly-created encrypted dataset and temporary key"
 done
@@ -321,7 +321,7 @@ wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
 nas-zfs-mount-check
-pass "encrypted bootstrap fault matrix preserves and recovers the original dataset"
+pass "fault matrix of the encrypted dataset creation preserves and recovers the original dataset"
 
 log "Export and verify the offline recovery key"
 rm -f /tmp/nas-zfs-recovery.key

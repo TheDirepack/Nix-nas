@@ -143,7 +143,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 	setupNonRoot := func(handler func([]string, RunOpts, string) (Completed, error)) (firstStartStatus, *fakeRunner) {
 		s, runner, root := newTestSetup(t)
 		s.Euid = func() int { return 1000 }
-		s.Username = func() string { return BootstrapAdminUser }
+		s.Username = func() string { return SetupAdministrator }
 		s.ReadFile = func(string) ([]byte, error) { return nil, os.ErrPermission }
 		runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 			if hasInfix(argv, "cat") {
@@ -180,7 +180,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 func TestSudoStartFailureReportsAnUnreadableJournal(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	s.Euid = func() int { return 1000 }
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	s.ReadFile = func(string) ([]byte, error) { return nil, os.ErrPermission }
 	_ = runner
 	s.Runner = failingRunner{}

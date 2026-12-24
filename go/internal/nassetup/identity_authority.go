@@ -100,7 +100,7 @@ func (s *Setup) regenerateBootIdentityDatabases(controlRoot string) (regenerated
 		"systemctl", "stop",
 		"nas-authentik-proxy-outpost.service", "nas-identity-bootstrap.service", "authentik.service",
 		"authentik-worker.service", "authentik-migrate.service", "postgresql.service",
-		"nas-bootstrap-runtime-select.service", "nas-bootstrap-authentik-secrets.service",
+		"nas-control-plane-prepare.service", "nas-authentik-bootstrap-secrets.service",
 	}
 	if _, err := s.runRoot(stop, RunOpts{Timeout: bound}); err != nil {
 		return fail(err)
@@ -114,7 +114,7 @@ func (s *Setup) regenerateBootIdentityDatabases(controlRoot string) (regenerated
 	if _, err := s.runRoot(reset, RunOpts{Timeout: 60 * time.Second}); err != nil {
 		return fail(err)
 	}
-	for _, unit := range []string{"nas-bootstrap-authentik-secrets.service", "nas-bootstrap-runtime-select.service"} {
+	for _, unit := range []string{"nas-authentik-bootstrap-secrets.service", "nas-control-plane-prepare.service"} {
 		if _, err := s.runRoot([]string{"systemctl", "start", unit}, RunOpts{Timeout: bound}); err != nil {
 			return fail(err)
 		}
@@ -133,10 +133,10 @@ type bootstrapRetired struct {
 	BootstrapRetired bool `json:"bootstrapRetired"`
 }
 
-// retireBootstrapRuntime removes the one-time Authentik authority. Only the
+// retireBootstrapAuthority removes the one-time Authentik authority. Only the
 // bootstrap environment values are scrubbed before activation can restart
 // Authentik and recreate akadmin from them.
-func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Username, keepass secret.KeePassPassword) (bootstrapRetired, error) {
+func (s *Setup) retireBootstrapAuthority(bootstrapRoot string, administrator Username, keepass secret.KeePassPassword) (bootstrapRetired, error) {
 	retire, err := s.coordinatedChild([]string{"nas-identity-sync", "retire-bootstrap", administrator.String()})
 	if err != nil {
 		return bootstrapRetired{}, err
@@ -152,7 +152,7 @@ func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Usern
 	if _, err := s.runAdmin(retireSecret, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return bootstrapRetired{}, err
 	}
-	// nas-bootstrap-authentik-secrets accepts the comment in place of the
+	// nas-authentik-bootstrap-secrets accepts the comment in place of the
 	// password, so a reboot before the final state still starts Authentik.
 	scrub := []string{"sed", "--in-place", "s/^AUTHENTIK_BOOTSTRAP_PASSWORD=.*/# bootstrap retired/;/^AUTHENTIK_BOOTSTRAP_/d", filepath.Join(bootstrapRoot, "authentik-credentials/environment")}
 	if _, err := s.runRoot(scrub, RunOpts{}); err != nil {

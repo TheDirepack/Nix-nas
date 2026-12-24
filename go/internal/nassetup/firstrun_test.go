@@ -45,7 +45,7 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 		case strings.Contains(line, "nas-identity-sync"):
 			return ok(`{"ok":true}`), nil
 		case argv[0] == "id":
-			if hasInfix(argv, BootstrapAdminUser) {
+			if hasInfix(argv, SetupAdministrator) {
 				return Completed{ReturnCode: 1}, nil
 			}
 			return Completed{ReturnCode: 1}, nil
@@ -79,7 +79,7 @@ func newFirstRunFixture(t *testing.T) *firstRunFixture {
 	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.KeepassDatabase), 0o755))
 	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("kdbx"), 0o600))
 	writeAuthentikAuthority(t, s, "AUTHENTIK_SECRET_KEY="+strings.Repeat("a", 128)+"\nAUTHENTIK_BOOTSTRAP_PASSWORD="+strings.Repeat("c", 48)+"\n", strings.Repeat("b", 64))
-	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.BootstrapRuntimeRoot, "postgresql"), 0o755))
+	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.ControlPlaneRoot, "postgresql"), 0o755))
 	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.ZFSRoot, "nas-control"), 0o755))
 	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.LocalHomeRoot(), "nasadmin"), 0o755))
 	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.ManagedServicesDesired), 0o755))
@@ -118,7 +118,7 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	order := []string{"keepass-database", "bootstrap-authentik-authority", "secret-initialization", "storage", "storage-runtime-preparation",
 		"local-administrator", "identity-database-regeneration", "permanent-authentik-authority", "protected-service-activation",
 		"identity-bootstrap", "identity-runtime-token", "identity-accounts", "setup-application-retirement",
-		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories",
+		"bootstrap-authority-retirement", "first-login-retirement", "share-directories",
 		"verification", "final-state"}
 	var started []float64
 	for _, step := range order {
@@ -440,7 +440,7 @@ func TestFirstRunLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
 		// The setup bootstrap and the protected target are the appliance's own
 		// units; no application, notifier or readiness gate is started here.
 		switch call.argv[2] {
-		case "nas-bootstrap-authentik-secrets.service", "nas-bootstrap-runtime-select.service",
+		case "nas-authentik-bootstrap-secrets.service", "nas-control-plane-prepare.service",
 			"nas-protected-services.target":
 		default:
 			applications = append(applications, call.line())

@@ -56,19 +56,19 @@ func shadowEntry(shadow, account string) (hash, lastChange string, err error) {
 	return "", "", setupErrorf("%s has no password entry", account)
 }
 
-// prepareBootstrapLogin creates the disposable administrator. Until its owner
+// prepareFirstLogin creates the disposable administrator. Until its owner
 // chose a password, every start sets a new one that must be changed at the
 // first sign-in, and shows it on the local consoles only. It is never written
 // to a disk, and nobody can read it back: a later start replaces it.
-func (s *Setup) prepareBootstrapLogin() error {
-	if _, err := s.LookupUser(BootstrapAdminUser); errors.As(err, new(user.UnknownUserError)) {
-		if _, err := s.run([]string{"useradd", "--create-home", "--shell", "/run/current-system/sw/bin/bash", BootstrapAdminUser}, RunOpts{}); err != nil {
+func (s *Setup) prepareFirstLogin() error {
+	if _, err := s.LookupUser(SetupAdministrator); errors.As(err, new(user.UnknownUserError)) {
+		if _, err := s.run([]string{"useradd", "--create-home", "--shell", "/run/current-system/sw/bin/bash", SetupAdministrator}, RunOpts{}); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	}
-	if _, err := s.run([]string{"usermod", "--append", "--groups", firstrunrule.AdministratorLinuxGroups, BootstrapAdminUser}, RunOpts{}); err != nil {
+	if _, err := s.run([]string{"usermod", "--append", "--groups", firstrunrule.AdministratorLinuxGroups, SetupAdministrator}, RunOpts{}); err != nil {
 		return err
 	}
 	if err := os.Remove(s.Cfg.FirstLoginIssue); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -78,7 +78,7 @@ func (s *Setup) prepareBootstrapLogin() error {
 	if err != nil {
 		return err
 	}
-	hash, lastChange, err := shadowEntry(string(shadow), BootstrapAdminUser)
+	hash, lastChange, err := shadowEntry(string(shadow), SetupAdministrator)
 	clear(shadow)
 	if err != nil {
 		return err
@@ -101,7 +101,7 @@ func (s *Setup) prepareBootstrapLogin() error {
 	if err := opjournal.AtomicWriteJSON(marker, struct{}{}, 0o600); err != nil {
 		return err
 	}
-	login, err := syspath.NewAccount(BootstrapAdminUser)
+	login, err := syspath.NewAccount(SetupAdministrator)
 	if err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func (s *Setup) prepareBootstrapLogin() error {
 	if _, err := s.run([]string{"chpasswd"}, RunOpts{Input: &payload}); err != nil {
 		return err
 	}
-	if _, err := s.run([]string{"chage", "--lastday", "0", BootstrapAdminUser}, RunOpts{}); err != nil {
+	if _, err := s.run([]string{"chage", "--lastday", "0", SetupAdministrator}, RunOpts{}); err != nil {
 		return err
 	}
 	if err := os.Remove(marker); err != nil {
@@ -143,7 +143,7 @@ func (s *Setup) showFirstLogin(password secret.Secret) error {
 		return err
 	}
 	text := secret.Join(
-		secret.Lit("First start of this NAS. Sign in here once as "+BootstrapAdminUser+" with the password\n\n    "),
+		secret.Lit("First start of this NAS. Sign in here once as "+SetupAdministrator+" with the password\n\n    "),
 		printable,
 		secret.Lit("\n\nand choose a password of your own. This one works for no other sign-in, and\nevery start replaces it until you have done so.\n\n"))
 	defer text.Destroy()

@@ -12,14 +12,14 @@ LINK_LOOP = "for name in authentik postgresql nas-secrets; do"
 LINK_END = "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g authentik /run/nas-authentik"
 
 
-class BootstrapRelinkTests(unittest.TestCase):
+class ControlPlaneRelinkTests(unittest.TestCase):
     def test_boot_tmpfiles_and_selector_compose_without_populating_legacy_data(self) -> None:
         self.make_paths()
         source = (ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix").read_text(encoding="utf-8")
         rules = source.split("systemd.tmpfiles.rules = [", 1)[1].split("]", 1)[0]
         paths = {
             "${blueprintDir}": self.homes / "authentik/blueprints",
-            "${nasInternal.bootstrapAuthentikDataDir}": self.target / "authentik",
+            "${nasInternal.controlPlaneAuthentikDir}": self.target / "authentik",
         }
         rendered = []
         for line in rules.splitlines():

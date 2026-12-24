@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -27,8 +28,9 @@ import (
 const (
 	// SetupApplicationSlug is the Authentik application that serves the wizard.
 	SetupApplicationSlug = "nas-setup"
-	// BootstrapAdminUser is the disposable first-boot administrator.
-	BootstrapAdminUser = "akadmin"
+	// SetupAdministrator names both disposable accounts: the one of Linux and
+	// the one of Authentik.
+	SetupAdministrator = identityrule.BootstrapUser
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
 	StorageMutationUnit = "nas-storage-host-first-start.service"
 	// Workflow names the first-run journal.
@@ -44,7 +46,7 @@ var OperationClasses = []string{"appliance", "first-start", "identity", "runtime
 // Config holds every path and policy value the wrapper exports.
 type Config struct {
 	AdminStatePath         string
-	BootstrapRuntimeRoot   string
+	ControlPlaneRoot       string
 	KeepassDatabase        string
 	KeepassKeyFile         string
 	ZFSPool                PoolName
@@ -112,7 +114,7 @@ func ConfigFromEnv() (Config, error) {
 	}
 	return Config{
 		AdminStatePath:         envString("NAS_ADMIN_STATE", "/var/lib/nas-setup/local-administrator.json"),
-		BootstrapRuntimeRoot:   envString("NAS_BOOTSTRAP_RUNTIME_ROOT", "/var/lib/nas-control-plane"),
+		ControlPlaneRoot:       envString("NAS_CONTROL_PLANE_ROOT", "/var/lib/nas-control-plane"),
 		KeepassDatabase:        envString("NAS_KEEPASS_DATABASE", "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx"),
 		KeepassKeyFile:         envString("NAS_KEEPASS_KEY_FILE", ""),
 		ZFSPool:                pool,
@@ -144,7 +146,7 @@ func (c Config) LocalHomeRoot() string { return filepath.Join(c.ZFSRoot, "homes"
 
 // AuthentikCredentials is the root-only boot-side credential directory.
 func (c Config) AuthentikCredentials() string {
-	return filepath.Join(c.BootstrapRuntimeRoot, "authentik-credentials")
+	return filepath.Join(c.ControlPlaneRoot, "authentik-credentials")
 }
 
 // AuthentikEnvironment is the one-time Authentik environment file.

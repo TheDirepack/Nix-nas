@@ -15,7 +15,7 @@ for (const root of [cockpitRoot, wizardRoot]) {
 const port = Number(process.env.PORT || 4173);
 // The policy of the appliance, so that a violation fails here.
 const wizardCsp = /wizardCsp = "([^"]+)"/.exec(
-  readFileSync(resolve(here, "../../modules/nas/config/caddy-bootstrap.nix"), "utf8"),
+  readFileSync(resolve(here, "../../modules/nas/config/caddy-select.nix"), "utf8"),
 )[1];
 const types = {
   ".css": "text/css; charset=utf-8",

@@ -75,7 +75,7 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdmissionCommandReadsWithoutMutating(t *testing.T) {
+func TestFirstStartAdmissionReadsWithoutMutating(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		journal any
@@ -95,7 +95,7 @@ func TestBootstrapAdmissionCommandReadsWithoutMutating(t *testing.T) {
 			if tc.corrupt {
 				mustOK(t, os.WriteFile(s.Cfg.JournalPath, []byte("{"), 0o600))
 			}
-			code, _, _ := runCLI(t, s, "", "check-bootstrap-admission")
+			code, _, _ := runCLI(t, s, "", "check-first-start-admission")
 			if code != tc.want || len(runner.calls) != 0 {
 				t.Fatalf("code=%d calls=%v", code, runner.lines())
 			}

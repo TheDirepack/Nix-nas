@@ -10,14 +10,14 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Checks during evaluation | `config/validation.nix`, `config/install-readiness.nix` |
 | Units of the appliance | `config/systemd-services.nix`, `application-services.nix`, `schedules.nix`, `first-start-worker.nix` |
 | V2: seed, reconcile, generations, networks, backup | `config/managed-services*.nix`, `internal/v2-tools.nix`, `internal/v2-ports.nix` |
-| Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-bootstrap.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
+| Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-select.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
 | Storage, snapshots, Restic, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix`, `internal/backup-policy.nix` |
 | Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
 | Vaultwarden sign-in | `config/vaultwarden-identity.nix` |
 | Packages of the commands | `internal/*-tools.nix` |
 
-`caddy-bootstrap.nix` chooses what Caddy serves: the first-start pages before setup; Authentik sign-in and `/unlock/` while the secrets are locked, or a static notice when Authentik is down; and the managed configuration after activation.
+`caddy-select.nix` chooses what Caddy serves: the first-start pages before setup; Authentik sign-in and `/unlock/` while the secrets are locked, or a static notice when Authentik is down; and the managed configuration after activation.
 
 `internal/default.nix` merges the internal files and refuses duplicate names. Keep a helper local until a second module needs it.
 
