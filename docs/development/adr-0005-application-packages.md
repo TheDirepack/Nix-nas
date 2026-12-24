@@ -59,6 +59,6 @@ where each unrelated change would repeat them.
   place for the files of a generation.
 - A new runtime or tool is a new adapter and one call in `projection`.
 - A new package needs a place in the layers and a coverage floor in
-  `scripts/go-coverage.py`; the checks fail without them.
+  `scripts/go-coverage.py`, or a proof if it holds rules; the checks fail without them.
 - Packages that already say what they do (`nassetup`, `cockpitapi`, `osupdate`)
   keep their names. The layers cover only the packages above and the rules.
