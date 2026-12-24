@@ -53,12 +53,12 @@ func sessionStorage(state appmodel.State, service appmodel.Service) ([]string, [
 		}
 		bindings = append(bindings, sessionFingerprintBinding{attachment.Resource, resource.Path, resource.PathTemplate, resource.Scope})
 		if resource.Scope == "" || resource.Scope == "system" {
-			args = append(args, "--volume", resource.Path+":"+attachment.MountPath+":"+access)
+			args = append(args, "--volume", resource.Path+":"+attachment.MountPath+":"+idmapped(access, service.Sandbox))
 			continue
 		}
 		volume := SessionVolume{
 			Root: resource.Path, SourceTemplate: resource.PathTemplate, Target: attachment.MountPath,
-			Access: access, Scope: resource.Scope,
+			Access: idmapped(access, service.Sandbox), Scope: resource.Scope,
 		}
 		if err := volume.validate(); err != nil {
 			return nil, nil, nil, false, err
@@ -94,7 +94,7 @@ func sessionCredentials(state appmodel.State, service appmodel.Service) ([]strin
 			if _, err := cleanSessionPath(attachment.MountPath); err != nil {
 				return nil, nil, err
 			}
-			args = append(args, "--volume", credential.Path+":"+attachment.MountPath+":ro")
+			args = append(args, "--volume", credential.Path+":"+attachment.MountPath+":"+idmapped("ro", service.Sandbox))
 		default:
 			return nil, nil, errors.New("direct-OCI session native-reference credentials require Podman secret reconciliation")
 		}
@@ -148,19 +148,10 @@ func sessionResourceArgs(resources appmodel.Resources) ([]string, error) {
 	return args, nil
 }
 
-func sessionSandboxArgs(sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
-	if sandbox.Mode == "inherit" {
-		return nil, nil
-	}
-	if len(sandbox.WritablePaths) != 0 {
-		return nil, errors.New("direct-OCI session sandbox.writablePaths requires explicit storage/tmpfs projection")
-	}
-	var args []string
-	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
-		args = append(args, "--read-only")
-	}
-	if appmodel.Enabled(sandbox.NoNewPrivileges) {
-		args = append(args, "--security-opt", "no-new-privileges")
+func sessionSandboxArgs(id string, sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
+	args := []string{"--cap-drop", "all"}
+	if sandbox.OwnUsers() {
+		args = append(args, "--uidmap", hostIDMap(id), "--gidmap", hostIDMap(id))
 	}
 	added, err := sandbox.Capabilities(true, isolated)
 	if err != nil {
@@ -169,8 +160,17 @@ func sessionSandboxArgs(sandbox appmodel.Sandbox, isolated bool) ([]string, erro
 	for _, capability := range added {
 		args = append(args, "--cap-add", capability)
 	}
-	for _, capability := range sandbox.DropCapabilities {
-		args = append(args, "--cap-drop", capability)
+	if sandbox.Mode == "inherit" {
+		return args, nil
+	}
+	if len(sandbox.WritablePaths) != 0 {
+		return nil, errors.New("direct-OCI session sandbox.writablePaths requires explicit storage/tmpfs projection")
+	}
+	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
+		args = append(args, "--read-only")
+	}
+	if appmodel.Enabled(sandbox.NoNewPrivileges) {
+		args = append(args, "--security-opt", "no-new-privileges")
 	}
 	for _, mount := range sandbox.Tmpfs {
 		path, err := unittext.SandboxPath("tmpfs path", mount.Path)
@@ -269,7 +269,7 @@ func projectSession(state appmodel.State, network appmodel.Network, projection *
 	if err != nil {
 		return err
 	}
-	sandbox, err := sessionSandboxArgs(service.Sandbox, policy.EffectiveMode() == "isolated")
+	sandbox, err := sessionSandboxArgs(id, service.Sandbox, policy.EffectiveMode() == "isolated")
 	if err != nil {
 		return err
 	}

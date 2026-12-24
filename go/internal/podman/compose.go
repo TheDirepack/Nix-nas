@@ -302,9 +302,10 @@ func (project ComposeProject) volumes(source appsource.ComposeContainer) ([]stri
 		case volume.Tmpfs:
 			key = "Tmpfs"
 		case volume.Name != "":
-			value = project.unit(volume.Name) + ".volume:" + target
+			value = project.unit(volume.Name) + ".volume:" + target + ":" +
+				idmapped(cmp.Or(volume.Options, "rw"), project.State.Services[project.ID].Sandbox)
 		}
-		if volume.Options != "" {
+		if volume.Name == "" && volume.Options != "" {
 			value += ":" + volume.Options
 		}
 		escaped, err := quadletValue(value, "volume")

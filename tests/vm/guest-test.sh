@@ -1355,9 +1355,20 @@ oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
 
-# Record the effective isolation of a V2 OCI app (#141). This fixture uses
-# system-level Quadlet, so it is rootful with UID 0 in the container. The
-# assertions pin that qualified baseline; they are not a rootless claim.
+# The first host ID of the range that a running container uses for its users
+# and its groups. Podman itself is rootful; root in the container is not root here.
+oci_host_ids() {
+  local pid map
+  pid="$(podman inspect --format '{{.State.Pid}}' "$1")" || return
+  map="$(awk '{print $1, $2, $3}' "/proc/$pid/uid_map")"
+  [[ "$map" == "$(awk '{print $1, $2, $3}' "/proc/$pid/gid_map")" ]] || return
+  [[ "$map" =~ ^0\ ([0-9]+)\ 65536$ ]] || return
+  ((BASH_REMATCH[1] >= 889192448 && BASH_REMATCH[1] + 65535 <= 1879048191)) || return
+  [[ "$(stat -c %u "/proc/$pid")" == "${BASH_REMATCH[1]}" ]] || return
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Record the effective isolation of a V2 OCI app (#141).
 assert_oci_isolation_profile() {
   local profile
   profile="$(oci_inspect | jq -c --arg state "$oci_state" --arg credential "$oci_credential" '
@@ -1395,9 +1406,10 @@ assert_oci_isolation_profile() {
       )}
   ')" || fail "OCI inspection failed"
   [[ "$(jq -r '.ok' <<<"$profile")" == true ]] ||
-    fail "OCI isolation profile drifted from the qualified rootful baseline: $(jq -c 'del(.ok)' <<<"$profile")"
+    fail "OCI isolation profile drifted from the qualified baseline: $(jq -c 'del(.ok)' <<<"$profile")"
   [[ "$(oci_rootless)" == false ]] ||
     fail "OCI app is unexpectedly rootless; re-qualify the #141 isolation evidence before accepting it"
+  oci_host_ids "$oci_container" >/dev/null || fail "OCI app has no range of host users of its own"
   local probes
   # The probe is expanded by the container's shell, not the guest's. Each step
   # prints a marker first so a failed probe names the check it stopped on.
@@ -1413,9 +1425,8 @@ seccomp="$(awk "/^Seccomp:/ {print \$2}" /proc/1/status)"
 [ "$seccomp" != 0 ]
 printf "capabilities\n"
 cap_eff="$(awk "/^CapEff:/ {print \$2}" /proc/1/status)"
-[ "$cap_eff" = "$(awk "/^CapPrm:/ {print \$2}" /proc/1/status)" ]
-[ "$cap_eff" != 000001ffffffffff ]
-[ "$cap_eff" != ffffffffffffffff ]
+[ "$cap_eff" = 0000000000000000 ]
+[ "$(awk "/^CapBnd:/ {print \$2}" /proc/1/status)" = 0000000000000000 ]
 printf "podman-socket\n"
 [ ! -e /run/podman/podman.sock ]
 printf "read-only-root\n"
@@ -1434,7 +1445,7 @@ printf "ok %s %s\n" "$(id -u)" "$seccomp"
   probes="${probes##*$'\n'}"
   [[ "$probes" =~ ^ok\ 0\ [1-9][0-9]*$ ]] ||
     fail "OCI container identity or seccomp state is unexpected: $probes"
-  pass "OCI app isolation recorded: rootful system Quadlet, container uid 0, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
+  pass "OCI app isolation recorded: container uid 0 is an unprivileged host user, no capabilities, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
 }
 
 assert_oci_durable_state() {
@@ -1608,9 +1619,48 @@ CREATE TABLE tasks(task TEXT PRIMARY KEY);
 INSERT INTO tasks VALUES ('task-1');
 OCI_DATABASE
 oci_db_metadata="$(stat -c '%u:%g:%a' "$oci_state/app.db")"
-[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI rootful fixture database has unexpected ownership or mode"
+[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI fixture database has unexpected ownership or mode"
 assert_oci_durable_state "task-1"
 assert_oci_isolation_profile
+
+oci_ids="$(oci_host_ids "$oci_container")" || fail "the OCI application has no range of host users"
+oci_twin_ids="$(oci_host_ids systemd-nas-v2-vm-oci-twin)" || fail "the second OCI application has no range of host users"
+[[ "$oci_ids" != "$oci_twin_ids" ]] || fail "two applications share a range of host users"
+oci_pid="$(podman inspect --format '{{.State.Pid}}' "$oci_container")"
+as_oci_twin() {
+  setpriv --reuid "$oci_twin_ids" --regid "$oci_twin_ids" --clear-groups --no-new-privs "$@"
+}
+as_oci_twin test -r /etc/passwd || fail "the user of the second application cannot run the probes"
+for oci_private in "$oci_state/app.db" "$oci_credential" "/proc/$oci_pid/root/state/app.db" "/proc/$oci_pid/environ"; do
+  ! as_oci_twin cat "$oci_private" >/dev/null 2>&1 || fail "the user of one application reads $oci_private of another"
+done
+! as_oci_twin bash -c 'kill -0 "$1"' _ "$oci_pid" 2>/dev/null || fail "the user of one application can signal another"
+! as_oci_twin curl --silent --max-time 5 --unix-socket /run/podman/podman.sock http://d/_ping >/dev/null 2>&1 ||
+  fail "the user of an application reaches the Podman socket"
+podman exec systemd-nas-v2-vm-oci-twin /bin/sh -c '
+  [ ! -e /state ] && [ ! -e /run/secrets/token ] && [ "$(wc -l </proc/net/unix)" -le 1 ]' ||
+  fail "one application sees files or sockets of another"
+pass "two applications have separate host users, and neither reaches the files, credentials, processes or sockets of the other"
+
+# A browser builds its own sandbox from a user namespace and chroot. The flags
+# are those of an application with addCapabilities: [nested-sandbox].
+podman exec --user 1000 systemd-nas-v2-vm-oci-twin /bin/unshare -U -r /bin/true ||
+  fail "an application cannot create a nested user namespace"
+run_browser() {
+  timeout 90 podman run --rm --pull=never --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+    --env "FONTCONFIG_FILE=$(readlink -f /etc/fonts/fonts.conf)" \
+    --cap-drop all "$@" --security-opt no-new-privileges \
+    --uidmap "0:$oci_twin_ids:65536" --gidmap "0:$oci_twin_ids:65536" --user 1000 \
+    --volume /nix/store:/nix/store:ro localhost/nas-v2-vm-probe:v2 \
+    "$(readlink -f "$(command -v chromium)")" --headless --disable-gpu --user-data-dir=/tmp/profile \
+    --dump-dom 'data:text/html,<p>nas-browser-sandbox' 2>/tmp/nas-v2-browser.log
+}
+run_browser --cap-add CAP_SYS_CHROOT | grep -F '<p>nas-browser-sandbox</p>' >/dev/null || {
+  tail -n 40 /tmp/nas-v2-browser.log >&2
+  fail "Chromium does not start its own sandbox in an application with nested-sandbox"
+}
+! run_browser >/dev/null || fail "Chromium started without nested-sandbox, so it ran without its own sandbox"
+pass "Chromium keeps its own sandbox inside a container application"
 oci_first_container="$(podman inspect --format '{{.Id}}' "$oci_container")"
 systemctl restart nas-v2-vm-oci-probe.service
 wait_active nas-v2-vm-oci-probe.service

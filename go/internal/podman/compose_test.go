@@ -47,7 +47,7 @@ func TestComposeTranslation(t *testing.T) {
 			[]string{"RunInit=true", "User=1000", "HostName=web", "WorkingDir=/srv", "StopSignal=SIGINT", "StopTimeout=60", "ShmSize=64m", "ReadOnly=true",
 				"DropCapability=ALL", "NoNewPrivileges=true", "Tmpfs=/run", "AddHost=db:10.0.0.1", "Ulimit=nofile=1:2", "Ulimit=nproc=3:3", "Pull=missing", "NetworkAlias=web"}},
 		"volumes": {"volumes: [\"data:/data:ro\", /cache, {type: tmpfs, target: /tmp}, {type: volume, source: data, target: /d}]\nvolumes: {data: {labels: {a: b}}}",
-			[]string{"Volume=nas-v2-app-data.volume:/data:ro\n", "Volume=/cache\n", "Tmpfs=/tmp\n", "Volume=nas-v2-app-data.volume:/d\n"}},
+			[]string{"Volume=nas-v2-app-data.volume:/data:ro,idmap\n", "Volume=/cache\n", "Tmpfs=/tmp\n", "Volume=nas-v2-app-data.volume:/d:rw,idmap\n"}},
 		"restart word":  {"restart: no", []string{"Pull=missing"}},
 		"restart":       {"restart: on-failure", []string{"Restart=on-failure"}},
 		"health list":   {"healthcheck: {test: [CMD, check, \"a b\"], timeout: 2s, retries: 4}", []string{`HealthCmd=["CMD","check","a b"]`, "HealthTimeout=2s", "HealthRetries=4"}},

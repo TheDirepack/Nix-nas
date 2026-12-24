@@ -23,6 +23,7 @@ func TestReviewNamesExposureAndPrivilegeOfEveryRuntime(t *testing.T) {
 		"sealed network":             {"runtime: {type: oci, image: example}\n    network: {outboundDefault: deny}", nil},
 		"open network": {"runtime: {type: oci, image: example}\n    network: {outboundDefault: deny, lanAccess: true, allowedHostPorts: [8080], allowedEgress: [{cidr: 192.0.2.0/24, ports: [443]}]}",
 			[]string{"lan-access", "allowed-address", "host-port"}},
+		"host users":                {"runtime: {type: oci, image: example}\n    sandbox: {userNamespace: host}", []string{"host-users", "internet"}},
 		"container without sandbox": {"runtime: {type: oci, image: example}\n    sandbox: {mode: inherit}", []string{"own-sandbox", "internet"}},
 		"quadlet":                   {"runtime: {type: quadlet, source: /var/lib/nas-control/apps/demo/app.container}", []string{"own-sandbox", "internet"}},
 		"compose":                   {"runtime: {type: compose, source: /var/lib/nas-control/apps/demo/compose.yaml}", []string{"own-sandbox", "internet"}},

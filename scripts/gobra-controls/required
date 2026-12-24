@@ -124,3 +124,4 @@ internal/workloadrule order Ordered
 internal/workloadrule ports Overlap
 internal/workloadrule service Accelerator Dependency PCISelector Workload isHexByte
 internal/workloadrule storage Attach ComposeTarget CredentialFile Owned PythonIdentity ReservedUnit Resource Unit hasUser
+internal/workloadrule users HostIDs SharedIDs

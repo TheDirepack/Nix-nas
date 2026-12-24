@@ -31,27 +31,44 @@ ghost
 decreases
 pure func CapabilitySpec(name string, container, isolated bool) bool {
 	return name == "CAP_NET_BIND_SERVICE" || name == "CAP_IPC_LOCK" || name == "CAP_SYS_NICE" ||
-		(container && FileOwner(name)) || (container && isolated && NetworkOwner(name))
+		(container && (FileOwner(name) || name == "CAP_SYS_CHROOT")) || (container && isolated && NetworkOwner(name))
+}
+
+// Namespaced holds for a capability that counts in a user namespace of its own.
+// The kernel asks for the others in the user namespace of the host, and for the
+// network ones in the namespace that owns the network.
+ghost
+decreases
+pure func Namespaced(name string, isolated bool) bool {
+	return FileOwner(name) || name == "CAP_SYS_CHROOT" || (isolated && (NetworkOwner(name) || name == "CAP_NET_BIND_SERVICE"))
 }
 @*/
 
 // Grants returns the Linux capabilities of a named class, and whether a service
 // may have that class. container is false for a unit on the host, isolated is
-// true for a network of its own. The schema lists the same names.
+// true for a network of its own, own for a user namespace of its own, in which
+// a class without effect is refused. The schema lists the same names.
 //
 // @ ensures acc(names)
 // @ ensures ok == (len(names) != 0)
 // @ ensures forall i int :: { names[i] } 0 <= i && i < len(names) ==> CapabilitySpec(names[i], container, isolated)
 // @ ensures forall i int :: { names[i] } 0 <= i && i < len(names) ==> !HostTakeover(names[i])
+// @ ensures own ==> forall i int :: { names[i] } 0 <= i && i < len(names) ==> Namespaced(names[i], isolated)
 // @ decreases
-func Grants(class string, container, isolated bool) (names []string, ok bool) {
+func Grants(class string, container, isolated, own bool) (names []string, ok bool) {
 	switch class {
 	case "bind-low-ports":
-		names = []string{"CAP_NET_BIND_SERVICE"}
+		if !own || isolated {
+			names = []string{"CAP_NET_BIND_SERVICE"}
+		}
 	case "lock-memory":
-		names = []string{"CAP_IPC_LOCK"}
+		if !own {
+			names = []string{"CAP_IPC_LOCK"}
+		}
 	case "realtime":
-		names = []string{"CAP_SYS_NICE"}
+		if !own {
+			names = []string{"CAP_SYS_NICE"}
+		}
 	case "own-files":
 		if container {
 			names = []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID"}
@@ -59,6 +76,10 @@ func Grants(class string, container, isolated bool) (names []string, ok bool) {
 	case "switch-user":
 		if container {
 			names = []string{"CAP_KILL", "CAP_SETGID", "CAP_SETUID"}
+		}
+	case "nested-sandbox":
+		if container {
+			names = []string{"CAP_SYS_CHROOT"}
 		}
 	case "administer-network":
 		if container && isolated {

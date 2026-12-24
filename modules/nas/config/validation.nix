@@ -20,6 +20,16 @@ let
     inherit lib;
     requireIndependentCopy = !nasInstallationReadyTestFixture;
   } cfg;
+  # HostIDFirst and HostIDLast in go/internal/workloadrule/users.go.
+  applicationIds = { first = 889192448; last = 1879048191; };
+  overlapsApplications = first: count: first != null && first <= applicationIds.last && first + count - 1 >= applicationIds.first;
+  accountsInApplicationIds =
+    lib.attrNames (lib.filterAttrs
+      (_: user: overlapsApplications user.uid 1
+        || lib.any (range: overlapsApplications range.startUid range.count) user.subUidRanges
+        || lib.any (range: overlapsApplications range.startGid range.count) user.subGidRanges)
+      config.users.users)
+    ++ lib.attrNames (lib.filterAttrs (_: group: overlapsApplications group.gid 1) config.users.groups);
 in
 {
   config = {
@@ -100,6 +110,10 @@ in
       {
         assertion = !cfg.observability.enable || cfg.observability.serviceUid >= 100 && cfg.observability.serviceUid < 1000;
         message = "nas.observability.serviceUid must be a system UID between 100 and 999.";
+      }
+      {
+        assertion = accountsInApplicationIds == [ ];
+        message = "User and group IDs from ${toString applicationIds.first} to ${toString applicationIds.last} belong to the containers of applications. Change the IDs of: ${lib.concatStringsSep ", " accountsInApplicationIds}.";
       }
       {
         assertion = !cfg.observability.enable || observabilityUidCollisions == [ ];

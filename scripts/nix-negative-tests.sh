@@ -45,6 +45,7 @@ annotate_failure() {
 cases=(
   'tests/nixos/invalid/trusted-loopback.nix|nas.trustedInterfaces must contain real non-loopback interface names.'
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
+  'tests/nixos/invalid/account-in-application-ids.nix|User and group IDs from 889192448 to 1879048191 belong to the containers of applications.'
   'tests/nixos/invalid/zfs-dataset-root.nix|nas.zfsDataset must be a child dataset of nas.zfsPool'
   'tests/nixos/invalid/tftp-privileged-port.nix|nas.tftp.internalPort must be unprivileged'
   'tests/nixos/invalid/replication-same-pool.nix|nas.zfsReplication.enable requires a destination on another host or in another pool'

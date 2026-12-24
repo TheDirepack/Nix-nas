@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -68,7 +69,7 @@ func (volume SessionVolume) placeholder() string {
 
 func (volume SessionVolume) validate() error {
 	token := volume.placeholder()
-	if token == "" || !strings.Contains(volume.SourceTemplate, token) || (volume.Access != "ro" && volume.Access != "rw") {
+	if token == "" || !strings.Contains(volume.SourceTemplate, token) || !slices.Contains([]string{"ro", "rw", "ro,idmap", "rw,idmap"}, volume.Access) {
 		return errors.New("volume template fields are invalid")
 	}
 	probe := strings.ReplaceAll(volume.SourceTemplate, token, "probe")

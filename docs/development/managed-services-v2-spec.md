@@ -354,27 +354,33 @@ A container gets the device through CDI or a device node, a systemd unit through
 
 | Class | Capabilities | Available to |
 | --- | --- | --- |
-| `bind-low-ports` | `CAP_NET_BIND_SERVICE` | every runtime |
-| `lock-memory` | `CAP_IPC_LOCK` | every runtime |
-| `realtime` | `CAP_SYS_NICE` | every runtime |
+| `bind-low-ports` | `CAP_NET_BIND_SERVICE` | every runtime; a container on the host network needs `userNamespace: host` |
+| `lock-memory` | `CAP_IPC_LOCK` | `systemd`, and containers with `userNamespace: host` |
+| `realtime` | `CAP_SYS_NICE` | `systemd`, and containers with `userNamespace: host` |
 | `own-files` | `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID` | containers |
 | `switch-user` | `CAP_KILL`, `CAP_SETGID`, `CAP_SETUID` | containers |
 | `administer-network` | `CAP_NET_ADMIN`, `CAP_NET_RAW` | containers with an `isolated` network |
+| `nested-sandbox` | `CAP_SYS_CHROOT` | containers |
 
-The schema refuses every other value. A class that the runtime cannot have, or
-a class together with the mode `inherit`, is refused with `capability-grant`.
+The schema refuses every other value. A class that the runtime cannot have, a
+class that would have no effect, and a class of a `systemd` unit with the mode
+`inherit` are refused with `capability-grant`. The kernel asks for
+`CAP_IPC_LOCK` and `CAP_SYS_NICE` in the user namespace of the host, so a
+container with users of its own cannot use them.
 No class contains a capability that owns the host, such as `CAP_SYS_ADMIN`; a
 program that needs one belongs in the NixOS configuration.
 
 ### 8.1 What isolates a container
 
-V2 containers are rootful. This is the profile of `oci` and `python` in the
-mode `strict`:
+Podman runs as root, but the users of a container are not those of the NAS.
+This is the profile of `oci` and `python` in the mode `strict`. `quadlet` and
+`compose` have the same, except that their source decides about the read-only
+root, `tmpfs` and `no-new-privileges`:
 
 | Boundary | State |
 | --- | --- |
-| Users | No user namespace. UID 0 in an `oci` container is UID 0 of the host. `python` runs as `runtime.uid`, never as 0 |
-| Capabilities | `oci`: Podman's default set, less `dropCapabilities`, plus `addCapabilities`. `python`: none, plus `addCapabilities` |
+| Users | A user namespace with 65536 host users and groups that nothing else has (8.2). `python` runs as `runtime.uid`, never as 0 |
+| Capabilities | None, plus `addCapabilities`, less `dropCapabilities` |
 | System calls | Podman's default seccomp filter |
 | Privileges | `no-new-privileges`, unless `noNewPrivileges: false` |
 | Files | Read-only root. Writable are only `tmpfs` and attached storage; a container with `writablePaths` is refused |
@@ -382,10 +388,53 @@ mode `strict`:
 | Sockets and devices | No Podman socket and no host devices, except a declared accelerator |
 | Limits | `resources` as cgroup limits; without them only Podman's defaults apply |
 
-A kernel or container-runtime flaw that lets UID 0 leave its namespaces is
-therefore host root. The VM test checks this profile on a running container.
+A process that leaves its container is an unprivileged user of the NAS without
+capabilities. A flaw in the kernel can still make it root. The VM test checks
+this profile on two running containers.
 
 There is no switch for a privileged container.
+
+### 8.2 Users of a container
+
+`sandbox.userNamespace` is `private` (the default for every container) or
+`host`. It is independent of `mode`, and refused for `systemd` and `vm`.
+
+With `private`, the IDs 0–65535 of the container are the host IDs
+`FIRST`–`FIRST+65535` (`UIDMap=`, `GIDMap=`; for a session `--uidmap`,
+`--gidmap`). `FIRST` follows from the SHA-256 of the application name alone
+(`workloadrule.HostIDs`, GOBRA-V2P-17), so it survives every other change. All
+containers and sessions of one application share the range. The 15104 ranges lie
+in 889192448–1879048191, above the subordinate IDs of accounts and the build
+users of Nix. A NixOS assertion keeps accounts out. If two names select one
+range, the document is refused with `user-namespace-conflict`; with 20
+applications the chance is about 1 %.
+
+Podman's `UserNS=auto` was not used: it hands out ranges when a container
+starts, so a range is neither stable nor known in advance.
+
+Every attached path, credential file and Compose volume is an idmapped mount.
+The files therefore have the same owners on disk as in the container, and
+backups, restores, shares and `runtime.uid` do not depend on `FIRST`. Owners
+above 65535 appear as `nobody` and cannot be used. ZFS supports such mounts
+since OpenZFS 2.2. If a file system does not, as NFS, the container does not
+start, and the application needs `host`. A named volume in a Quadlet source is
+passed on unchanged: Podman gives it to the range of the application, so a change
+of `userNamespace` needs a new volume.
+
+`host` makes root in the container the root user of the NAS. The review lists it.
+Reasons to choose it are a device node that only a group of the NAS may open, a
+port below 1024 on the host network, and the classes `lock-memory` and
+`realtime`. The network mode `host` works with both values. With `private` such
+an application is no longer root for the guard of the loopback ports.
+
+### 8.3 Programs with a sandbox of their own
+
+A container may create nested user namespaces. Chromium also needs `chroot`,
+which Podman's seccomp filter allows only with `CAP_SYS_CHROOT`: the class
+`nested-sandbox`. It must run as a user other than root. Never use
+`--no-sandbox`: without the class, Chromium refuses to start. A sandbox that
+mounts a new `/proc`, such as `bubblewrap --proc`, does not work. The VM test
+runs Chromium with and without the class.
 
 ## 9. Storage
 

@@ -42,7 +42,7 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 		{"protocol": "tcp", "exposure": object{"port": 8443}, "targetPort": 443},
 	} {
 		var reserved *DocumentError
-		_, err := registerListener(nil, exposure, "demo", "web", "$.demo", true)
+		_, err := registerListener(nil, exposure, "demo", "web", "$.demo", true, false)
 		if !errors.As(err, &reserved) || reserved.Code != "listener-reserved" {
 			t.Errorf("registerListener(%v) = %v", exposure, err)
 		}
@@ -51,12 +51,12 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 
 func TestListenerTargetPortIsCheckedOnlyOnTheHostNetwork(t *testing.T) {
 	listener := object{"protocol": "tcp", "exposure": object{"port": 8444}, "targetPort": 8443}
-	if _, err := registerListener(nil, listener, "demo", "web", "$.demo", true); err != nil {
+	if _, err := registerListener(nil, listener, "demo", "web", "$.demo", true, false); err != nil {
 		t.Fatal(err)
 	}
 	// An isolated container serving on its own port 80 is published, not forwarded to the host.
 	container := object{"protocol": "tcp", "exposure": object{"port": 18080}, "targetPort": 80}
-	if _, err := registerListener(nil, container, "demo", "web", "$.demo", false); err != nil {
+	if _, err := registerListener(nil, container, "demo", "web", "$.demo", false, true); err != nil {
 		t.Fatal(err)
 	}
 }

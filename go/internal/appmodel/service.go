@@ -3,6 +3,7 @@ package appmodel
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -40,7 +41,7 @@ type Resources struct {
 }
 
 type Sandbox struct {
-	Mode                              string
+	Mode, UserNamespace               string
 	ReadOnlyRoot, NoNewPrivileges     *bool
 	WritablePaths                     []string
 	AddCapabilities, DropCapabilities []string
@@ -78,14 +79,22 @@ type State struct {
 
 // Capabilities returns the Linux capabilities of the classes in
 // addCapabilities. A class that the compiler would refuse is refused here too.
+// In a container, dropCapabilities takes names out of a class.
 func (sandbox Sandbox) Capabilities(container, isolated bool) ([]string, error) {
 	var names []string
 	for _, class := range sandbox.AddCapabilities {
-		granted, ok := workloadrule.Grants(class, container, isolated)
+		granted, ok := workloadrule.Grants(class, container, isolated, container && sandbox.OwnUsers())
 		if !ok {
 			return nil, fmt.Errorf("sandbox capability class %q is not available to this application", class)
 		}
 		names = append(names, granted...)
 	}
-	return names, nil
+	if !container {
+		return names, nil
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return slices.Contains(sandbox.DropCapabilities, name) }), nil
 }
+
+// OwnUsers reports whether root in the container is an unprivileged host user.
+// A document that names no user namespace gets one of its own.
+func (sandbox Sandbox) OwnUsers() bool { return sandbox.UserNamespace != "host" }

@@ -150,6 +150,9 @@ func normalizeService(id string, service object) {
 		mode = "strict"
 	}
 	setDefaults(sandbox, object{"mode": mode})
+	if workloadrule.ManagedBridge(true, runtimeKind) {
+		setDefaults(sandbox, object{"userNamespace": "private", "addCapabilities": []any{}, "dropCapabilities": []any{}})
+	}
 	if sandbox["mode"] == "strict" {
 		setDefaults(sandbox, object{
 			"readOnlyRoot": true, "writablePaths": []any{}, "tmpfs": []any{},

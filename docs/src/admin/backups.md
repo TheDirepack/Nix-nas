@@ -153,8 +153,8 @@ services:
 
 This is a configuration pattern, not a runnable image recommendation. Provision
 the datasets/directories and set ownership for the **actual** runtime UID/GID
-before activation. Declaring a resource does not create its dataset or prove
-rootless/user-namespace isolation. Keep credential values in KeePass-managed
+before activation. The IDs on disk are those that the container sees, also in a
+backup and after a restore. Declaring a resource does not create its dataset. Keep credential values in KeePass-managed
 runtime secrets; the YAML records references only. Backup metadata selects the
 existing backup machinery; it does not make an arbitrary live database safe.
 

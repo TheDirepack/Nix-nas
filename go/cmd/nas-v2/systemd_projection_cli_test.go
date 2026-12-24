@@ -195,7 +195,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"User=1500", "Group=65534", "DropCapability=all",
 		`Environment="LOG_LEVEL=debug"`,
 		"ReadOnly=true", "NoNewPrivileges=true",
-		"Volume=/srv/media:/media:ro",
+		"Volume=/srv/media:/media:ro,idmap",
 		"EnvironmentFile=\"/run/nas-secrets/api-key\"",
 		"Requires=nas-v2-report.service", "After=nas-v2-report.service",
 		"Restart=on-failure")
@@ -256,7 +256,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"Pull=missing",
 		"Network=nas-v2-net-web.network",
 		"PublishPort="+appspec.Publication("web", "", 8080)+":1000:8080/tcp",
-		"Volume=/srv/cache:/cache:rw",
+		"Volume=/srv/cache:/cache:rw,idmap",
 		"ReadOnly=true", "NoNewPrivileges=true")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.socket",
 		"ListenStream=/run/nas-control/activate/web-main.sock",

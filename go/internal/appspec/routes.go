@@ -186,7 +186,7 @@ func portNumber(value any) int {
 	}
 }
 
-func registerListener(claims []workloadrule.PortClaim, listener object, service, id, location string, hostNetwork bool) ([]workloadrule.PortClaim, error) {
+func registerListener(claims []workloadrule.PortClaim, listener object, service, id, location string, hostNetwork, ownUsers bool) ([]workloadrule.PortClaim, error) {
 	exposure := listener["exposure"].(object)
 	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
 	single := exposure["port"] != nil
@@ -212,6 +212,13 @@ func registerListener(claims []workloadrule.PortClaim, listener object, service,
 	// port; in an isolated network it is the container's own port.
 	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
 		return nil, policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
+	}
+	bound := first
+	if listener["targetPort"] != nil {
+		bound = portNumber(listener["targetPort"])
+	}
+	if hostNetwork && ownUsers && bound < 1024 {
+		return nil, policyError("listener-privileged", location, fmt.Sprintf("the container cannot take port %d of the NAS, because its root user is not that of the NAS: set targetPort to a port from 1024, give the application a network of its own, or set sandbox.userNamespace to host", bound))
 	}
 	claim := workloadrule.PortClaim{Protocol: protocol, First: first, Last: last, Owner: service + ":" + id}
 	if i := workloadrule.Overlap(claims, claim); i >= 0 {
@@ -247,7 +254,7 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		mode := servicePolicy(service, profiles)["mode"]
 		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			serviceClaims, err = registerListener(serviceClaims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
+			serviceClaims, err = registerListener(serviceClaims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork, ownsUsers(service))
 			if err != nil {
 				return err
 			}

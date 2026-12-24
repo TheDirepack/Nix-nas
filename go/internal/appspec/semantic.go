@@ -254,16 +254,12 @@ func validateServicePolicy(location string, service, profiles object) error {
 	mode, _ := policy["mode"].(string)
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	kind, _ := service["workload"].(object)["kind"].(string)
-	sandbox, _ := service["sandbox"].(object)
-	for i, value := range items(sandbox, "addCapabilities") {
-		class := value.(string)
-		path := fmt.Sprintf("%s.sandbox.addCapabilities[%d]", location, i)
-		if sandbox["mode"] != "strict" {
-			return policyError("capability-grant", path, "capabilities need the sandbox mode strict; the mode inherit keeps what the unit or the source sets")
-		}
-		if _, ok := workloadrule.Grants(class, runtime != "systemd", mode == "isolated"); !ok {
-			return policyError("capability-grant", path, class+" is not available to this application: it would reach beyond its container or its network")
-		}
+	if err := validateSandbox(location+".sandbox", service["sandbox"].(object), runtime, mode); err != nil {
+		return err
+	}
+	if program := service["runtime"].(object); runtime == "python" && ownsUsers(service) &&
+		max(portNumber(program["uid"]), portNumber(program["gid"])) >= workloadrule.HostIDCount {
+		return policyError("runtime-identity", location+".runtime", fmt.Sprintf("an application with users of its own has the users and groups up to %d; a higher one needs sandbox.userNamespace: host", workloadrule.HostIDCount-1))
 	}
 	routes, _ := service["routes"].(object)
 	listeners, _ := service["listeners"].(object)
@@ -418,6 +414,9 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateAttachments(location, service, resources, credentials); err != nil {
 			return err
 		}
+	}
+	if err := validateHostIDs(services, serviceIDs); err != nil {
+		return err
 	}
 	if err := validateRoutesAndListeners(services, profiles, serviceIDs); err != nil {
 		return err

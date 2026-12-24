@@ -378,7 +378,7 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 			"accelerators": []any{map[string]any{"mode": "shared", "device": "/dev/dri/renderD128", "target": "/dev/dri/by-id/gpu0"}},
 		}
 		service["sandbox"] = map[string]any{
-			"mode": "strict", "addCapabilities": []any{"administer-network"}, "dropCapabilities": []any{"CAP_SYS_ADMIN"},
+			"mode": "strict", "addCapabilities": []any{"administer-network"}, "dropCapabilities": []any{"CAP_NET_ADMIN"},
 			"tmpfs": []any{map[string]any{"path": "/cache", "sizeBytes": 1073741824}},
 		}
 		packet["serviceLines"] = []any{"MemoryMax=536870912b"}
@@ -409,16 +409,16 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 		"PublishPort=9090:9091/tcp\n",
 		"PublishPort=6000-6010:6000-6010/udp\n",
 		"PublishPort=" + appspec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
-		"Volume=/srv/nas/demo/data:/srv/data:rw\n",
+		"Volume=/srv/nas/demo/data:/srv/data:rw,idmap\n",
 		"EnvironmentFile=\"/run/nas-secrets/token\"\n",
 		"PodmanArgs=--cpus=0.5\n",
 		"PodmanArgs=--memory-reservation=268435456b\n",
 		"Memory=536870912b\n",
 		"PidsLimit=128\n",
+		"DropCapability=all\nUIDMap=0:1710620672:65536\nGIDMap=0:1710620672:65536\n",
+		"AddCapability=CAP_NET_RAW\n",
 		"ReadOnly=true\n",
 		"NoNewPrivileges=true\n",
-		"AddCapability=CAP_NET_ADMIN CAP_NET_RAW\n",
-		"DropCapability=CAP_SYS_ADMIN\n",
 		"Tmpfs=/cache:size=1073741824\n",
 		"AddDevice=\"/dev/dri/renderD128:/dev/dri/by-id/gpu0:rw\"\n",
 		"[Service]\nMemoryMax=536870912b\n",
@@ -440,7 +440,7 @@ func TestQuadletProjectCLIManagedSource(t *testing.T) {
 	rendered := projectionOutput(t, 0, packet, "quadlet-project", "--service", "web", "--app-root", appRoot)
 	expected := sourceText + "\n" +
 		"[Unit]\nDescription=Demo web\nPartOf=nas-protected-services.target\nConditionPathExists=/run/nas-secrets/ready\n\n" +
-		"[Container]\nNetwork=host\n"
+		"[Container]\nNetwork=host\nDropCapability=all\nUIDMap=0:1710620672:65536\nGIDMap=0:1710620672:65536\n"
 	if rendered != expected {
 		t.Fatalf("managed source projection = %q, want %q", rendered, expected)
 	}
