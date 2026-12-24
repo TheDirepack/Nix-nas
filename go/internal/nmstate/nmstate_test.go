@@ -1,4 +1,4 @@
-package main
+package nmstate
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ func TestPodmanNetworkVRFMatchesNMState(t *testing.T) {
 	if err := json.Unmarshal(raw, &effective); err != nil {
 		t.Fatal(err)
 	}
-	var topology vlanEffective
+	var topology State
 	if err := json.Unmarshal(raw, &topology); err != nil {
 		t.Fatal(err)
 	}
