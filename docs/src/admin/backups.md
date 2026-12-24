@@ -65,14 +65,6 @@ Do not keep these files in `/run`: it is empty after every boot. A backup whose 
 
 The job always backs up its complete profile. There is no partial or "config-only" mode.
 
-**Migrating from `nas.backup.remote.*`.** These options are retired, and evaluation stops until you remove them:
-
-- `remote.enable`, `remote.provider` and `remote.rcloneRemote`: write the repository to the file above. The old default was `rclone:<rcloneRemote>`, or `rclone:<provider>:nas-backup` when `rcloneRemote` was empty.
-- `remote.scope`: delete it. It never limited what was backed up.
-- `remote.rcloneConfigFile`: still accepted, with a warning, as `nas.backup.rcloneConfigFile`. It is valid only with `repositoryFile`.
-
-Remove any top-level `backup` block from the desired-state files. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
-
 ### Append-only repository
 
 An intruder with `root` on the appliance can delete every backup that the appliance can delete. To prevent that, use a repository that accepts new snapshots only, and prune it from another machine:
@@ -115,7 +107,7 @@ Each new run has a unique identifier linking its start and result, so a rapid
 retry or a clock correction cannot make an earlier success stand in for it.
 A completed result remains usable if interruption leaves its matching start
 record behind. Older results remain visible for their repository when no start
-record is outstanding. An outstanding legacy start record without a run
+record is outstanding. An outstanding start record without a run
 identifier cannot be matched safely and reports *Not recorded*, even if an older
 success exists. Inspect the unit status and journal, then run the backup or
 verification again through **Operations** to obtain a newly correlated result.
