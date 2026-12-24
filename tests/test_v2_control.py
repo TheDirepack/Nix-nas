@@ -217,6 +217,22 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             self.assertEqual(desired.read_text(), before)
             self.assertFalse((root / "calls").exists())
 
+    def test_review_names_the_internet_only_for_an_application_that_lacked_it(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            app = {"name": "App", "workload": {"kind": "daemon"}, "runtime": {"type": "oci", "image": "example"}}
+            sealed = {**app, "network": {"outboundDefault": "deny"}}
+            desired.write_text(json.dumps({"schemaVersion": 3, "services": {"sealed": sealed}}))
+            document = json.loads(control_call(desired, effective, "document").stdout)
+            changed = json.dumps({"schemaVersion": 3, "services": {"sealed": app, "new": app}})
+            result = control_call(desired, effective, "review-json-document", "-", document["revision"], data=changed)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                [(fact["service"], fact["kind"]) for fact in json.loads(result.stdout)["review"]],
+                [("sealed", "internet")],
+            )
+
     def test_document_and_replace_require_exact_revision(self):
         for command in ("replace-document", "replace-json-document"):
             with self.subTest(command=command), tempfile.TemporaryDirectory() as raw:

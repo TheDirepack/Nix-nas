@@ -86,13 +86,20 @@ func reviewDesiredChange(options offlineOptions, expected string, change desired
 		return nil, err
 	}
 	known := []map[string]string{}
+	services := map[string]any{}
 	// A saved state that no longer compiles has no accepted facts.
 	if document, err := current.Document(); err == nil {
 		if saved, err := compileDocument(document, options, false); err == nil {
 			known = v2spec.Review(saved)
+			services = saved["services"].(map[string]any)
 		}
 	}
 	added := slices.DeleteFunc(v2spec.Review(effective), func(fact map[string]string) bool {
+		// Every new application reaches the internet unless it says otherwise.
+		// Asking each time would only teach people to confirm.
+		if services[fact["service"]] == nil && fact["kind"] == v2spec.ReachesInternet {
+			return true
+		}
 		return slices.ContainsFunc(known, func(other map[string]string) bool { return maps.Equal(fact, other) })
 	})
 	return map[string]any{"ok": true, "review": added}, nil
