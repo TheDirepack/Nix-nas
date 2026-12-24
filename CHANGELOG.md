@@ -50,6 +50,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Grafana listens on a Unix socket, and the option `nas.observability.grafana.port` is gone.
 - The NUT web interface runs as its own unprivileged user.
 - Setup keeps the existing KeePassXC database in place until the new one is complete, and reports where it kept the former one.
+- **Breaking:** `target.port` of an application is the port inside its container. Applications on isolated networks can use the same one (#140).
+- **Breaking:** `sandbox.addCapabilities` takes named classes instead of `CAP_*` names (#328).
+- An isolated application without outbound access is reachable through its route.
+- A failed firewall or VLAN change returns to the previous state (#369).
+- The services page makes every change through one checked command and says when the outcome of a change is unknown (#357).
+- The operation journal refuses illegal state changes (#385).
+- Failed confirmations in Cockpit stay open with their error, and the setup wizard checks for a running setup when a submission gets no answer (#388).
+- A failed first-start preparation no longer stops Cockpit, and Cockpit no longer says "Setup is not finished" when the NAS is only locked (#383).
+- Applications with a GPU no longer show "Status unavailable".
 
 ### Added
 
@@ -67,10 +76,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Each backup contains the control configuration and a description of itself, which the restore verification checks. The recovery runbook lists what each failure needs (#376).
 - The backup card shows separately whether a backup is recent, independent and cleaned up. Alerts report a stopped schedule, a result that was not recorded and a blocked clean-up (#374).
 - `nas-doctor` reports whether the data is encrypted, and the manual has a page on protection profiles and credentials (#361).
+- Cockpit and `nas-doctor` show one health answer each for access, secrets, storage, services, configuration, identity, backup and recovery (#373).
+- Each application shows runtime, policy, settings and health separately, and names units that were skipped, failed or ran out of start attempts (#365).
+- Cockpit shows new public access and extra rights of an application and asks for a confirmation before it saves them (#364).
 
 ### Security
 
-- Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a Cockpit session open for longer (#407).
+- Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a session open for longer (#407).
+- Signing out, disabling an account or removing it from `nas_admin` ends open Cockpit connections within one minute, or eleven while Authentik is down (#407).
+- Firewall rules of applications apply from the moment a container starts.
+- The identity and Syncthing reconcilers run in a systemd sandbox (#279).
+- The operation lock file no longer contains the coordination token (#375).
 - The private folder of a user who never signed in was readable by every file user. Only administrators can open it now.
 - ZFS replication sends encrypted datasets as raw streams, so the target never sees plain data.
 - `Remote_User` and similar headers with an underscore are removed from requests like their hyphenated forms.
