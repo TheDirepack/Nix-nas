@@ -9,8 +9,10 @@ import (
 )
 
 func TestSandboxDirectives(t *testing.T) {
-	if _, err := SandboxLines(appmodel.Sandbox{WritablePaths: []string{"/srv/../etc"}}); err == nil {
-		t.Error("systemd sandbox accepted an unsafe path")
+	for _, path := range []string{"/srv/../etc", "/var/lib/nas-control/apps", "/var/lib", "/run", "/nix"} {
+		if _, err := SandboxLines(appmodel.Sandbox{WritablePaths: []string{path}}); err == nil {
+			t.Errorf("systemd sandbox made %s writable", path)
+		}
 	}
 	sandbox := decoded[appmodel.Sandbox](t, `{"tmpfs":[{"path":"/var/tmp","sizeBytes":67108864}]}`)
 	sandbox.WritablePaths = []string{"/srv/app/data"}

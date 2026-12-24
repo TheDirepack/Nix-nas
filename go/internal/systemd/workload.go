@@ -50,15 +50,15 @@ func SandboxLines(sandbox appmodel.Sandbox) ([]string, error) {
 		return nil, nil
 	}
 	privileges := "yes"
-	if sandbox.NoNewPrivileges != nil && !*sandbox.NoNewPrivileges {
+	if !appmodel.Enabled(sandbox.NoNewPrivileges) {
 		privileges = "no"
 	}
 	lines := []string{"PrivateTmp=yes", "ProtectHome=yes", "NoNewPrivileges=" + privileges}
-	if sandbox.ReadOnlyRoot == nil || *sandbox.ReadOnlyRoot {
+	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
 		lines = append(lines, "ProtectSystem=strict")
 	}
 	for _, value := range sandbox.WritablePaths {
-		path, err := unittext.SandboxPath("writablePaths entry", value)
+		path, err := unittext.WritablePath("writablePaths entry", value)
 		if err != nil {
 			return nil, err
 		}
