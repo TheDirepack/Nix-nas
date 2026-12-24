@@ -71,7 +71,7 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       import nas_strip_session
-      reverse_proxy 127.0.0.1:8081 {
+      reverse_proxy 127.135.136.30:1000 {
         stream_timeout 8h
       }
     }
@@ -145,7 +145,7 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       import nas_strip_session
-      reverse_proxy 127.0.0.1:8070 {
+      reverse_proxy 127.245.125.249:1000 {
         stream_timeout 8h
       }
     }
@@ -295,7 +295,7 @@
       import nas_strip_session
       request_header X-Script-Name "/photos"
       uri strip_prefix "/photos"
-      reverse_proxy 127.0.0.1:8080 {
+      reverse_proxy 127.174.117.245:1000 {
         header_down X-Frame-Options "DENY"
         stream_timeout 8h
       }
@@ -377,7 +377,7 @@ https://share.nas.test {
       request_header -Remote_*
       request_header -X_Authentik_*
       import nas_strip_session
-      reverse_proxy 127.0.0.1:8080 {
+      reverse_proxy 127.174.117.245:1000 {
       }
     }
   }
@@ -505,6 +505,12 @@ https://share.nas.test {
     "no-new-privileges",
     "--cap-add",
     "CAP_CHOWN",
+    "--cap-add",
+    "CAP_DAC_OVERRIDE",
+    "--cap-add",
+    "CAP_FOWNER",
+    "--cap-add",
+    "CAP_FSETID",
     "--cap-drop",
     "CAP_NET_RAW",
     "--tmpfs",
@@ -530,7 +536,7 @@ https://share.nas.test {
       "unit": "",
       "host": null,
       "port": 0,
-      "url": "http://127.0.0.1:8090/",
+      "url": "http://127.249.51.233:1000/",
       "path": "",
       "acceptStatusMin": 200,
       "acceptStatusMax": 399
@@ -547,7 +553,7 @@ https://share.nas.test {
       "unit": "",
       "host": null,
       "port": 0,
-      "url": "http://127.0.0.1:8080/health",
+      "url": "http://127.174.117.245:1000/health",
       "path": "",
       "acceptStatusMin": 200,
       "acceptStatusMax": 399
@@ -850,7 +856,7 @@ After=nas-v2-ready-photos.service
 Image="example.invalid/office:1"
 Pull=missing
 Network=nas-v2-net-office.network
-PublishPort=127.0.0.1:8090:8090/tcp
+PublishPort=127.249.51.233:1000:8090/tcp
 ReadOnly=true
 NoNewPrivileges=true
 AddDevice="/dev/dri/renderD128:rw"
@@ -872,8 +878,8 @@ Exec="serve" "--title" "50%% of $$HOME" "a \"b\" \\c"
 Network=nas-v2-net-photos.network
 PublishPort=9100-9102:9100-9102/udp
 PublishPort=9001:9001/tcp
-PublishPort=127.0.0.1:8081:8081/tcp
-PublishPort=127.0.0.1:8080:8080/tcp
+PublishPort=127.135.136.30:1000:8081/tcp
+PublishPort=127.174.117.245:1000:8080/tcp
 Volume=/srv/photos:/photos:rw
 Volume=/srv/the catalogue 100%%:/catalogue:ro
 Volume=/srv/thumbs:/thumbs:rw
@@ -931,7 +937,7 @@ Group=1500
 DropCapability=all
 Environment="REPORTS_TITLE=a \"b\" 100%%"
 Network=nas-v2-net-reports.network
-PublishPort=127.0.0.1:8070:8070/tcp
+PublishPort=127.245.125.249:1000:8070/tcp
 Volume=/srv/dump:/dump:rw
 ReadOnly=true
 NoNewPrivileges=true
@@ -965,7 +971,7 @@ PartOf=nas-v2-activate-office-main.socket
 Type=notify
 User=caddy
 Group=caddy
-ExecStart="/lib/systemd/systemd-socket-proxyd" --exit-idle-time=600s "127.0.0.1:8090"
+ExecStart="/lib/systemd/systemd-socket-proxyd" --exit-idle-time=600s "127.249.51.233:1000"
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes

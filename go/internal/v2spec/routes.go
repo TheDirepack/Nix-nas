@@ -207,12 +207,15 @@ func registerListener(claims []v2service.PortClaim, listener object, service, id
 	case v2service.ListenerReserved:
 		return nil, policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
 	}
+	if protocol == "tcp" && first <= PublicationPort && PublicationPort <= last {
+		return nil, policyError("listener-reserved", location+".exposure", fmt.Sprintf("Caddy reaches the containers on TCP port %d", PublicationPort))
+	}
 	// On the host network targetPort becomes a firewalld forward to a host
 	// port; in an isolated network it is the container's own port.
 	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
 		return nil, policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
 	}
-	claim := v2service.PortClaim{Protocol: protocol, First: first, Last: last, Service: service, Owner: service + ":" + id}
+	claim := v2service.PortClaim{Protocol: protocol, First: first, Last: last, Owner: service + ":" + id}
 	if i := v2service.Overlap(claims, claim); i >= 0 {
 		return nil, documentError("listener-conflict", location+".exposure", fmt.Errorf("listener %s/%d conflicts with %s", protocol, max(first, claims[i].First), claims[i].Owner))
 	}
@@ -255,67 +258,37 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 			claims = serviceClaims
 		}
 	}
-	return checkPublications(services, profiles, ids, claims)
+	return checkPublications(services, profiles, ids)
 }
 
-type publication struct {
-	service string
-	route   string
-	port    int
-}
-
-func checkPublications(services, profiles object, ids []string, claims []v2service.PortClaim) error {
-	register := func(port int, service, id string) {
-		claims = append(claims, v2service.PortClaim{Protocol: "tcp", First: port, Last: port, Service: service, Owner: service + ":" + id})
-	}
-	var isolated []publication
+// checkPublications refuses, before anything is applied, a route that Caddy
+// cannot reach through a publication, and two publications of one address.
+func checkPublications(services, profiles object, ids []string) error {
+	owners := make(map[string]string)
 	for _, id := range ids {
 		service := services[id].(object)
-		if service["enabled"] == false {
+		if service["enabled"] == false || servicePolicy(service, profiles)["mode"] != "isolated" {
 			continue
-		}
-		policy := servicePolicy(service, profiles)
-		mode, _ := policy["mode"].(string)
-		if mode == "" {
-			mode = "host"
-		}
-		if mode == "host" {
-			bindings := service["listeners"].(object)
-			for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-				listener := bindings[listenerID].(object)
-				if listener["protocol"] == "tcp" && listener["targetPort"] != nil {
-					register(portNumber(listener["targetPort"]), id, listenerID)
-				}
-			}
 		}
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
-			target := exposures[routeID].(object)["target"].(object)
-			if target["type"] != "http" && target["type"] != "https" {
-				continue
+			route := exposures[routeID].(object)
+			target := route["target"].(object)
+			location := "$.services." + id + ".routes." + routeID + ".target"
+			if target["type"] == "unix-http" {
+				return policyError("route-target", location, "Caddy reaches a container with a network of its own only over HTTP or HTTPS")
 			}
-			host := target["host"].(string)
-			if mode == "host" {
-				host = strings.ToLower(host)
+			if !Loopback(target["host"].(string)) {
+				return policyError("route-target", location+".host", "a route of an application with a network of its own leads to its own container: remove host")
 			}
-			if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-				continue
+			container, _ := route["runtimeTarget"].(string)
+			endpoint := fmt.Sprintf("%s port %d", strings.Trim(id+":"+container, ":"), portNumber(target["port"]))
+			address := Publication(id, container, portNumber(target["port"]))
+			if owner := owners[address]; owner != "" && owner != endpoint {
+				return documentError("publication-conflict", location, fmt.Errorf("%s has the internal address of %s; rename one of the applications", endpoint, owner))
 			}
-			port := portNumber(target["port"])
-			switch mode {
-			case "isolated":
-				isolated = append(isolated, publication{id, routeID, port})
-			case "host":
-				register(port, id, routeID)
-			}
+			owners[address] = endpoint
 		}
-	}
-	for _, entry := range isolated {
-		if i := v2service.OtherOwner(claims, entry.service, "tcp", entry.port); i >= 0 {
-			location := "$.services." + entry.service + ".routes." + entry.route + ".target.port"
-			return documentError("route-port-conflict", location, fmt.Errorf("isolated TCP/%d conflicts with %s", entry.port, claims[i].Owner))
-		}
-		register(entry.port, entry.service, entry.route)
 	}
 	return nil
 }

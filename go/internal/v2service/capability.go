@@ -19,8 +19,7 @@ ghost
 decreases
 pure func FileOwner(name string) bool {
 	return name == "CAP_CHOWN" || name == "CAP_DAC_OVERRIDE" || name == "CAP_FOWNER" || name == "CAP_FSETID" ||
-		name == "CAP_KILL" || name == "CAP_SETGID" || name == "CAP_SETUID" || name == "CAP_SETPCAP" ||
-		name == "CAP_SETFCAP" || name == "CAP_SYS_CHROOT" || name == "CAP_AUDIT_WRITE"
+		name == "CAP_KILL" || name == "CAP_SETGID" || name == "CAP_SETUID"
 }
 
 // NetworkOwner names the capabilities that act on a whole network namespace.
@@ -36,23 +35,35 @@ pure func CapabilitySpec(name string, container, isolated bool) bool {
 }
 @*/
 
-// Capability reports whether a service may add a Linux capability. container is
-// false for a unit on the host, isolated is true for a network of its own.
+// Grants returns the Linux capabilities of a named class, and whether a service
+// may have that class. container is false for a unit on the host, isolated is
+// true for a network of its own. The schema lists the same names.
 //
-// @ ensures res == CapabilitySpec(name, container, isolated)
-// @ ensures res ==> !HostTakeover(name)
-// @ ensures res && !container ==> !FileOwner(name)
-// @ ensures res && NetworkOwner(name) ==> container && isolated
+// @ ensures acc(names)
+// @ ensures ok == (len(names) != 0)
+// @ ensures forall i int :: { names[i] } 0 <= i && i < len(names) ==> CapabilitySpec(names[i], container, isolated)
+// @ ensures forall i int :: { names[i] } 0 <= i && i < len(names) ==> !HostTakeover(names[i])
 // @ decreases
-func Capability(name string, container, isolated bool) (res bool) {
-	switch name {
-	case "CAP_NET_BIND_SERVICE", "CAP_IPC_LOCK", "CAP_SYS_NICE":
-		return true
-	case "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL", "CAP_SETGID", "CAP_SETUID",
-		"CAP_SETPCAP", "CAP_SETFCAP", "CAP_SYS_CHROOT", "CAP_AUDIT_WRITE":
-		return container
-	case "CAP_NET_ADMIN", "CAP_NET_RAW":
-		return container && isolated
+func Grants(class string, container, isolated bool) (names []string, ok bool) {
+	switch class {
+	case "bind-low-ports":
+		names = []string{"CAP_NET_BIND_SERVICE"}
+	case "lock-memory":
+		names = []string{"CAP_IPC_LOCK"}
+	case "realtime":
+		names = []string{"CAP_SYS_NICE"}
+	case "own-files":
+		if container {
+			names = []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID"}
+		}
+	case "switch-user":
+		if container {
+			names = []string{"CAP_KILL", "CAP_SETGID", "CAP_SETUID"}
+		}
+	case "administer-network":
+		if container && isolated {
+			names = []string{"CAP_NET_ADMIN", "CAP_NET_RAW"}
+		}
 	}
-	return false
+	return names, len(names) != 0
 }

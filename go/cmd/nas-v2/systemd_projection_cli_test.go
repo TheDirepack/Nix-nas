@@ -276,7 +276,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"Image=\"example.invalid/web:1\"",
 		"Pull=missing",
 		"Network=nas-v2-net-web.network",
-		"PublishPort=127.0.0.1:8080:8080/tcp",
+		"PublishPort="+v2spec.Publication("web", "", 8080)+":1000:8080/tcp",
 		"Volume=/srv/cache:/cache:rw",
 		"ReadOnly=true", "NoNewPrivileges=true")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.socket",
@@ -286,7 +286,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"WantedBy=sockets.target")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.service",
 		"Requires=nas-v2-web.service nas-v2-activate-web-main.socket nas-v2-ready-web.service",
-		"--exit-idle-time=300s \"127.0.0.1:8080\"")
+		"--exit-idle-time=300s \""+v2spec.Publication("web", "", 8080)+":1000\"")
 
 	// Session workloads are projected by session-project, not systemd-project,
 	// but the session target still shows up in the links and ownership.

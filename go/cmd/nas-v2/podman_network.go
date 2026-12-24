@@ -76,11 +76,25 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 	}
 }
 
-func podmanNetworkUnit(id, owner, name, vrf string, internal bool) string {
+// blackholeDNS is a loopback address on which nothing answers.
+const blackholeDNS = "127.200.0.53"
+
+func podmanNetworkUnit(id, owner, name, vrf string, service networkService, policy networkPolicy) string {
+	published := len(service.Routes) != 0 || len(service.Listeners) != 0
+	restricted := !policy.externallyRoutable()
 	var unit strings.Builder
 	fmt.Fprintf(&unit, "[Unit]\nDescription=Managed Services V2 isolated network for %s\nPartOf=%s\n\n", id, owner)
 	fmt.Fprintf(&unit, "[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=%t\nOptions=isolate=strict\n",
-		name, bridgeName(id), internal)
+		name, bridgeName(id), restricted && !published)
+	if restricted && published {
+		// Podman publishes no port of an internal network. firewalld stops the
+		// traffic instead, and Podman's resolver gets no server to ask.
+		fmt.Fprintf(&unit, "DNS=%s\n", blackholeDNS)
+		if len(service.Listeners) == 0 {
+			// Caddy is on the network itself. Clients of a listener are not.
+			unit.WriteString("Options=no_default_route=true\n")
+		}
+	}
 	if vrf != "" {
 		// NMState creates the shared VRF before systemd reconciles the bridge.
 		fmt.Fprintf(&unit, "Options=vrf=%s\n", vrf)
@@ -127,7 +141,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 			return nil, fmt.Errorf("isolated container service %q has an invalid owner unit", id)
 		}
 		networks = append(networks, podmanNetworkProjection{
-			Reference: reference, Owner: owner, Source: podmanNetworkUnit(id, owner, name, vrf, !policy.externallyRoutable()),
+			Reference: reference, Owner: owner, Source: podmanNetworkUnit(id, owner, name, vrf, service, policy),
 		})
 	}
 	return networks, nil

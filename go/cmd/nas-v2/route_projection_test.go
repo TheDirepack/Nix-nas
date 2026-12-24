@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 func projectionOutput(t *testing.T, status int, input string, args ...string) string {
@@ -141,7 +143,7 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 	container := string(system.Files[filepath.Join(root, "quadlet", "nas-v2-web.container")])
-	if !strings.Contains(container, "Network="+networks[0].Reference+"\n") || !strings.Contains(container, `PublishPort=127.0.0.1:8080:8080/tcp`) {
+	if !strings.Contains(container, "Network="+networks[0].Reference+"\n") || !strings.Contains(container, `PublishPort=`+v2spec.Publication("web", "", 8080)+`:1000:8080/tcp`) {
 		t.Fatal(container)
 	}
 	raw = projectionOutput(t, 0, effective, "firewall-project", "--scope", "applications")

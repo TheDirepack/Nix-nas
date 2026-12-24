@@ -1,6 +1,9 @@
 package v2service
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestResource(t *testing.T) {
 	for _, c := range []struct {
@@ -276,17 +279,24 @@ func TestDependency(t *testing.T) {
 	}
 }
 
-func TestCapability(t *testing.T) {
-	for _, c := range []struct {
-		name                      string
-		unit, container, isolated bool
-	}{
-		{"CAP_NET_BIND_SERVICE", true, true, true}, {"CAP_CHOWN", false, true, true}, {"CAP_NET_ADMIN", false, false, true},
-		{"CAP_SYS_ADMIN", false, false, false}, {"CAP_ALL", false, false, false}, {"CAP_FUTURE", false, false, false},
+func TestGrants(t *testing.T) {
+	for class, want := range map[string]struct{ unit, container, isolated string }{
+		"bind-low-ports":     {"[CAP_NET_BIND_SERVICE]", "[CAP_NET_BIND_SERVICE]", "[CAP_NET_BIND_SERVICE]"},
+		"lock-memory":        {"[CAP_IPC_LOCK]", "[CAP_IPC_LOCK]", "[CAP_IPC_LOCK]"},
+		"realtime":           {"[CAP_SYS_NICE]", "[CAP_SYS_NICE]", "[CAP_SYS_NICE]"},
+		"own-files":          {"[]", "[CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID]", "[CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID]"},
+		"switch-user":        {"[]", "[CAP_KILL CAP_SETGID CAP_SETUID]", "[CAP_KILL CAP_SETGID CAP_SETUID]"},
+		"administer-network": {"[]", "[]", "[CAP_NET_ADMIN CAP_NET_RAW]"},
+		"CAP_CHOWN":          {"[]", "[]", "[]"},
 	} {
-		if Capability(c.name, false, false) != c.unit || Capability(c.name, true, false) != c.container ||
-			Capability(c.name, true, true) != c.isolated || Capability(c.name, false, true) != c.unit {
-			t.Errorf("Capability(%q)", c.name)
+		for _, c := range []struct {
+			container, isolated bool
+			want                string
+		}{{false, false, want.unit}, {false, true, want.unit}, {true, false, want.container}, {true, true, want.isolated}} {
+			names, ok := Grants(class, c.container, c.isolated)
+			if fmt.Sprint(names) != c.want || ok != (c.want != "[]") {
+				t.Errorf("Grants(%q, %t, %t) = %v, %t, want %s", class, c.container, c.isolated, names, ok, c.want)
+			}
 		}
 	}
 }
@@ -346,7 +356,7 @@ func TestOwned(t *testing.T) {
 }
 
 func TestPortClaims(t *testing.T) {
-	claims := []PortClaim{{Protocol: "tcp", First: 10, Last: 20, Service: "a"}, {Protocol: "udp", First: 30, Last: 30, Service: "b"}}
+	claims := []PortClaim{{Protocol: "tcp", First: 10, Last: 20}, {Protocol: "udp", First: 30, Last: 30}}
 	for _, c := range []struct {
 		protocol    string
 		first, last int
@@ -357,9 +367,6 @@ func TestPortClaims(t *testing.T) {
 		if got := Overlap(claims, PortClaim{Protocol: c.protocol, First: c.first, Last: c.last}); got != c.want {
 			t.Errorf("Overlap(%v) = %d", c, got)
 		}
-	}
-	if OtherOwner(claims, "a", "tcp", 15) != -1 || OtherOwner(claims, "b", "tcp", 15) != 0 || OtherOwner(claims, "b", "udp", 15) != -1 {
-		t.Error("OtherOwner does not name exactly another service on the port")
 	}
 }
 

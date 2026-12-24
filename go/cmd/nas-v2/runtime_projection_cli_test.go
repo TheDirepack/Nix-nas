@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // writeRuntimeProjectionFixture writes a service source file beneath root and
@@ -378,7 +380,7 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 			"accelerators": []any{map[string]any{"mode": "shared", "device": "/dev/dri/renderD128", "target": "/dev/dri/by-id/gpu0"}},
 		}
 		service["sandbox"] = map[string]any{
-			"mode": "strict", "addCapabilities": []any{"CAP_NET_ADMIN"}, "dropCapabilities": []any{"CAP_SYS_ADMIN"},
+			"mode": "strict", "addCapabilities": []any{"administer-network"}, "dropCapabilities": []any{"CAP_SYS_ADMIN"},
 			"tmpfs": []any{map[string]any{"path": "/cache", "sizeBytes": 1073741824}},
 		}
 		packet["serviceLines"] = []any{"MemoryMax=536870912b"}
@@ -407,9 +409,8 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 		"[Container]\nImage=\"example.invalid/web:1\"\nPull=always\nExec=\"/bin/web\" \"--listen\" \"8080\"\n",
 		"Network=nas-v2-net-web.network\n",
 		"PublishPort=9090:9091/tcp\n",
-		"PublishPort=127.0.0.1:8080:8080/tcp\n",
 		"PublishPort=6000-6010:6000-6010/udp\n",
-		"PublishPort=127.0.0.1:8443:8443/tcp\n",
+		"PublishPort=" + v2spec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
 		"Volume=/srv/nas/demo/data:/srv/data:rw\n",
 		"EnvironmentFile=\"/run/nas-secrets/token\"\n",
 		"PodmanArgs=--cpus=0.5\n",
@@ -418,14 +419,14 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 		"PidsLimit=128\n",
 		"ReadOnly=true\n",
 		"NoNewPrivileges=true\n",
-		"AddCapability=CAP_NET_ADMIN\n",
+		"AddCapability=CAP_NET_ADMIN CAP_NET_RAW\n",
 		"DropCapability=CAP_SYS_ADMIN\n",
 		"Tmpfs=/cache:size=1073741824\n",
 		"AddDevice=\"/dev/dri/renderD128:/dev/dri/by-id/gpu0:rw\"\n",
 		"[Service]\nMemoryMax=536870912b\n",
 	})
-	if got := strings.Count(rendered, "PublishPort="); got != 4 {
-		t.Fatalf("expected four PublishPort lines (route on the exposed port deduplicated), got %d: %s", got, rendered)
+	if got := strings.Count(rendered, "PublishPort="); got != 5 {
+		t.Fatalf("expected one line for each listener and each published container port, got %d: %s", got, rendered)
 	}
 }
 
@@ -490,7 +491,7 @@ func TestQuadletProjectCLIRejections(t *testing.T) {
 		{name: "listener protocol", mutate: func(packet map[string]any) {
 			listener := withIsolatedNetwork(packet, "web")["listeners"].(map[string]any)["http"].(map[string]any)
 			listener["protocol"] = "sctp"
-		}, want: `listener "http" protocol is invalid`},
+		}, want: `listener "http" exposure or protocol is invalid`},
 		{name: "listener target port with range", mutate: func(packet map[string]any) {
 			listener := withIsolatedNetwork(packet, "web")["listeners"].(map[string]any)["http"].(map[string]any)
 			listener["exposure"] = map[string]any{"start": 6000, "end": 6010}
@@ -499,11 +500,11 @@ func TestQuadletProjectCLIRejections(t *testing.T) {
 		{name: "listener reversed range", mutate: func(packet map[string]any) {
 			listener := withIsolatedNetwork(packet, "web")["listeners"].(map[string]any)["http"].(map[string]any)
 			listener["exposure"] = map[string]any{"start": 7000, "end": 6000}
-		}, want: `listener "http" exposure range is invalid`},
+		}, want: `listener "http" exposure or protocol is invalid`},
 		{name: "listener port out of range", mutate: func(packet map[string]any) {
 			listener := withIsolatedNetwork(packet, "web")["listeners"].(map[string]any)["http"].(map[string]any)
 			listener["exposure"] = map[string]any{"port": 70000}
-		}, want: `listener "http" targetPort or exposure port is invalid`},
+		}, want: `listener "http" exposure or protocol is invalid`},
 		{name: "route unix socket", mutate: func(packet map[string]any) {
 			route := withIsolatedNetwork(packet, "web")["routes"].(map[string]any)["ui"].(map[string]any)
 			route["target"] = map[string]any{"type": "unix-http", "socket": "/run/demo.sock"}

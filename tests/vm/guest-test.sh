@@ -1308,6 +1308,12 @@ oci_rootless() {
   podman info --format '{{.Host.Security.Rootless}}'
 }
 
+# The loopback address on which Caddy reaches the container of an application.
+oci_publication() {
+  jq -er --arg service "$1" '.derived.routes[] | select(.service == $service) | "\(.target.host):\(.target.port)"' \
+    /run/nas-control/effective.json
+}
+
 oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
@@ -1445,26 +1451,30 @@ jq '.document
       "authorization": {
         "capabilities": [{"id": "access", "title": "Access VM OCI lifecycle probe"}]
       },
-      "network": {"mode": "isolated"},
+      "network": {"mode": "isolated", "outboundDefault": "deny"},
       "readiness": {"timeoutSeconds": 15, "intervalMilliseconds": 250,
-        "probes": [{"type": "http", "url": "http://127.0.0.1:18088/"}]},
+        "probes": [{"type": "http", "url": "http://127.0.0.1:8080/"}]},
       "storage": [{"resource": "vm-oci-state", "mountPath": "/state", "access": "write"}],
       "credentials": [{"credential": "vm-oci-token", "use": "file", "mountPath": "/run/secrets/token"}],
       "sandbox": {"tmpfs": [{"path": "/tmp", "sizeBytes": 67108864}]},
-      "listeners": {
-        "http": {
-          "protocol": "tcp",
-          "exposure": {"port": 18088},
-          "targetPort": 8080,
-          "firewall": false
-        }
-      },
       "routes": {
         "web": {
-          "target": {"type": "http", "host": "127.0.0.1", "port": 18088},
+          "target": {"type": "http", "port": 8080},
           "exposure": {"type": "path", "paths": ["/vm-oci-probe/"]},
           "proxy": {"stripPrefix": "/vm-oci-probe"},
           "auth": {"mode": "identity", "capability": "access"}
+        }
+      }
+    }
+  | .services["vm-oci-twin"] = {
+      "name": "VM OCI application on the same container port",
+      "workload": {"kind": "daemon"},
+      "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
+      "routes": {
+        "web": {
+          "target": {"type": "http", "port": 8080},
+          "exposure": {"type": "path", "paths": ["/vm-oci-twin/"]},
+          "auth": {"mode": "identity"}
         }
       }
     }' /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-create.json
@@ -1475,12 +1485,35 @@ wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-net-vm-oci-probe.network ]] || fail "OCI isolated-network projection is missing"
 [[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v1 ]] ||
   fail "OCI service runs an unexpected image"
-[[ "$(podman port "$oci_container")" == "8080/tcp -> 127.0.0.1:18088" ]] ||
+oci_backend="$(oci_publication vm-oci-probe)"
+oci_twin_backend="$(oci_publication vm-oci-twin)"
+[[ "$(podman port "$oci_container")" == "8080/tcp -> $oci_backend" ]] ||
   fail "OCI service publishes unexpected ports: $(podman port "$oci_container")"
 podman network exists nas-v2-vm-oci-probe
-wait_http http://127.0.0.1:18088
-[[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v1" ]] ||
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == "nas-v2-oci-v1" ]] ||
   fail "created OCI service did not serve the v1 image"
+wait_active nas-v2-vm-oci-twin.service
+wait_http "http://$oci_twin_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_twin_backend")" == "nas-v2-oci-v2" ]] ||
+  fail "a second OCI application on the same container port is not reachable"
+oci_address="$(podman inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$oci_container")"
+for oci_endpoint in "$oci_backend" "$oci_address:8080"; do
+  ! runuser -u nobody -- curl --silent --max-time 5 "http://$oci_endpoint" >/dev/null ||
+    fail "a local user reached the OCI application at $oci_endpoint without signing in"
+done
+! podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 3 -q -O /dev/null "http://$oci_address:8080/" ||
+  fail "one isolated OCI application reached another"
+[[ -z "$(firewall-cmd --zone=trusted --list-sources)" ]] ||
+  fail "Podman put a container network into the trusted zone, which bypasses the policies of the application"
+oci_gateway="$(podman network inspect --format '{{(index .Subnets 0).Gateway}}' nas-v2-vm-oci-probe)"
+python3 -m http.server --bind "$oci_gateway" --directory /var/empty 7777 >/dev/null 2>&1 &
+oci_host_server=$!
+wait_http "http://$oci_gateway:7777"
+! oci_probe "/bin/wget -T 3 -q -O /dev/null http://$oci_gateway:7777/" ||
+  fail "an isolated OCI application reached a port of the host"
+kill "$oci_host_server"
+pass "OCI applications share a container port behind Caddy, closed to each other and to local users"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;
@@ -1527,8 +1560,8 @@ jq '.services["vm-oci-probe"].runtime.image = "localhost/nas-v2-vm-probe:v2"' \
 nas-managed-services-control replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-update-result.json
 wait_active nas-v2-vm-oci-probe.service
-wait_http http://127.0.0.1:18088
-[[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v2" ]] ||
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == "nas-v2-oci-v2" ]] ||
   fail "updated OCI service did not serve the v2 image"
 pass "unknown OCI service update restarted the native runtime"
 assert_oci_durable_state "task-1,task-2"
@@ -1546,8 +1579,8 @@ wait_active nas-v2-vm-oci-probe.service
   fail "failed OCI update did not restore the v2 image"
 nas-managed-services-control document | jq -e \
   '.document.services["vm-oci-probe"].runtime.image == "localhost/nas-v2-vm-probe:v2"' >/dev/null
-wait_http http://127.0.0.1:18088
-[[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v2" ]] ||
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == "nas-v2-oci-v2" ]] ||
   fail "failed OCI update did not restore the applied v2 runtime"
 pass "failed OCI update restored desired and live applied state"
 assert_oci_durable_state "task-1,task-2"
@@ -1567,8 +1600,8 @@ journalctl --boot --unit=nas-v2-ready-vm-oci-probe.service --no-pager | grep -F 
 [[ "$(cd /var/lib/nas-control/services && sha256sum ./*.yaml)" == "$oci_applied_hash" ]] || \
   fail "unhealthy OCI update did not restore exact desired bytes"
 wait_active nas-v2-vm-oci-probe.service
-wait_http http://127.0.0.1:18088
-[[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v2" ]] || \
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == "nas-v2-oci-v2" ]] || \
   fail "unhealthy OCI update did not restore the last healthy runtime"
 assert_oci_durable_state "task-1,task-2"
 pass "readiness timeout restored exact desired bytes, healthy HTTP and durable app state"
@@ -1620,6 +1653,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 [[ ! -e /run/systemd/generator/nas-v2-vm-oci-probe.service ]] || fail "removed OCI generated unit remains"
 ! podman container exists systemd-nas-v2-vm-oci-probe || fail "removed OCI container remains"
 ! podman network exists nas-v2-vm-oci-probe || fail "removed OCI network remains"
+! podman container exists systemd-nas-v2-vm-oci-twin || fail "removed OCI container of the second application remains"
 ! grep -Fq '/vm-oci-probe/' /run/nas-control/caddy-managed.conf || fail "removed OCI route remains"
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service

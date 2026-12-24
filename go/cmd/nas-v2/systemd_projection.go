@@ -34,6 +34,9 @@ type systemdProjectionEffective struct {
 	Derived  struct {
 		Runtime map[string]struct{ OwnerUnit string }
 		Routes  []caddyRoute
+		// Readiness replaces the probes of an application whose container ports
+		// have a publication.
+		Readiness map[string]*readinessDescriptor
 	}
 }
 
@@ -408,6 +411,9 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	var service systemdService
 	if err := json.Unmarshal(raw, &service); err != nil {
 		return err
+	}
+	if published := projector.effective.Derived.Readiness[id]; published != nil {
+		service.Readiness = published
 	}
 	owner, err := projector.owner(id)
 	if err != nil {

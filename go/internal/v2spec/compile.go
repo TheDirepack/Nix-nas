@@ -42,9 +42,10 @@ func (s *Schema) CompileAvailable(document map[string]any, capabilities map[stri
 }
 
 func derive(effective object) {
-	services := effective["services"].(object)
+	services, profiles := effective["services"].(object), effective["networkProfiles"].(object)
 	authorization := make(object, len(services))
 	runtimes := make(object, len(services))
+	readiness := make(object)
 	routes := make([]any, 0)
 	for _, serviceID := range slices.Sorted(maps.Keys(services)) {
 		service := services[serviceID].(object)
@@ -69,10 +70,19 @@ func derive(effective object) {
 		runtimes[serviceID] = object{"type": runtime["type"], "ownerUnit": owner, "managed": service["managed"]}
 		workload := service["workload"].(object)
 		onDemand := workload["kind"] == "daemon" && workload["activation"] == "on-demand"
+		isolated := servicePolicy(service, profiles)["mode"] == "isolated"
+		published := make(map[int]string)
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
 			route := exposures[routeID].(object)
 			auth := route["auth"].(object)
+			target := cloneValue(route["target"]).(object)
+			if isolated && target["type"] != "unix-http" {
+				container, _ := route["runtimeTarget"].(string)
+				port := portNumber(target["port"])
+				target["host"], target["port"] = Publication(serviceID, container, port), PublicationPort
+				published[port] = target["host"].(string)
+			}
 			var capability any
 			if auth["mode"] == "identity" {
 				capability = capabilities[auth["capability"].(string)]
@@ -80,9 +90,12 @@ func derive(effective object) {
 			routes = append(routes, object{
 				"service": serviceID, "route": routeID, "authMode": auth["mode"],
 				"requiredCapability": capability, "onDemandWake": onDemand,
-				"target": cloneValue(route["target"]), "exposure": cloneValue(route["exposure"]),
+				"target": target, "exposure": cloneValue(route["exposure"]),
 				"proxy": cloneValue(route["proxy"]), "portal": cloneValue(route["portal"]),
 			})
+		}
+		if probes := publishedReadiness(service, published); probes != nil {
+			readiness[serviceID] = probes
 		}
 	}
 
@@ -96,6 +109,7 @@ func derive(effective object) {
 	}
 	effective["derived"] = object{
 		"authorization": authorization, "runtime": runtimes, "routes": routes, "backupResources": backup,
+		"readiness": readiness,
 	}
 }
 
