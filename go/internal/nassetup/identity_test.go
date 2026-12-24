@@ -44,6 +44,7 @@ func TestResumedJournalRepeatsARetirementItCannotProve(t *testing.T) {
 	} {
 		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
 		mustOK(t, err)
+		mustOK(t, journal.StartStep("setup-application-retirement"))
 		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
 		called := false
 		_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
@@ -62,6 +63,7 @@ func TestResumedJournalAcceptsRecordedDeletions(t *testing.T) {
 	} {
 		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
 		mustOK(t, err)
+		mustOK(t, journal.StartStep("setup-application-retirement"))
 		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
 		got, err := runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
 			func() (retirementProof, error) { t.Fatal("must not rerun"); return retirementProof{}, nil })

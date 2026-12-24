@@ -488,7 +488,7 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 			if _, set := metadata["storageMutation"]; !set {
 				metadata["storageMutation"] = firststartrule.MutationCreate
 			}
-			journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+			journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 			if err := journal.FailStep(firstrunrule.StepStorage, "Storage mutation was interrupted", true); err != nil {
 				return reconcileResult{}, err
 			}
@@ -499,14 +499,14 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 		return reconcileResult{}, err
 	}
 	var republished *string
-	if configPath := viewJournal(journal.Value).ConfigPath; configPath != "" {
+	if configPath := viewJournal(journal.Document()).ConfigPath; configPath != "" {
 		if status, err := s.prepareFirstStart(configPath); err != nil {
 			s.progress("acknowledged recovery but could not republish first-start status: %v", err)
 		} else {
 			republished = &status.Status
 		}
 	}
-	return reconcileResult{OK: true, Journal: s.Cfg.JournalPath, Status: viewJournal(journal.Value).Status, FirstStartStatus: republished,
+	return reconcileResult{OK: true, Journal: s.Cfg.JournalPath, Status: viewJournal(journal.Document()).Status, FirstStartStatus: republished,
 		Message: "Manual recovery was acknowledged. Re-run first-run with the original inputs to resume."}, nil
 }
 
@@ -659,7 +659,7 @@ func (s *Setup) completionFromJournal() (*setupReport, error) {
 	if err != nil || view == nil {
 		return nil, err
 	}
-	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 	pending, hasPending := raw["pendingCompletion"]
 	final := journal.StepComplete("final-state")
 	if view.Status != "complete" && !hasPending && !final {
@@ -753,7 +753,7 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 		!(view.Status == "failed" && view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepFinal) {
 		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
 	}
-	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 	pending, _ := raw["pendingCompletion"].(map[string]any)
 	pendingDigest, _ := pending["planDigest"].(string)
 	if view.Status == "reconciled" || view.Status == "failed" {
@@ -767,15 +767,9 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if err != nil {
 		return err
 	}
-	if !journal.StepComplete("final-state") {
-		// The published completion report is the authority for the window
-		// between the state write and the final-state record.
-		if err := journal.CompleteStep("final-state", value); err != nil {
-			return err
-		}
-	}
-	delete(journal.Value, "pendingCompletion")
-	return journal.Complete(value)
+	// The published completion report is the authority for the window between
+	// the state write and the final-state record.
+	return journal.Settle(firstrunrule.StepFinal, value)
 }
 
 // rejectCompletedFirstRun refuses to initialize an appliance again. Both
@@ -821,7 +815,7 @@ func (s *Setup) rejectCompletedFirstRun() error {
 		default:
 			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal status", s.Cfg.JournalPath)
 		}
-		journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+		journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 		_, pendingCompletion := raw["pendingCompletion"]
 		if pendingCompletion || journal.StepComplete(firstrunrule.StepFinal) ||
 			(view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepFinal) {
