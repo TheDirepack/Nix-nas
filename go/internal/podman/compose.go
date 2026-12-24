@@ -101,7 +101,8 @@ func (project ComposeProject) checkTargets() error {
 
 // policy returns the V2 lines of one container: those of an OCI service that
 // has only the attachments, routes and listeners for this container.
-func (project ComposeProject) policy(name string) ([]string, error) {
+// requirements belong to its [Unit] section.
+func (project ComposeProject) policy(name string) (requirements, lines []string, err error) {
 	service := project.State.Services[project.ID]
 	all := service
 	service.Storage, service.Credentials, service.Resources.Accelerators = nil, nil, nil
@@ -135,16 +136,18 @@ func (project ComposeProject) policy(name string) ([]string, error) {
 	}
 	network := project.Network
 	network.Services = map[string]appmodel.NetworkService{project.ID: exposed}
-	lines, err := quadletPolicyLines(project.State, network, project.ID, service)
-	if err != nil {
-		return nil, err
+	if lines, err = quadletPolicyLines(project.State, network, project.ID, service); err != nil {
+		return nil, nil, err
+	}
+	if requirements, err = credentialRequirements(project.State, service); err != nil {
+		return nil, nil, err
 	}
 	policy, err := network.Policy(exposed)
 	if err == nil && policy.EffectiveMode() == "isolated" {
 		// The containers of one application find each other by name.
 		lines = append(lines, "NetworkAlias="+name)
 	}
-	return lines, err
+	return requirements, lines, err
 }
 
 func (project ComposeProject) container(name string) (string, error) {
@@ -162,7 +165,7 @@ func (project ComposeProject) container(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	policy, err := project.policy(name)
+	requirements, policy, err := project.policy(name)
 	if err != nil {
 		return "", err
 	}
@@ -170,7 +173,7 @@ func (project ComposeProject) container(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return unittext.Quadlet(unit, slices.Concat(lines, stop, policy), service), nil
+	return unittext.Quadlet(append(unit, requirements...), slices.Concat(lines, stop, policy), service), nil
 }
 
 func (project ComposeProject) awaited(name, condition string) bool {

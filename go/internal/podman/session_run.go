@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -45,6 +47,8 @@ type SessionDescriptor struct {
 	Command         []string        `json:"command"`
 	RunArgs         []string        `json:"runArgs"`
 	VolumeTemplates []SessionVolume `json:"volumeTemplates"`
+	// Credentials maps each required credential to its file.
+	Credentials map[string]string `json:"credentials,omitempty"`
 }
 
 func cleanSessionPath(value string) (string, error) {
@@ -177,7 +181,24 @@ func sessionVolumeArgs(volumes []SessionVolume, instance SessionInstance) ([]str
 	return args, nil
 }
 
+// checkCredentials names a credential without which the session must not start.
+func (descriptor SessionDescriptor) checkCredentials() error {
+	for _, id := range slices.Sorted(maps.Keys(descriptor.Credentials)) {
+		info, err := os.Stat(descriptor.Credentials[id])
+		if err != nil {
+			return fmt.Errorf("credential %q is not available; run nas-secrets activate or correct its path: %w", id, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("credential %q is empty or not a file: %s", id, descriptor.Credentials[id])
+		}
+	}
+	return nil
+}
+
 func (descriptor SessionDescriptor) startArgs(instance SessionInstance) ([]string, error) {
+	if err := descriptor.checkCredentials(); err != nil {
+		return nil, err
+	}
 	unit, container := instance.names()
 	volumes, err := sessionVolumeArgs(descriptor.VolumeTemplates, instance)
 	if err != nil {

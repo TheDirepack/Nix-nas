@@ -527,7 +527,10 @@ https://share.nas.test {
       "access": "rw",
       "scope": "user"
     }
-  ]
+  ],
+  "credentials": {
+    "api-key": "/run/nas-secrets/api-key"
+  }
 }
 -- @ROOT@/runtime/systemd/descriptors/office.readiness.json 0644 --
 {
@@ -677,6 +680,7 @@ Requires=nas-v2-media-cache.service
 After=nas-v2-media-cache.service
 Requires=nas-v2-media-migrate.service
 After=nas-v2-media-migrate.service
+AssertFileNotEmpty=/run/nas-secrets/api-key
 
 [Container]
 Image="example.invalid/media:1"
@@ -873,6 +877,8 @@ PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
 Requires=console.service nas-v2-database.service nas-v2-migrate.service nas-v2-ready-database.service
 After=console.service nas-v2-migrate.service nas-v2-ready-database.service
+AssertFileNotEmpty=/run/nas-secrets/api-key
+AssertFileNotEmpty=/run/nas-secrets/photos.env
 
 [Container]
 Image="example.invalid/photos:1"

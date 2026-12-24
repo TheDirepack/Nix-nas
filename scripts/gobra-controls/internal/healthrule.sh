@@ -6,3 +6,5 @@ check_mutation unit '/^func Judge/,/^}/ s/case u.Phase == Unobserved:/case false
 check_mutation unit '/^func Judge/,/^}/ s/return WasSkipped/return Fine/' 'res == Fine && u.Expected ==>'
 check_mutation unit '/^func Judge/,/^}/ s/case u.Finite \&\& u.Ran:/case u.Finite:/' 'res == Fine && u.Expected ==>'
 check_mutation unit '/^func Broken(/,/^}/ s/ || v == IsExhausted//' 'v == IsExhausted'
+check_mutation credential 's/case !unlocked:/case false:/' '!unlocked ==> res == CredentialLocked'
+check_mutation credential 's/case size <= 0:/case size < 0:/' 'res == CredentialReady ==> unlocked && found && regular && size > 0'

@@ -206,6 +206,26 @@ func effectiveStatus(value, desiredServices Object) (Object, Object) {
 	return services, runtimes
 }
 
+// Credential is a credential that an application cannot start without.
+type Credential struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+	// Problem says why the application cannot use it now.
+	Problem string `json:"problem,omitempty"`
+}
+
+func requiredCredentials(service, credentials Object) []*Credential {
+	found := []*Credential{}
+	for _, value := range statusList(service["credentials"]) {
+		id := String(statusMap(value)["credential"], "")
+		entry := statusMap(credentials[id])
+		if entry != nil && entry["required"] != false {
+			found = append(found, &Credential{ID: id, Path: String(entry["path"], "")})
+		}
+	}
+	return found
+}
+
 func Status(path, schemaPath, effectivePath string) (map[string]any, error) {
 	snapshot, err := desiredstate.Read(path)
 	if err != nil {
@@ -277,6 +297,7 @@ func Status(path, schemaPath, effectivePath string) (map[string]any, error) {
 			"effectiveMode": mode, "effective": enabled, "available": verified, "runtimeAvailable": verified,
 			"verified": verified, "managed": service["managed"] != false, "workloadKind": workload["kind"],
 			"allowedModes": allowedModes(service), "idleSeconds": workload["idleSeconds"], "units": units,
+			"credentials": requiredCredentials(statusMap(expected[id]), statusMap(normalized["credentials"])),
 		})
 	}
 	result := map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows,

@@ -66,6 +66,13 @@ func Literal(value, field string) (string, error) {
 	return strings.ReplaceAll(value, "%", "%%"), nil
 }
 
+// RequireCredential refuses the start of a unit whose credential file is missing
+// or empty. A condition would report such a start as a success.
+func RequireCredential(path string) (string, error) {
+	literal, err := Literal(path, "credential path")
+	return "AssertFileNotEmpty=" + literal, err
+}
+
 func Description(value, label string) (string, error) {
 	if !nativerule.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", label)

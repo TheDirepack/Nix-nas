@@ -33,6 +33,8 @@ type Control struct {
 	Options                                compiler.Options
 	Effective, Reconciled, Systemctl, unit string
 	journalctl                             string
+	// ready exists while the machine secrets are active.
+	ready string
 }
 
 func Installed() Control {
@@ -46,6 +48,7 @@ func Installed() Control {
 		Reconciled: cmp.Or(os.Getenv("NAS_V2_SYSTEMD_STATE"), "/run/nas-control/systemd-reconciled.json"),
 		Systemctl:  cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL"), "systemctl"),
 		journalctl: cmp.Or(os.Getenv("NAS_V2_JOURNALCTL"), "journalctl"),
+		ready:      cmp.Or(os.Getenv("NAS_SECRETS_READY"), "/run/nas-secrets/ready"),
 		unit:       cmp.Or(os.Getenv("NAS_V2_RECONCILE_UNIT"), "nas-managed-services-reconcile.service"),
 	}
 }
@@ -238,6 +241,7 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 	for _, row := range rows {
 		enrichServiceStatus(row, states, checkTime)
 		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
+		control.observeCredentials(row)
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = authentik.ConvergenceStatus(
@@ -283,9 +287,14 @@ func (control Control) failure(ctx context.Context) string {
 }
 
 func (control Control) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
+	// Before the apply, because a failed one brings the previous state back.
+	credentials := control.missingCredentials()
 	if err := control.reconcile(ctx); err != nil {
 		if reason := control.failure(ctx); reason != "" {
 			err = errors.New(reason)
+		}
+		if len(credentials) != 0 {
+			err = fmt.Errorf("%w; %s", err, strings.Join(credentials, "; "))
 		}
 		return nil, editor.UncertainError{Err: fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
 	}

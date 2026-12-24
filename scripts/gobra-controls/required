@@ -33,6 +33,7 @@ internal/firststartrule admit Admit JobWrite Resume lowerHex
 internal/firststartrule completion Enter FindEvidence Settle ending
 internal/firststartrule steps Abandonable Complete ManualRecovery Repeatable hasAll
 internal/hardening process DisableDumps
+internal/healthrule credential JudgeCredential
 internal/healthrule healthrule Area Worse
 internal/healthrule unit Broken Judge
 internal/hostfs hostfs CheckDir MkdirExisting MoveNoReplace PublishDatabase RemoveAll Unlink linkRegular openDir openParent
