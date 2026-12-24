@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       test-tier:
-        description: Fast source and browser checks; installer adds the VM jobs
+        description: fast runs the source and browser checks; installer adds the VM jobs
         type: choice
         required: false
         default: fast
@@ -31,105 +31,42 @@ env:
   CI_CACHE_SCHEMA: ci-v9
 
 jobs:
-  # Stage 1: run source contracts using the runner's existing tools.
-  # Nix-dependent branches realize their own pinned environments.
-  prerequisites:
-    name: Shared qualification prerequisites
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize shared diagnostics
-        run: |
-          rm -rf ci-logs
-          mkdir -p ci-logs
-          : > ci-logs/shared-results.tsv
-      - name: Run repository and test contracts
-        id: shared
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh shared
-      - name: Retain shared diagnostic logs on failure
-        if: >-
-          always() && steps.shared.outcome != 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-shared-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report shared prerequisite failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Shared qualification prerequisites
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/shared-results.tsv \
-            --tail-lines 30 \
-            "shared=${{ steps.shared.outcome }}"
-
-  # Stage 2: independent checks fan out after shared source/tooling contracts.
   # One matrix entry failing does not stop the others, so one attempt reports
-  # every inexpensive problem before the expensive builds.
+  # every problem.
   checks:
     name: ${{ matrix.name }}
-    needs: [prerequisites]
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - section: static-code
+          - section: source
+            name: Repository, shell and workflow checks
+          - section: code
             name: Static code analysis
-          - section: static-shell
-            name: Static shell and workflow analysis
-          - section: static-nix
-            name: Static Nix configuration evaluation
+          - section: nix
+            name: Nix configuration evaluation
           - section: unit
-            name: Unit and maintainer contracts
+            name: Unit tests and coverage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/${{ matrix.section }}-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run checks
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
         run: bash scripts/ci-qualification.sh ${{ matrix.section }}
-      - name: Retain diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
+      - name: Retain logs on failure
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualification-${{ matrix.section }}-logs
-          if-no-files-found: error
+          name: logs-${{ matrix.section }}
+          if-no-files-found: ignore
           retention-days: 3
           path: ci-logs
-      - name: Report failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: ${{ matrix.name }}
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/${{ matrix.section }}-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "${{ matrix.section }}=${{ steps.checks.outcome }}"
 
   # Proofs need only the pinned verifier container. Shards divide the opted-in
   # packages and their negative controls without naming them here.
   gobra:
     name: Gobra proofs (shard ${{ matrix.shard }})
-    needs: [prerequisites]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
@@ -138,10 +75,6 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize Gobra diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/gobra-results.tsv
       # Markers are named by a hash of everything a unit's verdict depends on,
       # so a hit replays a proof of identical inputs. The nightly schedule
       # proves every unit again to surface solver or verifier drift.
@@ -153,8 +86,6 @@ jobs:
           key: ${{ env.CI_CACHE_SCHEMA }}-gobra-proofs-shard${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ env.CI_CACHE_SCHEMA }}-gobra-proofs-shard${{ matrix.shard }}-
       - name: Verify Go contracts and reject deliberate violations
-        id: checks
-        continue-on-error: true
         env:
           GOBRA_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           NAS_GOBRA_CACHE_DIR: ${{ runner.temp }}/gobra-verified
@@ -166,109 +97,61 @@ jobs:
         with:
           path: ${{ runner.temp }}/gobra-verified
           key: ${{ env.CI_CACHE_SCHEMA }}-gobra-proofs-shard${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Retain Gobra diagnostic logs on failure
-        if: always() && steps.checks.outcome != 'success'
+      - name: Retain logs on failure
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualification-gobra-logs-${{ matrix.shard }}
-          if-no-files-found: error
+          name: logs-gobra-${{ matrix.shard }}
+          if-no-files-found: ignore
           retention-days: 3
           path: ci-logs
-      - name: Report Gobra failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Gobra proofs
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/gobra-results.tsv \
-            --tail-lines 30 \
-            "gobra=${{ steps.checks.outcome }}"
 
-  cockpit:
-    name: Cockpit source, dependencies, and production bundle
-    needs: [prerequisites]
+  # The bundles are committed. This job proves that they are what the sources
+  # build, so every later job uses the ones of its checkout.
+  frontend:
+    name: Frontend bundles and browser tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize Cockpit diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/cockpit-results.tsv
-      - name: Set up Node 26 with npm cache
-        id: setup-node
-        continue-on-error: true
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: |
             cockpit/package-lock.json
             setup/first-run-wizard/package-lock.json
-      - name: Install exact Node dependencies
-        id: node-install
-        if: always() && steps.setup-node.outcome == 'success'
-        continue-on-error: true
-        run: |
-          npm --prefix cockpit ci --no-audit --no-fund
-          npm --prefix setup/first-run-wizard ci --no-audit --no-fund
-      - name: Run Cockpit checks and build once
-        id: checks
-        if: >-
-          always() && steps.setup-node.outcome == 'success' &&
-          steps.node-install.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh cockpit
-      - name: Publish reviewed Cockpit bundle
-        if: >-
-          always() && hashFiles('cockpit/dist/build-meta.json') != '' &&
-          hashFiles('setup/first-run-wizard/dist/build-meta.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cockpit-bundle
-          if-no-files-found: error
-          retention-days: 1
-          path: |
-            cockpit/package-lock.json
-            cockpit/dist
-            setup/first-run-wizard/package-lock.json
-            setup/first-run-wizard/dist
-      - name: Retain Cockpit diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-node.outcome != 'success' ||
-           steps.node-install.outcome != 'success' ||
-           steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-cockpit-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report Cockpit failures
-        if: always()
+      - uses: ./.github/actions/setup-playwright
+      - run: npm --prefix setup/first-run-wizard ci --no-audit --no-fund
+      - name: Run checks
+        run: bash scripts/ci-qualification.sh frontend
+      - name: Run the browser tests
+        if: ${{ !cancelled() }}
         env:
-          CI_REPORT_TITLE: Cockpit source, dependencies, and production bundle
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/cockpit-results.tsv \
-            --tail-lines 30 \
-            "setup-node=${{ steps.setup-node.outcome }}" \
-            "node-install=${{ steps.node-install.outcome }}" \
-            "cockpit=${{ steps.checks.outcome }}"
+          NAS_BROWSER_SUITE: deterministic
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ runner.temp }}/browser-evidence/playwright-report
+        run: npm --prefix cockpit run test:browser -- --output "$RUNNER_TEMP/browser-evidence/test-results"
+      # A test that passed only on its retry is evidence too.
+      - name: Retain browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-test-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            ci-logs
+            ${{ runner.temp }}/browser-evidence
 
-  # Draft PRs and fast dispatches stop after source and browser qualification.
-  # Ready PRs, main pushes, schedules, and explicit installer dispatches
-  # must prepare and exercise both VM matrices.
+  # Draft pull requests and fast dispatches stop before the VM jobs.
   prepare:
     name: Prepare reusable build handoff
     if: >-
-      ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
-       github.event_name == 'schedule' || github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' &&
-        github.event.inputs.test-tier == 'installer'))
-    # The summary requires the proofs; waiting for them here only adds time.
-    needs: [checks, cockpit]
+      !((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast'))
+    # The summary requires the proofs and the frontend; waiting for them here
+    # only adds time.
+    needs: [checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     outputs:
@@ -276,10 +159,7 @@ jobs:
       installer-iso-sha256: ${{ steps.installer-media.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # The previous main build, so only what changed is built again.
       - name: Restore the last main build
         id: previous
@@ -310,7 +190,7 @@ jobs:
           path: ${{ runner.temp }}/nix-handoff
       - name: Package the source release
         env:
-          NAS_PREFLIGHT_SKIP_NIX: "1" # the static-nix check evaluates this commit
+          NAS_PREFLIGHT_SKIP_NIX: "1" # the Nix check evaluates this commit
         run: ./scripts/package-release.sh "$RUNNER_TEMP/release"
       - name: Resolve immutable official installer media
         id: installer-media
@@ -330,43 +210,6 @@ jobs:
           }
           printf 'url=%s\nsha256=%s\n' "${checksum_url%.sha256}" "${sha256,,}" >> "$GITHUB_OUTPUT"
 
-  # Browser qualification needs the reviewed Cockpit bundle, not the Nix handoff.
-  browser:
-    name: Deterministic Cockpit browser qualification
-    needs: [cockpit]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: cockpit/package-lock.json
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cockpit-bundle
-          path: .
-      - uses: ./.github/actions/setup-playwright
-      - name: Verify reviewed Cockpit handoff
-        run: node cockpit/build.js --check
-      - name: Run complete deterministic browser suite
-        env:
-          NAS_BROWSER_SUITE: deterministic
-          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ runner.temp }}/browser-evidence/playwright-report
-        run: |
-          umask 077
-          npm --prefix cockpit run test:browser -- --output "$RUNNER_TEMP/browser-evidence/test-results"
-      - name: Retain browser evidence including successful retries
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-test-evidence
-          if-no-files-found: ignore
-          retention-days: 7
-          path: ${{ runner.temp }}/browser-evidence
-
-  # Stage 4: only the two expensive VM variants remain job-level parallelism.
   integration:
     name: Full-stack QEMU integration (${{ matrix.vm }})
     needs: [prepare]
@@ -374,7 +217,6 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - vm: unencrypted
@@ -385,25 +227,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cockpit-bundle
-          path: .
-      - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
           name: nix-handoff
           path: ${{ runner.temp }}/nix-handoff
-      - name: Set up Nix with KVM
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          enable-kvm: "true"
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Import the prepared build
         run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
       - name: Run ${{ matrix.vm }} NixOS VM integration
         run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
 
-  # Official-media qualification needs the prepared products, not the results
-  # of the other VM or browser jobs.
+  # Installs from the official NixOS media and runs the whole life of an appliance.
   installer:
     name: Official-ISO install, reboot, and final-VM checks
     needs: [prepare]
@@ -421,11 +253,6 @@ jobs:
           cache-dependency-path: cockpit/package-lock.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cockpit-bundle
-          path: .
-      - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
           name: nix-handoff
           path: ${{ runner.temp }}/nix-handoff
       - name: Restore immutable installer media
@@ -433,167 +260,57 @@ jobs:
         with:
           path: ~/.cache/nixos-nas-qemu/*.iso
           key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.11-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
-      - name: Set up Nix with KVM
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          enable-kvm: "true"
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Import the prepared build
         run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
       - uses: ./.github/actions/setup-playwright
-      - name: Install from official NixOS media and qualify the selected lifecycle
-        id: lifecycle
+      - name: Install from the official NixOS media and run the lifecycle
         env:
           NAS_QEMU_HOST_CACHE: "1"
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
-      - name: Final VM browser, layout, accessibility, and security checks
-        if: ${{ !cancelled() && steps.lifecycle.outcome == 'success' }}
+      - name: Browser checks of the installed system
         env:
           NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/initial-install
         # All browser engines must resolve Authentik's canonical callback host.
         run: |
           echo '127.0.0.1 nas-test.local' | sudo tee -a /etc/hosts
           nix develop .#qemu-test -c bash ./scripts/qemu-final-browser.sh
-      - name: Collect final-VM console evidence
-        if: always()
-        run: |
-          umask 077
-          mkdir -p "$RUNNER_TEMP/final-vm-evidence"
-          cp ~/.cache/nixos-nas-qemu/state/installed-console.log \
-            "$RUNNER_TEMP/final-vm-evidence/installed-console.log" 2>/dev/null || true
-          cp ~/.cache/nixos-nas-qemu/state/post-switch-console.log \
-            "$RUNNER_TEMP/final-vm-evidence/post-switch-console.log" 2>/dev/null || true
-      - name: Retain final-VM evidence including successful retries
+      - name: Retain console logs and browser evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: final-vm-browser-evidence
           if-no-files-found: ignore
           retention-days: 7
-          path: ${{ runner.temp }}/final-vm-evidence
+          path: |
+            ${{ runner.temp }}/final-vm-evidence
+            ~/.cache/nixos-nas-qemu/state/*-console.log
 
   summary:
-    # Basic/manual checks must never publish the required merge check name.
+    # A run without the VM jobs must never publish the required check name.
     name: >-
       ${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) &&
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, checks, gobra, cockpit, prepare, browser, integration, installer]
+    needs: [checks, gobra, frontend, prepare, integration, installer]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Emit summary and fail on incomplete qualification
+      - name: Require every job of this kind of run
         env:
-          NEEDS_JSON: ${{ toJson(needs) }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          BASE_REF: ${{ github.base_ref }}
-          TEST_TIER: ${{ github.event.inputs.test-tier }}
-          PR_DRAFT: ${{ github.event.pull_request.draft }}
-        run: python3 scripts/ci-summary.py
-
-  # Repository hygiene is part of the existing CI rather than another workflow.
-  # It runs after successful or failed main/scheduled qualification, but never on
-  # cancellation and never gives pull-request jobs an Actions write token.
-  maintenance:
-    name: Actions history and cache maintenance
-    needs: [summary]
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'schedule' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Prune obsolete workflow history and repo-owned caches
-        id: prune
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CURRENT_RUN_ID: ${{ github.run_id }}
+          NEEDS: ${{ toJson(needs) }}
+          BASIC: >-
+            ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) ||
+            (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast') }}
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/actions-maintenance"
-          rm -rf -- "$work"
-          mkdir -p "$work"
-
-          # The default branch defines the only workflow names that should stay
-          # visible long-term. Deleted one-shot/agent workflows have their
-          # completed run history removed, which also removes their sidebar noise.
-          gh api "/repos/$REPOSITORY/contents/.github/workflows?ref=$DEFAULT_BRANCH" \
-            --jq '.[] | select(.type == "file") | .path' | sort -u > "$work/active-workflows"
-          gh api --paginate "/repos/$REPOSITORY/actions/runs?status=completed&per_page=100" \
-            --jq '.workflow_runs[] | [.id, .path, .head_branch, .conclusion, .created_at] | @tsv' > "$work/completed-runs"
-
-          active_cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          # Qualified runs (successful runs on the default branch) are needed by the
-          # release workflow for signing, so retain them well beyond the default
-          # 7-day window instead of deleting them after a week.
-          qualified_cutoff="$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          deleted_runs=0
-          while IFS=$'\t' read -r run_id workflow_path head_branch conclusion created_at; do
-            [[ -n "$run_id" && "$run_id" != "$CURRENT_RUN_ID" ]] || continue
-            remove=false
-            if ! grep -Fxq -- "$workflow_path" "$work/active-workflows"; then
-              remove=true
-            elif [[ -n "$created_at" && "$created_at" < "$active_cutoff" ]]; then
-              if [[ "$head_branch" == "$DEFAULT_BRANCH" && "$conclusion" == "success" ]]; then
-                [[ "$created_at" < "$qualified_cutoff" ]] && remove=true
-              else
-                remove=true
-              fi
-            fi
-            if [[ "$remove" == true ]]; then
-              gh api --method DELETE "/repos/$REPOSITORY/actions/runs/$run_id" >/dev/null
-              deleted_runs=$((deleted_runs + 1))
-              (( deleted_runs < 200 )) || break
-            fi
-          done < "$work/completed-runs"
-
-          # Only NAS-owned ci-* keys are eligible. setup-node, Determinate and
-          # any other third-party caches are deliberately outside this policy.
-          gh api --paginate "/repos/$REPOSITORY/actions/caches?per_page=100" \
-            --jq '.actions_caches[] | [.id, .key, .last_accessed_at] | @tsv' > "$work/caches"
-          default_cutoff="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          media_cutoff="$(date -u -d '21 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          deleted_caches=0
-          while IFS=$'\t' read -r cache_id key accessed_at; do
-            [[ "$key" == ci-* ]] || continue
-            remove=false
-            cutoff="$default_cutoff"
-            if [[ "$key" != "$CI_CACHE_SCHEMA"-* ]]; then
-              remove=true
-            else
-              case "$key" in
-                "$CI_CACHE_SCHEMA"-playwright-*) cutoff="$default_cutoff" ;;
-                "$CI_CACHE_SCHEMA"-nixos-*-media-*) cutoff="$media_cutoff" ;;
-              esac
-              [[ -z "$accessed_at" || "$accessed_at" < "$cutoff" ]] && remove=true
-            fi
-            if [[ "$remove" == true ]]; then
-              gh api --method DELETE "/repos/$REPOSITORY/actions/caches/$cache_id" >/dev/null
-              deleted_caches=$((deleted_caches + 1))
-              (( deleted_caches < 200 )) || break
-            fi
-          done < "$work/caches"
-
-          {
-            echo "### Actions storage maintenance"
-            echo
-            echo "- Active workflow files: $(wc -l < "$work/active-workflows")"
-            echo "- Deleted completed workflow runs: $deleted_runs"
-            echo "- Deleted NAS-owned caches: $deleted_caches"
-            echo "- Active workflow history retention: 7 days (90 days for qualified default-branch runs)"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Warn without blocking releases if maintenance fails
-        if: always() && steps.prune.outcome != 'success'
-        run: |
-          echo "::warning title=Actions maintenance::Workflow/cache cleanup failed; qualification results remain authoritative and the next main/scheduled run will retry cleanup."
+          jq -r '"| Job | Result |", "| --- | --- |", (to_entries[] | "| \(.key) | \(.value.result) |")' \
+            <<<"$NEEDS" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e --argjson basic "$BASIC" 'to_entries | all(.value.result == "success" or
+            ($basic and .value.result == "skipped" and (.key | IN("prepare", "integration", "installer"))))' \
+            <<<"$NEEDS" >/dev/null || {
+            echo "::error title=Pipeline::A required job failed or was skipped."
+            exit 1
+          }

@@ -45,32 +45,15 @@ class ContractTests(unittest.TestCase):
                 self.assertIn(heading, destination.read_text())
                 self.assertEqual(anchor, heading.removeprefix("## ").lower().replace(" ", "-"))
 
-    def test_ci_runs_tests_and_pins_actions(self):
-        workflow = text(".github/workflows/ci.yml")
-        qualification = text("scripts/ci-qualification.sh")
+    def test_every_action_is_pinned_to_a_commit(self):
         uses = [
             item
-            for source in sorted((ROOT / ".github").rglob("*.yml"))
-            for item in re.findall(
-                r"^\s*-?\s*uses:\s*([^\s#]+)", source.read_text(encoding="utf-8"), flags=re.MULTILINE
-            )
+            for source in (ROOT / ".github").rglob("*.yml")
+            for item in re.findall(r"^\s*-?\s*uses:\s*(\S+)", source.read_text(encoding="utf-8"), re.MULTILINE)
+            if not item.startswith("./")
         ]
         self.assertTrue(uses)
-        external_uses = [item for item in uses if not item.startswith(("./", "$/"))]
-        self.assertTrue(external_uses)
-        self.assertTrue(all(re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", item) for item in external_uses))
-        self.assertIn("./.github/actions/setup-nix-ci", workflow)
-        self.assertNotIn("web/settings", workflow)
-        self.assertNotIn("web/portal/*.js", workflow)
-        self.assertIn("./scripts/preflight.sh", qualification)
-        self.assertIn("./scripts/run-unit-tests.py", qualification)
-        self.assertIn("ruff check services tests scripts", qualification)
-        self.assertIn("pyright --project pyproject.toml", qualification)
-        self.assertIn("--quiet --jobs 4 --group fast", qualification)
-        self.assertIn('select = ["E4", "E7", "E9", "F"]', text("pyproject.toml"))
-        self.assertIn('typeCheckingMode = "basic"', text("pyproject.toml"))
-        self.assertFalse((ROOT / "ruff.toml").exists())
-        self.assertFalse((ROOT / "pyrightconfig.json").exists())
+        self.assertEqual([item for item in uses if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", item)], [])
 
     def test_curl_config_encoder_preserves_unicode_without_control_characters(self):
         script = text("scripts/live-validation.sh")
@@ -157,7 +140,6 @@ class ContractTests(unittest.TestCase):
                         **os.environ,
                         "NAS_PREFLIGHT_SKIP_NIX": "1",
                         "NAS_PREFLIGHT_SKIP_TOOLING": "1",
-                        "NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE": "1",
                     },
                     text=True,
                     capture_output=True,

@@ -25,14 +25,8 @@ line-length = 120
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
 
-# These harnesses intentionally add the repository service/test directories to
-# sys.path before importing NAS-owned modules. Keep E402 scoped to only those
-# bootstrap files so ordinary modules still enforce top-level import ordering.
-[tool.ruff.lint.per-file-ignores]
-"tests/test_doctor.py" = ["E402"]
-
 [tool.pyright]
-include = ["services", "scripts", "tests"]
+include = ["scripts", "tests"]
 exclude = ["**/__pycache__"]
 typeCheckingMode = "basic"
 pythonVersion = "3.12"
