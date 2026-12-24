@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -15,21 +16,7 @@ func unitStateWithin(ctx context.Context, systemctl nativetool.Systemctl, unit s
 	if err != nil {
 		return ""
 	}
-	switch code {
-	case 0:
-		if state == "active" || state == "reloading" || state == "refreshing" {
-			return state
-		}
-	case 3:
-		if state == "inactive" || state == "failed" || state == "activating" || state == "deactivating" || state == "maintenance" {
-			return state
-		}
-	case 4:
-		if state == "unknown" || state == "inactive" {
-			return state
-		}
-	}
-	return ""
+	return reconcilerule.Observed(code, state)
 }
 
 func unitState(ctx context.Context, systemctl nativetool.Systemctl, unit string) string {
@@ -50,17 +37,4 @@ func interruptible(ctx context.Context, systemctl nativetool.Systemctl, unit str
 	return slices.Contains(properties, "SubState=auto-restart") ||
 		slices.Contains(properties, "ActiveState=activating") &&
 			(slices.Contains(properties, "Type=oneshot") || !slices.Contains(properties, "NRestarts=0"))
-}
-
-func stableUnitState(state string) bool {
-	switch state {
-	case "", "activating", "deactivating", "reloading", "refreshing":
-		return false
-	default:
-		return true
-	}
-}
-
-func activeUnitState(state string) bool {
-	return state == "active" || state == "reloading" || state == "refreshing"
 }

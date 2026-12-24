@@ -139,7 +139,13 @@ FLOORS = {
     "internal/unlockapi": 88.0,
     "internal/workloadrule": 100.0,
 }
-GOBRA_PACKAGES = {"internal/documentrule", "internal/generationrule", "internal/guardrule", "internal/nativerule"}
+GOBRA_PACKAGES = {
+    "internal/documentrule",
+    "internal/generationrule",
+    "internal/guardrule",
+    "internal/nativerule",
+    "internal/reconcilerule",
+}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -49,7 +50,7 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 	recordRollbackFailure(&failures, linksErr)
 	if linksErr == nil {
 		for _, unit := range tx.activated.Without(tx.disrupted).Sorted() {
-			if activeUnitState(tx.initial[unit]) {
+			if reconcilerule.Running(tx.initial[unit]) {
 				recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, "restart", unit))
 			}
 		}
@@ -58,25 +59,20 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 		if tx.disrupted[unit] {
 			continue
 		}
-		wasActive := activeUnitState(tx.initial[unit])
 		now := unitState(ctx, tx.systemctl, unit)
-		activating := !wasActive && tx.activated[unit] && now == "activating"
-		if !stableUnitState(now) && !activating {
-			recordRollbackFailure(&failures, fmt.Errorf("unable to verify rollback active state for %s", unit))
-			continue
+		var err error
+		switch reconcilerule.Restore(tx.initial[unit], now, tx.activated[unit], linksErr == nil) {
+		case reconcilerule.StepNone: // the unit is as before
+		case reconcilerule.StepStart:
+			err = tx.systemctl.Checked(ctx, tx.timeout, "start", unit)
+		case reconcilerule.StepStop:
+			err = tx.systemctl.Checked(ctx, tx.timeout, "stop", unit)
+		case reconcilerule.StepUnverified:
+			err = fmt.Errorf("unable to verify rollback active state for %s", unit)
+		case reconcilerule.StepUnsafe:
+			err = fmt.Errorf("cannot safely start %s without restored links", unit)
 		}
-		if wasActive == (activeUnitState(now) || activating) {
-			continue
-		}
-		if wasActive && linksErr != nil {
-			recordRollbackFailure(&failures, fmt.Errorf("cannot safely start %s without restored links", unit))
-			continue
-		}
-		verb := "stop"
-		if wasActive {
-			verb = "start"
-		}
-		recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, verb, unit))
+		recordRollbackFailure(&failures, err)
 	}
 	var priorFailures []string
 	for _, gate := range tx.attemptedReadiness.Sorted() {
@@ -84,7 +80,7 @@ func (tx *transaction) rollback(ctx context.Context, args Args, original error) 
 			priorFailures = append(priorFailures, gate)
 			continue
 		}
-		if len(failures) != 0 || activeUnitState(tx.initial[gate]) {
+		if len(failures) != 0 || reconcilerule.Running(tx.initial[gate]) {
 			continue
 		}
 		switch state := unitState(ctx, tx.systemctl, gate); state {

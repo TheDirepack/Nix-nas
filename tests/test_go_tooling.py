@@ -267,9 +267,9 @@ class GoToolingTests(unittest.TestCase):
         minimum_files = {
             "internal/statefile": {"cleanup.go"},
             "internal/rootedfs": {"rootedfs.go"},
-            "internal/documentrule": {"authority.go", "limits.go"},
-            "internal/generationrule": {"publication.go"},
-            "internal/guardrule": {"rollback.go"},
+            "internal/documentrule": {"authority.go", "edit.go", "limits.go"},
+            "internal/generationrule": {"name.go", "publication.go", "restore.go"},
+            "internal/guardrule": {"rollback.go", "transition.go"},
             "internal/nativerule": {
                 "blueprint.go",
                 "directive.go",
@@ -278,6 +278,7 @@ class GoToolingTests(unittest.TestCase):
                 "session.go",
                 "systemd.go",
             },
+            "internal/reconcilerule": {"rollback.go", "state.go"},
         }
         go = ROOT / "go"
         for package, files in minimum_files.items():

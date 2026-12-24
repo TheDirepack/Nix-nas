@@ -131,9 +131,9 @@ func (guard Guard) terminalError(state string) error {
 	switch state {
 	case guardrule.RollbackClaimed:
 		return fmt.Errorf("rollback already claimed/running for guard: %s", guard.unit)
-	case completed, Failed:
+	case guardrule.Completed, guardrule.Failed:
 		return fmt.Errorf("rollback already %s for guard: %s", state, guard.unit)
-	case cancelled, collected:
+	case guardrule.Cancelled, guardrule.Collected:
 		return fmt.Errorf("guard already %s: %s", state, guard.unit)
 	default:
 		return fmt.Errorf("guard is not armed (state=%s): %s", state, guard.unit)
@@ -180,28 +180,29 @@ func (guard Guard) Arm(ctx context.Context, seconds int, systemdRun, executable 
 		if err != nil {
 			return err
 		}
+		state := ""
 		if prior != nil {
-			switch prior.State {
+			state = prior.State
+		}
+		switch guardrule.Arm(prior != nil, state, observed.Condition == guardrule.Orphaned,
+			observed.Service.active(), observed.Service.failed(), observed.Timer.active() || observed.Timer.failed()) {
+		case guardrule.OK: // no earlier guard can act
+		case guardrule.FaultState:
+			switch state {
 			case guardrule.RollbackArmed:
-				if observed.Condition != orphaned {
-					return fmt.Errorf("guard already armed (%s): %s", observed.Condition, guard.unit)
-				}
+				return fmt.Errorf("guard already armed (%s): %s", observed.Condition, guard.unit)
 			case guardrule.RollbackClaimed:
-				return fmt.Errorf("guard already active (state=%s): %s", prior.State, guard.unit)
-			case completed, Failed:
-				return fmt.Errorf("unresolved prior guard outcome (state=%s): %s; collect it first", prior.State, guard.unit)
-			case cancelled, collected:
+				return fmt.Errorf("guard already active (state=%s): %s", state, guard.unit)
+			case guardrule.Completed, guardrule.Failed:
+				return fmt.Errorf("unresolved prior guard outcome (state=%s): %s; collect it first", state, guard.unit)
 			default:
-				return guard.terminalError(prior.State)
+				return guard.terminalError(state)
 			}
-		}
-		if observed.Service.active() {
+		case guardrule.FaultServiceActive:
 			return fmt.Errorf("rollback service is already active: %s", guard.service())
-		}
-		if observed.Service.failed() {
+		case guardrule.FaultServiceFailed:
 			return fmt.Errorf("rollback service already failed before guard arming: %s", guard.service())
-		}
-		if observed.Timer.active() || observed.Timer.failed() {
+		case guardrule.FaultTimer:
 			return fmt.Errorf("rollback timer is already armed: %s", guard.timer())
 		}
 		record := guard.startedRecord(command)
@@ -233,22 +234,22 @@ func (guard Guard) Cancel(ctx context.Context) (map[string]any, error) {
 		if record == nil {
 			return fmt.Errorf("no durable guard state for %s; refusing to report success from unit activity alone", guard.unit)
 		}
-		if record.State != guardrule.RollbackArmed {
-			return guard.terminalError(record.State)
-		}
 		check := func() error {
 			live, err := guard.describe(ctx, guard.service())
 			if err != nil {
 				return err
 			}
-			if live.active() {
+			switch guardrule.Cancel(record.State, live.active(), live.failed()) {
+			case guardrule.FaultServiceActive:
 				return fmt.Errorf("rollback service already started before guard cancellation: %s", guard.service())
+			case guardrule.FaultServiceFailed:
+				record.State, record.Detail, record.Live = guardrule.Failed, "cancel observed failed rollback service", &live
+				return errors.Join(guard.terminalError(guardrule.Failed), guard.write(record))
+			case guardrule.OK:
+				return nil
+			case guardrule.FaultState, guardrule.FaultTimer: // reported below
 			}
-			if live.failed() {
-				record.State, record.Detail, record.Live = Failed, "cancel observed failed rollback service", &live
-				return errors.Join(guard.terminalError(Failed), guard.write(record))
-			}
-			return nil
+			return guard.terminalError(record.State)
 		}
 		err := check()
 		if err != nil {
@@ -272,13 +273,13 @@ func (guard Guard) Cancel(ctx context.Context) (map[string]any, error) {
 		if err != nil {
 			return err
 		}
-		record.State = cancelled
+		record.State = guardrule.Cancelled
 		return guard.write(record)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "armed": false, "unit": guard.unit, "timer": guard.timer(), "state": cancelled}, nil
+	return map[string]any{"ok": true, "armed": false, "unit": guard.unit, "timer": guard.timer(), "state": guardrule.Cancelled}, nil
 }
 
 func (guard Guard) Collect(ctx context.Context) (map[string]any, error) {
@@ -288,20 +289,18 @@ func (guard Guard) Collect(ctx context.Context) (map[string]any, error) {
 			return fmt.Errorf("no durable guard state for %s", guard.unit)
 		}
 		prior = record.State
-		switch prior {
-		case guardrule.RollbackClaimed:
-			return fmt.Errorf("cannot collect active guard (state=%s): %s", prior, guard.unit)
-		case collected:
-			return guard.terminalError(prior)
-		case guardrule.RollbackArmed, cancelled, completed, Failed:
-		default:
-			return guard.terminalError(prior)
-		}
 		observed, err := guard.observe(ctx, record)
 		if err != nil {
 			return err
 		}
-		if (prior == guardrule.RollbackArmed && observed.Condition != orphaned) || observed.Service.active() {
+		orphaned := observed.Condition == guardrule.Orphaned
+		if fault := guardrule.Collect(prior, orphaned, observed.Service.active()); fault != guardrule.OK {
+			switch {
+			case fault == guardrule.FaultState && prior == guardrule.RollbackClaimed:
+				return fmt.Errorf("cannot collect active guard (state=%s): %s", prior, guard.unit)
+			case fault == guardrule.FaultState && prior != guardrule.RollbackArmed:
+				return guard.terminalError(prior)
+			}
 			return fmt.Errorf("cannot collect guard (state=%s, condition=%s): %s", prior, observed.Condition, guard.unit)
 		}
 		if observed.Timer.active() {
@@ -309,17 +308,17 @@ func (guard Guard) Collect(ctx context.Context) (map[string]any, error) {
 				return err
 			}
 		}
-		if observed.Condition == orphaned {
-			record.Detail = orphaned
+		if orphaned {
+			record.Detail = guardrule.Orphaned
 		}
 		record.PriorState, record.PriorExitCode = prior, record.ExitCode
-		record.State, record.CollectedAt = collected, now()
+		record.State, record.CollectedAt = guardrule.Collected, now()
 		return guard.write(record)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "unit": guard.unit, "state": collected, "priorState": prior}, nil
+	return map[string]any{"ok": true, "unit": guard.unit, "state": guardrule.Collected, "priorState": prior}, nil
 }
 
 func (guard Guard) Status(ctx context.Context) (any, error) {

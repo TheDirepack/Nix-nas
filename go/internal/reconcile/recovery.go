@@ -1,12 +1,14 @@
 package reconcile
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -53,15 +55,13 @@ func queueExpectedUnits(ctx context.Context, systemctl nativetool.Systemctl, sta
 			continue
 		}
 		state := unitStateWithin(ctx, systemctl, unit, recoveryCallTimeout)
-		if state == "" {
-			recovery.Diagnostics = append(recovery.Diagnostics, unit+": state unavailable; not queued")
+		switch reconcilerule.Recover(state) {
+		case reconcilerule.RecoveryNone:
 			continue
-		}
-		if state != "inactive" {
-			if state != "active" && state != "reloading" && state != "refreshing" {
-				recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+state+"; not queued")
-			}
+		case reconcilerule.RecoveryReport:
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+cmp.Or(state, "state unavailable")+"; not queued")
 			continue
+		case reconcilerule.RecoveryQueue: // the unit starts below
 		}
 		unitGates := gates[unit]
 		batch := append([]string{unit}, unitGates...)

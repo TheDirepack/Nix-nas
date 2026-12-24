@@ -12,12 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
@@ -27,28 +26,11 @@ import (
 // completely. The unit selects it as its last step.
 const AppliedLink = "applied"
 
-const maxGenerationSlot = 9999
-
 func name(revision string, slot int) string {
 	if slot == 1 {
 		return revision
 	}
 	return revision + "-" + strconv.Itoa(slot)
-}
-
-func ParseName(name string) (revision string, slot int, ok bool) {
-	revision, raw, hasSlot := strings.Cut(name, "-")
-	if !inputrule.Revision(revision) {
-		return "", 0, false
-	}
-	if !hasSlot {
-		return revision, 1, true
-	}
-	slot, err := strconv.Atoi(raw)
-	if err != nil || slot < 2 || slot > maxGenerationSlot || strconv.Itoa(slot) != raw {
-		return "", 0, false
-	}
-	return revision, slot, true
 }
 
 func Reserve(root, revision string) (string, error) {
@@ -61,7 +43,7 @@ func Reserve(root, revision string) (string, error) {
 	if err := statefile.EnsureRealDirectory(root); err != nil {
 		return "", err
 	}
-	for slot := 1; slot <= maxGenerationSlot; slot++ {
+	for slot := 1; slot <= generationrule.MaxSlot; slot++ {
 		path := filepath.Join(root, name(revision, slot))
 		if err := os.Mkdir(path, 0o700); err == nil {
 			return path, nil
@@ -191,17 +173,16 @@ func (publication Publication) PublishChecked(syncDirectory func(string) error, 
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
 	}
-	if !inputrule.Revision(publication.ExpectedRevision) {
-		return "", errors.New("invalid desired-state Git revision")
-	}
-	if publication.ExpectedRevision != publication.DesiredRevision {
-		return "", errors.New("desired state changed while the generation was compiling; refusing to publish a mixed revision")
-	}
 	root, generation, current := filepath.Clean(publication.Root), filepath.Clean(publication.Generation), filepath.Clean(publication.Current)
-	if filepath.Dir(generation) != root {
+	switch generationrule.Publish(publication.ExpectedRevision, publication.DesiredRevision, filepath.Base(generation), filepath.Dir(generation) == root) {
+	case generationrule.OK: // the candidate is admitted
+	case generationrule.FaultRevision:
+		return "", errors.New("invalid desired-state Git revision")
+	case generationrule.FaultMixed:
+		return "", errors.New("desired state changed while the generation was compiling; refusing to publish a mixed revision")
+	case generationrule.FaultOutside:
 		return "", errors.New("generation directory is outside the generation root")
-	}
-	if revision, _, ok := ParseName(filepath.Base(generation)); !ok || revision != publication.ExpectedRevision {
+	case generationrule.FaultName:
 		return "", errors.New("generation directory is not keyed by the expected desired-state revision")
 	}
 	if err := statefile.EnsureRealDirectory(root); err != nil {
@@ -211,7 +192,7 @@ func (publication Publication) PublishChecked(syncDirectory func(string) error, 
 	links := slices.Sorted(maps.Keys(publication.Compatibility))
 	for _, stable := range links {
 		relative := publication.Compatibility[stable]
-		if !nativerule.SafeDirectiveValue(relative) || !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
+		if !generationrule.Inside(relative) {
 			return "", fmt.Errorf("invalid compatibility target for %s: %s", stable, relative)
 		}
 		if filepath.Dir(stable) != parent {
@@ -294,7 +275,7 @@ func Selected(current string, required bool) (string, error) {
 }
 
 func Discard(path, current string) error {
-	if _, _, ok := ParseName(filepath.Base(path)); !ok {
+	if _, _, ok := generationrule.ParseName(filepath.Base(path)); !ok {
 		return fmt.Errorf("invalid generation to discard %s", path)
 	}
 	if err := statefile.EnsureRealDirectory(path); err != nil {
@@ -344,8 +325,8 @@ func Discard(path, current string) error {
 }
 
 // Prune removes old generations, except those in use: the names in
-// keep are the ones that live units link to and the last applied one.
-func Prune(root, current string, retain int, keep unitplan.Set) ([]string, error) {
+// used are the ones that live units link to and the last applied one.
+func Prune(root, current string, retain int, used unitplan.Set) ([]string, error) {
 	if retain < 1 {
 		return nil, errors.New("generation retention must be at least one")
 	}
@@ -376,10 +357,7 @@ func Prune(root, current string, retain int, keep unitplan.Set) ([]string, error
 	}
 	var candidates []candidate
 	for _, entry := range entries {
-		if _, _, ok := ParseName(entry.Name()); !entry.IsDir() || !ok {
-			continue
-		}
-		if filepath.Join(canonicalRoot, entry.Name()) == selected || keep[entry.Name()] {
+		if _, _, ok := generationrule.ParseName(entry.Name()); !entry.IsDir() || !ok {
 			continue
 		}
 		info, err := entry.Info()
@@ -391,11 +369,15 @@ func Prune(root, current string, retain int, keep unitplan.Set) ([]string, error
 	slices.SortFunc(candidates, func(a, b candidate) int {
 		return cmp.Or(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
 	})
-	removed := []string{}
-	if retain > len(candidates) {
-		return removed, nil
-	}
-	for _, candidate := range candidates[retain-1:] {
+	removed, newer := []string{}, 0
+	for _, candidate := range candidates {
+		live := filepath.Join(canonicalRoot, candidate.name) == selected
+		if !generationrule.Removable(live, used[candidate.name], newer, retain) {
+			if !live && !used[candidate.name] {
+				newer++
+			}
+			continue
+		}
 		path := filepath.Join(root, candidate.name)
 		if err := Discard(path, current); err != nil {
 			return nil, fmt.Errorf("unable to prune old generation %s: %w", path, err)

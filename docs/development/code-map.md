@@ -57,10 +57,11 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
-| `documentrule` | names and size of the desired-state files |
+| `documentrule` | names and size of the desired-state files, and which edit is accepted |
 | `claimrule`, `workloadrule` | paths, devices, networks, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
-| `generationrule`, `guardrule` | which generation is published, and when a change is rolled back |
+| `generationrule`, `guardrule` | which generation is published, kept or restored, and when a change is rolled back |
+| `reconcilerule` | the state of a unit and what a rollback does to it |
 
 ## Managed Services V2
 

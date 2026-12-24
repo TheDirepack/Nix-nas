@@ -61,7 +61,7 @@ func TestInterruptedGuardCanBeCollectedOrRearmed(t *testing.T) {
 			ctx := context.Background()
 			if collect {
 				result, err := guard.Collect(ctx)
-				if err != nil || result["state"] != collected || result["priorState"] != guardrule.RollbackArmed {
+				if err != nil || result["state"] != guardrule.Collected || result["priorState"] != guardrule.RollbackArmed {
 					t.Fatalf("collect = %v, %v", result, err)
 				}
 			}

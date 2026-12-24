@@ -77,6 +77,18 @@ func compileChange(options compiler.Options, current desiredstate.Snapshot, chan
 	return files, effective, nil
 }
 
+// admitEdit refuses a change that was not made from the present desired state.
+func admitEdit(exists bool, expected, current string) error {
+	switch documentrule.Edit(exists, expected, current) {
+	case documentrule.EditOK:
+		return nil
+	case documentrule.EditUnnamed:
+		return errors.New("desired-state revision is required to replace an existing authority")
+	case documentrule.EditConflict: // reported below
+	}
+	return fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current)
+}
+
 // Review compiles a change without saving it and returns the facts
 // that the saved desired state does not have yet.
 func Review(options compiler.Options, expected string, change Change) (map[string]any, error) {
@@ -84,8 +96,8 @@ func Review(options compiler.Options, expected string, change Change) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	if current.Revision() != expected {
-		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current.Revision())
+	if err := admitEdit(true, expected, current.Revision()); err != nil {
+		return nil, err
 	}
 	_, effective, err := compileChange(options, current, change)
 	if err != nil {
@@ -121,15 +133,14 @@ func changeDesiredState(options compiler.Options, expected string, change Change
 	}
 	defer lock.Close()
 	current, err := desiredstate.Read(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist) && expected == "":
+	exists := !errors.Is(err, os.ErrNotExist)
+	if !exists && expected == "" {
 		current = desiredstate.Snapshot{}
-	case err != nil:
+	} else if err != nil {
 		return nil, err
-	case expected == "":
-		return nil, errors.New("desired-state revision is required to replace an existing authority")
-	case expected != current.Revision():
-		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current.Revision())
+	}
+	if err := admitEdit(exists, expected, current.Revision()); err != nil {
+		return nil, err
 	}
 	files, effective, err := compileChange(options, current, change)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/guard"
+	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -274,7 +275,7 @@ func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "nas-v2 guard: %v\n", err)
 		return 1
 	}
-	if fields, ok := result.(map[string]any); ok && flags.Arg(0) == "fired" && fields["state"] == guard.Failed {
+	if fields, ok := result.(map[string]any); ok && flags.Arg(0) == "fired" && fields["state"] == guardrule.Failed {
 		return 1
 	}
 	return 0

@@ -55,7 +55,7 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 	err := guard.transaction(func(record *guardRecord) error {
 		present, matches := record != nil, false
 		if present {
-			if guard.ExpectedArmedAt != "" && guard.ExpectedArmedAt != record.ArmedAt {
+			if guardrule.Superseded(guard.ExpectedArmedAt, record.ArmedAt) {
 				// A transient timer from an earlier arming attempt cannot claim this one.
 				outcome = "superseded"
 				return nil
@@ -66,7 +66,7 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 		next, selected := guardrule.ClaimRollback(present, outcome, matches, recoveryHook)
 		if !selected {
 			switch outcome {
-			case cancelled, completed, Failed, collected:
+			case guardrule.Cancelled, guardrule.Completed, guardrule.Failed, guardrule.Collected:
 				return nil
 			case guardrule.RollbackArmed:
 				return errors.New("rollback command differs from the armed guard")
@@ -104,9 +104,9 @@ func (guard Guard) fireWithClaimWriter(ctx context.Context, seconds int, command
 			output = execution.Error()
 		}
 	}
-	outcome = completed
+	outcome = guardrule.Completed
 	if exitCode != 0 {
-		outcome = Failed
+		outcome = guardrule.Failed
 	}
 	err = guard.transaction(func(record *guardRecord) error {
 		if record == nil || record.State != guardrule.RollbackClaimed || record.PID != os.Getpid() {

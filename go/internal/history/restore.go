@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -48,8 +49,9 @@ func (history History) restore(ctx context.Context, failed, attempted, message s
 	if err != nil {
 		return nil, err
 	}
-	if applied == "" {
-		return nil, errors.New("no last-applied desired-state revision exists")
+	previous, err := history.revision(ctx, previousAppliedRef)
+	if err != nil {
+		return nil, err
 	}
 	current, err := desiredstate.Read(history.Authority)
 	if err != nil {
@@ -59,36 +61,30 @@ func (history History) restore(ctx context.Context, failed, attempted, message s
 	if err != nil {
 		return nil, err
 	}
-	refused := false
+	unchanged := true
 	if failed != "" {
 		failedSnapshot, err := history.snapshot(ctx, failed)
 		if err != nil {
 			return nil, err
 		}
-		if !failedSnapshot.Equal(current.Files) {
-			if current.Revision() != attempted {
-				return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
-					"restoredFrom": nil, "applied": applied, "head": NullRevision(head)}, nil
-			}
-			refused = true
-		}
+		unchanged = failedSnapshot.Equal(current.Files)
 	}
-	previous, err := history.revision(ctx, previousAppliedRef)
-	if err != nil {
-		return nil, err
-	}
-	target := applied
-	if !refused && failed == applied && previous != "" {
-		target = previous
+	target, restoration := generationrule.Restore(applied, previous, failed, unchanged, current.Revision() == attempted)
+	switch restoration {
+	case generationrule.RestoreRevision: // the target becomes the desired revision
+	case generationrule.RestoreNothing:
+		return nil, errors.New("no last-applied desired-state revision exists")
+	case generationrule.RestoreSuperseded:
+		return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
+			"restoredFrom": nil, "applied": applied, "head": NullRevision(head)}, nil
+	case generationrule.RestoreUseless:
+		// The files are the ones that worked before, so the cause lies elsewhere.
+		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,
+			"restoredFrom": applied, "head": NullRevision(head)}, nil
 	}
 	snapshot, err := history.snapshot(ctx, target)
 	if err != nil {
 		return nil, err
-	}
-	if !refused && failed == applied && previous == "" {
-		// The files are the ones that worked before, so the cause lies elsewhere.
-		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,
-			"restoredFrom": applied, "head": NullRevision(head)}, nil
 	}
 	committed, err := history.snapshot(ctx, head)
 	if err != nil {

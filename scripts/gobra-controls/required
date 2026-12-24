@@ -18,6 +18,7 @@ internal/cockpitapi auth PeerPolicy.Authorize admit authorityEnd capabilityLive 
 internal/cockpitapi ids NewActionName NewCapability NewDevice NewDevices NewJobID NewNote NewPlanDigest NewServiceID NewSourceOperation NewUpdateOperation
 internal/config config Parse abs newEmail
 internal/documentrule authority AuthorityFile
+internal/documentrule edit Edit
 internal/documentrule limits ReserveNode
 internal/firewallrule egress LocalBlocks Reach
 internal/firewallrule firewallrule AdmitAdmin AdmitOther ClaimsManagement ClaimsSensitive Management ParsePort parseNumber
@@ -25,8 +26,11 @@ internal/firstrunrule accounts AccountOK AdministratorOK
 internal/firstrunrule admit Admit JobWrite Resume lowerHex
 internal/firstrunrule steps Abandonable Complete FinishInterrupted ManualRecovery Repeatable hasAll
 internal/firststartrule storage Authorize Mutation Observe PlanLines ReconcilePoolRequired Started putDisk
-internal/generationrule publication MatchesDesiredSnapshot
+internal/generationrule name ParseName plain slot
+internal/generationrule publication Inside MatchesDesiredSnapshot Publish Removable
+internal/generationrule restore Restore
 internal/guardrule rollback ClaimRollback RollbackExecutionAllowed
+internal/guardrule transition Arm Cancel Collect Condition Superseded
 internal/hardening process DisableDumps
 internal/healthrule healthrule Area Worse
 internal/healthrule unit Broken Judge
@@ -68,6 +72,8 @@ internal/opjournalrule transition Next Parse
 internal/oplockrule oplockrule Admit Classes Covers Known Normalize OverrideAllowed TokenValid TrustedRoot presence sortedNames
 internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending
+internal/reconcilerule rollback Restore RollsBack
+internal/reconcilerule state Observed Recover Running Stable
 internal/restorerule gate CompatibleVersion Prune SupportedFormat digits prefix
 internal/restorerule member Member MemberKey
 internal/restorerule payload FirstFailure Resolve SameSet TopLevel Unique

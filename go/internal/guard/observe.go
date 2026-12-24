@@ -30,6 +30,10 @@ func (guard Guard) observe(ctx context.Context, record *guardRecord) (observatio
 	if record == nil || record.State != guardrule.RollbackArmed {
 		return observed, nil
 	}
+	facts := guardrule.Armed{
+		TimerPending: record.TimerPending, TimerActive: observed.Timer.active(), TimerAbsent: observed.Timer.absent(),
+		ServiceBusy: observed.Service.active() || observed.Service.failed(), ServiceAbsent: observed.Service.absent(),
+	}
 	if suffix, managed := strings.CutPrefix(guard.unit, DefaultUnit+"-"); managed && len(suffix) == 12 {
 		owner, err := guard.describe(ctx, applyUnit)
 		if err != nil {
@@ -37,26 +41,12 @@ func (guard Guard) observe(ctx context.Context, record *guardRecord) (observatio
 		}
 		invocation := strings.ReplaceAll(owner.Invocation, "-", "")
 		observed.ApplyLive = owner.active() && len(invocation) == 32 && strings.HasPrefix(invocation, suffix)
-		if owner.active() && len(invocation) != 32 {
-			observed.Condition = "apply-owner-unknown"
-			return observed, nil
-		}
+		facts.OwnerUnknown = owner.active() && len(invocation) != 32
 	}
 	armedAt, parsed := time.Parse(time.RFC3339Nano, record.ArmedAt)
-	budgetValid := parsed == nil && record.TimeoutSeconds > 0 && int64(record.TimeoutSeconds) <= math.MaxInt64/int64(time.Second)-30
-	switch {
-	case observed.Service.active() || observed.Service.failed():
-		observed.Condition = "rollback-service-present"
-	case record.TimerPending && observed.Timer.absent() && observed.Service.absent() && !observed.ApplyLive:
-		observed.Condition = orphaned
-	case budgetValid && !time.Now().Before(armedAt.Add(time.Duration(record.TimeoutSeconds)*time.Second)):
-		observed.Condition = "deadline-exceeded"
-	case budgetValid && observed.ApplyLive && observed.Timer.active():
-		observed.Condition = "apply-within-budget"
-	case observed.Timer.active():
-		observed.Condition = "timer-armed"
-	default:
-		observed.Condition = "timer-unconfirmed"
-	}
+	facts.ApplyLive = observed.ApplyLive
+	facts.BudgetValid = parsed == nil && record.TimeoutSeconds > 0 && int64(record.TimeoutSeconds) <= math.MaxInt64/int64(time.Second)-30
+	facts.DeadlinePassed = facts.BudgetValid && !time.Now().Before(armedAt.Add(time.Duration(record.TimeoutSeconds)*time.Second))
+	observed.Condition = guardrule.Condition(facts)
 	return observed, nil
 }

@@ -26,6 +26,7 @@ baseline internal/nativerule 12
 baseline internal/opjournalrule 8
 baseline internal/oplockrule 39
 baseline internal/osupdaterule 13
+baseline internal/reconcilerule 9
 baseline internal/restorerule 19
 baseline internal/rootedfs 39
 baseline internal/routerule 12
@@ -49,12 +50,12 @@ negative internal/claimrule 298
 negative internal/cmdexec 120
 negative internal/cockpitapi 45
 negative internal/config 121
-negative internal/documentrule 25
+negative internal/documentrule 33
 negative internal/firewallrule 211
 negative internal/firstrunrule 369
 negative internal/firststartrule 266
-negative internal/generationrule 7
-negative internal/guardrule 20
+negative internal/generationrule 140
+negative internal/guardrule 65
 negative internal/hardening 12
 negative internal/healthrule 45
 negative internal/hostfs 90
@@ -68,6 +69,7 @@ negative internal/nativerule 125
 negative internal/opjournalrule 41
 negative internal/oplockrule 295
 negative internal/osupdaterule 70
+negative internal/reconcilerule 65
 negative internal/restorerule 342
 negative internal/rootedfs 327
 negative internal/routerule 222

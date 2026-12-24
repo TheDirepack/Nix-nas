@@ -4,15 +4,10 @@ package guard
 import "time"
 
 const (
-	completed              = "completed"
-	Failed                 = "failed"
-	cancelled              = "cancelled"
-	collected              = "collected"
 	DefaultUnit            = "nas-v2-apply-rollback"
 	DefaultDirectory       = "/run/nas-control/rollback-guard"
 	MinimumRollbackSeconds = 600
 	applyUnit              = "nas-managed-services-reconcile.service"
-	orphaned               = "orphaned-before-timer"
 )
 
 type liveUnit struct {
