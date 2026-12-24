@@ -37,6 +37,35 @@ let
     vmStoragePath
     zfsKeyPath
   ;
+
+  # Both identity reconcilers talk to services on loopback, to the name service
+  # and to the journal. Root needs no capability to read the secrets, which it
+  # owns. Neither starts a unit or another program with more rights.
+  reconcilerSandbox = {
+    IPAddressAllow = "localhost";
+    IPAddressDeny = "any";
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    NoNewPrivileges = true;
+    PrivateDevices = true;
+    PrivateTmp = true;
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectHome = true;
+    ProtectHostname = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    ProtectProc = "invisible";
+    ProtectSystem = "strict";
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    SocketBindDeny = "any";
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" ];
+    UMask = "0077";
+  };
 in
 {
   config.systemd.services = {
@@ -235,7 +264,10 @@ in
         Restart = "on-failure";
         RestartSec = "5s";
         ExecStart = "${nasIdentitySync}/bin/nas-identity-sync status";
-        UMask = "0077";
+      } // reconcilerSandbox // {
+        # It reads Authentik and writes nothing.
+        CapabilityBoundingSet = "";
+        RestrictSUIDSGID = true;
       };
       environment.NAS_PUBLIC_HOST = cfg.identity.publicHost;
     };
@@ -393,6 +425,29 @@ in
         SuccessExitStatus = [ "SIGTERM" ];
         RestartForceExitStatus = [ 75 ];
         RestartSec = "5s";
+      } // reconcilerSandbox // {
+        ReadWritePaths = [
+          "/run/nas-operations"
+          "/var/lib/nas-identity-sync"
+          # The receive folder of each user, and the personal share around it.
+          # Missing until the share root is prepared.
+          "-${shareRoot}/users"
+        ];
+        CapabilityBoundingSet = [
+          # The shares belong to copyparty, and an administrator may have
+          # created the lock file.
+          "CAP_DAC_OVERRIDE"
+          # A new folder gets its owner, its group and the setgid bit, which
+          # RestrictSUIDSGID would refuse.
+          "CAP_CHOWN"
+          "CAP_FOWNER"
+          "CAP_FSETID"
+          # A child reads the API key as the syncthing account, and is killed
+          # when it hangs.
+          "CAP_SETUID"
+          "CAP_SETGID"
+          "CAP_KILL"
+        ];
       };
     };
 
