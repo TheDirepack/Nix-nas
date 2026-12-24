@@ -26,6 +26,7 @@ commands:
   prepare-first-start --config FILE
                                 Publish non-secret first-start state for Cockpit and systemd
   check-bootstrap-admission    Check durable setup evidence before bootstrap mutations
+  prepare-bootstrap-login      Create the first-start login and show its password on the console
   storage-options               Inspect storage choices without changing disks
   create-first-start-plan --config FILE
                                 Create the initial plan, or replace its storage until a run
@@ -166,6 +167,11 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		return nil, s.rejectCompletedFirstRun()
+	case "prepare-bootstrap-login":
+		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
+			return nil, err
+		}
+		return nil, s.prepareBootstrapLogin()
 	case "storage-options":
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err

@@ -8,8 +8,6 @@ let
     authentikRuntimeApiTokenFile
     authentikRuntimeEnvironmentFile
     authentikPort
-    bootstrapUsername
-    bootstrapPassword
     caddyBackendUnits
     caddyCaExportDir
     caddyCaExportPath
@@ -45,29 +43,14 @@ in
     nas-bootstrap-administrator = lib.mkIf cfg.firstStart.enable {
       description = "Create the disposable local administrator for first-run setup";
       wantedBy = [ "multi-user.target" ];
-      before = [ "nas-first-start.service" ];
+      # The console shows the password above its first login prompt.
+      before = [ "nas-first-start.service" "systemd-user-sessions.service" ];
       unitConfig.ConditionPathExists = "!/var/lib/nas-setup/state.json";
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";
-        ExecStart = pkgs.writeShellScript "nas-bootstrap-administrator" ''
-          set -euo pipefail
-          if ! ${pkgs.glibc.bin}/bin/getent passwd ${bootstrapUsername} >/dev/null 2>&1; then
-            ${pkgs.shadow}/bin/useradd --create-home --shell /run/current-system/sw/bin/bash ${bootstrapUsername} || {
-              rc=$?
-              [[ "$rc" -eq 9 ]] || exit "$rc"
-            }
-          fi
-          # Only a new account gets the published password, and the first console
-          # login must change it. A later boot keeps what the owner chose.
-          status="$(${pkgs.shadow}/bin/passwd -S ${bootstrapUsername})"
-          if [[ "$status" != *" P "* ]]; then
-            printf '%s\n' '${bootstrapUsername}:${bootstrapPassword}' | ${pkgs.shadow}/bin/chpasswd
-            ${pkgs.shadow}/bin/chage -d 0 ${bootstrapUsername}
-          fi
-          ${pkgs.shadow}/bin/usermod --append --groups wheel,nas-administrators,nas-operations ${bootstrapUsername}
-        '';
+        ExecStart = "${nasSetup}/bin/nas-setup prepare-bootstrap-login";
         NoNewPrivileges = false;
         UMask = "0077";
       };

@@ -169,6 +169,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		CommandMaxOutput:       256 * 1024,
 		StorageBin:             "nas-setup-storage",
 		SysBlockRoot:           filepath.Join(root, "sys/dev/block"),
+		FirstLoginIssue:        "/run/first-login.issue",
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
 		t.Fatal(err)
