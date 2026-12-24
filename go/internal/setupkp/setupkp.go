@@ -182,9 +182,9 @@ func (d *Database) keyArgs(flag string) (res []cmdexec.Arg) {
 
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
 // @ preserves acc(pw.Inner().Mem(), 1/16)
-func (d *Database) opens(ctx context.Context, pw secret.KeePassPassword) error {
+func (d *Database) opens(ctx context.Context, path syspath.Abs, pw secret.KeePassPassword) error {
 	args := append( /*@ perm(1/2), @*/ []cmdexec.Arg{cmdexec.Word("db-info"), cmdexec.Word("--quiet")}, d.keyArgs("--key-file")...)
-	c, err /*@, direct, euid @*/ := d.asOwner(append( /*@ perm(1/2), @*/ args, d.Path))
+	c, err /*@, direct, euid @*/ := d.asOwner(append( /*@ perm(1/2), @*/ args, path))
 	if err != nil {
 		return err
 	}
@@ -201,11 +201,11 @@ func (d *Database) opens(ctx context.Context, pw secret.KeePassPassword) error {
 // create is reachable only with a password that passed the strength floor.
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
 // @ preserves acc(pw.Inner().Mem(), 1/16)
-func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) error {
+func (d *Database) create(ctx context.Context, path syspath.Abs, pw secret.StrongKeePassPassword) error {
 	args := []cmdexec.Arg{cmdexec.Word("db-create"), cmdexec.Word("--quiet"), cmdexec.Word("--set-password"),
 		cmdexec.Word("--decryption-time"), cmdexec.Int(DecryptionTimeMS)}
 	args = append( /*@ perm(1/2), @*/ args, d.keyArgs("--set-key-file")...)
-	c, err /*@, direct, euid @*/ := d.asOwner(append( /*@ perm(1/2), @*/ args, d.Path))
+	c, err /*@, direct, euid @*/ := d.asOwner(append( /*@ perm(1/2), @*/ args, path))
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) 
 		return err
 	}
 	if !res.OK() {
-		return fmt.Errorf("KeePassXC could not create %s", d.Path)
+		return fmt.Errorf("KeePassXC could not create %s", path)
 	}
 	return nil
 }
@@ -256,7 +256,7 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 		return Result{}, fmt.Errorf("KeePass database does not exist: %s", d.Path)
 	}
 	if present && mode == VerifyOnly {
-		if err := d.opens(ctx, pw); err != nil {
+		if err := d.opens(ctx, d.Path, pw); err != nil {
 			return Result{}, err
 		}
 		return result(Existing, nil), nil
@@ -266,7 +266,7 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 			"Copy the database of the system that created the dataset there, then retry with its password", d.Path)
 	}
 	if present && dataset.holdsKey() {
-		if err := d.opens(ctx, pw); err != nil {
+		if err := d.opens(ctx, d.Path, pw); err != nil {
 			return Result{}, fmt.Errorf("The managed ZFS dataset is already encrypted with a key held in %s. "+
 				"Setup never replaces that database; retry with its password. (%w)", d.Path, err)
 		}
@@ -277,56 +277,58 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 		return Result{}, err
 	}
 	// An interrupted setup already created the database with this password.
-	if present && d.opens(ctx, pw) == nil {
+	if present && d.opens(ctx, d.Path, pw) == nil {
 		return result(Existing, nil), nil
 	}
-	var preserved *syspath.Abs
-	// @ ghost var moved bool
-	if present {
-		aside /*@@@*/, err := syspath.NewAbs(d.Path.String() + ".replaced-" + d.stamp())
-		if err != nil {
-			return Result{}, err
-		}
-		// @ assert mode != VerifyOnly && dataset == DatasetUnencrypted
-		err = hostfs.MoveDatabase(d.Path, aside, d.Progress)
-		// @ moved = err == nil
-		if err != nil {
-			return Result{}, fmt.Errorf("Unable to move the existing KeePassXC database aside to %s: %w", aside, err)
-		}
-		if d.Progress != nil {
-			_, _ = fmt.Fprintf(d.Progress, "nas-setup: kept the previous KeePassXC database as %s\n", aside)
-		}
-		preserved = &aside
-	}
-	// @ assert mode != VerifyOnly && !(present && dataset != DatasetUnencrypted) && (present ==> moved)
-	// @ assert present ==> unix.NonReplacing()
-	if err := d.create(ctx, strong); err != nil {
-		if preserved != nil {
-			err = errors.Join(err, d.putBack(*preserved))
-		}
+	return d.replace(ctx, present, pw, strong /*@, mode, dataset @*/)
+}
+
+// replace creates and checks the new database under a name of its own before
+// it touches the real one, so an interruption leaves the old database in place.
+//
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _)) && d.Path.IsClean()
+// @ requires strong.Inner() == pw.Inner() && mode != VerifyOnly && (present ==> dataset == DatasetUnencrypted)
+// @ preserves acc(pw.Inner().Mem(), 1/16)
+// @ ensures err == nil ==> unix.NonReplacing()
+func (d *Database) replace(ctx context.Context, present bool, pw secret.KeePassPassword, strong secret.StrongKeePassPassword /*@, ghost mode Mode, ghost dataset DatasetEncryption @*/) (res Result, err error) {
+	next, err := syspath.NewAbs(d.Path.String() + ".new")
+	if err != nil {
 		return Result{}, err
 	}
-	created, err := hostfs.Lstat(d.Path)
-	if err != nil || created.Mode&unix.S_IFMT != unix.S_IFREG {
-		return Result{}, fmt.Errorf("KeePassXC did not create %s", d.Path)
+	// Only an interrupted run leaves this name, and nothing was stored in it yet.
+	if err := hostfs.Unlink(next); err != nil {
+		return Result{}, fmt.Errorf("Unable to remove the unfinished database %s: %w", next, err)
 	}
-	opened := d.opens(ctx, pw)
+	if err := d.create(ctx, next, strong); err != nil {
+		return Result{}, err
+	}
+	created, err := hostfs.Lstat(next)
+	if err != nil || created.Mode&unix.S_IFMT != unix.S_IFREG {
+		return Result{}, fmt.Errorf("KeePassXC did not create %s", next)
+	}
+	opened := d.opens(ctx, next, pw)
 	if opened != nil {
 		return Result{}, opened
 	}
 	// @ assert created.Mode&unix.S_IFMT == unix.S_IFREG && opened == nil
-	return result(Created, preserved), nil
-}
-
-// putBack restores the previous database after a failed creation. A partial new
-// file stays in the way, because only the operator can tell what it holds.
-//
-// @ requires acc(d, _) && d.Path.IsClean() && preserved.ZeroOrClean()
-func (d *Database) putBack(preserved syspath.Abs) error {
-	if err := hostfs.MoveDatabase(preserved, d.Path, d.Progress); err != nil {
-		return fmt.Errorf("the previous database is still at %s: %w", preserved, err)
+	// @ assert mode != VerifyOnly && (present ==> dataset == DatasetUnencrypted)
+	if !present {
+		if err := hostfs.PublishDatabase(next, d.Path, syspath.Abs{}); err != nil {
+			return Result{}, fmt.Errorf("Unable to put the new KeePassXC database at %s: %w", d.Path, err)
+		}
+		return result(Created, nil), nil
 	}
-	return nil
+	aside /*@@@*/, err := syspath.NewAbs(d.Path.String() + ".replaced-" + d.stamp())
+	if err != nil {
+		return Result{}, err
+	}
+	if err := hostfs.PublishDatabase(next, d.Path, aside); err != nil {
+		return Result{}, fmt.Errorf("Unable to keep the existing KeePassXC database as %s and replace it: %w", aside, err)
+	}
+	if d.Progress != nil {
+		_, _ = fmt.Fprintf(d.Progress, "nas-setup: kept the previous KeePassXC database as %s\n", aside)
+	}
+	return result(Created, &aside), nil
 }
 
 // @ requires acc(d, _)

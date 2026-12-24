@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/user"
 	"strconv"
@@ -185,23 +184,7 @@ func RemoveAll(p syspath.Abs) (err error) {
 //
 // @ requires src.ZeroOrClean() && dst.ZeroOrClean()
 // @ ensures err == nil ==> unix.NonReplacing()
-func MoveNoReplace(src, dst syspath.Abs) (err error) { return move(src, dst, nil) }
-
-// MoveDatabase may fall back to preserving a regular file by hard link on
-// filesystems without RENAME_NOREPLACE. The setup coordinator owns serialization.
-//
-// @ requires src.ZeroOrClean() && dst.ZeroOrClean()
-// @ ensures err == nil ==> unix.NonReplacing()
-func MoveDatabase(src, dst syspath.Abs, diagnostics io.Writer) (err error) {
-	if diagnostics == nil {
-		diagnostics = io.Discard
-	}
-	return move(src, dst, diagnostics)
-}
-
-// @ requires src.ZeroOrClean() && dst.ZeroOrClean()
-// @ ensures err == nil ==> unix.NonReplacing()
-func move(src, dst syspath.Abs, diagnostics io.Writer) (err error) {
+func MoveNoReplace(src, dst syspath.Abs) (err error) {
 	if dst.IsZero() || dst.IsRoot() {
 		return unix.EINVAL
 	}
@@ -218,50 +201,55 @@ func move(src, dst syspath.Abs, diagnostics io.Writer) (err error) {
 		}
 		defer unix.Close(to)
 	}
-	oldName, newName := src.Base(), dst.Base()
-	if diagnostics != nil {
-		var st /*@@@*/ unix.Stat_t
-		if err := unix.Fstatat(from, oldName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			return err
-		}
-		if st.Mode&unix.S_IFMT != unix.S_IFREG {
-			return unix.EINVAL
-		}
-		// @ assert st.Mode&unix.S_IFMT == unix.S_IFREG
-	}
-	err = unix.Renameat2(from, oldName, to, newName, unix.RENAME_NOREPLACE)
-	if diagnostics == nil || !(errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)) {
-		return err
-	}
-	// @ assert diagnostics != nil
-	fmt.Fprintln(diagnostics, "nas-setup: atomic rename unavailable; preserving the previous database by hard link.")
-	return linkThenUnlink(from, oldName, to, newName)
+	return unix.Renameat2(from, src.Base(), to, dst.Base(), unix.RENAME_NOREPLACE)
 }
 
+// PublishDatabase gives the finished file next the name live. A database that
+// already has that name is first linked to aside, which must be free, so live
+// names a complete database at every moment. Without one, aside is zero and
+// live must be free. All names are in one directory.
+//
+// @ requires next.ZeroOrClean() && live.ZeroOrClean() && aside.ZeroOrClean()
 // @ ensures err == nil ==> unix.NonReplacing()
-func linkThenUnlink(from int, oldName string, to int, newName string) (err error) {
-	var initial /*@@@*/, after /*@@@*/, saved /*@@@*/ unix.Stat_t
-	if err := unix.Fstatat(from, oldName, &initial, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
-	}
-	if initial.Mode&unix.S_IFMT != unix.S_IFREG {
+func PublishDatabase(next, live, aside syspath.Abs) (err error) {
+	if next.IsZero() || live.IsZero() || live.IsRoot() || aside.IsRoot() {
 		return unix.EINVAL
 	}
-	if err := unix.Linkat(from, oldName, to, newName, 0); err != nil {
+	if next.Dir() != live.Dir() || !aside.IsZero() && aside.Dir() != live.Dir() {
+		return unix.EINVAL
+	}
+	dir, err := openParent(live)
+	if err != nil {
 		return err
 	}
-	if err := unix.Fstatat(from, oldName, &after, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	defer unix.Close(dir)
+	if aside.IsZero() {
+		if err := linkRegular(dir, next.Base(), live.Base()); err != nil {
+			return err
+		}
+		err = unix.Unlinkat(dir, next.Base(), 0)
+	} else {
+		if err := linkRegular(dir, live.Base(), aside.Base()); err != nil {
+			return err
+		}
+		err = unix.Renameat(dir, next.Base(), dir, live.Base())
+	}
+	return err
+}
+
+// linkRegular gives a regular file a second name that was free.
+//
+// @ ensures err == nil ==> unix.NonReplacing()
+func linkRegular(dir int, oldName, newName string) (err error) {
+	var st /*@@@*/ unix.Stat_t
+	if err := unix.Fstatat(dir, oldName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
-	if err := unix.Fstatat(to, newName, &saved, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return unix.EINVAL
 	}
-	if initial.Ino != after.Ino || initial.Dev != after.Dev || initial.Ino != saved.Ino || initial.Dev != saved.Dev {
-		return errors.New("database changed during move-aside; inspect both names")
-	}
-	// @ assert initial.Mode&unix.S_IFMT == unix.S_IFREG
-	// @ assert initial.Ino == after.Ino && initial.Dev == after.Dev && initial.Ino == saved.Ino && initial.Dev == saved.Dev
-	return unix.Unlinkat(from, oldName, 0)
+	// @ assert st.Mode&unix.S_IFMT == unix.S_IFREG
+	return unix.Linkat(dir, oldName, dir, newName, 0)
 }
 
 // OpenRoot opens the directory for subsequent relative filesystem operations.
