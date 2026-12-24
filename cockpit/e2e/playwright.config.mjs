@@ -17,6 +17,7 @@ const testMatch = isFinalVm
     ];
 
 const installedMutation = /@installed-mutation/;
+const signOut = /@sign-out/;
 // The deterministic suite covers the other engines and the phone layout.
 const desktopChrome = {...devices["Desktop Chrome"]};
 
@@ -49,13 +50,20 @@ export default defineConfig({
       },
   projects: isFinalVm
     ? [
-        {name: "chromium-final-vm", use: desktopChrome, grepInvert: installedMutation},
+        {name: "chromium-final-vm", use: desktopChrome, grepInvert: [installedMutation, signOut]},
         {
           name: "chromium-final-vm-mutation",
           use: desktopChrome,
           grep: installedMutation,
           // Reconcile reloads Caddy and closes other tests' Cockpit connections.
           dependencies: ["chromium-final-vm"],
+        },
+        {
+          name: "chromium-final-vm-sign-out",
+          use: desktopChrome,
+          grep: signOut,
+          // A sign-out ends the Cockpit connections of the same user everywhere.
+          dependencies: ["chromium-final-vm-mutation"],
         },
       ]
     : [

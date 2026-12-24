@@ -114,7 +114,7 @@ func (d *Doctor) lifecycle() lifecycle {
 // signInUnits run in every lifecycle: they carry the setup, the unlock page and
 // the way back in.
 var signInUnits = []string{
-	"caddy.service", "nas-authentik-proxy-outpost.service", "nas-cockpit-sso.service",
+	"caddy.service", "nas-authentik-proxy-outpost.service", "nas-cockpit-sso.service", "nas-cockpit-gate.service",
 	"postgresql.service", "authentik-migrate.service", "authentik-worker.service", "authentik.service",
 }
 
@@ -122,7 +122,7 @@ const identitySync = "nas-identity-sync.service"
 
 func unitArea(unit string) string {
 	switch unit {
-	case "caddy.service", "nas-authentik-proxy-outpost.service", "nas-cockpit-sso.service":
+	case "caddy.service", "nas-authentik-proxy-outpost.service", "nas-cockpit-sso.service", "nas-cockpit-gate.service":
 		return "access"
 	case "postgresql.service", "nas-identity-sync.timer", "nas-vaultwarden-identity.service":
 		return "identity"

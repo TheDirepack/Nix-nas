@@ -1,5 +1,6 @@
 // Package opjournalrule decides whether a persisted operation journal may be
-// replaced, resumed, acknowledged or recovered. Every function is pure over
+// replaced, resumed, acknowledged or recovered, and which step or operation
+// event is legal in which state. Every function is pure over
 // facts the caller read from the journal and is verified with Gobra;
 // internal/opjournal acts only on these verdicts.
 package opjournalrule
@@ -14,6 +15,7 @@ const (
 	OpenRefuseForeign Open = 3
 	OpenRefuseDiffers Open = 4
 	OpenRefuseManual  Open = 5
+	OpenRefuseStatus  Open = 6
 )
 
 // Acknowledge is the decision for acknowledging manual recovery.
@@ -29,12 +31,13 @@ const (
 /*@
 ghost
 decreases
-pure func OpenSpec(present, finished, schemaOK, workflowOK, fingerprintOK, manual bool) Open {
+pure func OpenSpec(present bool, state State, schemaOK, workflowOK, fingerprintOK bool) Open {
 	return !present ? OpenCreate :
-		finished ? (schemaOK ? OpenCreate : OpenRefuseSchema) :
+		FinishedSpec(state) ? (schemaOK ? OpenCreate : OpenRefuseSchema) :
 		!schemaOK || !workflowOK ? OpenRefuseForeign :
+		!ActiveSpec(state) && state != Manual ? OpenRefuseStatus :
 		!fingerprintOK ? OpenRefuseDiffers :
-		manual ? OpenRefuseManual :
+		state == Manual ? OpenRefuseManual :
 		OpenResume
 }
 
@@ -49,20 +52,20 @@ pure func AcknowledgeSpec(present, schemaOK, workflowOK, awaiting bool) Acknowle
 @*/
 
 // Decide names what Open does with the journal found at the path: present
-// says one was read, finished that its status is complete or cancelled, and
-// manual that it awaits manual recovery. An unfinished journal resumes only
-// for the same schema, workflow and fingerprint and never while it awaits
-// manual recovery; a finished one is replaced only when its schema is known.
+// says one was read, and state is its status. An unfinished journal resumes
+// only for the same schema, workflow and fingerprint, and never while it
+// awaits manual recovery or carries an unknown status; a finished one is
+// replaced only when its schema is known.
 //
-// @ ensures res == OpenSpec(present, finished, schemaOK, workflowOK, fingerprintOK, manual)
-// @ ensures res == OpenResume ==> present && !finished && schemaOK && workflowOK && fingerprintOK && !manual
-// @ ensures res == OpenCreate ==> !present || (finished && schemaOK)
+// @ ensures res == OpenSpec(present, state, schemaOK, workflowOK, fingerprintOK)
+// @ ensures res == OpenResume ==> present && ActiveSpec(state) && schemaOK && workflowOK && fingerprintOK
+// @ ensures res == OpenCreate ==> !present || (FinishedSpec(state) && schemaOK)
 // @ decreases
-func Decide(present, finished, schemaOK, workflowOK, fingerprintOK, manual bool) (res Open) {
+func Decide(present bool, state State, schemaOK, workflowOK, fingerprintOK bool) (res Open) {
 	if !present {
 		return OpenCreate
 	}
-	if finished {
+	if state == Complete || state == Cancelled {
 		if !schemaOK {
 			return OpenRefuseSchema
 		}
@@ -71,10 +74,13 @@ func Decide(present, finished, schemaOK, workflowOK, fingerprintOK, manual bool)
 	if !schemaOK || !workflowOK {
 		return OpenRefuseForeign
 	}
+	if !active(state) && state != Manual {
+		return OpenRefuseStatus
+	}
 	if !fingerprintOK {
 		return OpenRefuseDiffers
 	}
-	if manual {
+	if state == Manual {
 		return OpenRefuseManual
 	}
 	return OpenResume

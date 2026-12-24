@@ -41,8 +41,8 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 	if name.s == protectedRestartName {
 		// nas-protected-restart.service owns the flock for the restart's whole
 		// lifetime. Holding it here across the synchronous start would make the
-		// tokenless systemd worker fail as busy; admission is advisory only.
-		if _, err := a.ReserveOperation(name.String(), protectedRestartConflicts); err != nil {
+		// tokenless systemd worker fail as busy.
+		if err := a.OperationFree(name.String()); err != nil {
 			return ActionResult{}, busyToAPIError(err)
 		}
 		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 1200

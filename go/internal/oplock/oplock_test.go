@@ -80,13 +80,15 @@ func TestAcquireUsesOneKernelLockAndPublishesMetadata(t *testing.T) {
 	if err := json.Unmarshal([]byte(lockContents(t, root)), &metadata); err != nil {
 		t.Fatal(err)
 	}
-	if metadata["token"] != operation.Active.CoordinationToken || metadata["action"] != "backup" ||
+	if metadata["tokenDigest"] != tokenDigest(operation.Active.CoordinationToken) || metadata["action"] != "backup" ||
 		!reflect.DeepEqual(metadata["classes"], []any{"storage"}) || metadata["pid"] != float64(os.Getpid()) {
 		t.Fatalf("metadata = %v", metadata)
 	}
+	if strings.Contains(lockContents(t, root), operation.Active.CoordinationToken) {
+		t.Fatal("the group can read the coordination token")
+	}
 	state := mustState(t)
-	if !reflect.DeepEqual(state["busyClasses"], []string{"storage"}) || state["snapshotSemantics"] != "advisory-single-kernel-flock" ||
-		len(state["reservations"].([]any)) != 0 {
+	if !reflect.DeepEqual(state["busyClasses"], []string{"storage"}) || state["snapshotSemantics"] != "advisory-single-kernel-flock" {
 		t.Fatalf("state = %v", state)
 	}
 	if os.Getenv(CoordinationTokenEnv) != operation.Active.CoordinationToken {
@@ -190,32 +192,18 @@ func TestReadMetadataTreatsUnreadableContentAsAbsent(t *testing.T) {
 	}
 }
 
-func TestReservationIsOnlyAnAdmissionCheck(t *testing.T) {
-	root := setup(t)
-	reservation, err := ReserveOperation("first-start", []string{"storage"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(reservation.Classes, []string{"storage"}) || !tokenPattern.MatchString(reservation.Token) {
-		t.Fatalf("reservation = %+v", reservation)
-	}
-	matches, _ := filepath.Glob(filepath.Join(root, "*.lock"))
-	if !reflect.DeepEqual(matches, []string{filepath.Join(root, LockPathName)}) {
-		t.Fatal(matches)
-	}
-	if err := CancelReservation(reservation.Token); err != nil {
-		t.Fatal(err)
-	}
-	if reservation.AsJSON()["token"] != reservation.Token {
-		t.Fatal("AsJSON token")
-	}
-}
-
-func TestReservationFailsWhileLockHeld(t *testing.T) {
+func TestCheckFreeHoldsNothing(t *testing.T) {
 	setup(t)
-	acquire(t, "backup", "storage")
-	if _, err := ReserveOperation("first-start", []string{"storage"}); busyErr(err) == nil {
+	if err := CheckFree("first-start"); err != nil {
+		t.Fatal(err)
+	}
+	operation := acquire(t, "backup", "storage")
+	if err := CheckFree("first-start"); busyErr(err) == nil {
 		t.Fatalf("err = %v", err)
+	}
+	operation.Release()
+	if err := CheckFree("first-start"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -249,9 +237,6 @@ func TestUnknownClassAndBadTokenFailClosed(t *testing.T) {
 		err := ValidateCoordinationToken(token, []string{"storage"})
 		if busyErr(err) == nil || !strings.Contains(err.Error(), "malformed") {
 			t.Fatalf("token %q: err = %v", token, err)
-		}
-		if err := CancelReservation(token); !errors.As(err, &value) {
-			t.Fatalf("cancel %q: %v", token, err)
 		}
 	}
 }
@@ -315,7 +300,7 @@ func TestMalformedHeldClassesDoNotCover(t *testing.T) {
 	root := setup(t)
 	parent := acquire(t, "parent", "state")
 	for _, classes := range []string{`"state"`, `["state",1]`, `null`} {
-		body := `{"token":"` + parent.Active.CoordinationToken + `","action":"parent","classes":` + classes + "}\n"
+		body := `{"tokenDigest":"` + tokenDigest(parent.Active.CoordinationToken) + `","action":"parent","classes":` + classes + "}\n"
 		if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(body), 0o660); err != nil {
 			t.Fatal(err)
 		}

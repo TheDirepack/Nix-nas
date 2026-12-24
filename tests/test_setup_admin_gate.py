@@ -45,10 +45,14 @@ class SetupAdministratorGateTests(unittest.TestCase):
             ' header +Set-Cookie "authentik_session=session; Path=/identity/; Secure; HttpOnly; SameSite=None"\n'
             ' header +Set-Cookie "authentik_csrf=csrf; Path=/identity/; Secure; SameSite=Lax"\n'
             " header X-Authentik-Username test-user\n"
+            " header X-Authentik-Jwt issued-token\n"
             ' header X-Authentik-Groups "{http.request.header.X-Test-Groups}"\n'
             " respond 200\n }\n}\n"
         )
-        backend = f'http://127.0.0.1:{backend_port} {{\n respond "setup-backend" 200\n}}\n'
+        backend = (
+            f"http://127.0.0.1:{backend_port} {{\n header X-Seen-Token {{http.request.header.X-Authentik-Jwt}}\n"
+            ' respond "setup-backend" 200\n}\n'
+        )
         config = root / "Caddyfile"
         config.write_text(bootstrap + "\n" + auth + backend)
         log = open(root / "caddy.log", "w+")
@@ -176,6 +180,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         ):
             with self.subTest(groups=groups):
                 self.assertEqual(self.request("/cockpit/", groups=groups), expected)
+
+    def test_the_cockpit_gate_gets_the_token_of_the_sign_in(self) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/cockpit/", headers={"X-Test-Groups": "nas_admin", "X-Authentik-Jwt": "forged"})
+        self.assertEqual(connection.getresponse().getheader("X-Seen-Token"), "issued-token")
 
     def test_job_polling_and_reboot_still_reach_the_capability_verifier(self) -> None:
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):

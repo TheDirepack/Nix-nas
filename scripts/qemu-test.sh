@@ -793,7 +793,7 @@ run_installer() {
            sudo -n systemctl reset-failed &&
            sudo -n timeout $(nas_vm_ordinary_wait_seconds)s sh -c 'until systemctl is-active --quiet nas-authentik-proxy-outpost.service; do systemctl is-failed --quiet nas-identity-bootstrap.service && exit 1; sleep 1; done' &&
            sudo -n nas-secrets stop &&
-           sudo -n systemctl start caddy.service authentik-worker.service authentik.service nas-cockpit-sso.service &&
+           sudo -n systemctl start caddy.service authentik-worker.service authentik.service nas-cockpit-sso.service nas-cockpit-gate.service &&
            (sudo -n systemctl start nas-authentik-proxy-outpost.service || true) &&
            sudo -n timeout $(nas_vm_ordinary_wait_seconds)s sh -c 'until systemctl is-active --quiet nas-authentik-proxy-outpost.service; do systemctl is-failed --quiet nas-identity-bootstrap.service && exit 1; sleep 1; done' &&
            sudo -n env GITHUB_ACTIONS=$github_actions NAS_FULL_SUITE_REPO=/var/lib/nas-test/repo \

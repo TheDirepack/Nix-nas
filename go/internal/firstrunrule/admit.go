@@ -124,10 +124,3 @@ func lowerHex(s string, n int) (res bool) {
 // @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> hexSpec(s[i])
 // @ decreases
 func ValidJobID(s string) (res bool) { return lowerHex(s, 24) }
-
-// ValidReservation accepts the 32 lowercase hex digits of an operation reservation.
-//
-// @ ensures res ==> len(s) == 32
-// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> hexSpec(s[i])
-// @ decreases
-func ValidReservation(s string) (res bool) { return lowerHex(s, 32) }

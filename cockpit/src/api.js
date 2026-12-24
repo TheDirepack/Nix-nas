@@ -19,6 +19,8 @@ function sha256(value, label) {
   return value;
 }
 
+// nas-cockpit-api is the only command that this page starts. It holds the list of
+// what the page may do; there is no second way to a privileged command.
 export function api(args, spawn = globalThis.cockpit?.spawn) {
   const process = requireSpawn(spawn)(["nas-cockpit-api", ...args], {
     superuser: "require",
@@ -37,29 +39,29 @@ export function apiInput(args, payload, spawn = globalThis.cockpit?.spawn) {
 }
 
 export function managedServicesDocument(spawn = globalThis.cockpit?.spawn) {
-  const process = requireSpawn(spawn)(["nas-managed-services-control", "document"], {
-    superuser: "require",
-    err: "message",
-  });
-  return jsonResult(process);
+  return api(["services-document"], spawn);
 }
 
 const APPLICATION = /^[a-z][a-z0-9-]{0,63}$/;
-
-function replaceArguments(command, revision, application) {
-  const args = ["nas-managed-services-control", command, "-", sha256(revision, "Revision")];
-  if (application === null) return args;
-  if (!isApplicationName(application)) {
-    throw new Error("Invalid Managed Services V2 application file name.");
-  }
-  return [...args, application];
-}
 
 export function isApplicationName(value) {
   return typeof value === "string" && APPLICATION.test(value);
 }
 
+function applicationName(value) {
+  if (!isApplicationName(value)) {
+    throw new Error("Invalid Managed Services V2 application file name.");
+  }
+  return value;
+}
+
 // The application selects one file. It is null while the desired state is one file.
+function sendServices(command, content, revision, application, spawn) {
+  const request = {revision: sha256(revision, "Revision"), ...content};
+  if (application !== null) request.application = applicationName(application);
+  return apiInput([command], request, spawn);
+}
+
 export function replaceManagedServicesDocument(
   yaml,
   revision,
@@ -69,12 +71,7 @@ export function replaceManagedServicesDocument(
   if (typeof yaml !== "string" || yaml.length === 0) {
     throw new Error("Managed Services V2 YAML must not be empty.");
   }
-  const process = requireSpawn(spawn)(replaceArguments("replace-document", revision, application), {
-    superuser: "require",
-    err: "message",
-  });
-  process.input(yaml);
-  return jsonResult(process);
+  return sendServices("services-replace", {yaml}, revision, application, spawn);
 }
 
 export function replaceManagedServicesJsonDocument(
@@ -86,15 +83,7 @@ export function replaceManagedServicesJsonDocument(
   if (document === null || typeof document !== "object" || Array.isArray(document)) {
     throw new Error("Managed Services V2 schema editor value must be an object.");
   }
-  const process = requireSpawn(spawn)(
-    replaceArguments("replace-json-document", revision, application),
-    {
-      superuser: "require",
-      err: "message",
-    },
-  );
-  process.input(JSON.stringify(document));
-  return jsonResult(process);
+  return sendServices("services-replace", {document}, revision, application, spawn);
 }
 
 // Checks a change without saving it and returns the access that it adds. The
@@ -105,18 +94,12 @@ export function reviewManagedServicesDocument(
   application,
   spawn = globalThis.cockpit?.spawn,
 ) {
-  const yaml = typeof content === "string";
-  const command = yaml ? "review-document" : "review-json-document";
-  const process = requireSpawn(spawn)(replaceArguments(command, revision, application), {
-    superuser: "require",
-    err: "message",
-  });
-  process.input(yaml ? content : JSON.stringify(content));
-  return jsonResult(process);
+  const request = typeof content === "string" ? {yaml: content} : {document: content};
+  return sendServices("services-review", request, revision, application, spawn);
 }
 
-// Status 1 means that the command refused the change or failed. Any other
-// failure, such as a lost connection, leaves the outcome open.
+// Status 1 means that nas-cockpit-api refused the change or that nothing changed.
+// Any other failure, such as a lost connection, leaves the outcome open.
 export function changeRejected(reason) {
   return reason?.exit_status === 1;
 }
@@ -126,27 +109,15 @@ export function removeManagedServicesApplication(
   application,
   spawn = globalThis.cockpit?.spawn,
 ) {
-  if (!isApplicationName(application)) {
-    throw new Error("Invalid Managed Services V2 application file name.");
-  }
-  const process = requireSpawn(spawn)(
-    [
-      "nas-managed-services-control",
-      "remove-application",
-      sha256(revision, "Revision"),
-      application,
-    ],
-    {superuser: "require", err: "message"},
+  return apiInput(
+    ["services-remove"],
+    {revision: sha256(revision, "Revision"), application: applicationName(application)},
+    spawn,
   );
-  return jsonResult(process);
 }
 
 export function splitManagedServices(revision, spawn = globalThis.cockpit?.spawn) {
-  const process = requireSpawn(spawn)(
-    ["nas-managed-services-control", "split", sha256(revision, "Revision")],
-    {superuser: "require", err: "message"},
-  );
-  return jsonResult(process);
+  return apiInput(["services-split"], {revision: sha256(revision, "Revision")}, spawn);
 }
 
 export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpit?.spawn) {
@@ -156,9 +127,5 @@ export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpi
   if (!new Set(["off", "on-demand", "always"]).has(mode)) {
     throw new Error("Invalid Managed Services V2 service mode.");
   }
-  const process = requireSpawn(spawn)(["nas-managed-services-control", "set", serviceId, mode], {
-    superuser: "require",
-    err: "message",
-  });
-  return jsonResult(process);
+  return apiInput(["services-set"], {service: serviceId, mode}, spawn);
 }

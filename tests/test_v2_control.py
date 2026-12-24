@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import concurrent.futures
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -152,6 +154,29 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             self.assertIn("conflicts", refused.stderr)
             self.assertEqual(desired.read_bytes(), before)
             self.assertEqual(readable.returncode, 0, readable.stderr)
+
+    def test_parallel_changes_of_one_revision_have_one_winner(self):
+        with tempfile.TemporaryDirectory() as raw, concurrent.futures.ThreadPoolExecutor(8) as pool:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            systemctl = systemctl_fixture(root)
+            revision = json.loads(control_call(desired, effective, "document").stdout)["revision"]
+            changed = desired.read_text().replace("Demo", "Renamed")
+            replace = ("replace-document", "-", revision)
+            calls = [((*replace,), changed + f"# {index}\n") for index in range(5)]
+            calls += [(("document",), None)] * 5
+            results = list(
+                pool.map(
+                    lambda call: control_call(desired, effective, *call[0], data=call[1], systemctl=systemctl), calls
+                )
+            )
+            codes = [result.returncode for result in results[:5]]
+            self.assertEqual(sorted(codes), [0, 1, 1, 1, 1], [result.stderr for result in results])
+            self.assertEqual(desired.read_text(), calls[codes.index(0)][1])
+            for read in results[5:]:
+                self.assertEqual(read.returncode, 0, read.stderr)
+                document = json.loads(read.stdout)
+                self.assertEqual(hashlib.sha256(document["yaml"].encode()).hexdigest(), document["revision"])
 
     def test_status_3_marks_a_saved_change_that_was_not_applied(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -3,6 +3,7 @@ package oplock
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -93,18 +94,6 @@ func (a ActiveOperation) AsJSON() map[string]any {
 		"action": a.Action, "classes": append([]string{}, a.Classes...), "pid": a.PID,
 		"startedAt": a.StartedAt, "bootId": a.BootID, "processStart": a.ProcessStart,
 	}
-}
-
-// OperationReservation is an admission-check receipt.
-type OperationReservation struct {
-	Action  string
-	Classes []string
-	Token   string
-}
-
-// AsJSON mirrors OperationReservation.as_json.
-func (r OperationReservation) AsJSON() map[string]any {
-	return map[string]any{"action": r.Action, "classes": append([]string{}, r.Classes...), "token": r.Token}
 }
 
 // NormalizeClasses validates, deduplicates and sorts operation classes.
@@ -279,15 +268,23 @@ func readMetadata(file *os.File) map[string]any {
 }
 
 type ownerRecord struct {
-	Action  string   `json:"action"`
-	Classes []string `json:"classes"`
-	PID     int      `json:"pid"`
-	Token   string   `json:"token"`
+	Action      string   `json:"action"`
+	Classes     []string `json:"classes"`
+	PID         int      `json:"pid"`
+	TokenDigest string   `json:"tokenDigest"`
+}
+
+// tokenDigest is what the owner record says about the token. The operations
+// group can read the record, so the token itself stays in the environment of
+// the operation and its children.
+func tokenDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // Metadata renders the owner record written to the lock file.
 func Metadata(token, action string, classes []string, pid int) string {
-	raw, _ := json.Marshal(ownerRecord{Action: action, Classes: classes, PID: pid, Token: token})
+	raw, _ := json.Marshal(ownerRecord{Action: action, Classes: classes, PID: pid, TokenDigest: tokenDigest(token)})
 	return string(raw) + "\n"
 }
 
@@ -332,16 +329,16 @@ func ValidateCoordinationToken(token string, classes []string) error {
 	} else {
 		lockHeld = true
 	}
-	var recordToken string
+	var recordDigest string
 	var held []string
 	heldOK := false
 	if lockHeld {
 		if value := readMetadata(file); value != nil {
-			recordToken, _ = value["token"].(string)
+			recordDigest, _ = value["tokenDigest"].(string)
 			held, heldOK = stringList(value["classes"])
 		}
 	}
-	if verdict := oplockrule.Admit(lockHeld, recordToken, token, held, heldOK, requested); verdict != oplockrule.Admitted {
+	if verdict := oplockrule.Admit(lockHeld, recordDigest, tokenDigest(token), token, held, heldOK, requested); verdict != oplockrule.Admitted {
 		return admissionError(verdict)
 	}
 	return nil
@@ -393,40 +390,23 @@ func CurrentCoordinationToken() (string, error) {
 	return "", errors.New("No active NAS operation coordination token is available")
 }
 
-// ReserveOperation checks that the global mutation lock is currently available.
-// The returned token is only a request identifier and carries no reservation state.
-func ReserveOperation(action string, classes []string) (OperationReservation, error) {
-	normalized, err := NormalizeClasses(classes)
-	if err != nil {
-		return OperationReservation{}, err
-	}
+// CheckFree reports a busy error when an operation holds the mutation lock now.
+// It holds nothing: another operation can start before the caller acts, so it
+// only spares a caller from staging work that would fail. The worker that
+// mutates must still Acquire the lock.
+func CheckFree(action string) error {
 	file, err := openLock()
 	if err != nil {
-		return OperationReservation{}, err
+		return err
 	}
-	err = lockFile(file, probeFlags)
-	if err == nil {
-		unlock(file)
-	}
-	_ = file.Close()
-	if err != nil {
+	defer file.Close()
+	if err := lockFile(file, probeFlags); err != nil {
 		if isWouldBlock(err) {
-			return OperationReservation{}, busy("Another privileged operation conflicts with %s", action)
+			return busy("Another privileged operation conflicts with %s", action)
 		}
-		return OperationReservation{}, err
+		return err
 	}
-	token, err := newToken()
-	if err != nil {
-		return OperationReservation{}, err
-	}
-	return OperationReservation{Action: action, Classes: normalized, Token: token}, nil
-}
-
-// CancelReservation validates the request token; reservations hold no state.
-func CancelReservation(token string) error {
-	if !oplockrule.TokenValid(token) {
-		return &ValueError{Message: "Invalid operation request token"}
-	}
+	unlock(file)
 	return nil
 }
 
@@ -571,7 +551,6 @@ func (s State) AsJSON() map[string]any {
 	return map[string]any{
 		"busyClasses":       append([]string{}, s.BusyClasses...),
 		"active":            active,
-		"reservations":      []any{},
 		"snapshotSemantics": "advisory-single-kernel-flock",
 	}
 }

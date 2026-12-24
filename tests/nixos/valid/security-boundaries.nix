@@ -5,6 +5,7 @@
 let
   inherit (config.systemd) services sockets;
   socket = sockets.nas-cockpit-sso.socketConfig;
+  gate = sockets.nas-cockpit-gate.socketConfig;
   cockpit = services.nas-cockpit-sso.serviceConfig;
   bindsLowPort = unit: lib.elem "CAP_NET_BIND_SERVICE" (lib.toList (unit.serviceConfig.AmbientCapabilities or [ ]));
   guard = config.networking.nftables.tables.nas-loopback-guard.content;
@@ -69,11 +70,14 @@ in
       assertion =
         !config.systemd.sockets.cockpit.enable
         && socket.SocketUser == "root"
-        && socket.SocketGroup == config.services.caddy.group
-        && socket.SocketMode == "0660"
-        && lib.hasPrefix "/run/" (toString socket.ListenStream)
+        && socket.SocketMode == "0600"
+        && gate.SocketUser == "root"
+        && gate.SocketGroup == config.services.caddy.group
+        && gate.SocketMode == "0660"
+        # Managed Services V2 refuses every route into this directory.
+        && lib.all (lib.hasPrefix "/run/nas-cockpit-sso/") [ socket.ListenStream gate.ListenStream ]
         && cockpit.SocketBindDeny == "any";
-      message = "boundary: the root Cockpit session must be reachable only by Caddy.";
+      message = "boundary: the root Cockpit session must be reachable only by its gate, and the gate only by Caddy.";
     }
     {
       assertion =

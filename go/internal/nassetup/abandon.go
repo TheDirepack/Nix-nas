@@ -25,7 +25,7 @@ func (s *Setup) abandonFirstRun() (*firstStartStatus, error) {
 	if state != nil || !view.firstRun() || view.Status == "complete" || view.Status == "cancelled" {
 		return nil, setupErrorf("There is no unfinished first run to abandon")
 	}
-	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 	steps, _ := raw["steps"].(map[string]any)
 	for step := range steps {
 		if !firstrunrule.Abandonable(step) {

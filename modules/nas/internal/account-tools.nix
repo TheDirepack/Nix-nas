@@ -271,6 +271,11 @@ let
     meta.mainProgram = "nas-cockpit-api";
   };
   nasCockpitApiScript = "${nasCockpitDispatch}/bin/nas-cockpit-api";
+  nasCockpitGate = buildNasGoModule {
+    pname = "nas-cockpit-gate";
+    subPackages = [ "cmd/nas-cockpit-gate" ];
+    meta.mainProgram = "nas-cockpit-gate";
+  };
   nasCockpitApi = pkgs.writeShellApplication {
     name = "nas-cockpit-api";
     runtimeInputs = [
@@ -297,6 +302,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
+    nasCockpitApiScript nasCockpitApi nasCockpitGate nasBackupStatus nasControl
   ;
 }

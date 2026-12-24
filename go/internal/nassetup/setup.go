@@ -97,7 +97,6 @@ type Setup struct {
 
 	// Acquire holds the appliance mutation lock while fn runs.
 	Acquire           func(action string, classes []string, blocking bool, fn func() error) error
-	CancelReservation func(token string) error
 	CoordinationToken func() (string, error)
 
 	// FS performs privileged changes inside service-owned directories.
@@ -158,7 +157,6 @@ func NewSetup() (*Setup, error) {
 		Acquire: func(action string, classes []string, blocking bool, fn func() error) error {
 			return oplock.WithOperation(action, classes, oplock.Options{Blocking: blocking}, func(oplock.ActiveOperation) error { return fn() })
 		},
-		CancelReservation: oplock.CancelReservation,
 		CoordinationToken: oplock.CurrentCoordinationToken,
 	}
 	s.ReadFile = os.ReadFile
@@ -205,7 +203,7 @@ func (s *Setup) run(argv []string, opts RunOpts) (Completed, error) {
 		return Completed{}, err
 	}
 	result.Command = argv
-	rendered := renderCommand(argv)
+	rendered := strings.Join(argv, " ")
 	if result.ReturnCode == 124 {
 		return result, setupErrorf("Command timed out after %s seconds: %s", formatSeconds(opts.Timeout), rendered)
 	}
@@ -220,19 +218,6 @@ func (s *Setup) run(argv []string, opts RunOpts) (Completed, error) {
 		return result, setupErrorf("Command failed: %s: %s", rendered, detail)
 	}
 	return result, nil
-}
-
-// renderCommand joins argv for messages that reach job documents and logs. The
-// coordination token would let a reader act under this operation's lock.
-func renderCommand(argv []string) string {
-	words := make([]string, len(argv))
-	for i, word := range argv {
-		if strings.HasPrefix(word, oplock.CoordinationTokenEnv+"=") {
-			word = oplock.CoordinationTokenEnv + "=" + secret.Redacted
-		}
-		words[i] = word
-	}
-	return strings.Join(words, " ")
 }
 
 func (s *Setup) currentUsername() string { return s.Username() }
@@ -289,14 +274,14 @@ func (s *Setup) runInteractivePrivileged(argv []string, opts RunOpts) (Completed
 	return s.runAdmin(argv, opts)
 }
 
-// coordinatedChild prefixes argv with the active coordination token so the
-// child validates the parent's lock instead of taking its own.
+// coordinatedChild returns argv for a child that must run under the lock of
+// this operation. The child inherits the coordination token from the
+// environment, never from argv, which every local user can read.
 func (s *Setup) coordinatedChild(argv []string) ([]string, error) {
-	token, err := s.CoordinationToken()
-	if err != nil {
+	if _, err := s.CoordinationToken(); err != nil {
 		return nil, setupErrorf("Nested mutation requested without an active appliance operation lock")
 	}
-	return append([]string{"env", oplock.CoordinationTokenEnv + "=" + token}, argv...), nil
+	return argv, nil
 }
 
 func (s *Setup) runRoot(argv []string, opts RunOpts) (Completed, error) {
@@ -315,7 +300,7 @@ func (s *Setup) runRoot(argv []string, opts RunOpts) (Completed, error) {
 		}
 		return Completed{}, setupErrorf("Privileged setup authorization expired: %s", detail)
 	}
-	return s.run(append([]string{"sudo", "-n", "--"}, argv...), opts)
+	return s.run(append([]string{"sudo", "-n", "--preserve-env=" + oplock.CoordinationTokenEnv, "--"}, argv...), opts)
 }
 
 func (s *Setup) runRootNoninteractive(argv []string, opts RunOpts) (Completed, error) {

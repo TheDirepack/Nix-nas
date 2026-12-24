@@ -30,6 +30,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-unlock-api` | `unlockapi` | Backend of the `/unlock/` page on a Unix socket |
 | `nas-zfs` | | Lock and unlock, encrypted datasets, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
+| `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Where the backup is and how the last runs ended |

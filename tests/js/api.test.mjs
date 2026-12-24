@@ -44,7 +44,7 @@ test("structured API mutations send JSON only over stdin", async () => {
   assert.equal(calls[0][1].includes("secret"), false);
 });
 
-test("managed services document uses the canonical V2 control CLI", async () => {
+test("managed services document goes through the Cockpit backend", async () => {
   const calls = [];
   const spawn = (command, options) => {
     calls.push({command, options});
@@ -53,7 +53,7 @@ test("managed services document uses the canonical V2 control CLI", async () => 
   await managedServicesDocument(spawn);
   assert.deepEqual(calls, [
     {
-      command: ["nas-managed-services-control", "document"],
+      command: ["nas-cockpit-api", "services-document"],
       options: {superuser: "require", err: "message"},
     },
   ]);
@@ -72,12 +72,8 @@ test("managed services document replacement sends YAML only over stdin with revi
     ok: true,
   });
   assert.deepEqual(calls, [
-    [
-      "spawn",
-      ["nas-managed-services-control", "replace-document", "-", "a".repeat(64), "photos"],
-      {superuser: "require", err: "message"},
-    ],
-    ["input", yaml],
+    ["spawn", ["nas-cockpit-api", "services-replace"], {superuser: "require", err: "message"}],
+    ["input", JSON.stringify({revision: "a".repeat(64), yaml, application: "photos"})],
   ]);
   assert.throws(
     () => replaceManagedServicesDocument("", "a".repeat(64), "photos", spawn),
@@ -107,12 +103,8 @@ test("schema editor replacement sends only the JSON document over stdin with rev
     },
   );
   assert.deepEqual(calls, [
-    [
-      "spawn",
-      ["nas-managed-services-control", "replace-json-document", "-", "b".repeat(64)],
-      {superuser: "require", err: "message"},
-    ],
-    ["input", JSON.stringify(document)],
+    ["spawn", ["nas-cockpit-api", "services-replace"], {superuser: "require", err: "message"}],
+    ["input", JSON.stringify({revision: "b".repeat(64), document})],
   ]);
   assert.throws(
     () => replaceManagedServicesJsonDocument([], "b".repeat(64), null, spawn),
@@ -121,9 +113,9 @@ test("schema editor replacement sends only the JSON document over stdin with rev
 });
 
 test("a review sends the unsaved content and never the replace command", async () => {
-  for (const [content, command, input] of [
-    ["services: {}\n", "review-document", "services: {}\n"],
-    [{services: {}}, "review-json-document", '{"services":{}}'],
+  for (const [content, sent] of [
+    ["services: {}\n", {yaml: "services: {}\n"}],
+    [{services: {}}, {document: {services: {}}}],
   ]) {
     const calls = [];
     const spawn = (argv) => {
@@ -134,23 +126,25 @@ test("a review sends the unsaved content and never the replace command", async (
     };
     await reviewManagedServicesDocument(content, "a".repeat(64), "photos", spawn);
     assert.deepEqual(calls, [
-      ["nas-managed-services-control", command, "-", "a".repeat(64), "photos"],
-      input,
+      ["nas-cockpit-api", "services-review"],
+      JSON.stringify({revision: "a".repeat(64), ...sent, application: "photos"}),
     ]);
   }
 });
 
 test("managed service mode validates identifiers and fixed modes before spawning", async () => {
   const calls = [];
-  const spawn = (command, options) => {
-    calls.push({command, options});
-    return Promise.resolve('{"ok":true}');
+  const spawn = (command) => {
+    const process = Promise.resolve('{"ok":true}');
+    process.input = (value) => calls.push(["input", value]);
+    calls.push(["spawn", command]);
+    return process;
   };
   await setManagedServiceMode("grafana", "on-demand", spawn);
-  assert.deepEqual(calls[0], {
-    command: ["nas-managed-services-control", "set", "grafana", "on-demand"],
-    options: {superuser: "require", err: "message"},
-  });
+  assert.deepEqual(calls, [
+    ["spawn", ["nas-cockpit-api", "services-set"]],
+    ["input", JSON.stringify({service: "grafana", mode: "on-demand"})],
+  ]);
   assert.throws(
     () => setManagedServiceMode("../escape", "always", spawn),
     /Invalid Managed Services/,

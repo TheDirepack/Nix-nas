@@ -40,7 +40,7 @@ func runStage[T any](journal *opjournal.OperationJournal, step string, spec stag
 			return previous, nil
 		}
 		if !firstrunrule.Repeatable(step) {
-			if err := journal.FailStep(step, "The completed step no longer satisfies its appliance postcondition", true); err != nil {
+			if err := journal.LoseStep(step, "The completed step no longer satisfies its appliance postcondition"); err != nil {
 				return zero, err
 			}
 			return zero, setupErrorf("Completed setup step %s no longer matches the appliance; explicit recovery is required", step)
@@ -283,7 +283,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, present := run.journal.Value["passwordVerifier"].(map[string]any); !present {
+	if _, present := run.journal.Document()["passwordVerifier"].(map[string]any); !present {
 		verifier, err := passwordVerifier(plan, run.keepass)
 		if err != nil {
 			return nil, err
@@ -292,8 +292,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 		if err != nil {
 			return nil, err
 		}
-		run.journal.Value["passwordVerifier"] = recorded
-		if err := run.journal.Save(); err != nil {
+		if err := run.journal.SetField("passwordVerifier", recorded); err != nil {
 			return nil, err
 		}
 	}
@@ -396,12 +395,11 @@ func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	r.s.progress("creating or validating managed ZFS storage")
 	if !r.journal.StepComplete(firstrunrule.StepStorage) {
-		metadata, ok := r.journal.Value["metadata"].(map[string]any)
+		metadata, ok := r.journal.Document()["metadata"].(map[string]any)
 		if !ok {
 			return storageReadyH{}, setupErrorf("The first-run journal has no metadata to record the storage mutation in")
 		}
-		steps, _ := r.journal.Value["steps"].(map[string]any)
-		_, stepStarted := steps[firstrunrule.StepStorage]
+		stepStarted := r.journal.StepStarted(firstrunrule.StepStorage)
 		recorded := ""
 		if raw, set := metadata["storageMutation"]; set {
 			// A value that is not a string is an intent this build does not
@@ -415,7 +413,7 @@ func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 		mutation := firststartrule.Mutation(len(r.approved.Devices()), recorded, stepStarted)
 		if current, set := metadata["storageMutation"]; !set || current != mutation {
 			metadata["storageMutation"] = mutation
-			if err := r.journal.Save(); err != nil {
+			if err := r.journal.SetField("metadata", metadata); err != nil {
 				return storageReadyH{}, err
 			}
 		}
@@ -605,7 +603,7 @@ func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 	if _, err := r.s.runRoot([]string{"systemctl", "reset-failed", "nas-health-alert@authentik-migrate.service.service"}, RunOpts{NoCheck: true}); err != nil {
 		return nil, err
 	}
-	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled) {
+	if !firstrunrule.Complete(r.journal.CompletedSteps(), r.s.Cfg.SyncthingEnabled) {
 		if err := r.journal.Fail("Setup cannot complete: a required step is not recorded complete", true); err != nil {
 			return nil, err
 		}
@@ -626,8 +624,7 @@ func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 		return nil, err
 	}
 	// Persist the completed provisioning evidence before publishing state.json.
-	r.journal.Value["pendingCompletion"] = naslog.Sanitize(recorded)
-	if err := r.journal.Save(); err != nil {
+	if err := r.journal.SetField("pendingCompletion", naslog.Sanitize(recorded)); err != nil {
 		return nil, err
 	}
 	if _, err := runStage(r.journal, firstrunrule.StepFinal, stage[setupReport]{postcondition: r.s.setupStateMatches}, func() (setupReport, error) {
@@ -641,23 +638,10 @@ func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 		}
 		return nil, setupErrorf("Final setup state could not be verified")
 	}
-	delete(r.journal.Value, "pendingCompletion")
 	if err := r.journal.Complete(recorded); err != nil {
 		return nil, err
 	}
 	return &report, nil
-}
-
-// completedSteps lists the journaled steps recorded complete.
-func (r *firstRun) completedSteps() []string {
-	steps, _ := r.journal.Value["steps"].(map[string]any)
-	done := []string{}
-	for name := range steps {
-		if r.journal.StepComplete(name) {
-			done = append(done, name)
-		}
-	}
-	return done
 }
 
 // execute runs the phases in order. The handle each returns is the only way

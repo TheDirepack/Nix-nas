@@ -72,17 +72,17 @@ func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
 
 func TestHostActionAdmitsWithoutHoldingTheWorkerLockAndReportsFailure(t *testing.T) {
 	env := newTestEnv(t)
-	var admitted []string
-	env.app.ReserveOperation = func(action string, classes []string) (oplock.OperationReservation, error) {
-		admitted = append([]string{action}, classes...)
-		return oplock.OperationReservation{}, &oplock.OperationBusyError{Message: "busy"}
+	var asked string
+	env.app.OperationFree = func(action string) error {
+		asked = action
+		return &oplock.OperationBusyError{Message: "busy"}
 	}
 	_, err := env.app.RunAction(action(t, "protected-restart"))
 	wantError(t, err, "busy")
-	if !reflect.DeepEqual(admitted, []string{"protected-restart", "identity", "runtime"}) || len(env.host.callsFor("systemctl")) != 0 {
-		t.Fatalf("admission %v, calls %v", admitted, env.host.calls)
+	if asked != "protected-restart" || len(env.host.callsFor("systemctl")) != 0 {
+		t.Fatalf("asked for %q, calls %v", asked, env.host.calls)
 	}
-	env.app.ReserveOperation = func(string, []string) (oplock.OperationReservation, error) { return oplock.OperationReservation{}, nil }
+	env.app.OperationFree = func(string) error { return nil }
 	env.host.on([]string{"systemctl", "start"}, nascommon.CommandResult{ReturnCode: 1, Stderr: "failed"}, nil)
 	_, err = env.app.RunAction(action(t, "protected-restart"))
 	wantError(t, err, "Operation failed")
@@ -378,7 +378,7 @@ func realLock(t *testing.T, env *testEnv) {
 	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "1")
 	t.Setenv(oplock.CoordinationTokenEnv, "")
 	_ = os.Unsetenv(oplock.CoordinationTokenEnv)
-	env.app.ReserveOperation = oplock.ReserveOperation
+	env.app.OperationFree = oplock.CheckFree
 	env.app.OperationState = oplock.OperationState
 }
 

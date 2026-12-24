@@ -51,6 +51,7 @@ BLACKBOX_SUITES = (
 FLOORS = {
     "cmd/nas-alertmanager-ntfy-config": 70.0,
     "cmd/nas-cockpit-api": 75.0,
+    "cmd/nas-cockpit-gate": 60.0,
     "cmd/nas-operation-run": 85.0,
     "cmd/nas-secrets": 60.0,
     "cmd/nas-setup-storage": 60.0,
@@ -70,6 +71,7 @@ FLOORS = {
     "internal/backupstatus": 92.0,
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
+    "internal/cockpitgate": 90.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,

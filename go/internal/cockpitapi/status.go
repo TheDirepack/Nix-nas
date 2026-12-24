@@ -171,7 +171,6 @@ type activeView struct {
 type OperationsView struct {
 	BusyClasses              []string            `json:"busyClasses"`
 	Active                   []activeView        `json:"active"`
-	Reservations             []string            `json:"reservations"`
 	SnapshotSemantics        string              `json:"snapshotSemantics"`
 	Error                    string              `json:"error,omitempty"`
 	ConflictsByAction        map[string][]string `json:"conflictsByAction"`
@@ -181,7 +180,7 @@ type OperationsView struct {
 // operationState combines the lock snapshot with the given managed status.
 func (a *App) operationState(managed ManagedStatus) OperationsView {
 	view := OperationsView{
-		BusyClasses: []string{}, Active: []activeView{}, Reservations: []string{},
+		BusyClasses: []string{}, Active: []activeView{},
 		SnapshotSemantics: "advisory-single-kernel-flock",
 	}
 	state, err := a.OperationState()

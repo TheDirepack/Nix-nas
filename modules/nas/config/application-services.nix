@@ -30,6 +30,7 @@ let
     siteHost
     siteOrigin
     nasCockpitApi
+    nasCockpitGate
     nasKeepass
     nasManagedServicesControl
     nasSecrets
@@ -223,16 +224,68 @@ in
     };
 
     systemd.sockets.nas-cockpit-sso = {
-      description = "Caddy-only Cockpit root session Unix listener";
+      description = "Cockpit root session Unix listener for nas-cockpit-gate";
       wantedBy = [ "sockets.target" ];
       socketConfig = {
         ListenStream = "/run/nas-cockpit-sso/ws.sock";
         SocketUser = "root";
-        SocketGroup = config.services.caddy.group;
-        SocketMode = "0660";
+        SocketGroup = "root";
+        SocketMode = "0600";
         DirectoryMode = "0755";
         Service = "nas-cockpit-sso.service";
         RemoveOnStop = true;
+      };
+    };
+
+    # Caddy checks a user when a connection opens. The gate checks again while
+    # it is open, so a logout also ends a Cockpit session that is in use.
+    systemd.sockets.nas-cockpit-gate = {
+      description = "Caddy-only listener of the Cockpit gate";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/nas-cockpit-sso/gate.sock";
+        SocketUser = "root";
+        SocketGroup = config.services.caddy.group;
+        SocketMode = "0660";
+        DirectoryMode = "0755";
+        RemoveOnStop = true;
+      };
+    };
+    systemd.services.nas-cockpit-gate = {
+      description = "Re-checks the Authentik sign-in behind every Cockpit connection";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "nas-cockpit-gate.socket" ];
+      after = [ "nas-cockpit-gate.socket" ];
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          "${nasCockpitGate}/bin/nas-cockpit-gate"
+          "--cockpit-socket" "/run/nas-cockpit-sso/ws.sock"
+          "--authentik-url" "http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}"
+          "--token-file" authentikRuntimeApiTokenFile
+        ];
+        # Root, because the socket behind the gate is a root session and the
+        # token belongs to root. It needs no capability for either.
+        Restart = "always";
+        RestartSec = "2s";
+        CapabilityBoundingSet = "";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+        RestrictNamespaces = true;
+        SocketBindDeny = "any";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        IPAddressDeny = "any";
+        IPAddressAllow = "127.0.0.1";
       };
     };
 

@@ -247,6 +247,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         "authentik.service",
         "nas-cockpit-sso.socket",
         "nas-cockpit-sso.service",
+        "nas-cockpit-gate.service",
         "caddy.service",
     )
 

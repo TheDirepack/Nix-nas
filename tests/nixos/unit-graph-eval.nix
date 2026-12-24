@@ -22,6 +22,7 @@ let
       nas-caddy-bootstrap = unit;
       caddy = needs [ "nas-caddy-bootstrap.service" ];
       nas-cockpit-sso = needs [ "nas-cockpit-sso.socket" ];
+      nas-cockpit-gate = needs [ "nas-cockpit-gate.socket" ];
       nas-unlock-api = unit;
       nas-bootstrap-authentik-secrets = unit;
       nas-bootstrap-runtime-select = needs [ "nas-bootstrap-authentik-secrets.service" ];
@@ -32,7 +33,7 @@ let
       authentik = needs [ "authentik-worker.service" ];
       grafana = unit // { wantedBy = [ "nas-protected-services.target" ]; };
     };
-    sockets.nas-cockpit-sso = unit;
+    sockets = { nas-cockpit-sso = unit; nas-cockpit-gate = unit; };
     paths = { };
     timers = { };
     targets = {

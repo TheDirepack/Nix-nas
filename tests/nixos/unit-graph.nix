@@ -99,6 +99,7 @@ let
     "copyparty.service" = storage ++ [ "nas-copyparty-share-root.service" ];
     "caddy.service" = [ "nas-caddy-bootstrap.service" ];
     "nas-cockpit-sso.service" = [ "nas-cockpit-sso.socket" ];
+    "nas-cockpit-gate.service" = [ "nas-cockpit-gate.socket" ];
     "nas-unlock-api.service" = [ ];
   };
   # systemd reports a start that a condition skipped as a success, and a unit

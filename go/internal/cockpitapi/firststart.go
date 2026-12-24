@@ -237,20 +237,17 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	if err != nil {
 		return StartOutcome{}, err
 	}
-	reservation, err := a.ReserveOperation("first-start-v2", firstStartOps)
-	if err != nil {
+	if err := a.OperationFree("first-start-v2"); err != nil {
 		return StartOutcome{}, busyToAPIError(err)
 	}
-	// ReserveOperation only probes the lock and the worker's journal open stays
-	// authoritative; rechecking narrows the window before secrets are staged.
-	reserved, err := a.firstStartStatus()
+	// The worker takes the lock and opens the journal itself; checking the plan
+	// again narrows the window before secrets are staged.
+	current, err := a.firstStartStatus()
 	if err != nil {
-		_ = a.CancelReservation(reservation.Token)
 		return StartOutcome{}, err
 	}
-	if reserved.Status != "ready" || !digestEqual(reserved.PlanDigest, request.digest) {
-		_ = a.CancelReservation(reservation.Token)
-		return StartOutcome{}, errors.New(firstNonEmpty("The first-start plan changed before submission; refresh and review it", reserved.Message))
+	if current.Status != "ready" || !digestEqual(current.PlanDigest, request.digest) {
+		return StartOutcome{}, errors.New(firstNonEmpty("The first-start plan changed before submission; refresh and review it", current.Message))
 	}
 
 	root := a.Cfg.RequestRoot
@@ -259,7 +256,6 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	fail := func(err error) (StartOutcome, error) {
 		_ = os.Remove(requestPath)
 		_ = os.Remove(passwordPath)
-		_ = a.CancelReservation(reservation.Token)
 		return StartOutcome{}, err
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -272,7 +268,6 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	jobText, err := jsonLine(map[string]any{
 		"schemaVersion":           1,
 		"jobId":                   jobID.String(),
-		"reservationToken":        reservation.Token,
 		"config":                  resolvePath(a.Cfg.FirstRunConfig),
 		"planDigest":              request.digest.String(),
 		"devices":                 request.devices.Strings(),

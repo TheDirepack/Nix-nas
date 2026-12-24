@@ -7,7 +7,9 @@ async function openServices(page, behavior) {
     window.saveAttempts = 0;
     window.cockpit = {
       spawn(args) {
+        if (args[0] !== "nas-cockpit-api") throw new Error(`Unexpected program ${args[0]}`);
         const command = args[1];
+        let request;
         const operation = Promise.resolve().then(() => {
           if (command === "overview") {
             if (++overviewReads === 2 && behavior === "overview-failure")
@@ -19,7 +21,7 @@ async function openServices(page, behavior) {
               },
             });
           }
-          if (command === "document") {
+          if (command === "services-document") {
             if (++documentReads === 2 && behavior === "document-failure")
               throw new Error("Readback unavailable");
             return JSON.stringify({
@@ -34,32 +36,32 @@ async function openServices(page, behavior) {
               schema: {type: "object"},
             });
           }
-          if (["review-json-document", "review-document"].includes(command)) {
+          if (command === "services-review") {
             const review =
               behavior === "public"
                 ? [{service: "music", kind: "public-route", text: "Everyone can open /music."}]
                 : [];
             return JSON.stringify({ok: true, review});
           }
-          if (
-            ["replace-json-document", "replace-document", "remove-application"].includes(command)
-          ) {
+          if (["services-replace", "services-remove"].includes(command)) {
             window.saveAttempts++;
-            window.savedArguments = args;
+            window.savedRequest = {command, ...request};
             if (window.saveAttempts === 1 && behavior === "unknown")
               throw new Error("Connection closed");
             if (window.saveAttempts === 1 && behavior === "rejected")
               throw Object.assign(new Error("services: must be a mapping"), {exit_status: 1});
             return JSON.stringify({ok: true});
           }
-          if (command === "set") {
+          if (command === "services-set") {
             if (++window.saveAttempts === 1)
               throw Object.assign(new Error("another change is running"), {exit_status: 1});
             return JSON.stringify({ok: true});
           }
           throw new Error(`Unexpected command ${command}`);
         });
-        operation.input = () => {};
+        operation.input = (value) => {
+          request = JSON.parse(value);
+        };
         return operation;
       },
     };
@@ -88,7 +90,7 @@ test("each application file is edited and added on its own", async ({page}) => {
   await expect(files).toHaveValue("video");
   await save.click();
   await expect(page.getByText("Operation completed.")).toBeVisible();
-  expect(await page.evaluate(() => window.savedArguments.at(-1))).toBe("video");
+  expect(await page.evaluate(() => window.savedRequest.application)).toBe("video");
 });
 
 test("a successful save survives an overview failure", async ({page}) => {
@@ -169,12 +171,11 @@ test("deleting an application asks first and names its file", async ({page}) => 
   await expect(page.getByRole("dialog")).toContainText("Delete music.yaml?");
   await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
   await expect(page.getByText("Operation completed.")).toBeVisible();
-  expect(await page.evaluate(() => window.savedArguments)).toEqual([
-    "nas-managed-services-control",
-    "remove-application",
-    "a".repeat(64),
-    "music",
-  ]);
+  expect(await page.evaluate(() => window.savedRequest)).toEqual({
+    command: "services-remove",
+    revision: "a".repeat(64),
+    application: "music",
+  });
 });
 
 test("a refused mode change stays in its dialog and can be confirmed again", async ({page}) => {

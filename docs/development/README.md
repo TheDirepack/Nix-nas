@@ -10,6 +10,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Managed Services V2 specification](managed-services-v2-spec.md): the contract for applications.
 - [Testing](testing.md) and [QEMU and installer tests](vm-testing.md); [CI pipeline and caches](../../.github/CI_CACHE_POLICY.md).
 - [Gobra requirements](gobra-requirements.md): what is proved and what is trusted.
+- [Locks](locks.md): their order, how a nested command proves its parent, and the exceptions.
 - [Known risks](known-risks.md): failure boundaries that are still open.
 - [Dependency policy](dependencies.md).
 - [Releases](releases.md), the [checklist for an install-ready release](release-checklist.md), and [external validation](external-validation.md) on real hardware.

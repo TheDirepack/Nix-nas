@@ -148,10 +148,7 @@ func TestStartFirstStartRejectsStatusDigestDeviceAndDestructiveMismatches(t *tes
 		t.Run(test.name, func(t *testing.T) {
 			env := newTestEnv(t)
 			env.prepare(test.status)
-			env.app.ReserveOperation = func(string, []string) (oplock.OperationReservation, error) {
-				t.Fatal("reserved")
-				return oplock.OperationReservation{}, nil
-			}
+			env.app.OperationFree = func(string) error { t.Fatal("asked for the lock"); return nil }
 			_, err := env.app.StartFirstStart(request)
 			wantError(t, err, test.message)
 		})
@@ -205,7 +202,7 @@ func TestStartFirstStartSubmitsPrivateJob(t *testing.T) {
 	if err := json.Unmarshal(jobText, &job); err != nil {
 		t.Fatal(err)
 	}
-	if job["reservationToken"] != repeat("r", 32) || job["encryptStorage"] != false || job["allowDestructiveStorage"] != true ||
+	if job["encryptStorage"] != false || job["allowDestructiveStorage"] != true ||
 		job["planDigest"] != repeat("a", 64) || job["jobId"] != jobID ||
 		job["config"] != resolvePath(env.app.Cfg.FirstRunConfig) {
 		t.Fatalf("job %v", job)
@@ -234,16 +231,11 @@ func TestStartFirstStartSubmitsPrivateJob(t *testing.T) {
 	}
 }
 
-func TestStartFirstStartCancelsAndCleansUpOnFailure(t *testing.T) {
+func TestStartFirstStartCleansUpOnFailure(t *testing.T) {
 	env, request := submitFixture(t)
 	env.host.on([]string{"systemd-run"}, nascommon.CommandResult{ReturnCode: 1, Stderr: "launch failed"}, nil)
-	var cancelled []string
-	env.app.CancelReservation = func(token string) error { cancelled = append(cancelled, token); return nil }
 	_, err := env.app.StartFirstStart(request)
 	wantError(t, err, "Operation failed")
-	if len(cancelled) != 1 || cancelled[0] != repeat("r", 32) {
-		t.Fatalf("cancelled %v", cancelled)
-	}
 	entries, _ := os.ReadDir(env.app.Cfg.RequestRoot)
 	if len(entries) != 0 {
 		t.Fatalf("staged secrets left behind: %v", entries)
@@ -263,7 +255,7 @@ func TestStartFirstStartNeedsARecordedJob(t *testing.T) {
 	}
 }
 
-func TestStartFirstStartRechecksRecoveryAfterReserving(t *testing.T) {
+func TestStartFirstStartRechecksRecoveryAfterTheLockProbe(t *testing.T) {
 	for name, second := range map[string]map[string]any{
 		"manual recovery": {"status": "manual-recovery-required", "message": "Setup stopped at storage"},
 		"changed plan":    {"status": "ready", "planDigest": repeat("b", 64)},
@@ -283,11 +275,9 @@ func TestStartFirstStartRechecksRecoveryAfterReserving(t *testing.T) {
 				}
 				return nascommon.CommandResult{}, errors.New("unexpected " + argv[0]), true
 			})
-			cancelled := 0
-			env.app.CancelReservation = func(string) error { cancelled++; return nil }
 			_, err := env.app.StartFirstStart(request)
-			if err == nil || cancelled != 1 {
-				t.Fatalf("err %v cancelled %d", err, cancelled)
+			if err == nil {
+				t.Fatal("the changed plan was accepted")
 			}
 			if _, statErr := os.Stat(env.app.Cfg.RequestRoot); !os.IsNotExist(statErr) {
 				t.Fatal("secrets staged after the plan changed")
@@ -299,15 +289,13 @@ func TestStartFirstStartRechecksRecoveryAfterReserving(t *testing.T) {
 	}
 }
 
-func TestStartFirstStartReportsReservationConflict(t *testing.T) {
+func TestStartFirstStartReportsABusyLock(t *testing.T) {
 	env, request := submitFixture(t)
-	env.app.ReserveOperation = func(string, []string) (oplock.OperationReservation, error) {
-		return oplock.OperationReservation{}, &oplock.OperationBusyError{Message: "reservation reached"}
-	}
+	env.app.OperationFree = func(string) error { return &oplock.OperationBusyError{Message: "lock held"} }
 	_, err := env.app.StartFirstStart(request)
-	wantError(t, err, "reservation reached")
+	wantError(t, err, "lock held")
 	if len(env.host.callsFor("systemd-run")) != 0 {
-		t.Fatal("unit started without a reservation")
+		t.Fatal("unit started while the lock was held")
 	}
 }
 

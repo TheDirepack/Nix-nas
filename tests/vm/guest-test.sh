@@ -364,6 +364,9 @@ log "Locked-state and configuration checks"
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket must stay inactive while locked"
 wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
+wait_active nas-cockpit-gate.service
+[[ "$(curl --silent --output /dev/null --write-out '%{http_code}' --unix-socket /run/nas-cockpit-sso/gate.sock http://localhost/cockpit/)" == 403 ]] ||
+  fail "the Cockpit gate forwards a request without a sign-in"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
 ! ss -tln | grep -E ':9092[[:space:]]' >/dev/null || fail "Unauthenticated root Cockpit TCP listener is exposed"
 cockpit_ws_pid="$(systemctl show nas-cockpit-sso.service --property=MainPID --value)"
