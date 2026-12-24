@@ -14,7 +14,11 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
-const maxJSONInput = 128 * 1024
+const (
+	maxJSONInput = 128 * 1024
+	// The V2 desired state may be 16 MiB, and JSON escapes its line ends.
+	maxServicesInput = 34 << 20
+)
 
 type payload interface {
 	isPayload()
@@ -67,16 +71,17 @@ func parseSocket(args []string, _ io.Reader) (res payload, err error) {
 
 type jsonObject map[string]json.RawMessage
 
+// @ requires 0 < limit && limit <= maxServicesInput
 // @ ensures err == nil ==> res != nil
-func readObject(input io.Reader) (res jsonObject, err error) {
-	data, err := io.ReadAll(io.LimitReader(input, maxJSONInput+1))
+func readObject(input io.Reader, limit int) (res jsonObject, err error) {
+	data, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxJSONInput {
+	if len(data) > limit {
 		return nil, errors.New("JSON request exceeds the input limit")
 	}
-	// @ assert len(data) <= maxJSONInput
+	// @ assert len(data) <= limit
 	if len(data) == 0 {
 		return jsonObject{}, nil
 	}
@@ -150,7 +155,7 @@ func parseUpdateControl(_ []string, input io.Reader) (payload, error) {
 }
 
 func parseOperation(surface string, input io.Reader) (payload, error) {
-	o, err := readObject(input)
+	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
 	}
@@ -169,12 +174,91 @@ func parseOperation(surface string, input io.Reader) (payload, error) {
 }
 
 func parseReconcile(_ []string, input io.Reader) (payload, error) {
-	o, err := readObject(input)
+	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
 	}
 	note, err := o.requiredString("note", 2048)
 	return reconcilePayload{note}, err
+}
+
+type modePayload struct{ service, mode string }
+type replacePayload struct {
+	revision, application, content string
+	json                           bool
+}
+type removePayload struct{ revision, application string }
+type splitPayload struct{ revision string }
+
+func (modePayload) isPayload()    {}
+func (replacePayload) isPayload() {}
+func (removePayload) isPayload()  {}
+func (splitPayload) isPayload()   {}
+
+func parseServicesMode(_ []string, input io.Reader) (payload, error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	service, err := o.requiredString("service", 64)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := o.requiredString("mode", 16)
+	return modePayload{service, mode}, err
+}
+
+// parseServicesReplace takes the text of an application file as yaml, or its
+// values as document. Without an application, the request replaces everything.
+func parseServicesReplace(_ []string, input io.Reader) (payload, error) {
+	o, err := readObject(input, maxServicesInput)
+	if err != nil {
+		return nil, err
+	}
+	var request replacePayload
+	if request.revision, err = o.requiredString("revision", 64); err != nil {
+		return nil, err
+	}
+	if _, named := o.field("application"); named {
+		if request.application, err = o.requiredString("application", 64); err != nil {
+			return nil, err
+		}
+	}
+	document, isJSON := o.field("document")
+	if _, isYAML := o.field("yaml"); isYAML == isJSON {
+		return nil, errors.New("Send either yaml or document")
+	}
+	if !isJSON {
+		request.content, err = o.requiredString("yaml", maxServicesInput)
+		return request, err
+	}
+	if document[0] != '{' {
+		return nil, errors.New("document must be an object")
+	}
+	request.content, request.json = string(document), true
+	return request, nil
+}
+
+func parseServicesRemove(_ []string, input io.Reader) (payload, error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	revision, err := o.requiredString("revision", 64)
+	if err != nil {
+		return nil, err
+	}
+	application, err := o.requiredString("application", 64)
+	return removePayload{revision, application}, err
+}
+
+func parseServicesSplit(_ []string, input io.Reader) (payload, error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	revision, err := o.requiredString("revision", 64)
+	return splitPayload{revision}, err
 }
 
 var actions = map[string]action{
@@ -186,5 +270,10 @@ var actions = map[string]action{
 	"action":                 {[]string{"name"}, parseJobAction},
 	"source-control":         {parse: parseSourceControl},
 	"update-control":         {parse: parseUpdateControl},
+	"services-document":      {},
+	"services-set":           {parse: parseServicesMode},
+	"services-replace":       {parse: parseServicesReplace},
+	"services-remove":        {parse: parseServicesRemove},
+	"services-split":         {parse: parseServicesSplit},
 	"serve":                  {[]string{"[--socket-path SOCKET_PATH]"}, parseSocket},
 }

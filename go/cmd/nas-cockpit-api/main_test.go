@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
 )
 
 type unreadableInput struct{ t *testing.T }
@@ -73,6 +75,16 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"source-control", `{"operation":"apply"}`, "Unsupported source-control operation"},
 		{"update-control", `{"operation":"diff"}`, "Unsupported update operation"},
 		{"first-start-reconcile", `{"note":"secret\u0000"}`, "note must be a string"},
+		{"services-set", `{"service":"demo"}`, "mode is required"},
+		{"services-set", strings.Repeat(" ", maxJSONInput+1), "input limit"},
+		{"services-replace", `{"yaml":"secret"}`, "revision is required"},
+		{"services-replace", `{"revision":"r"}`, "either yaml or document"},
+		{"services-replace", `{"revision":"r","yaml":"secret","document":{}}`, "either yaml or document"},
+		{"services-replace", `{"revision":"r","document":["secret"]}`, "document must be an object"},
+		{"services-replace", `{"revision":"r","application":null,"yaml":"secret"}`, "application must be a string"},
+		{"services-replace", strings.Repeat(" ", maxServicesInput+1), "input limit"},
+		{"services-remove", `{"revision":"r"}`, "application is required"},
+		{"services-split", `{}`, "revision is required"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -105,6 +117,12 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"update-control"}, input: `{"operation":"apply"}`, want: operationPayload{"apply"}},
 		{args: []string{"first-start-reconcile"}, input: `{"note":"\ud83d\ude00 \\ud800"}`, want: reconcilePayload{"😀 \\ud800"}},
 		{args: []string{"first-start-reconcile"}, input: `{"note":"reviewed ✓"}`, want: reconcilePayload{"reviewed ✓"}},
+		{args: []string{"services-document"}, want: emptyPayload{}},
+		{args: []string{"services-set"}, input: `{"service":"demo","mode":"off"}`, want: modePayload{"demo", "off"}},
+		{args: []string{"services-replace"}, input: `{"revision":"r","yaml":"a: 1\n"}`, want: replacePayload{revision: "r", content: "a: 1\n"}},
+		{args: []string{"services-replace"}, input: `{"revision":"r","application":"demo","document":{"n":1.50}}`, want: replacePayload{"r", "demo", `{"n":1.50}`, true}},
+		{args: []string{"services-remove"}, input: `{"revision":"r","application":"demo"}`, want: removePayload{"r", "demo"}},
+		{args: []string{"services-split"}, input: `{"revision":"r"}`, want: splitPayload{"r"}},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -124,11 +142,16 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 }
 
 func TestCLIWorkerFailure(t *testing.T) {
-	var stderr bytes.Buffer
-	code := cli([]string{"overview"}, 0, unreadableInput{t}, io.Discard, &stderr, func(string, payload) error {
-		return errors.New("worker failed")
-	})
-	if code != 1 || stderr.String() != "nas-cockpit-api: worker failed\n" {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	for want, failure := range map[int]error{
+		1: errors.New("worker failed"),
+		3: &cockpitapi.UncertainError{Message: "worker failed"},
+	} {
+		var stderr bytes.Buffer
+		code := cli([]string{"overview"}, 0, unreadableInput{t}, io.Discard, &stderr, func(string, payload) error {
+			return failure
+		})
+		if code != want || stderr.String() != "nas-cockpit-api: worker failed\n" {
+			t.Fatalf("exit %d, want %d, stderr %q", code, want, stderr.String())
+		}
 	}
 }

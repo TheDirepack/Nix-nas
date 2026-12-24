@@ -201,6 +201,7 @@ async function installCockpitMock(page, behavior = {}) {
       globalThis.cockpit = {
         spawn(args, options) {
           globalThis.__nas_spawn_calls.push([...args]);
+          if (args[0] !== "nas-cockpit-api") return rejected(`Unexpected program ${args[0]}`);
           if (
             args[0] === "nas-cockpit-api" &&
             args[1] === "overview" &&
@@ -229,13 +230,13 @@ async function installCockpitMock(page, behavior = {}) {
           if (args[0] === "nas-cockpit-api" && args[1] === "action")
             value = {ok: true, action: args[2], output: "ok"};
           if (
-            args[0] === "nas-managed-services-control" &&
-            args[1] === "document" &&
+            args[0] === "nas-cockpit-api" &&
+            args[1] === "services-document" &&
             configuredBehavior.documentError
           ) {
             return rejected(configuredBehavior.documentError);
           }
-          if (args[0] === "nas-managed-services-control" && args[1] === "document") {
+          if (args[0] === "nas-cockpit-api" && args[1] === "services-document") {
             value = {
               ok: true,
               revision: "a".repeat(64),

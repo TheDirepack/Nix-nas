@@ -42,7 +42,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Caddy strips client-supplied identity headers before trusted forward-auth headers are used. It also strips what a client says about the original request (`Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`); a backend gets those values from Caddy alone.
 - The cookies of Authentik (`authentik_*`) reach only Authentik and its outpost. Every route to another backend removes them after forward-auth, because a backend that sees them can act as the user everywhere.
 - The rules shared by all sites are in `services/nas_policy/proxy-policy.caddy`. A rule that must run before the routes needs a directive that Caddy sorts before `handle`; the order in the file does not decide it.
-- Cockpit privileged actions use a fixed allow-list and validated arguments.
+- Cockpit privileged actions use a fixed allow-list and validated arguments. The page **NAS Overview** starts one command, `nas-cockpit-api`; its `actions` table lists everything the page can do. An operation that needs another command gets an entry there, never a second `cockpit.spawn` target.
 - `nas-v2` is one binary with several names. Nix grants each caller one name with fixed arguments; a sudo or Cockpit entry for one of them must never allow another subcommand.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.

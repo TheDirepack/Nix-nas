@@ -27,6 +27,13 @@ func TestRunCommandBoundsOutputAndRedactsFailedSecretStdin(t *testing.T) {
 	}
 }
 
+func TestRunCommandShowsErrorsOnlyOnRequest(t *testing.T) {
+	result, err := RunCommand([]string{"/bin/sh", "-c", "cat >&2; exit 3"}, RunOptions{HasInput: true, Input: "line 4", ShowErrors: true})
+	if err != nil || result.ReturnCode != 3 || result.Stderr != "line 4" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
 func TestRunCommandMergesEnvironmentAndHandlesTimeouts(t *testing.T) {
 	t.Setenv("NAS_TEST_INHERITED", "kept")
 	merged, err := RunCommand(sh(`echo "$NAS_TEST_MARKER $NAS_TEST_INHERITED"`), RunOptions{Env: map[string]string{"NAS_TEST_MARKER": "inherited-value"}})

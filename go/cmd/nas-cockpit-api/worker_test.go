@@ -60,6 +60,9 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		"source-control": operationPayload{"pull"}, "update-control": operationPayload{"reset"},
 		"action": jobActionPayload{"x;y"}, "first-start-job-status": jobPayload{"../etc"},
 		"first-start-reconcile": reconcilePayload{""},
+		"services-set":          modePayload{"demo", "maybe"}, "services-split": splitPayload{"stale"},
+		"services-replace": replacePayload{revision: strings.Repeat("a", 64), application: "../etc", content: "{}"},
+		"services-remove":  removePayload{revision: strings.Repeat("a", 64)},
 	} {
 		if _, err := runExecute(t, app, name, request); err == nil {
 			t.Errorf("%s accepted", name)

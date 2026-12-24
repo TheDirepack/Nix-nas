@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
 )
 
 type action struct {
@@ -38,7 +40,7 @@ func usage(out io.Writer, name string) {
 func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
 
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ ensures res == 0 || res == 1 || res == 2
+// @ ensures res == 0 || res == 1 || res == 2 || res == exitUncertain
 func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run func(string, payload) error) (res int) {
 	if len(args) != 0 && isHelp(args[0]) {
 		usage(stdout, "")
@@ -87,9 +89,26 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "nas-cockpit-api: "+err.Error())
-		return 1
+		return failureStatus(err)
 	}
 	return 0
+}
+
+// exitUncertain says that the appliance may have changed. The page offers no
+// blind retry then.
+const exitUncertain = 3
+
+// failureStatus tells a refused request, which changed nothing, from a failure
+// after a change.
+//
+// @ trusted
+// @ ensures res == 1 || res == exitUncertain
+// @ decreases _
+func failureStatus(err error) (res int) {
+	if errors.As(err, new(*cockpitapi.UncertainError)) {
+		return exitUncertain
+	}
+	return 1
 }
 
 // @ ghost
@@ -104,6 +123,11 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 // @ 		name == "action" ||
 // @ 		name == "source-control" ||
 // @ 		name == "update-control" ||
+// @ 		name == "services-document" ||
+// @ 		name == "services-set" ||
+// @ 		name == "services-replace" ||
+// @ 		name == "services-remove" ||
+// @ 		name == "services-split" ||
 // @ 		name == "serve"
 // @ }
 
