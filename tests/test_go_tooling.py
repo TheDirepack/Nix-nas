@@ -278,7 +278,7 @@ class GoToolingTests(unittest.TestCase):
                 "session.go",
                 "systemd.go",
             },
-            "internal/reconcilerule": {"rollback.go", "state.go"},
+            "internal/reconcilerule": {"rollback.go", "state.go", "units.go"},
         }
         go = ROOT / "go"
         for package, files in minimum_files.items():

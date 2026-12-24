@@ -8,6 +8,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/reconcilerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
@@ -53,13 +54,17 @@ func AffectedUnit(relative string, quadlet bool) (string, error) {
 	if !IsQuadlet(relative) || !strings.HasPrefix(relative, "nas-v2-") || !nativerule.SafeSystemdUnitToken(relative) {
 		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)
 	}
-	suffix := filepath.Ext(relative)
-	name := strings.TrimSuffix(relative, suffix)
-	switch suffix {
-	case ".network", ".pod", ".volume", ".image", ".build":
-		name += "-" + suffix[1:]
+	return quadletUnit(relative), nil
+}
+
+// quadletUnit names the unit that the Quadlet generator writes for a source.
+func quadletUnit(source string) string {
+	suffix := filepath.Ext(source)
+	name := strings.TrimSuffix(source, suffix)
+	if suffix != ".container" && suffix != ".kube" {
+		name += "-" + strings.TrimPrefix(suffix, ".")
 	}
-	return name + ".service", nil
+	return name + ".service"
 }
 
 const DefaultTimeout = 180 * time.Second
@@ -80,4 +85,23 @@ func IsQuadlet(name string) bool {
 	default:
 		return false
 	}
+}
+
+// CheckDefinitions refuses two generated files that define one unit. systemd
+// would use the first that it finds, for example a readiness gate in place of an
+// application.
+func CheckDefinitions(units, quadlets []string) error {
+	var defined []string
+	for _, name := range units {
+		if !strings.Contains(name, "/") {
+			defined = append(defined, name)
+		}
+	}
+	for _, source := range quadlets {
+		defined = append(defined, quadletUnit(source))
+	}
+	if i := reconcilerule.Repeated(defined); i >= 0 {
+		return fmt.Errorf("two generated files define the unit %s; rename one of the applications", defined[i])
+	}
+	return nil
 }

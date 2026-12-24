@@ -200,6 +200,14 @@ func sortProjectionLinks(links []unitplan.Link) {
 	slices.SortFunc(links, func(a, b unitplan.Link) int { return strings.Compare(a.Target, b.Target) })
 }
 
+func linkTargets(links []unitplan.Link) []string {
+	targets := make([]string, 0, len(links))
+	for _, link := range links {
+		targets = append(targets, link.Target)
+	}
+	return targets
+}
+
 func applySourceWatches(ctx context.Context, projection *Systemd, networkRaw []byte, options Options, analyzer string) error {
 	var state struct {
 		Services map[string]systemd.WatchedService
@@ -274,6 +282,9 @@ func SystemdFiles(ctx context.Context, raw []byte, network appmodel.Network, opt
 		return nil, err
 	}
 	if err := applySourceWatches(ctx, &projection, raw, options, tools.Analyzer); err != nil {
+		return nil, err
+	}
+	if err := unitplan.CheckDefinitions(linkTargets(projection.Manifest.Links), linkTargets(projection.Manifest.QuadletLinks)); err != nil {
 		return nil, err
 	}
 	if err := VerifySystemd(ctx, tools, projection.Files, false); err != nil {

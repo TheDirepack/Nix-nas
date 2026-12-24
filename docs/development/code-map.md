@@ -61,7 +61,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `claimrule`, `workloadrule` | paths, devices, networks, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
 | `generationrule`, `guardrule` | which generation is published, kept or restored, and when a change is rolled back |
-| `reconcilerule` | the state of a unit and what a rollback does to it |
+| `reconcilerule` | the state of a unit, what a rollback does to it, and that one file defines it |
 
 ## Managed Services V2
 

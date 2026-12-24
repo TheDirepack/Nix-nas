@@ -74,6 +74,7 @@ internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending
 internal/reconcilerule rollback Restore RollsBack
 internal/reconcilerule state Observed Recover Running Stable
+internal/reconcilerule units Repeated
 internal/restorerule gate CompatibleVersion Prune SupportedFormat digits prefix
 internal/restorerule member Member MemberKey
 internal/restorerule payload FirstFailure Resolve SameSet TopLevel Unique

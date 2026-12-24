@@ -37,7 +37,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Sources of truth: "Syncthing owns its runtime configuration; the reconciler modifies only reserved `nas-*` objects." | `identityrule`, `identityplan` | IDN-02, IDN-06, IDN-09, IDN-12 |
 | Sources of truth: "Authentik owns human identities, passwords, MFA, groups …" (what the reconciler may change there) | `identityrule`, `identityplan` | IDN-01, IDN-04, IDN-05, IDN-08, IDN-09..11 |
 | Mutable appliance state: `nas-state` "guarded restore boundary" (Go file I/O, HMAC check and per-authority replace) | `nasstate`, `stateio` | STATE-01, STATE-03..06 |
-| Managed Services file transactions and publication: file creation, authority snapshot, rollback | `rootedfs`, `documentrule`, `generationrule`, `guardrule`, `reconcilerule`, `nativerule`, `internal/statefile` | V2-01, V2-04, V2-05, V2-14, V2-22 to V2-27, V2-29 |
+| Managed Services file transactions and publication: file creation, authority snapshot, rollback | `rootedfs`, `documentrule`, `generationrule`, `guardrule`, `reconcilerule`, `nativerule`, `internal/statefile` | V2-01, V2-04, V2-05, V2-14, V2-22 to V2-29 |
 
 ### 1.2 Enforced elsewhere (out of Gobra scope)
 
@@ -182,6 +182,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-V2-25 | Restored desired state | `generationrule.Restore`, called by `history.restore` | the restored revision is one that worked. The one before the last is taken only when the last one failed with its own files. An edit after the failed apply is never overwritten (`current \|\| attempted`). | `history` compares the files and moves the Git references | A |
 | GOBRA-V2-26 | Guard transitions | `guardrule.Arm`, `Cancel`, `Collect`, `Condition`, `Superseded`, called by `guard` | arming needs no earlier guard that can act; a confirmation counts only while the rollback is armed and neither runs nor failed; a guard is orphaned only without a timer, a service and a running apply; a timer of an earlier arming claims nothing | `guard` holds its lock, reads systemd and writes the record | A |
 | GOBRA-V2-27 | Rollback of units | `reconcilerule.RollsBack`, `Restore`, `Observed`, `Running`, `Stable`, `Recover`, called by `reconcile` | a unit that does not start ends an apply that has an applied state to return to; the rollback starts only units that ran before, and only when their former files are linked; it stops only units that did not run; an unknown state is reported and never acted on; a failed unit is never started again silently | the output of `systemctl`; the order of the steps and the restore of the links are unverified | A |
+| GOBRA-V2-28 | One file for each unit | `reconcilerule.Repeated`, behind `unitplan.CheckDefinitions` in `projection` | no two entries of the checked list are equal | `unitplan.quadletUnit` gives the unit name of a Quadlet source | A |
 | GOBRA-V2-29 | Edited desired state | `documentrule.Edit`, called by `editor` | an edit is accepted exactly when it names the present revision, or when neither a state nor a revision exists | the editor holds the lock of the authority | A |
 
 ### 2.5 Unlock API, Cockpit dispatcher and setup

@@ -230,10 +230,6 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 // pythonBuild adds the image build of a Python application and returns the hash
 // of its source, which restarts the application when it changes.
 func (projector *systemdProjector) pythonBuild(id string, runtime systemd.Runtime) (string, error) {
-	// Quadlet names the unit of nas-v2-<id>.build nas-v2-<id>-build.service.
-	if _, taken := projector.effective.Services[id+"-build"]; taken {
-		return "", fmt.Errorf("service %q takes the unit name of the image build of Python service %q", id+"-build", id)
-	}
 	source, err := appsource.ReadPython(projector.options.AppRoot, id, runtime.Source)
 	if err != nil {
 		return "", err
@@ -568,7 +564,11 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 			continue
 		}
 		before := projector.snapshot()
-		if err := projector.addService(id, projector.effective.Services[id]); err != nil {
+		err := projector.addService(id, projector.effective.Services[id])
+		if err == nil {
+			err = unitplan.CheckDefinitions(slices.Collect(maps.Keys(projector.links)), slices.Collect(maps.Keys(projector.quadletLinks)))
+		}
+		if err != nil {
 			if options.Tolerated == nil || !options.Tolerated(id) {
 				return result, fmt.Errorf("service %q: %w", id, err)
 			}

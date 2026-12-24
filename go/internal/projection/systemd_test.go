@@ -33,15 +33,28 @@ func pythonFixture(t *testing.T, files ...string) (appRoot, directory string) {
 	return appRoot, directory
 }
 
-func TestPythonBuildUnitNameIsReserved(t *testing.T) {
+func TestApplicationsCannotDefineOneUnitTwice(t *testing.T) {
 	appRoot, directory := pythonFixture(t)
-	input := strings.NewReplacer("SOURCE", directory).Replace(`{"services":{
+	builds := strings.NewReplacer("SOURCE", directory).Replace(`{"services":{
 		"demo":{"name":"Demo","runtime":{"type":"python","image":"python:3-slim","source":"SOURCE","uid":1500,"gid":1500,"entrypoint":{"module":"demo"}},"workload":{"kind":"daemon"}},
 		"demo-build":{"name":"Other","runtime":{"type":"oci","image":"example"},"workload":{"kind":"daemon"}}},
 		"derived":{"runtime":{"demo":{"ownerUnit":"nas-v2-demo.service"},"demo-build":{"ownerUnit":"nas-v2-demo-build.service"}}}}`)
-	_, err := ProjectSystemd([]byte(input), Options{Output: t.TempDir(), AppRoot: appRoot})
-	if err == nil || !strings.Contains(err.Error(), "takes the unit name of the image build") {
-		t.Fatalf("error = %v", err)
+	// The gate would stand before the container and take its name.
+	gates := `{"services":{
+		"demo":{"name":"Demo","runtime":{"type":"oci","image":"example"},"workload":{"kind":"daemon","activation":"persistent"},"readiness":{"probes":[{"type":"systemd"}]}},
+		"ready-demo":{"name":"Other","runtime":{"type":"oci","image":"example"},"workload":{"kind":"daemon"}}},
+		"derived":{"runtime":{"demo":{"ownerUnit":"nas-v2-demo.service"},"ready-demo":{"ownerUnit":"nas-v2-ready-demo.service"}}}}`
+	for unit, input := range map[string]string{"nas-v2-demo-build.service": builds, "nas-v2-ready-demo.service": gates} {
+		options := Options{Output: t.TempDir(), AppRoot: appRoot, Runner: "/bin/nas-v2", Systemctl: "/bin/systemctl"}
+		if _, err := ProjectSystemd([]byte(input), options); err == nil || !strings.Contains(err.Error(), "define the unit "+unit) {
+			t.Errorf("%s: error = %v", unit, err)
+		}
+		skipped := ""
+		options.Output = t.TempDir()
+		options.Tolerated = func(id string) bool { skipped = id; return true }
+		if _, err := ProjectSystemd([]byte(input), options); err != nil || skipped == "demo" {
+			t.Errorf("%s: tolerant projection skipped %q: %v", unit, skipped, err)
+		}
 	}
 }
 

@@ -6,3 +6,4 @@ check_mutation state 's/^\tif state == "inactive" {/\tif state == "inactive" || 
 check_mutation rollback 's/return failed \&\& (applied || cancelled)/return failed \&\& applied/' 'res == (failed && (applied || cancelled))'
 check_mutation rollback 's/^\tif !linked {/\tif false {/' 'res == StepStart ==> RunningSpec(prior) && !runs(prior, now, activated) && linked'
 check_mutation rollback 's/^\tif !Stable(now) \&\& !starting {/\tif false {/' 'now == "" ==> res == StepUnverified'
+check_mutation units 's/if units\[k\] == units\[n\] {/if false {/' 'units[i] != units[n]' 'Loop invariant might not be preserved'
