@@ -314,6 +314,8 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	mustOK(t, err)
 	second, err := passwordVerifier(plan, keepass)
 	mustOK(t, err)
+	_, err = passwordVerifier(&accountPlan{Accounts: []*planAccount{{Username: mustUser(t, "bob")}}}, keepass)
+	mustErr(t, err, "needs an account password")
 	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != secret.VerifierAlgorithm {
 		t.Fatalf("%+v %+v", first, second)
 	}

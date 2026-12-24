@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 
 // VerifierAlgorithm names the only accepted journal password verifier: scrypt
 // over the SHA-256 of length-prefixed fields.
-const VerifierAlgorithm = "fields-sha256-scrypt-n32768-r8-p1"
+const VerifierAlgorithm = "fields-sha256-scrypt-n131072-r8-p1"
 
 // AccountPassword binds a non-secret username to its secret password.
 type AccountPassword struct {
@@ -163,14 +164,15 @@ func verifierDigest(keepass Secret, accounts []AccountPassword, salt []byte) (re
 	writeInputs(h, keepass, accounts)
 	material := h.Sum(nil)
 	defer zero(material)
-	key, err := scrypt.Key(material, salt, 1<<15, 8, 1, 32)
+	key, err := scrypt.Key(material, salt, 1<<17, 8, 1, 32)
 	if err != nil {
 		return "", fmt.Errorf("secret: scrypt: %w", err)
 	}
 	return hex.EncodeToString(key), nil
 }
 
-// NewVerifier salts and derives a fresh journal verifier.
+// NewVerifier salts and derives a fresh journal verifier. It refuses to cover
+// the KeePass password alone: a guess would then need no account password.
 //
 // @ requires acc(keepass.Inner().Mem(), 1/16)
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
@@ -178,9 +180,13 @@ func verifierDigest(keepass Secret, accounts []AccountPassword, salt []byte) (re
 // @ ensures acc(keepass.Inner().Mem(), 1/16)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
 // @ ensures forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ ensures len(accounts) == 0 ==> err != nil
 // @ ensures err == nil ==> res.Algorithm == VerifierAlgorithm && len(res.Salt) == 32 && len(res.Digest) == 64
 // @ decreases
 func NewVerifier(keepass KeePassPassword, accounts []AccountPassword) (res Verifier, err error) {
+	if len(accounts) == 0 {
+		return Verifier{}, errors.New("secret: a verifier needs an account password")
+	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return Verifier{}, fmt.Errorf("secret: random source: %w", err)

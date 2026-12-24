@@ -324,7 +324,7 @@ func TestVerifierBindsEveryField(t *testing.T) {
 	for _, field := range []string{VerifierAlgorithm, "keepass database passphrase ✓", "nasadmin", "administrator-password", "älice", "p\"w\\é😀\x7f"} {
 		fmt.Fprintf(h, "%d:%s", len(field), field)
 	}
-	key, err := scrypt.Key(h.Sum(nil), salt, 1<<15, 8, 1, 32)
+	key, err := scrypt.Key(h.Sum(nil), salt, 1<<17, 8, 1, 32)
 	if err != nil || got != hex.EncodeToString(key) {
 		t.Fatalf("digest %s, want %x (%v)", got, key, err)
 	}
