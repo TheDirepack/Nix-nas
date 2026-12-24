@@ -40,7 +40,7 @@ A command that is none of these belongs in the NixOS configuration as a unit.
 
 The program must listen on all addresses of its container, `0.0.0.0`. `target.port` is the port inside the container, so several applications can use the same one. Only the reverse proxy can reach it.
 
-The first build needs an internet connection. Later starts use the image layers that are already there and take a newer base image when the registry can be reached. A change in the source builds a new image and restarts the application.
+The first build needs an internet connection. It reaches public addresses only, so a package server in your home network does not work. Later starts use the image layers that are already there and take a newer base image when the registry can be reached. A change in the source builds a new image and restarts the application.
 
 - To stay on one Python version, set `runtime.image`, for example to `docker.io/library/python:3.14-slim`.
 - To write to a storage resource, set `runtime.uid` to the user that owns it. The application never runs as `root`.
@@ -65,7 +65,7 @@ Write the values into the file: `${NAME}` is refused. `credentials` can only nam
 
 ## Before you save
 
-If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, and extra rights such as the network of the NAS, a graphics card or additional capabilities. `nas-v2 validate` prints the same list as `review`.
+If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses or to ports of the NAS, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
 
 Whoever can edit applications can give an application any of these rights, and so controls the whole NAS. Only members of `nas_admin` can do that. There is no editor with fewer rights.
 

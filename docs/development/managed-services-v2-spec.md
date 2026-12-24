@@ -429,6 +429,26 @@ Modes:
 - `isolated`;
 - `none`.
 
+The address of the destination decides what an isolated workload reaches, not
+the port of the NAS: on a home network the internet and the devices are behind
+the same one. `firewallrule.LocalBlocks` lists the IPv4 addresses that are not
+public (GOBRA-FW-06).
+
+| `outboundDefault` | `lanAccess` | public IPv4 | local IPv4 | IPv6 |
+|---|---|---|---|---|
+| `allow` (default) | `false` (default) | yes | no | no |
+| `allow` | `true` | yes | yes | yes |
+| `deny` | `true` | no | yes | no |
+| `deny` | `false` | no | no | no |
+
+`allowedEgress` opens its destinations in every row, also inside the local
+ranges. No setting opens the NAS itself or another application. V2 networks have
+no IPv6; the last column is for a workload that adds an address on its own.
+
+Podman's default network has a zone and policies of its own in the same
+projection, with the first row and port 53 of the host. Image builds and
+containers that an administrator starts by hand use it.
+
 `allowedHostPorts` opens host ports to an isolated workload over both TCP and
 UDP. It may include the web front door (80 and 443) so a workload can reach
 Caddy, but never SSH (22) or mDNS (5353); either is rejected with
@@ -447,6 +467,11 @@ server to ask. The firewalld policies drop everything else that it sends.
 Those policies select a workload by the zone of its bridge. Netavark would put
 the subnet of each network into firewalld's `trusted` zone, which wins over that
 zone, so the appliance runs Netavark without access to the system bus.
+
+Neither firewalld nor the isolation of Netavark looks at a connection that Podman
+redirected to a published port. The chain `published-ports` of
+`nas-loopback-guard` therefore drops such connections when they come from a
+container.
 
 Direct OCI, Python, Quadlet and Compose services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
@@ -538,4 +563,4 @@ Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstre
 
 Cockpit edits one application at a time. It sends the draft to `nas-managed-services-control review-document`, which compiles it without saving. If the draft adds access that the saved state does not have, Cockpit lists it and asks before it writes the file with the expected revision and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.
 
-The list comes from `v2spec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, host networking, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139).
+The list comes from `v2spec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.
