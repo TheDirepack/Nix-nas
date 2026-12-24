@@ -11,8 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 )
 
 func TestMulticallRejectsUnknownCommandsAndApplets(t *testing.T) {
@@ -50,10 +51,10 @@ func TestCLIUsesDesiredAuthorityPrecedence(t *testing.T) {
 	} {
 		t.Setenv("NAS_V2_DESIRED", tc.desired)
 		t.Setenv("NAS_V2_SPEC", tc.legacy)
-		if got := initialOfflineOptions().spec; got != tc.want {
+		if got := compiler.InstalledOptions().Spec; got != tc.want {
 			t.Errorf("offline authority = %q, want %q", got, tc.want)
 		}
-		if got := defaultManagedApply().spec; got != tc.want {
+		if got := apply.Installed().Spec; got != tc.want {
 			t.Errorf("reconcile authority = %q, want %q", got, tc.want)
 		}
 	}
@@ -284,8 +285,8 @@ func TestApplyCLIUsesConfiguredFirewalldAndPlatformParent(t *testing.T) {
 	for _, enabled := range []string{"0", "1"} {
 		t.Run(enabled, func(t *testing.T) {
 			t.Setenv("NAS_V2_FIREWALLD_ENABLED", enabled)
-			options := defaultManagedApply()
-			if options.vlanParent != "eno2" || options.lanZone != "fixture-lan" || options.output.firewalld != firewall {
+			options := apply.Installed()
+			if options.VLANParent != "eno2" || options.LANZone != "fixture-lan" || options.Output.Firewalld != firewall {
 				t.Fatalf("configuration merged unexpected host settings: %+v", options)
 			}
 			var stdout, stderr bytes.Buffer
@@ -314,22 +315,4 @@ func TestApplyCLIRejectsLegacyPositionalAuthority(t *testing.T) {
 	if status != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "takes only options") {
 		t.Fatalf("unexpected treatment of positional authority: %d, %s, %s", status, &stdout, &stderr)
 	}
-}
-
-func TestWaitForPollHonorsIntervalAndCancellation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		waitForPoll(t.Context(), 500*time.Millisecond)
-		if elapsed := time.Since(start); elapsed != 500*time.Millisecond {
-			t.Fatalf("interval elapsed %v", elapsed)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		time.AfterFunc(time.Second, cancel)
-		start = time.Now()
-		waitForPoll(ctx, time.Minute)
-		if elapsed := time.Since(start); elapsed != time.Second {
-			t.Fatalf("cancellation elapsed %v", elapsed)
-		}
-	})
 }

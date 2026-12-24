@@ -20,9 +20,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const (
@@ -129,7 +129,7 @@ func ConfigFromEnv() (Config, error) {
 		RequireEnrollment:      os.Getenv("NAS_REQUIRE_INSTALLATION_ENROLLMENT") == "1",
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
-		ManagedServicesDesired: envString("NAS_V2_DESIRED", v2request.DefaultAuthority),
+		ManagedServicesDesired: envString("NAS_V2_DESIRED", documentrule.DefaultAuthority),
 		JobRetainCount:         int(retainCount),
 		JobRetainSeconds:       retainSeconds,
 		CommandTimeout:         time.Duration(timeout) * time.Second,

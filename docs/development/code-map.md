@@ -38,11 +38,11 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
-| `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
+| `nas-v2` | see below | Managed Services V2 |
 
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `peercred` (the user at the other end of a socket), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
-## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
+## Verified rules (`go/internal/*rule`)
 
 These packages take facts and return a decision. They do no I/O. Another package gathers the facts and acts on the answer. Put a new decision here and a new grammar for input in `inputrule`; do not write a regular expression.
 
@@ -58,24 +58,44 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
-| `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
+| `documentrule` | names and size of the desired-state files, and which edit is accepted |
+| `claimrule`, `workloadrule` | paths, devices, networks, routes and units of applications |
+| `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
+| `generationrule`, `guardrule` | which generation is published, kept or restored, and when a change is rolled back |
+| `reconcilerule` | the state of a unit, what a rollback does to it, and that one file defines it |
 
-## Managed Services V2 (`go/cmd/nas-v2/`)
+## Managed Services V2
 
-| Files | Purpose |
+`go/cmd/nas-v2/` parses the arguments of each command and writes its result. The work is in `go/internal`, in layers that `scripts/check-architecture-boundary.py` enforces ([ADR-0005](adr-0005-application-packages.md)).
+
+| Foundation | Purpose |
 |---|---|
-| `main.go`, `control.go`, `editor*.go` | The names of the binary, the control commands, and edits with a revision |
-| `bootstrap.go`, `history.go`, `source_watch.go` | First files, Git history, watched sources |
-| `editor_status.go`, `milestones.go` | How far the desired state of each application got |
-| `compile.go`, `apply*.go`, `guard.go`, `readiness.go` | Offline compile, apply with rollback, readiness gates |
-| `generation.go`, `activation.go`, `cleanup.go` | Generations and their removal |
-| `source_admission.go`, `native_validation.go` | What a Quadlet, Compose or VM source may contain |
-| `systemd_*.go`, `quadlet_projection.go`, `python_projection.go`, `compose_*.go`, `libvirt*.go`, `session*.go` | One runtime each |
-| `network_projection.go`, `podman_network.go`, `firewall.go`, `firewall_store.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
-| `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
-| `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
+| `appspec`, `compiler` | Parse, validate and normalize the documents; compile them for this host |
+| `desiredstate` | Reads and replaces the desired-state files under a lock |
+| `appmodel`, `unitplan` | Typed view of the compiled state; units, links and time limits of a generation |
+| `appsource` | What a Quadlet, Compose or VM source may contain |
+| `unittext` | Values, paths and sections of unit files |
+| `generation`, `rootedfs`, `statefile` | Generations and their links, files beneath a root, state files |
+| `nativetool`, `readiness` | Starts of native programs, probes of applications |
 
-`v2spec` parses, validates and normalizes the documents; `v2store` reads and replaces the files under a lock.
+| Adapter | Native tool |
+|---|---|
+| `podman` | Containers, Compose projects, Python images, networks, sessions |
+| `systemd` | Units, drop-ins, source watches |
+| `libvirt` | Domain of a virtual machine, its start and stop |
+| `firewalld`, `nmstate` | Zones and policies; VLANs |
+| `caddy`, `authentik` | Routes; the blueprint of the applications |
+| `platform` | Accelerators of this host |
+
+| Workflow | Purpose |
+|---|---|
+| `appbackup` | Backup list, preparation, clean-up, recovery set and check |
+| `projection` | All files of one generation, and their check by the native tools |
+| `reconcile` | Moves systemd from one generation to the next, and back |
+| `guard` | Rollback of a change that is not confirmed in time |
+| `history`, `editor` | Git history of the desired state; edits with a revision |
+| `apply` | Compiles and publishes a generation |
+| `control` | Status and control of the applications |
 
 An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 

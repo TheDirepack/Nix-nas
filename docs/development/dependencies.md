@@ -112,7 +112,7 @@ documented API of Authentik does not cover:
 - The script uses the settings and the database role of the server. It therefore
   runs as the user `authentik`, after the migrations, and while PostgreSQL runs.
 - The blueprints keep the format `version: 1`, and the models and fields that
-  `authentik/blueprints/` and `go/cmd/nas-v2/blueprint*.go` name.
+  `authentik/blueprints/` and `go/internal/authentik` name.
 - `nas-identity-sync` uses the REST API v3 (`go/internal/identity`).
 
 The VM test is the qualification: sign-in, groups, routes, an applied blueprint

@@ -10,8 +10,6 @@ import (
 	"syscall"
 )
 
-const maxEffectiveBytes = 64 << 20
-
 func run(ctx context.Context, name string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	switch filepath.Base(name) {
 	case "nas-v2":

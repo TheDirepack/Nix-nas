@@ -11,11 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
-func documentBudget(t *testing.T, document string) applyBudget {
+func documentBudget(t *testing.T, document string) unitplan.Budget {
 	t.Helper()
-	var budget applyBudget
+	var budget unitplan.Budget
 	raw := projectionOutput(t, 0, `{"document":`+document+`,"previous":{}}`, "apply-budget", "--document-stdin")
 	if err := json.Unmarshal([]byte(raw), &budget); err != nil {
 		t.Fatal(raw, err)
@@ -96,8 +99,8 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 	if err := os.WriteFile(desired, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	read := func() applyBudget {
-		var budget applyBudget
+	read := func() unitplan.Budget {
+		var budget unitplan.Budget
 		raw := projectionOutput(t, 0, "", "apply-budget", "--desired", desired, "--state", state)
 		if err := json.Unmarshal([]byte(raw), &budget); err != nil {
 			t.Fatal(raw, err)
@@ -120,7 +123,7 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 		if err := os.WriteFile(desired, []byte(broken), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if budget := read(); budget.TransactionSeconds != guardLimitSeconds || budget.CommandSeconds != 900 ||
+		if budget := read(); budget.TransactionSeconds != appmodel.GuardLimitSeconds || budget.CommandSeconds != 900 ||
 			budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(broken))) {
 			t.Fatalf("%s: no guard for a refused document: %+v", broken, budget)
 		}
@@ -130,33 +133,6 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 	}
 	if message := projectionOutput(t, 1, "", "apply-budget", "--desired", desired, "--state", state); !strings.Contains(message, "previous activation budget") {
 		t.Fatalf("diagnostic %q", message)
-	}
-}
-
-func TestChangedAuthorityIsRejectedBeforeCompilation(t *testing.T) {
-	revision := strings.Repeat("a", 64)
-	packet := filepath.Join(t.TempDir(), "budget.json")
-	if err := checkBudgetRevision(revision, ""); err != nil {
-		t.Fatalf("no packet must disable the check: %v", err)
-	}
-	for _, digest := range []string{strings.Repeat("0", 64), ""} {
-		body, _ := json.Marshal(map[string]string{"desiredSha256": digest})
-		if err := os.WriteFile(packet, body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := checkBudgetRevision(revision, packet); err == nil || !strings.Contains(err.Error(), "changed after apply budgeting") {
-			t.Fatalf("stale digest %q accepted: %v", digest, err)
-		}
-	}
-	body, _ := json.Marshal(map[string]string{"desiredSha256": revision})
-	if err := os.WriteFile(packet, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkBudgetRevision(revision, packet); err != nil {
-		t.Fatalf("matching digest rejected: %v", err)
-	}
-	if err := checkBudgetRevision(revision, filepath.Join(filepath.Dir(packet), "missing.json")); err == nil {
-		t.Fatal("a missing budget packet must fail closed")
 	}
 }
 

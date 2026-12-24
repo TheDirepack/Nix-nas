@@ -1,0 +1,10 @@
+# shellcheck shell=bash
+check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'
+check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (recordExists ? (state == RollbackArmed && commandMatches) : fromRecoveryHook)'
+check_mutation rollback 's/ || !recordExists \&\& !fromRecoveryHook {/ {/' 'claimed == (recordExists ? (state == RollbackArmed && commandMatches) : fromRecoveryHook)'
+check_mutation transition 's/return expected != "" \&\& expected != armedAt/return expected != ""/' 'res == (expected != "" && expected != armedAt)'
+check_mutation transition '/^func Arm(/,/^}/ s/ \&\& (state != RollbackArmed || !orphaned) {/ \&\& state != RollbackArmed {/' '(state == RollbackArmed && orphaned)'
+check_mutation transition '/^func Arm(/,/^}/ s/^\tif timer {/\tif false {/' 'res == OK ==> !serviceActive && !serviceFailed && !timer'
+check_mutation transition '/^func Cancel(/,/^}/ s/^\tif serviceActive {/\tif serviceActive \&\& serviceFailed {/' '(res == OK) == (state == RollbackArmed && !serviceActive && !serviceFailed)'
+check_mutation transition '/^func Collect(/,/^}/ s/^\tif serviceActive {/\tif false {/' 'res == OK ==> !serviceActive'
+check_mutation transition 's/ \&\& f.ServiceAbsent \&\& !f.ApplyLive:/ \&\& f.ServiceAbsent:/' 'res == Orphaned ==> !f.ApplyLive && !f.OwnerUnknown'

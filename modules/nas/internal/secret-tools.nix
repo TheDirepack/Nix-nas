@@ -49,10 +49,19 @@ let
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
       export NAS_V2_TEST_EXAMPLES=${../../../spec/managed-services/examples}
     '';
+    # buildGoModule tests only the command, not the packages that it consists of.
+    # The build sandbox refuses the setgid bit that the tests of oplock need.
+    postCheck = ''
+      mkdir -p ../schemas ../spec/managed-services
+      ln -s "$NAS_V2_TEST_SCHEMA" ../schemas/managed-services-v3.schema.json
+      ln -s "$NAS_V2_TEST_EXAMPLES" ../spec/managed-services/examples
+      go list -deps ./cmd/nas-v2 | grep '^github.com/TheDirepack/Nix-nas/go/internal/' | grep -v '/oplock$' |
+        xargs go test -short
+    '';
     ldflags = [
       "-s"
       "-w"
-      "-X main.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
+      "-X github.com/TheDirepack/Nix-nas/go/internal/compiler.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
     ];
     meta.mainProgram = "nas-v2";
   };

@@ -12,7 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const applianceFixture = "testdata/appliance"
@@ -21,7 +24,7 @@ const installedApps = "/var/lib/nas-control/apps"
 
 // referenceAppliance compiles testdata/appliance and returns the options that
 // project it. Real systemd, Quadlet and Caddy validators are used when installed.
-func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
+func referenceAppliance(t *testing.T) (apply.Apply, map[string]any) {
 	t.Helper()
 	root, desired, schema, _ := applyCLIFixture(t)
 	if err := os.CopyFS(root, os.DirFS(applianceFixture)); err != nil {
@@ -39,13 +42,13 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	t.Setenv("NAS_V2_VLAN_PARENT", "eno2")
 	t.Setenv("NAS_V2_VIRT_XML_VALIDATE_BIN", v2TestExecutable(t, "true"))
 
-	options := defaultManagedApply()
+	options := apply.Installed()
 	accept := v2TestExecutable(t, "true")
-	options.validators.quadlet = cmp.Or(os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"), "/usr/lib/systemd/system-generators/podman-system-generator")
-	if _, err := os.Stat(options.validators.quadlet); err != nil {
-		options.validators.quadlet = accept
+	options.Validators.Quadlet = cmp.Or(os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"), "/usr/lib/systemd/system-generators/podman-system-generator")
+	if _, err := os.Stat(options.Validators.Quadlet); err != nil {
+		options.Validators.Quadlet = accept
 	} else if analyzer, err := exec.LookPath("systemd-analyze"); err == nil {
-		options.validators.analyzer = analyzer
+		options.Validators.Analyzer = analyzer
 		units := t.TempDir()
 		for _, name := range []string{"console.service", "foreign.service", "libvirtd.service", "nas-protected-services.target", "nas-managed-services-reconcile.service"} {
 			body := "[Service]\nExecStart=" + accept + "\n"
@@ -59,17 +62,17 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 		t.Setenv("SYSTEMD_UNIT_PATH", units+":")
 	}
 	if caddy, err := exec.LookPath("caddy"); err == nil {
-		options.caddy.executable = caddy
+		options.Caddy.Executable = caddy
 	}
-	options.systemd.runner = accept
-	options.systemd.systemctl = "/bin/systemctl"
-	options.systemd.podman = "/bin/podman"
-	options.systemd.virsh = "/bin/virsh"
-	snapshot, err := v2store.Read(desired)
+	options.Systemd.Runner = accept
+	options.Systemd.Systemctl = "/bin/systemctl"
+	options.Systemd.Podman = "/bin/podman"
+	options.Systemd.Virsh = "/bin/virsh"
+	snapshot, err := desiredstate.Read(desired)
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&reconcileState{}))
+	effective, _, err := apply.Compile(snapshot, options.Options, options.Tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +94,13 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 // systemd, Quadlet and Caddy validators check it wherever they are installed.
 func TestReferenceApplianceProjection(t *testing.T) {
 	options, effective := referenceAppliance(t)
-	files, err := collectApplyFiles(t.Context(), options, effective)
+	files, err := apply.Files(t.Context(), options, effective)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var published strings.Builder
 	for _, file := range files {
-		if file.Path == options.output.effective {
+		if file.Path == options.Output.Effective {
 			continue
 		}
 		fmt.Fprintf(&published, "-- %s %04o --\n%s", file.Path, file.Mode, file.Data)
@@ -106,19 +109,19 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var identity blueprintEffective
+	var identity authentik.State
 	if err := json.Unmarshal(raw, &identity); err != nil {
 		t.Fatal(err)
 	}
-	blueprint, _, err := renderBlueprint(identity, "nas.test", blueprintManifest{})
+	blueprint, _, err := authentik.Render(identity, "nas.test", authentik.Manifest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fmt.Fprintf(&published, "-- Authentik blueprint --\n%s", blueprint)
 	placeholders := strings.NewReplacer(
-		options.systemd.appRoot, installedApps,
-		filepath.Dir(options.systemd.appRoot), "@ROOT@",
-		options.systemd.runner, "/bin/nas-v2",
+		options.Systemd.AppRoot, installedApps,
+		filepath.Dir(options.Systemd.AppRoot), "@ROOT@",
+		options.Systemd.Runner, "/bin/nas-v2",
 	)
 	got := regexp.MustCompile("[0-9a-f]{64}").ReplaceAllString(placeholders.Replace(published.String()), "@SHA256@")
 

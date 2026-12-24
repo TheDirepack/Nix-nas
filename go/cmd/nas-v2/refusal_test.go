@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 )
 
 // mutateDocument sets the value at a slash-separated path; a nil value deletes it.
@@ -28,6 +32,7 @@ func mutateDocument(t *testing.T, document map[string]any, path string, value an
 }
 
 type list = []any
+
 type fields = map[string]any
 
 // A projection reads a compiled document that another process wrote, so each
@@ -35,13 +40,13 @@ type fields = map[string]any
 func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 	options, effective := referenceAppliance(t)
 	accept := v2TestExecutable(t, "true")
-	options.validators = systemdValidationTools{analyzer: accept, quadlet: accept, libvirt: accept}
-	options.caddy.executable = accept
+	options.Validators = projection.ValidationTools{Analyzer: accept, Quadlet: accept, Libvirt: accept}
+	options.Caddy.Executable = accept
 	pristine, err := json.Marshal(effective)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside, apps := t.TempDir(), options.systemd.appRoot
+	outside, apps := t.TempDir(), options.Systemd.AppRoot
 	for _, name := range []string{"database/database.container", "media/compose.yaml", "sensor/domain.xml"} {
 		data, err := os.ReadFile(filepath.Join(apps, name))
 		if err != nil {
@@ -117,7 +122,7 @@ func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 				t.Fatal(err)
 			}
 			mutateDocument(t, altered, tc.path, tc.value)
-			_, err := collectApplyFiles(t.Context(), options, altered)
+			_, err := apply.Files(t.Context(), options, altered)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v: error = %v, want %q", tc.value, err, tc.want)
 			}
@@ -167,13 +172,41 @@ func TestBlueprintRefusesAlteredAuthorization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var state blueprintEffective
+			var state authentik.State
 			if err := json.Unmarshal(raw, &state); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := renderBlueprint(state, "nas.test", blueprintManifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, _, err := authentik.Render(state, "nas.test", authentik.Manifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v: error = %v, want %q", tc.value, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCheckSourcesReportsEveryRefusedService(t *testing.T) {
+	options, effective := referenceAppliance(t)
+	root := options.Systemd.AppRoot
+	if err := projection.CheckSources(effective, root); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"database/database.container": "[Container]\nImage=app:1\nPodmanArgs=--privileged\n",
+		"media/compose.yaml":          "services: {server: {image: app, privileged: true}}\n",
+		"sensor/domain.xml":           `<domain type="kvm"><name>other</name></domain>`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := projection.CheckSources(effective, root)
+	for _, want := range []string{`"database"`, "PodmanArgs", `"media"`, `sets "privileged"`, `"sensor"`, "another owner"} {
+		requireRefusal(t, err, want)
+	}
+}
+
+func requireRefusal(t *testing.T, err error, want string) {
+	t.Helper()
+	if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+		t.Fatalf("got %v, want %q", err, want)
 	}
 }

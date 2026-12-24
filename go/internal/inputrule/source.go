@@ -1,6 +1,6 @@
 package inputrule
 
-import "github.com/TheDirepack/Nix-nas/go/internal/v2policy"
+import "github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 
 /*@
 // gap holds for every byte that cannot be part of a key. It is wider than
@@ -36,7 +36,7 @@ requires 0 <= i && i <= len(s) && acc(known, _)
 decreases
 pure func foreignAt(s string, i int, known []string) bool {
 	return gapEnd(s, i) < keyEnd(s, i) && equalsAfter(s, keyEnd(s, i)) &&
-		!v2policy.ContainsSpec(known, s[gapEnd(s, i):keyEnd(s, i)])
+		!claimrule.ContainsSpec(known, s[gapEnd(s, i):keyEnd(s, i)])
 }
 
 ghost
@@ -90,7 +90,7 @@ func UnknownKey(s string, known []string) (from, to int) {
 			continue
 		}
 		after := skipGap(s, end)
-		if after < len(s) && s[after] == '=' && !v2policy.Contains(known, s[start:end]) {
+		if after < len(s) && s[after] == '=' && !claimrule.Contains(known, s[start:end]) {
 			return start, end
 		}
 	}

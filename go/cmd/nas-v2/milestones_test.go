@@ -10,13 +10,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/control"
+	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/editor"
+	"github.com/TheDirepack/Nix-nas/go/internal/generation"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 // observedAppliance is the reference appliance after one complete apply.
 type observedAppliance struct {
-	control managedControl
-	state   reconcileLifecycle
+	control control.Control
+	state   unitplan.Lifecycle
 	units   map[string]map[string]string
 	path    string
 	// rebooted means that no apply ran since the boot.
@@ -26,16 +31,16 @@ type observedAppliance struct {
 func applied(t *testing.T) *observedAppliance {
 	t.Helper()
 	options, installed := referenceAppliance(t)
-	options.spec = filepath.Join(filepath.Dir(options.systemd.appRoot), "services.yaml")
-	files, err := collectApplyFiles(t.Context(), options, installed)
+	options.Spec = filepath.Join(filepath.Dir(options.Systemd.AppRoot), "services.yaml")
+	files, err := apply.Files(t.Context(), options, installed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := v2store.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&reconcileState{}))
+	effective, _, err := apply.Compile(snapshot, options.Options, options.Tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,10 +57,10 @@ func applied(t *testing.T) *observedAppliance {
 			}
 		}
 	}
-	if err := os.Mkdir(filepath.Join(run, appliedLinkName), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(run, generation.AppliedLink), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"effective.json", appliedLinkName + "/effective.json"} {
+	for _, name := range []string{"effective.json", generation.AppliedLink + "/effective.json"} {
 		if err := os.WriteFile(filepath.Join(run, name), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -64,8 +69,8 @@ func applied(t *testing.T) *observedAppliance {
 	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\ncat "+appliance.path+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	appliance.control = managedControl{options: options.offlineOptions, effective: filepath.Join(run, "effective.json"),
-		reconciled: filepath.Join(run, appliedStateName), systemctl: systemctl}
+	appliance.control = control.Control{Options: options.Options, Effective: filepath.Join(run, "effective.json"),
+		Reconciled: filepath.Join(run, generation.AppliedState), Systemctl: systemctl}
 	for _, unit := range appliance.state.OwnedUnits {
 		appliance.units[unit] = map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
 			"ConditionResult": "no", "AssertResult": "no"}
@@ -97,8 +102,8 @@ func (appliance *observedAppliance) row(t *testing.T, id string) map[string]any 
 		t.Fatal(err)
 	}
 	if appliance.rebooted {
-		appliance.control.reconciled += ".absent"
-	} else if err := os.WriteFile(appliance.control.reconciled, raw, 0o600); err != nil {
+		appliance.control.Reconciled += ".absent"
+	} else if err := os.WriteFile(appliance.control.Reconciled, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var output strings.Builder
@@ -112,11 +117,11 @@ func (appliance *observedAppliance) row(t *testing.T, id string) map[string]any 
 	if err := os.WriteFile(appliance.path, []byte(output.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := appliance.control.status(t.Context())
+	result, err := appliance.control.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range result["services"].([]statusObject) {
+	for _, row := range result["services"].([]editor.Object) {
 		if row["id"] == id {
 			return row
 		}
@@ -134,7 +139,7 @@ func TestEveryExpectedUnitBelongsToAnApplication(t *testing.T) {
 		if row["verified"] != true {
 			t.Errorf("%s has no verified row", id)
 		}
-		for _, unit := range row["units"].([]statusObject) {
+		for _, unit := range row["units"].([]editor.Object) {
 			shown[unit["unit"].(string)] = true
 		}
 	}
@@ -143,7 +148,7 @@ func TestEveryExpectedUnitBelongsToAnApplication(t *testing.T) {
 			t.Errorf("the status hides %s", unit)
 		}
 	}
-	if result["milestones"].(statusObject)["converged"] != milestoneYes {
+	if result["milestones"].(editor.Object)["converged"] != "yes" {
 		t.Errorf("a sleeping application is reported as not converged: %v", result)
 	}
 }
@@ -196,18 +201,18 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 			appliance.state.Skipped = map[string]string{"camera": "no such device"}
 		}, "yes", "no", "no", "unknown", "Left out: no such device"},
 		{"apply stopped halfway", "camera", func(appliance *observedAppliance) {
-			raw, err := os.ReadFile(appliance.control.effective)
+			raw, err := os.ReadFile(appliance.control.Effective)
 			if err != nil {
 				t.Fatal(err)
 			}
-			appliance.control.effective = filepath.Join(t.TempDir(), "effective.json")
-			if err := os.WriteFile(appliance.control.effective, raw, 0o600); err != nil {
+			appliance.control.Effective = filepath.Join(t.TempDir(), "effective.json")
+			if err := os.WriteFile(appliance.control.Effective, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}, "yes", "no", "no", "unknown", "not applied completely"},
 		// /run is empty after a reboot; only the desired state survives it.
 		{"after a reboot", "camera", func(appliance *observedAppliance) {
-			appliance.control.effective = filepath.Join(t.TempDir(), "effective.json")
+			appliance.control.Effective = filepath.Join(t.TempDir(), "effective.json")
 			appliance.rebooted = true
 		}, "no", "no", "no", "unknown", "not published"},
 		{"unit that systemd did not report", "camera", func(appliance *observedAppliance) {
@@ -220,9 +225,9 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 				test.change(appliance)
 			}
 			row := appliance.row(t, test.id)
-			want := statusObject{"published": test.published, "applied": test.applied, "converged": test.converged, "healthy": test.health}
+			want := editor.Object{"published": test.published, "applied": test.applied, "converged": test.converged, "healthy": test.health}
 			problems := strings.Join(row["problems"].([]string), "\n")
-			if got := row["milestones"].(statusObject); !maps.Equal(got, want) {
+			if got := row["milestones"].(editor.Object); !maps.Equal(got, want) {
 				t.Errorf("milestones %v, want %v (%s)", got, want, problems)
 			}
 			if test.problem == "" && problems != "" || !strings.Contains(problems, test.problem) {
