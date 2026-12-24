@@ -1,13 +1,28 @@
-package main
+package podman
 
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
+
+func TestCPUQuotaProjections(t *testing.T) {
+	for _, percent := range []float64{0.0000123, 0.1, 33.33333333333333, 50, 125, 800} {
+		resources := appmodel.Resources{CPUQuotaPercent: &percent}
+		want := strconv.FormatFloat(percent/100, 'g', 12, 64)
+		args, err := sessionResourceArgs(resources)
+		if err != nil || !slices.Equal(args, []string{"--cpus", want}) {
+			t.Fatalf("session quota %v: %v, %v", percent, args, err)
+		}
+		if lines := quadletResourceLines(resources); !slices.Equal(lines, []string{"PodmanArgs=--cpus=" + want}) {
+			t.Fatalf("quadlet quota %v: %v", percent, lines)
+		}
+	}
+}
 
 func withTmpfs(path, size string) appmodel.Sandbox {
 	var sandbox appmodel.Sandbox
@@ -29,9 +44,6 @@ func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
 		"writable colon":         {WritablePaths: []string{"/srv/app:ro"}},
 		"writable traversal":     {WritablePaths: []string{"/srv/../etc"}},
 	} {
-		if _, err := sandboxDirectives(sandbox); err == nil {
-			t.Errorf("%s: systemd sandbox accepted an unsafe path", name)
-		}
 		if _, err := sessionSandboxArgs(sandbox, true); err == nil {
 			t.Errorf("%s: OCI sandbox accepted an unsafe path", name)
 		}
@@ -42,17 +54,6 @@ func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
 }
 
 func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
-	sandbox := withTmpfs("/var/tmp", "67108864")
-	sandbox.WritablePaths = []string{"/srv/app/data"}
-	lines, err := sandboxDirectives(sandbox)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{`TemporaryFileSystem="/var/tmp:size=67108864"`, `ReadWritePaths="/srv/app/data"`} {
-		if !slices.Contains(lines, expected) {
-			t.Errorf("missing %q in %v", expected, lines)
-		}
-	}
 	args, err := sessionSandboxArgs(withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)

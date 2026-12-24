@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -138,7 +139,7 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 	if !strings.Contains(socket, "ListenStream="+path+"\n") || !strings.Contains(caddy, "reverse_proxy unix/"+path+" {") {
 		t.Fatalf("activation socket and Caddy disagree:\n%s\n%s", socket, caddy)
 	}
-	var networks []podmanNetworkProjection
+	var networks []podman.NetworkUnit
 	raw = projectionOutput(t, 0, effective, "podman-networks")
 	if err := json.Unmarshal([]byte(raw), &networks); err != nil || len(networks) != 1 {
 		t.Fatal(raw, err)

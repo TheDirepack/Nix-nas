@@ -1,4 +1,5 @@
-package main
+// Package podman renders containers, image builds, networks and sessions for Podman.
+package podman
 
 import (
 	"cmp"
@@ -16,26 +17,26 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
-// composeProject translates one Compose application to Quadlet files. Each
+// ComposeProject translates one Compose application to Quadlet files. Each
 // container gets the same V2 policy lines as an OCI service.
-type composeProject struct {
-	id, owner string
-	model     appsource.ComposeModel
-	state     quadletProjectionInput
-	network   appmodel.Network
+type ComposeProject struct {
+	ID, Owner string
+	Model     appsource.ComposeModel
+	State     QuadletInput
+	Network   appmodel.Network
 }
 
-func (project composeProject) unit(name string) string { return "nas-v2-" + project.id + "-" + name }
+func (project ComposeProject) unit(name string) string { return "nas-v2-" + project.ID + "-" + name }
 
-// files returns the Quadlet files and the service units of the containers.
-func (project composeProject) files() (map[string][]byte, []string, error) {
+// Files returns the Quadlet files and the service units of the containers.
+func (project ComposeProject) Files() (map[string][]byte, []string, error) {
 	if err := project.checkTargets(); err != nil {
 		return nil, nil, err
 	}
 	files := map[string][]byte{}
 	var units []string
-	for name, volume := range project.model.Volumes {
-		lines := []string{"[Unit]", "Description=Volume " + name + " of Managed Services V2 application " + project.id, "", "[Volume]"}
+	for name, volume := range project.Model.Volumes {
+		lines := []string{"[Unit]", "Description=Volume " + name + " of Managed Services V2 application " + project.ID, "", "[Volume]"}
 		if volume != nil {
 			labels, err := quadletPairs("Label", volume.Labels)
 			if err != nil {
@@ -45,10 +46,10 @@ func (project composeProject) files() (map[string][]byte, []string, error) {
 		}
 		files[project.unit(name)+".volume"] = []byte(strings.Join(lines, "\n") + "\n")
 	}
-	for _, name := range project.model.Names() {
+	for _, name := range project.Model.Names() {
 		content, err := project.container(name)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Compose service %q of %q: %w", name, project.id, err)
+			return nil, nil, fmt.Errorf("Compose service %q of %q: %w", name, project.ID, err)
 		}
 		files[project.unit(name)+".container"] = []byte(content)
 		units = append(units, project.unit(name)+".service")
@@ -57,14 +58,14 @@ func (project composeProject) files() (map[string][]byte, []string, error) {
 }
 
 // checkTargets refuses a V2 setting that does not name one of the containers.
-func (project composeProject) checkTargets() error {
+func (project ComposeProject) checkTargets() error {
 	check := func(kind, target string) error {
-		if _, found := project.model.Services[target]; !found {
-			return fmt.Errorf("%s of Compose application %q names container %q, which its source does not define", kind, project.id, target)
+		if _, found := project.Model.Services[target]; !found {
+			return fmt.Errorf("%s of Compose application %q names container %q, which its source does not define", kind, project.ID, target)
 		}
 		return nil
 	}
-	service := project.state.Services[project.id]
+	service := project.State.Services[project.ID]
 	for _, attachment := range service.Storage {
 		if err := check("storage", attachment.Target); err != nil {
 			return err
@@ -84,7 +85,7 @@ func (project composeProject) checkTargets() error {
 			return err
 		}
 	}
-	network := project.network.Services[project.id]
+	network := project.Network.Services[project.ID]
 	for _, id := range network.RouteIDs() {
 		if err := check("route "+id, network.Routes[id].RuntimeTarget); err != nil {
 			return err
@@ -100,8 +101,8 @@ func (project composeProject) checkTargets() error {
 
 // policy returns the V2 lines of one container: those of an OCI service that
 // has only the attachments, routes and listeners for this container.
-func (project composeProject) policy(name string) ([]string, error) {
-	service := project.state.Services[project.id]
+func (project ComposeProject) policy(name string) ([]string, error) {
+	service := project.State.Services[project.ID]
 	all := service
 	service.Storage, service.Credentials, service.Resources.Accelerators = nil, nil, nil
 	for _, attachment := range all.Storage {
@@ -120,7 +121,7 @@ func (project composeProject) policy(name string) ([]string, error) {
 			service.Resources.Accelerators = append(service.Resources.Accelerators, accelerator)
 		}
 	}
-	exposed := project.network.Services[project.id]
+	exposed := project.Network.Services[project.ID]
 	exposed.Routes, exposed.Listeners = maps.Clone(exposed.Routes), maps.Clone(exposed.Listeners)
 	for id, route := range exposed.Routes {
 		if route.RuntimeTarget != name {
@@ -132,9 +133,9 @@ func (project composeProject) policy(name string) ([]string, error) {
 			delete(exposed.Listeners, id)
 		}
 	}
-	network := project.network
-	network.Services = map[string]appmodel.NetworkService{project.id: exposed}
-	lines, err := quadletPolicyLines(project.state, network, project.id, service)
+	network := project.Network
+	network.Services = map[string]appmodel.NetworkService{project.ID: exposed}
+	lines, err := quadletPolicyLines(project.State, network, project.ID, service)
 	if err != nil {
 		return nil, err
 	}
@@ -146,14 +147,14 @@ func (project composeProject) policy(name string) ([]string, error) {
 	return lines, err
 }
 
-func (project composeProject) container(name string) (string, error) {
-	source := project.model.Services[name]
-	if project.state.Services[project.id].Sandbox.Mode == "strict" &&
+func (project ComposeProject) container(name string) (string, error) {
+	source := project.Model.Services[name]
+	if project.State.Services[project.ID].Sandbox.Mode == "strict" &&
 		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
 		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
 	}
-	unit := slices.Concat([]string{"Description=Container " + name + " of Managed Services V2 application " + project.id,
-		"PartOf=" + project.owner}, project.state.UnitLines)
+	unit := slices.Concat([]string{"Description=Container " + name + " of Managed Services V2 application " + project.ID,
+		"PartOf=" + project.Owner}, project.State.UnitLines)
 	for _, target := range slices.Sorted(maps.Keys(source.DependsOn)) {
 		unit = append(unit, "Requires="+project.unit(target)+".service", "After="+project.unit(target)+".service")
 	}
@@ -172,8 +173,8 @@ func (project composeProject) container(name string) (string, error) {
 	return unittext.Quadlet(unit, slices.Concat(lines, stop, policy), service), nil
 }
 
-func (project composeProject) awaited(name, condition string) bool {
-	for _, container := range project.model.Services {
+func (project ComposeProject) awaited(name, condition string) bool {
+	for _, container := range project.Model.Services {
 		if container.DependsOn[name] == condition {
 			return true
 		}
@@ -182,8 +183,8 @@ func (project composeProject) awaited(name, condition string) bool {
 }
 
 // lifecycle returns the [Container] and [Service] lines for start and stop.
-func (project composeProject) lifecycle(name string, source appsource.ComposeContainer) (container, service []string, err error) {
-	service = slices.Clone(project.state.ServiceLines)
+func (project ComposeProject) lifecycle(name string, source appsource.ComposeContainer) (container, service []string, err error) {
+	service = slices.Clone(project.State.ServiceLines)
 	restart := source.Restart
 	if project.awaited(name, "service_completed_successfully") {
 		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
@@ -213,7 +214,7 @@ func (project composeProject) lifecycle(name string, source appsource.ComposeCon
 }
 
 // settings translates the fields of the source.
-func (project composeProject) settings(name string, source appsource.ComposeContainer) ([]string, error) {
+func (project ComposeProject) settings(name string, source appsource.ComposeContainer) ([]string, error) {
 	pull := map[string]string{"": "missing", "missing": "missing", "if_not_present": "missing", "always": "always", "never": "never"}[source.PullPolicy]
 	if pull == "" {
 		return nil, fmt.Errorf("pull policy %q is not supported", source.PullPolicy)
@@ -289,7 +290,7 @@ func (project composeProject) settings(name string, source appsource.ComposeCont
 	return slices.Concat(lines, volumes, health), nil
 }
 
-func (project composeProject) volumes(source appsource.ComposeContainer) ([]string, error) {
+func (project ComposeProject) volumes(source appsource.ComposeContainer) ([]string, error) {
 	var lines []string
 	for _, volume := range source.Volumes {
 		target, err := quadletPath(volume.Target, "volume target")

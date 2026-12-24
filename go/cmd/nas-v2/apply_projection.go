@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -173,7 +174,7 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 }
 
 func augmentV2Networks(projection *systemdProjection, network appmodel.Network, output string, firewall bool) error {
-	entries, err := projectPodmanNetworks(network, firewall)
+	entries, err := podman.ProjectNetworks(network, firewall)
 	if err != nil {
 		return err
 	}
@@ -227,7 +228,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 	return nil
 }
 
-func appendSessionProjection(projection *systemdProjection, sessions []projectedSession, output string) error {
+func appendSessionProjection(projection *systemdProjection, sessions []podman.ProjectedSession, output string) error {
 	manifest := &projection.Manifest
 	for _, entry := range sessions {
 		manifest.OwnedUnits = append(manifest.OwnedUnits, entry.Target)

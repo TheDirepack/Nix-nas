@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 )
 
 func TestProjectionValidatorsCLI(t *testing.T) {
@@ -68,7 +70,7 @@ func TestSessionProjectionCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := projectionOutput(t, 0, string(input), "session-project", "--systemctl", "/usr/bin/systemctl", "--podman", "/usr/bin/podman")
-	var sessions []projectedSession
+	var sessions []podman.ProjectedSession
 	if err := json.Unmarshal([]byte(raw), &sessions); err != nil || len(sessions) != 1 || sessions[0].Target != sessionProjectionTarget || sessions[0].Descriptor == nil || sessions[0].Descriptor.Podman != "/usr/bin/podman" {
 		t.Fatal(raw, err)
 	}

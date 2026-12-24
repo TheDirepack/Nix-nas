@@ -1,4 +1,4 @@
-package main
+package podman
 
 import (
 	"errors"
@@ -11,10 +11,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
-// pythonBuildUnit builds the image before every start of the application.
+// PythonBuildUnit builds the image before every start of the application.
 // Podman reuses the layers of an unchanged source and picks up a newer base
 // image when it can reach the registry.
-func pythonBuildUnit(id, containerfile, source string, unit []string) (string, error) {
+func PythonBuildUnit(id, containerfile, source string, unit []string) (string, error) {
 	file, err := quadletPath(containerfile, "Python Containerfile")
 	if err != nil {
 		return "", err

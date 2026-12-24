@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -55,7 +56,7 @@ type systemdProjector struct {
 	members                                      map[string][]string
 	vm                                           vmProjectEffective
 	network                                      appmodel.Network
-	quadlet                                      quadletProjectionInput
+	quadlet                                      podman.QuadletInput
 	attachments                                  systemdAttachmentInput
 }
 
@@ -195,9 +196,9 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 	if service.Workload.Kind != "daemon" {
 		return fmt.Errorf("Compose application %q must be a daemon", id)
 	}
-	project := composeProject{id: id, owner: owner, model: model, state: projector.quadlet, network: projector.network}
-	project.state.UnitLines, project.state.ServiceLines = unittext.ProtectedLines, unittext.ResourceLines(service.Resources)
-	files, units, err := project.files()
+	project := podman.ComposeProject{ID: id, Owner: owner, Model: model, State: projector.quadlet, Network: projector.network}
+	project.State.UnitLines, project.State.ServiceLines = unittext.ProtectedLines, unittext.ResourceLines(service.Resources)
+	files, units, err := project.Files()
 	if err != nil {
 		return err
 	}
@@ -246,7 +247,7 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if err := projector.store(path, []byte(content)); err != nil {
 		return "", err
 	}
-	unit, err := pythonBuildUnit(id, path, source.Path, unittext.ProtectedLines)
+	unit, err := podman.PythonBuildUnit(id, path, source.Path, unittext.ProtectedLines)
 	if err != nil {
 		return "", err
 	}
@@ -310,7 +311,7 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 			}
 			quadlet.ServiceLines = append(quadlet.ServiceLines, restart...)
 		}
-		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
+		content, err := podman.RenderQuadlet(quadlet, projector.network, projector.options.appRoot, id)
 		if err != nil {
 			return nil, err
 		}
@@ -556,7 +557,7 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 	if projector.effective.Services == nil {
 		return result, errors.New("effective systemd state is missing services")
 	}
-	sessions, err := projectSessions(projector.quadlet.State, projector.network, options.systemctl, options.podman)
+	sessions, err := podman.ProjectSessions(projector.quadlet.State, projector.network, options.systemctl, options.podman)
 	if err != nil {
 		return result, err
 	}

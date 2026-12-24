@@ -10,6 +10,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 )
 
 func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[string]any {
@@ -70,14 +71,14 @@ func runSessionSystemdProjection(t *testing.T, effective map[string]any, output 
 	return projected, err
 }
 
-func readSessionProjection(t *testing.T, effective map[string]any, output string) (systemdProjection, sessionDescriptor) {
+func readSessionProjection(t *testing.T, effective map[string]any, output string) (systemdProjection, podman.SessionDescriptor) {
 	t.Helper()
 	projected, err := runSessionSystemdProjection(t, effective, output)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := projected.Files[filepath.Join(output, "descriptors/agent.session.json")]
-	var descriptor sessionDescriptor
+	var descriptor podman.SessionDescriptor
 	if err := json.Unmarshal(data, &descriptor); err != nil {
 		t.Fatal(err)
 	}

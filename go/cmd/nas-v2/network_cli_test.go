@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 )
 
 // A compiled desired-state document exercising both isolation directions: a
@@ -192,10 +193,10 @@ func podmanNetworksRejects(t *testing.T, input, want string, args ...string) {
 	}
 }
 
-func podmanNetworkEntries(t *testing.T, input string, args ...string) []podmanNetworkProjection {
+func podmanNetworkEntries(t *testing.T, input string, args ...string) []podman.NetworkUnit {
 	t.Helper()
 	raw := projectionOutput(t, 0, input, append([]string{"podman-networks"}, args...)...)
-	var entries []podmanNetworkProjection
+	var entries []podman.NetworkUnit
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		t.Fatal(raw, err)
 	}
@@ -491,53 +492,6 @@ func TestPodmanNetworksRejectsUnsafeEffectiveState(t *testing.T) {
 	networkCommandStatus(t, 2, networkEffectivePacket, "podman-networks", "unexpected")
 	projectionOutput(t, 2, networkEffectivePacket, "podman-networks", "--bogus")
 	podmanNetworkEntries(t, networkEffectivePacket, "--firewalld")
-}
-
-func TestPodmanNetworkReferenceModes(t *testing.T) {
-	for _, tc := range []struct {
-		name, service, policy string
-		firewalld             bool
-		want, failure         string
-	}{
-		{"host", `{"runtime":{"type":"oci"}}`, `{"mode":"host"}`, true, "host", ""},
-		{"none", `{"runtime":{"type":"oci"}}`, `{"mode":"none"}`, true, "none", ""},
-		{"host restricted", `{"runtime":{"type":"oci"}}`, `{"mode":"host","outboundDefault":"deny"}`, true, "",
-			`host-network service "app" restrictions are not safely attributable to one workload`},
-		{"host lan", `{"runtime":{"type":"oci"}}`, `{"mode":"host","lanAccess":true}`, true, "",
-			"restrictions are not safely attributable to one workload"},
-		{"none exposed", `{"runtime":{"type":"oci"},"listeners":{"api":{"protocol":"tcp","exposure":{"port":8443}}}}`,
-			`{"mode":"none"}`, true, "", `service "app" network=none cannot expose listeners/routes`},
-		{"none exception", `{"runtime":{"type":"oci"}}`, `{"mode":"none","allowedHostPorts":[443]}`, true, "",
-			`service "app" network=none cannot contain network exceptions`},
-		{"isolated container", `{"runtime":{"type":"oci"}}`, `{"mode":"isolated"}`, true, "nas-v2-net-app.network", ""},
-		{"isolated vm", `{"runtime":{"type":"vm"}}`, `{"mode":"isolated"}`, true, "",
-			`isolated service "app" requires a runtime with a stable V2 bridge`},
-		{"isolated session", `{"runtime":{"type":"oci"},"workload":{"kind":"session"}}`, `{"mode":"isolated"}`, true,
-			"nas-v2-snet-app.network", ""},
-		{"session runtime", `{"runtime":{"type":"quadlet"},"workload":{"kind":"session"}}`, `{"mode":"isolated"}`, true, "",
-			`session service "app" requires direct OCI runtime`},
-		{"session endpoints", `{"runtime":{"type":"oci"},"workload":{"kind":"session"},"listeners":{"api":{}}}`,
-			`{"mode":"isolated"}`, true, "", `session service "app" cannot expose fixed routes/listeners`},
-		{"isolated sealed", `{"runtime":{"type":"oci"}}`, `{"mode":"isolated","outboundDefault":"deny"}`, false,
-			"nas-v2-net-app.network", ""},
-		{"isolated open", `{"runtime":{"type":"oci"}}`, `{"mode":"isolated"}`, false, "",
-			`isolated service "app" requires the V2 firewalld policy projection in the same apply transaction`},
-		{"unsupported", `{"runtime":{"type":"oci"}}`, `{"mode":"macvlan"}`, true, "", `unsupported network mode "macvlan"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			service := decoded[appmodel.NetworkService](t, tc.service)
-			got, err := podmanNetworkRef("app", service, decoded[appmodel.NetworkPolicy](t, tc.policy), "", tc.firewalld)
-			if tc.failure != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.failure) {
-					t.Fatalf("podmanNetworkRef error = %v, want %q", err, tc.failure)
-				}
-				return
-			}
-			if err != nil || got != tc.want {
-				t.Fatalf("podmanNetworkRef = %q (%v), want %q", got, err, tc.want)
-			}
-		})
-	}
 }
 
 func TestNetworkCIDRParsing(t *testing.T) {
@@ -858,41 +812,6 @@ func TestFirewallObjectNamesFollowNativeConvention(t *testing.T) {
 	bridge := regexp.MustCompile(`^nv2[0-9a-f]{11}$`)
 	if !bridge.MatchString(appmodel.BridgeName("app")) || appmodel.BridgeName("app") != "nv2"+fmt.Sprintf("%x", sha256.Sum256([]byte("app")))[:11] {
 		t.Errorf("bridgeName(app) = %q", appmodel.BridgeName("app"))
-	}
-}
-
-func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
-	network := func(vrf, service, policy string) string {
-		var state struct {
-			Service appmodel.NetworkService
-			Policy  appmodel.NetworkPolicy
-		}
-		if err := json.Unmarshal([]byte(`{"service":`+service+`,"policy":`+policy+`}`), &state); err != nil {
-			t.Fatal(err)
-		}
-		return podmanNetworkUnit("app", "nas-v2-app.service", "nas-v2-app", vrf, state.Service, state.Policy)
-	}
-	const route, listener, deny = `"routes":{"web":{}}`, `"listeners":{"api":{}}`, `{"outboundDefault":"deny"}`
-	for service, want := range map[string]string{
-		"{" + route + "}":                  "Internal=false\nOptions=isolate=strict\nDNS=127.200.0.53\nOptions=no_default_route=true\nNetworkDeleteOnStop=true\n",
-		"{" + route + "," + listener + "}": "Internal=false\nOptions=isolate=strict\nDNS=127.200.0.53\nNetworkDeleteOnStop=true\n",
-	} {
-		// Podman publishes no port of an internal network.
-		if unit := network("", service, deny); !strings.HasSuffix(unit, want) {
-			t.Errorf("network of %s without egress = %q", service, unit)
-		}
-	}
-	unit := network("", "{}", deny)
-	if !strings.HasPrefix(unit, "[Unit]\nDescription=Managed Services V2 isolated network for app\nPartOf=nas-v2-app.service\n\n[Network]\n") ||
-		!strings.Contains(unit, "InterfaceName="+appmodel.BridgeName("app")+"\n") ||
-		!strings.HasSuffix(unit, "Internal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n") ||
-		strings.Contains(unit, "vrf=") {
-		t.Fatalf("unit without VRF = %q", unit)
-	}
-	vrf := "nv2vrf" + appmodel.VLANKey("enp1s0", 42)[:7]
-	routed := network(vrf, "{"+route+"}", "{}")
-	if !strings.Contains(routed, "Internal=false\nOptions=isolate=strict\nOptions=vrf="+vrf+"\nNetworkDeleteOnStop=true\n") {
-		t.Fatalf("unit with VRF = %q", routed)
 	}
 }
 
