@@ -1,0 +1,79 @@
+# Each rule of unit-graph.nix must report the fault it exists for.
+{ lib }:
+
+let
+  unit = {
+    enable = true;
+    requires = [ ]; requisite = [ ]; bindsTo = [ ]; wants = [ ]; after = [ ]; before = [ ];
+    requiredBy = [ ]; wantedBy = [ ]; unitConfig = { };
+  };
+  needs = names: unit // { requires = names; after = names; };
+  sound = {
+    services = {
+      nas-zfs-mount-guard = needs [ "zfs.target" ];
+      nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" ];
+      copyparty = needs [ "nas-copyparty-share-root.service" ];
+      nas-managed-services-seed = needs [ "nas-zfs-mount-guard.service" ];
+      nas-containers-storage-check = needs [ "nas-zfs-mount-guard.service" ];
+      firewalld = unit;
+      nas-managed-services-reconcile = needs [
+        "nas-managed-services-seed.service" "nas-containers-storage-check.service" "firewalld.service"
+      ];
+      nas-caddy-bootstrap = unit;
+      caddy = needs [ "nas-caddy-bootstrap.service" ];
+      nas-cockpit-sso = needs [ "nas-cockpit-sso.socket" ];
+      nas-unlock-api = unit;
+      nas-bootstrap-authentik-secrets = unit;
+      nas-bootstrap-runtime-select = needs [ "nas-bootstrap-authentik-secrets.service" ];
+      nas-authentik-blueprints = unit;
+      postgresql = needs [ "nas-bootstrap-runtime-select.service" ];
+      authentik-migrate = needs [ "postgresql.service" "nas-authentik-blueprints.service" ];
+      authentik-worker = needs [ "authentik-migrate.service" ];
+      authentik = needs [ "authentik-worker.service" ];
+      grafana = unit // { wantedBy = [ "nas-protected-services.target" ]; };
+    };
+    sockets.nas-cockpit-sso = unit;
+    paths = { };
+    timers = { };
+    targets = {
+      zfs = unit;
+      nas-protected-services = unit // {
+        requires = [ "nas-zfs-mount-guard.service" "authentik.service" "caddy.service" ];
+      };
+    };
+  };
+  problems = change: import ./unit-graph.nix {
+    inherit lib;
+    config = {
+      nas = { zfsEncryption.enable = false; firstStart.enable = false; };
+      systemd = lib.recursiveUpdate sound change;
+    };
+  };
+  finds = expected: change: lib.any (lib.hasPrefix expected) (problems change);
+  checks = {
+    soundGraphPasses = problems { } == [ ];
+    cycle = finds "ordering cycle:" { services.firewalld.after = [ "nas-managed-services-reconcile.service" ]; };
+    # A socket is ordered before basic.target and services after it.
+    implicitCycle = finds "ordering cycle:" { sockets.nas-cockpit-sso.after = [ "firewalld.service" ]; };
+    optionalMadeEssential = finds "nas-protected-services.target must not depend on grafana.service" {
+      services.grafana.requiredBy = [ "nas-protected-services.target" ];
+    };
+    indirectDependency = finds "copyparty.service must not depend on authentik.service" {
+      services.nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" "authentik.service" ];
+    };
+    lostRequirement = finds "copyparty.service no longer requires nas-zfs-mount-guard.service" {
+      services.nas-copyparty-share-root.requires = [ ];
+    };
+    unorderedRequirement = finds "caddy.service requires nas-caddy-bootstrap.service but may start before it" {
+      services.caddy.after = [ ];
+    };
+    silentSkip = finds "authentik.service hides a fault behind ConditionPathExists" {
+      services.authentik.unitConfig.ConditionPathExists = "/run/nas-authentik/environment";
+    };
+    missingUnit = finds "essential unit nas-unlock-api.service is not defined" {
+      services.nas-unlock-api.enable = false;
+    };
+  };
+  failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) checks);
+in
+if failed == [ ] then checks else throw "unit graph checks failed: ${lib.concatStringsSep ", " failed}"

@@ -21,15 +21,17 @@ async function render(cases) {
     import SetupNotice from ${JSON.stringify(path.join(src, "SetupNotice.jsx"))};
     import ConfirmStep from ${JSON.stringify(path.join(src, "steps/ConfirmStep.jsx"))};
     import * as state from ${JSON.stringify(path.join(src, "setup-state.js"))};
+    import * as machine from ${JSON.stringify(path.join(src, "setup-machine.js"))};
     const confirm = (props) => (
       <Wizard>
         <WizardStep id="wizard-confirm" name="Confirm">
-          <ConfirmStep onRefreshPlan={() => {}} setup={{job: null, looked: true}} {...props} />
+          <ConfirmStep onRefreshPlan={() => {}} setup={{state: {...machine.initialSetup, phase: "absent"}}} {...props} />
         </WizardStep>
       </Wizard>
     );
     globalThis.__NAS_WIZARD__ = {
       state,
+      machine,
       html: globalThis.__CASES__.map(([kind, props]) =>
         renderToString(kind === "notice" ? <SetupNotice onRefresh={() => {}} {...props} /> : confirm(props)),
       ),
@@ -138,31 +140,120 @@ test("interrupted but resumable journals are explained; clean plans render nothi
   assert.match(html[4], /stopped at storage/, "no job is left after a power loss");
 });
 
-test("failed job documents gate retry on their recovery requirement", async () => {
+test("the plan decides whether setup can be submitted", async () => {
   const {state} = await render([]);
-  const blocked = {
-    status: "failed",
-    manualRecovery: {required: true, message: "stopped at storage"},
-  };
-  assert.equal(state.jobRecoveryMessage(blocked), "stopped at storage");
-  assert.equal(state.jobRecoveryMessage({status: "failed", error: "transient"}), "");
-  assert.equal(state.jobRecoveryMessage({...blocked, status: "running"}), "");
   assert.equal(state.planProblem(READY), "");
   assert.equal(state.planProblem({...READY, status: "complete"}), "");
   assert.match(state.planProblem({status: "state-invalid", message: "damaged"}), /damaged/);
   assert.match(state.planProblem(null), /not loaded/);
   assert.match(state.planProblem({status: "journal-invalid"}), /journal shown above is repaired/);
   assert.match(state.planProblem(BLOCKED), /recovery shown above is acknowledged/);
-  assert.equal(state.canRetryFailedJob(blocked, false), false);
-  assert.equal(
-    state.canRetryFailedJob(blocked, true),
-    true,
-    "a fresh ready plan clears the snapshot",
-  );
-  assert.equal(state.canRetryFailedJob({status: "failed", error: "transient"}, false), true);
-  assert.equal(state.canRetryFailedJob({status: "running"}, true), false);
-  assert.equal(state.recheckOutcome(READY, ""), "");
-  assert.match(state.recheckOutcome(BLOCKED, ""), /still required/);
-  assert.match(state.recheckOutcome(null, "HTTP 502"), /could not be checked: HTTP 502/);
   assert.match(state.planProblem({...READY, planDigest: "not-a-digest"}), /not loaded/);
+});
+
+const JOB = {jobId: "a".repeat(24), status: "running"};
+const FAILED = {
+  ...JOB,
+  status: "failed",
+  manualRecovery: {required: true, message: "stopped at storage"},
+};
+const found = (job, capability = "first") => ({type: "found", job, capability});
+const look = {type: "request", request: "look"};
+const submit = {type: "request", request: "submit"};
+
+async function machine() {
+  const {machine: loaded} = await render([]);
+  const run = (...events) => events.reduce(loaded.setupReducer, loaded.initialSetup);
+  return {...loaded, run, actions: (...events) => loaded.setupActions(run(...events))};
+}
+
+test("a submission without a usable answer is never offered again before a check", async () => {
+  const {run, actions} = await machine();
+  const absent = [look, {type: "look-failed", status: 404, message: "none"}];
+  const lost = [...absent, submit, {type: "submit-failed", refused: false, message: "network"}];
+  assert.equal(run(...lost).phase, "uncertain");
+  assert.equal(actions(...lost).submit, null);
+  assert.equal(actions(...lost).back, false);
+  assert.equal(actions(...lost).look[0], "Check for running setup");
+  const unchecked = [...lost, look, {type: "look-failed", status: 503, message: "unverified"}];
+  assert.equal(actions(...unchecked).submit, null, "a check that failed proves nothing");
+  assert.equal(run(...unchecked).error, "unverified");
+  assert.equal(run(...lost, look, found(JOB)).phase, "running");
+  assert.equal(
+    actions(...lost, look, {type: "look-failed", status: 404, message: "none"}).submit[0],
+    "Run setup",
+  );
+  const refused = [
+    ...absent,
+    submit,
+    {type: "submit-failed", refused: true, message: "stale plan"},
+  ];
+  assert.equal(actions(...refused).submit[0], "Run setup");
+  assert.equal(run(...refused).error, "stale plan");
+});
+
+test("polling survives interruptions and ignores answers that are out of date", async () => {
+  const {run, actions} = await machine();
+  const running = [look, found(JOB)];
+  const interrupted = run(...running, {type: "poll-failed"});
+  assert.equal(interrupted.phase, "running");
+  assert.equal(interrupted.interrupted, true);
+  const answer = {type: "polled", job: {...JOB, status: "complete"}, capability: "first"};
+  const complete = run(...running, {type: "poll-failed"}, answer);
+  assert.equal(complete.phase, "complete");
+  assert.equal(complete.interrupted, false);
+  const replaced = [...running, look, found({...JOB, jobId: "b".repeat(24)}, "second")];
+  assert.equal(run(...replaced, answer).phase, "running");
+  assert.equal(
+    run(...replaced, {type: "poll-refused", capability: "first"}).capability,
+    "second",
+    "a refusal of the old authorization keeps the new one",
+  );
+  assert.equal(
+    actions(...running, {type: "poll-refused", capability: "first"}).look[0],
+    "Check for running setup",
+  );
+});
+
+test("a failed job is retried only after its recovery was checked again", async () => {
+  const {run, actions} = await machine();
+  const failed = [look, found(FAILED)];
+  const answer = (plan, error = "") => ({type: "plan", plan, error});
+  assert.equal(actions(look, found({...JOB, status: "failed"})).submit[0], "Retry setup");
+  assert.equal(actions(...failed).submit, null);
+  assert.equal(
+    actions(...failed, answer(READY)).submit,
+    null,
+    "a plan nobody asked for clears nothing",
+  );
+  assert.equal(actions(...failed, {type: "recheck"}, answer(READY)).submit[0], "Retry setup");
+  for (const [plan, error, note] of [
+    [BLOCKED, "", /still required/],
+    [null, "HTTP 502", /could not be checked: HTTP 502/],
+  ]) {
+    const state = run(...failed, {type: "recheck"}, answer(plan, error));
+    assert.equal(state.recovery.step, "required");
+    assert.match(state.recovery.note, note);
+  }
+});
+
+test("a reboot is final once accepted and stays available after a lost answer", async () => {
+  const {run, actions} = await machine();
+  const complete = [look, found({...JOB, status: "complete"})];
+  const reboot = {type: "request", request: "reboot"};
+  const lost = {type: "reboot-failed", refused: false, message: "network"};
+  assert.equal(actions(...complete, reboot, lost).reboot, true);
+  assert.match(run(...complete, reboot, lost).error, /got no answer/);
+  const expired = {type: "reboot-failed", refused: true, status: 401, message: "expired"};
+  assert.equal(actions(...complete, reboot, expired).look[0], "Request reboot access");
+  const restarting = [...complete, reboot, {type: "reboot-accepted"}];
+  assert.equal(run(...restarting, {type: "poll-failed"}, found(JOB)).phase, "restarting");
+  assert.deepEqual(actions(...restarting), {back: false, submit: null, look: null, reboot: false});
+});
+
+test("a job document with an unknown status is not a job", async () => {
+  const {splitJobDocument} = await machine();
+  assert.throws(() => splitJobDocument({...JOB, status: "cancelled"}), /unusable/);
+  assert.throws(() => splitJobDocument({}), /unusable/);
+  assert.throws(() => splitJobDocument({status: "toString"}), /unusable/);
 });

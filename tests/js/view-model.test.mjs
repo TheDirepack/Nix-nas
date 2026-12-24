@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {confirmationReducer} from "../../cockpit/src/lib/confirmation.js";
 import {
   backupRows,
+  healthAreas,
   managedApplicationLinks,
+  managedServiceFacts,
   managedServiceMap,
   managedServiceOperationsBusy,
   managedServiceRuntimeText,
@@ -217,4 +220,70 @@ test("update apply availability renders nas-update admission and fails closed", 
   assert.deepEqual(updateApplyModel({ok: false, error: "nas-update failed"}).reasons, [
     "nas-update failed",
   ]);
+});
+
+test("policy, runtime, settings and health of an application are separate answers", () => {
+  const facts = (service) =>
+    Object.fromEntries(
+      managedServiceFacts(service).map(({term, level, text}) => [term, [level, text]]),
+    );
+  const service = {
+    stateLabel: "Running",
+    statusLevel: "ok",
+    requestedMode: "always",
+    milestones: {published: "yes", applied: "yes", converged: "yes", healthy: "unknown"},
+  };
+  assert.deepEqual(facts(service), {
+    Runtime: ["ok", "Running"],
+    Policy: ["neutral", "Always on"],
+    Settings: ["ok", "In effect"],
+    Health: ["neutral", "Not checked"],
+  });
+  for (const [milestones, settings, health] of [
+    [{published: "no", applied: "no", converged: "no"}, "Not published", "Not checked"],
+    [{published: "yes", applied: "no", converged: "no"}, "Not applied", "Not checked"],
+    [
+      {published: "yes", applied: "yes", converged: "no", healthy: "no"},
+      "Partly in effect",
+      "Not healthy",
+    ],
+    [{published: "yes", applied: "yes", converged: "unknown"}, "Unknown", "Not checked"],
+    [undefined, "Unknown", "Not checked"],
+  ]) {
+    const result = facts({...service, milestones});
+    assert.equal(result.Settings[1], settings);
+    assert.equal(result.Health[1], health);
+    assert.equal(result.Runtime[1], "Running");
+  }
+});
+
+test("a health area without a known answer is unknown, never good", () => {
+  assert.deepEqual(
+    healthAreas({health: {areas: [{id: "backup", label: "Backup", state: "ok", summary: "Done"}]}}),
+    [{id: "backup", label: "Backup", level: "ok", text: "OK", summary: "Done"}],
+  );
+  for (const state of [undefined, "fine", "constructor"]) {
+    assert.equal(healthAreas({health: {areas: [{id: "backup", state}]}})[0].text, "Unknown");
+  }
+  for (const health of [undefined, {areas: []}, {ok: false, error: "probe failed"}]) {
+    const [row] = healthAreas({health});
+    assert.equal(row.text, "Unknown");
+    assert.ok(row.summary);
+  }
+});
+
+test("a confirmation keeps its error and never repeats an action of unknown outcome", () => {
+  const ask = {type: "ask", question: {title: "Apply?"}};
+  const run = (...events) => events.reduce(confirmationReducer, null);
+  assert.equal(run(ask, {type: "run"}, {type: "done"}), null);
+  assert.equal(run(ask, {type: "cancel"}), null);
+  assert.equal(run(ask, {type: "run"}, {type: "cancel"}).phase, "running");
+  assert.equal(run(ask, {type: "run"}, {...ask, question: {title: "Other"}}).title, "Apply?");
+  const refused = run(ask, {type: "run"}, {type: "refused", error: "no space"});
+  assert.deepEqual(
+    [refused.phase, refused.error, refused.title],
+    ["refused", "no space", "Apply?"],
+  );
+  assert.equal(confirmationReducer(refused, {type: "run"}).error, "");
+  assert.equal(run(ask, {type: "run"}, {type: "unknown", error: "closed"}).phase, "unknown");
 });

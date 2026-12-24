@@ -26,7 +26,8 @@ usage() {
 Usage: scripts/nix-config-matrix.sh
 
 Evaluate flake metadata, exported NixOS modules, every supported reference
-configuration, and the intentionally invalid assertion fixtures. This command
+configuration with its unit graph, and the intentionally invalid assertion
+fixtures. This command
 instantiates derivations for evaluation but does not build their closures.
 USAGE
 }
@@ -104,8 +105,13 @@ evaluate_configuration() {
   local configuration=$1 drv_path log
   log="$TEMPORARY_DIRECTORY/$configuration.log"
 
+  # Both answers come from one evaluation of the configuration.
   if ! drv_path="$(nix eval --raw --no-write-lock-file \
-      "$FLAKE_REF#nixosConfigurations.$configuration.config.system.build.toplevel.drvPath" 2>"$log")"; then
+      "$FLAKE_REF#nixosConfigurations.$configuration" \
+      --apply "configuration:
+        let problems = ($(<tests/nixos/unit-graph.nix)) configuration;
+        in if problems == [ ] then configuration.config.system.build.toplevel.drvPath
+          else throw (\"unit graph:\n\" + builtins.concatStringsSep \"\n\" problems)" 2>"$log")"; then
     cat "$log" >&2
     annotate_failure "Nix configuration evaluation failed: $configuration" "$log"
     return 1

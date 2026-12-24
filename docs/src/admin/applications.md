@@ -101,3 +101,14 @@ A storage resource with `backup: {enabled: true}` is part of the system backup. 
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.
+
+## Read the state of an application
+
+A card under **Managed services** in Cockpit answers four questions separately:
+
+- **Runtime**: what runs now.
+- **Policy**: the mode that you chose.
+- **Settings**: whether your last saved change is in effect. *Not published* and *Not applied* mean that it is not; after a restart this is normal until the NAS has started the applications. *Partly in effect* means that a unit does not have the state it must have.
+- **Health**: *Healthy* only after a readiness check passed, or after the last run of a job succeeded. *Not checked* is no fault: the application has no readiness check, or it is idle.
+
+Below them stands one sentence for each problem, for example a unit that used up its start attempts. Such a unit does not start again by itself: repair the cause, run `sudo systemctl reset-failed UNIT`, and start the application again.

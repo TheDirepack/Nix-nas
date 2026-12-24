@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -38,11 +39,13 @@ const (
 
 // Check is one diagnostic result.
 type Check struct {
-	ID          string  `json:"id"`
-	Status      Status  `json:"status"`
-	Summary     string  `json:"summary"`
-	Detail      *string `json:"detail"`
-	Remediation *string `json:"remediation"`
+	ID          string      `json:"id"`
+	Area        string      `json:"area"`
+	Status      Status      `json:"status"`
+	Observation Observation `json:"observation,omitempty"`
+	Summary     string      `json:"summary"`
+	Detail      *string     `json:"detail"`
+	Remediation *string     `json:"remediation"`
 }
 
 func check(id string, status Status, summary string) Check {
@@ -57,6 +60,8 @@ type Config struct {
 	VersionFile      string
 	SetupState       string
 	UpdateRecovery   string
+	Ready            string
+	TokenWarning     string
 	Pool             string
 	Dataset          string
 	SetupJournal     string
@@ -92,6 +97,8 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		VersionFile:      pick("NAS_VERSION_FILE", "VERSION"),
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
 		UpdateRecovery:   pick("NAS_UPDATE_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
+		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
+		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
@@ -206,8 +213,10 @@ func (d *Doctor) setupChecks() []Check {
 				remediation("Use sudo nas-setup status and sudo nas-setup reconcile-first-run before retrying"))
 		case "failed":
 			checks = append(checks, check("setup.journal", Warning, "First-start journal records a failed attempt").detail(failure))
-		case "running", "prepared", "cancelled":
+		case "pending", "running", "resuming", "cancelled":
 			checks = append(checks, check("setup.journal", Info, "First-start journal is "+journalStatus))
+		case "reconciled":
+			checks = append(checks, check("setup.journal", Info, "The recovery of the first start was acknowledged; the setup can run again"))
 		case "complete":
 			checks = append(checks, check("setup.journal", OK, "First-start journal is committed"))
 		default:
@@ -341,6 +350,8 @@ func (d *Doctor) managedServicesCheck() Check {
 	expectedRaw, err := d.compileManaged()
 	var diagnostic *diagnosticError
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && d.lifecycle() != unlocked:
+		return check(id, Info, "The desired state of the applications is readable while the NAS is unlocked").observed(MissingObservation)
 	case errors.As(err, &diagnostic):
 		return check(id, Critical, "Managed Services V2 desired state is invalid for this host").detail(err.Error()).
 			remediation("Repair the application file shown by nas-managed-services-control document, then reconcile")
@@ -431,6 +442,9 @@ func (d *Doctor) authorityChecks() ([]Check, *nasstate.Digest) {
 		case errors.Is(err, fs.ErrNotExist) && authority.Optional():
 			checks = append(checks, check(id, OK, "Optional authority is absent").detail(authority.Source()))
 			continue
+		case errors.Is(err, fs.ErrNotExist) && d.lifecycle() != unlocked:
+			checks = append(checks, check(id, Info, "State authority is readable while the NAS is unlocked").detail(authority.Source()).observed(MissingObservation))
+			continue
 		case errors.Is(err, fs.ErrNotExist):
 			checks = append(checks, check(id, Critical, "Required state authority is absent").detail(authority.Source()))
 			continue
@@ -466,6 +480,7 @@ type Report struct {
 	Status         string          `json:"status"`
 	RegistryDigest *string         `json:"registryDigest"`
 	Summary        Summary         `json:"summary"`
+	Areas          []Area          `json:"areas"`
 	Checks         []Check         `json:"checks"`
 	Operations     json.RawMessage `json:"operations"`
 }
@@ -474,25 +489,40 @@ var severity = map[Status]int{OK: 0, Info: 0, Warning: 1, Critical: 2, Indetermi
 
 // Build runs every check.
 func (d *Doctor) Build(deep bool) Report {
-	checks := []Check{d.versionCheck()}
-	checks = append(checks, d.setupChecks()...)
-	checks = append(checks, d.managedServicesCheck())
-	checks = append(checks, d.healthChecks()...)
-	checks = append(checks, d.operationHygieneChecks(deep)...)
+	var checks []Check
+	add := func(area string, items ...Check) {
+		for _, item := range items {
+			checks = append(checks, item.in(area))
+		}
+	}
+	seen := d.observeUnits()
+	backup := d.backup()
+	add("configuration", d.versionCheck())
+	add("configuration", d.setupChecks()...)
+	add("configuration", d.managedServicesCheck())
+	add("secrets", d.secretsChecks(seen)...)
+	add("storage", d.storageChecks()...)
+	applications, access := d.applicationChecks()
+	checks = append(checks, d.unitChecks(seen)...)
+	add("services", d.unitCheck(), applications)
+	add("identity", d.identitySyncCheck(seen), access)
+	add("backup", d.backupCheck(backup))
+	add("recovery", recoveryCheck(backuprule.Evidence(backup.Evidence.RestoreVerified)), d.updateCheck())
+	add("recovery", d.operationHygieneChecks(deep)...)
 	authority, digest := d.authorityChecks()
-	checks = append(checks, authority...)
+	add("configuration", authority...)
 
 	var operations any
 	state, err := d.operationState()
 	if err != nil {
 		operations = map[string]any{"busyClasses": []string{}, "active": []string{}, "error": err.Error()}
-		checks = append(checks, check("operations.coordinator", Warning, "Operation coordinator is unreadable").detail(err.Error()))
+		add("recovery", check("operations.coordinator", Warning, "Operation coordinator is unreadable").detail(err.Error()))
 	} else {
 		operations = state.AsJSON()
 		if len(state.BusyClasses) > 0 {
-			checks = append(checks, check("operations.coordinator", Info, "Privileged operation is active").detail(strings.Join(state.BusyClasses, ", ")))
+			add("recovery", check("operations.coordinator", Info, "Privileged operation is active").detail(strings.Join(state.BusyClasses, ", ")))
 		} else {
-			checks = append(checks, check("operations.coordinator", OK, "No conflicting privileged operation is active"))
+			add("recovery", check("operations.coordinator", OK, "No conflicting privileged operation is active"))
 		}
 	}
 	encodedOperations, _ := json.Marshal(operations)
@@ -518,7 +548,7 @@ func (d *Doctor) Build(deep bool) Report {
 	}
 	report := Report{
 		SchemaVersion: 1, GeneratedAt: d.now().Unix(), Status: []string{"healthy", "degraded", "critical"}[level],
-		Summary: summary, Checks: checks, Operations: encodedOperations,
+		Summary: summary, Areas: summarizeAreas(checks), Checks: checks, Operations: encodedOperations,
 	}
 	if digest != nil {
 		text := digest.String()
@@ -532,6 +562,13 @@ func Human(report Report) string {
 	lines := []string{
 		"NAS doctor: " + report.Status,
 		fmt.Sprintf("Checks: %d ok, %d warning, %d critical, %d info", report.Summary.OK, report.Summary.Warning, report.Summary.Critical, report.Summary.Info),
+	}
+	for _, area := range report.Areas {
+		line := fmt.Sprintf("%-14s %s", area.Label, area.State)
+		if area.State != "ok" {
+			line += ": " + area.Summary
+		}
+		lines = append(lines, line)
 	}
 	for _, item := range report.Checks {
 		line := fmt.Sprintf("[%-13s] %s: %s", strings.ToUpper(string(item.Status)), item.ID, item.Summary)

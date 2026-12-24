@@ -54,7 +54,7 @@ Services queues every enabled application that is stopped. Applications set to
 `off`, completed jobs and idle on-demand applications stay stopped. An
 application that was already failed keeps its failed state for diagnosis.
 
-Queued is not the same as healthy: check the application's status and journal.
+Queued is not the same as healthy: check the application's [state](applications.md#read-the-state-of-an-application) and journal.
 An application that fails to start does not make secret activation fail.
 
 Use the error on that page and read-only status and journal information to identify

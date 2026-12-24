@@ -139,6 +139,8 @@ in
       unitConfig.RequiresMountsFor = [ ];
     };
 
+    # The runtime selector always writes the environment, so its absence is a
+    # fault. A failed condition would let the protected target count as started.
     authentik-migrate = {
       onFailure = failureAlert;
       # The first-boot Authentik runtime exists before protected secrets are
@@ -146,21 +148,21 @@ in
       # skipped when Caddy is already running during a generation switch.
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     authentik-worker = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     authentik = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     nas-identity-bootstrap = {
@@ -266,8 +268,8 @@ in
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
-      requires = [ "nas-copyparty-share-root.service" ];
-      after = [ "nas-copyparty-share-root.service" ];
+      requires = [ "nas-zfs-mount-guard.service" "nas-copyparty-share-root.service" ];
+      after = [ "nas-zfs-mount-guard.service" "nas-copyparty-share-root.service" ];
       unitConfig = {
         RequiresMountsFor = [ cfg.zfsRoot copypartyDataDir ];
         ConditionPathExists = "${secretRoot}/ready";
@@ -439,7 +441,8 @@ in
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" "caddy.service" "nas-caddy-ca-export.service" ];
       requires = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" ];
-      after = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" ];
+      wants = [ "authentik.service" ];
+      after = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" "authentik.service" ];
       environment = {
         SSL_CERT_FILE = caddyCaExportPath;
         NIX_SSL_CERT_FILE = caddyCaExportPath;

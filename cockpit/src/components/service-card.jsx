@@ -4,11 +4,20 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
   FormSelect,
   FormSelectOption,
-  Label,
 } from "@patternfly/react-core";
-import {modeLabel, managedServiceRuntimeText, managedServiceUnitState, mib} from "../view-model.js";
+import {
+  managedServiceFacts,
+  managedServiceProblems,
+  managedServiceRuntimeText,
+  mib,
+  modeLabel,
+} from "../view-model.js";
 import {StatusLabel} from "./status-label.jsx";
 
 export function ServiceCard({service, onMode, disabled}) {
@@ -19,11 +28,20 @@ export function ServiceCard({service, onMode, disabled}) {
         <CardTitle>{service.label || service.id}</CardTitle>
       </CardHeader>
       <CardBody>
-        <div className="nas-card-row">
-          <StatusLabel level={service.statusLevel}>{managedServiceUnitState(service)}</StatusLabel>
-          <Label>{modeLabel(service, service.requestedMode)}</Label>
-        </div>
         <p>{service.description || service.id}</p>
+        <DescriptionList isHorizontal isCompact>
+          {managedServiceFacts(service).map(({term, level, text}) => (
+            <DescriptionListGroup key={term}>
+              <DescriptionListTerm>{term}</DescriptionListTerm>
+              <DescriptionListDescription>
+                <StatusLabel level={level}>{text}</StatusLabel>
+              </DescriptionListDescription>
+            </DescriptionListGroup>
+          ))}
+        </DescriptionList>
+        {managedServiceProblems(service).map((problem) => (
+          <p key={problem}>{problem}</p>
+        ))}
         <p className="nas-muted">{managedServiceRuntimeText(service)}</p>
         {service.managed === false ? (
           <p className="nas-muted">

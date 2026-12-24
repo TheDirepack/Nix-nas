@@ -187,7 +187,7 @@ type JobStatus struct {
 func (j JobStatus) MarshalJSON() ([]byte, error) { return j.raw, nil }
 
 func (j JobStatus) terminal() bool {
-	return j.Status == "failed" || j.Status == "cancelled" || j.Status == "complete"
+	return j.Status == "failed" || j.Status == "complete"
 }
 
 func (j JobStatus) merge(fields ...field) (JobStatus, error) {

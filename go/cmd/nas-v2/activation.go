@@ -127,7 +127,7 @@ WantedBy=sockets.target
 `, input.Service, route.Route, activationRoot+name+".sock", out.ProxyName)
 	deps := input.Owner + " " + out.SocketName
 	if input.HasReadiness {
-		deps += " nas-v2-ready-" + input.Service + ".service"
+		deps += " " + readinessUnitName(input.Service)
 	}
 	out.Proxy = fmt.Sprintf(`[Unit]
 Description=Managed Services V2 socket proxy for %s.%s

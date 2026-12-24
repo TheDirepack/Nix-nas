@@ -10,7 +10,7 @@ import {
 } from "@patternfly/react-core";
 import {StatusLabel} from "../components/status-label.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
-import {backupRows, setupModel, managedServiceRows} from "../view-model.js";
+import {backupRows, healthAreas, setupModel, managedServiceRows} from "../view-model.js";
 
 export function OverviewPage({data, refresh, busy}) {
   const setup = setupModel(data || {});
@@ -19,6 +19,24 @@ export function OverviewPage({data, refresh, busy}) {
   const zfsHealthy = data?.zfs?.healthy === true;
   const backup = backupRows(data || {});
   const cards = [
+    {
+      title: "Health",
+      body: (
+        <>
+          {healthAreas(data || {}).map((area) => (
+            <p key={area.id}>
+              {area.label}: <StatusLabel level={area.level}>{area.text}</StatusLabel>
+              {area.summary ? (
+                <>
+                  <br />
+                  <small>{area.summary}</small>
+                </>
+              ) : null}
+            </p>
+          ))}
+        </>
+      ),
+    },
     {
       title: "Appliance",
       body: (

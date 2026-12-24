@@ -84,6 +84,14 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 
+## Health
+
+- `nas-doctor` alone turns the reports of the owners into the health of the appliance. It is read-only. Cockpit and other callers show its answers and derive none.
+- Unknown, stale and failed are different answers, and none of them counts as good. A process that runs does not prove that its application works.
+- An essential unit fails when something it needs is missing: it uses `Assert…=`, not `Condition…=`. The exceptions are listed in `tests/nixos/unit-graph.nix`.
+- Monitoring, an optional application or onboarding must not be able to fail file sharing, the protected target, Caddy or the way into Cockpit.
+- A request that may have taken effect is never repeated without a look at the current state.
+
 ## Tests
 
 Changes to authentication, root commands, storage destruction, secret activation, or feature lifecycle require behavioral tests. Nix/systemd/network changes also require the QEMU suite before release.

@@ -183,6 +183,10 @@ or detached storage-host work is still active, without replacing the tracked
 job or its capability. Submission, resume and reboot requests also return
 HTTP 409 while another tracking transition is in progress.
 
+If the browser gets no answer after **Run setup**, the wizard says that setup may
+have started and looks for the running job. It offers **Run setup** again only
+when the appliance confirms that no job exists.
+
 Refresh and resume through the reauthorized wizard after an interruption.
 If systemd confirms the worker stopped and no detached storage-host work
 remains, resume reports the interrupted job as failed instead of polling a

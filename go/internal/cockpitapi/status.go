@@ -138,6 +138,28 @@ func (a *App) updateStatus() (UpdateStatus, error) {
 	return parseUpdateStatus(raw), nil
 }
 
+// healthStatus passes on the areas of nas-doctor, which derives them. Its exit
+// status repeats the severity of the report.
+func (a *App) healthStatus() (json.RawMessage, error) {
+	argv := []string{"nas-doctor", "--json"}
+	result, err := a.run(argv, nascommon.RunOptions{Timeout: seconds(30)})
+	if err != nil {
+		return nil, err
+	}
+	var report struct {
+		Areas []struct {
+			ID      string `json:"id"`
+			Label   string `json:"label"`
+			State   string `json:"state"`
+			Summary string `json:"summary"`
+		} `json:"areas"`
+	}
+	if result.ReturnCode < 0 || result.ReturnCode > 2 || json.Unmarshal([]byte(result.Stdout), &report) != nil || len(report.Areas) == 0 {
+		return nil, a.operationError(argv, result)
+	}
+	return mustMarshal(report), nil
+}
+
 type activeView struct {
 	Action     any      `json:"action"`
 	Classes    []string `json:"classes"`
@@ -260,6 +282,7 @@ type Overview struct {
 	Host                  string            `json:"host"`
 	ProtectedReady        bool              `json:"protectedReady"`
 	AuthentikTokenWarning *string           `json:"authentikTokenWarning"`
+	Health                json.RawMessage   `json:"health"`
 	Setup                 json.RawMessage   `json:"setup"`
 	ManagedServices       ManagedStatus     `json:"managedServices"`
 	Update                json.RawMessage   `json:"update"`
@@ -330,6 +353,7 @@ func (a *App) overview() (Overview, error) {
 		fn   func() (any, error)
 	}
 	probes := []entry{
+		{"health", func() (any, error) { return a.healthStatus() }},
 		{"setup", func() (any, error) { return a.setupStatus() }},
 		{"update", func() (any, error) { return a.updateStatus() }},
 		{"backup", func() (any, error) { return a.BackupStatus() }},
@@ -403,7 +427,7 @@ func (a *App) overview() (Overview, error) {
 	}
 	view := Overview{
 		ZFS: report, FailedUnitsStatus: FailedUnitsStatus{"unknown", checkedAt},
-		Setup: raw("setup"), Update: raw("update"), Backup: raw("backup"), Services: raw("services"),
+		Health: raw("health"), Setup: raw("setup"), Update: raw("update"), Backup: raw("backup"), Services: raw("services"),
 		ManagedServices: managed, Operations: a.operationState(managed), Links: a.staticLinks(),
 		ManagedServiceLinks: a.portalEntries(),
 	}

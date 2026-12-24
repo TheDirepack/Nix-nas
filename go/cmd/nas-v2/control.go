@@ -92,10 +92,12 @@ func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
 	return snapshot, scanner.Err()
 }
 
+// controlStateLabel describes only what runs. The mode, and whether the
+// application reached its desired state and works, are separate answers.
 func controlStateLabel(states []string, unavailable, running bool, mode, kind string) (string, string) {
 	switch {
 	case mode == "off" && !slices.ContainsFunc(states, func(s string) bool { return s != "inactive" }):
-		return "Off", "neutral"
+		return "Stopped", "neutral"
 	case unavailable || len(states) == 0 || slices.Contains(states, "unknown"):
 		return "Status unavailable", "warning"
 	case slices.Contains(states, "failed"):
@@ -143,14 +145,20 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 		}
 		loadFailed := load == "not-found" || load == "error" || load == "bad-setting"
 		active := phase == "active" && !loadFailed
+		if unit["role"] == roleReadiness {
+			// The result of the gate is the health answer, not the state.
+			loadFailed = false
+		}
 		unavailable = unavailable || loadFailed || (mode == "on-demand" && load == "masked" && phase == "inactive")
-		running = running || active && unit["role"] == "owner"
+		running = running || active && unit["role"] == roleOwner
 		unit["active"], unit["loadState"], unit["activeState"], unit["subState"] = active, load, phase, sub
 		unit["memoryBytes"] = nil
 		if memory, err := strconv.ParseUint(state["MemoryCurrent"], 10, 64); err == nil && memory != math.MaxUint64 {
 			unit["memoryBytes"] = memory
 		}
-		phases = append(phases, phase)
+		if unit["role"] != roleReadiness && unit["role"] != roleActivation {
+			phases = append(phases, phase)
+		}
 	}
 	row["running"], row["resident"] = running, mode == "always"
 	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
@@ -182,7 +190,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 		}
 		// The target of a Compose application stays active without its containers.
 		for _, unit := range applied.Members[statusString(rowUnits[0]["unit"], "")] {
-			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": "container"})
+			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": roleContainer})
 		}
 		row["units"] = rowUnits
 	}
@@ -202,7 +210,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	var states map[string]map[string]string
 	if len(units) != 0 {
-		args := []string{"show", "--property=Id,LoadState,ActiveState,SubState,MemoryCurrent", "--"}
+		args := []string{"show", "--property=" + statusProperties, "--"}
 		output, err := control.systemd(ctx, 30*time.Second, append(args, units...)...)
 		if err != nil {
 			return nil, err
@@ -212,13 +220,19 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 			return nil, err
 		}
 	}
+	revisionsValue := result["revisions"]
+	revisions := revisionsValue.(map[string]any)
+	appliedLink := filepath.Join(filepath.Dir(control.effective), appliedLinkName)
+	_, appliedRevision := readEffective(filepath.Join(appliedLink, filepath.Base(control.effective)))
+	revisions["applied"] = nullRevision(appliedRevision)
 	checkTime := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, row := range rows {
 		enrichServiceStatus(row, states, checkTime)
+		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = blueprintConvergenceStatus(
-		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "applied"))
+		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), appliedLink)
 	return result, nil
 }
 

@@ -9,7 +9,8 @@ if [[ ${1:-} == --help ]]; then
 Usage: scripts/nix-negative-tests.sh
 
 Evaluate intentionally invalid NAS configurations and require each one to fail
-with its expected assertion, then require the paired valid fixtures (whose own
+with its expected assertion, require each rule of the unit graph check to find
+its fault, then require the paired valid fixtures (whose own
 assertions check the generated configuration) to evaluate.
 USAGE
   exit 0
@@ -78,6 +79,12 @@ nix eval --impure --json --expr '
 '
 nix eval --impure --json --expr '
   import ./tests/nixos/backup-policy-eval.nix {
+    lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib;
+  }
+'
+
+nix eval --impure --json --expr '
+  import ./tests/nixos/unit-graph-eval.nix {
     lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib;
   }
 '
