@@ -228,9 +228,6 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 			if test.problem == "" && problems != "" || !strings.Contains(problems, test.problem) {
 				t.Errorf("problems %q, want %q", problems, test.problem)
 			}
-			if problems != "" && row["statusLevel"] != "warning" {
-				t.Errorf("a problem is shown as %v", row["statusLevel"])
-			}
 		})
 	}
 }

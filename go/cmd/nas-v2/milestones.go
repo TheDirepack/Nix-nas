@@ -102,9 +102,6 @@ func observeMilestones(row statusObject, states map[string]map[string]string, ex
 	row["milestones"] = statusObject{"published": milestone(published), "applied": milestone(applied),
 		"converged": converged, "healthy": healthy}
 	row["problems"] = problems
-	if len(problems) != 0 {
-		row["statusLevel"] = "warning"
-	}
 }
 
 func milestone(reached bool) string {
