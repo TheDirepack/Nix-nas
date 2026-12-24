@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/caddy"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewalld"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -43,17 +44,17 @@ type caddyApplyOptions struct {
 
 // readCaddyProjectionPolicy also returns the shared proxy policy, which the
 // generated file needs only for its validation.
-func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
-	policy := caddyPolicy{upstream: options.upstream}
+func readCaddyProjectionPolicy(options caddyApplyOptions) (caddy.Policy, []byte, error) {
+	policy := caddy.Policy{Upstream: options.upstream}
 	if !inputrule.Hostname(options.lanHost) || !nativerule.SafeCaddyWord(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !nativerule.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
-	if err := statefile.ReadDescriptor(options.identityRegistry, &policy.identityHeaders); err != nil {
+	if err := statefile.ReadDescriptor(options.identityRegistry, &policy.IdentityHeaders); err != nil {
 		return policy, nil, err
 	}
-	if len(policy.identityHeaders) == 0 || !routerule.Covers(policy.identityHeaders) ||
-		slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
+	if len(policy.IdentityHeaders) == 0 || !routerule.Covers(policy.IdentityHeaders) ||
+		slices.ContainsFunc(policy.IdentityHeaders, func(header string) bool {
 			return !nativerule.SafeHeaderName(header)
 		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
@@ -67,7 +68,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 }
 
 func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (rootedfs.File, error) {
-	var state caddyEffective
+	var state caddy.State
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return rootedfs.File{}, err
 	}
@@ -75,12 +76,12 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 	if err != nil {
 		return rootedfs.File{}, err
 	}
-	source, err := policy.render(state, config.lanHost)
+	source, err := policy.Render(state, config.lanHost)
 	if err != nil {
 		return rootedfs.File{}, err
 	}
 	content := []byte(source)
-	if err := validateCaddy(ctx, config.executable, config.lanHost, shared, content); err != nil {
+	if err := caddy.Validate(ctx, config.executable, config.lanHost, shared, content); err != nil {
 		return rootedfs.File{}, err
 	}
 	return rootedfs.File{Path: config.output, Data: content, Mode: 0o644}, nil

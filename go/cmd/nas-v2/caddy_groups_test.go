@@ -12,45 +12,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
-func TestCaddyGroupsPatternMatchesWholeEntriesOnly(t *testing.T) {
-	pattern := regexp.MustCompile(caddyGroupsPattern("application.vm-oci-probe.access", "nas_admin"))
-	for groups, want := range map[string]bool{
-		"nas_user":                                  false,
-		"application.vm-oci-probe.access":           true,
-		"nas_user|application.vm-oci-probe.access":  true,
-		"application.vm-oci-probe.access|nas_user":  true,
-		"application.vm-oci-probe.access-extra":     false,
-		"applicationXvm-oci-probe.access":           false,
-		"nas_user,application.vm-oci-probe.access":  false,
-		"nas_user, application.vm-oci-probe.access": false,
-		"x, nas_admin":                              false,
-		"x|nas_admin":                               true,
-		"nas_admin":                                 true,
-		"nas_admins":                                false,
-	} {
-		if got := pattern.MatchString(groups); got != want {
-			t.Errorf("%q: matched %v, want %v", groups, got, want)
-		}
-	}
-}
-
-func TestCaddyGroupsPatternAgreesWithTheVerifiedGrant(t *testing.T) {
-	const capability, admin = "application.demo.access", "nas_admin"
-	pattern := regexp.MustCompile(caddyGroupsPattern(capability, admin))
-	tokens := []string{"x", capability, admin, "nas_admin_evil", capability + "-x", "|", ",", " ", "", "\n", "NAS_ADMIN"}
-	groups := []string{""}
-	for i := 0; i < len(groups) && len(groups) < 40000; i++ {
-		for _, token := range tokens {
-			groups = append(groups, groups[i]+token)
-		}
-	}
-	for _, value := range append(groups, "x|nas_admin_evil", "nas_admin, x", "a||b", "|", "x|") {
-		if got, want := pattern.MatchString(value), routerule.GroupsGrant(value, capability, admin); got != want {
-			t.Fatalf("%q: regexp %v, verified grant %v", value, got, want)
-		}
-	}
-}
-
 func TestCaddyProjectRefusesRegistriesThatMissAWrittenHeader(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	raw, err := os.ReadFile(filepath.Join(dir, "identity-headers.json"))
