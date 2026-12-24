@@ -98,7 +98,12 @@ echo "$state"; [ "$state" = active ]`,
 
 func newHost(t *testing.T) *host {
 	t.Helper()
-	root := t.TempDir()
+	// The name of a test makes the path of t.TempDir too long for a socket.
+	root, err := os.MkdirTemp("", "nas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	h := &host{t: t, layout: layout{Root: root}, old: filepath.Join(root, "store/old"), new: filepath.Join(root, "store/new")}
 	for name, body := range tools {
 		h.tool("bin/"+name, body)
