@@ -161,33 +161,25 @@ func TestPasswordFileMustBeAbsolute(t *testing.T) {
 	}
 }
 
-func TestSyncthingAttributesAreCanonicalizedAndConflictsRejected(t *testing.T) {
+func TestSyncthingAttributesAreCanonicalized(t *testing.T) {
 	device := "IIIIIII-JJJJJJ7-KKKKKKK-LLLLLLZ-MMMMMMM-NNNNNNT-OOOOOOO-PPPPPPN"
 	value, err := NormalizeAccount(map[string]any{
 		"username":   "alice",
-		"attributes": map[string]any{"nasSyncthingDevice": map[string]any{"id": device}},
+		"attributes": map[string]any{"nasSyncthingDevices": map[string]any{"deviceID": device}},
 	}, 0)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, ok := value.Attributes["nasSyncthingDevice"]; ok {
-		t.Fatal("singular attribute must be removed")
 	}
 	devices, ok := value.Attributes["nasSyncthingDevices"].([]syncthing.Device)
 	if !ok || len(devices) != 1 || devices[0].DeviceID != device {
 		t.Fatalf("devices = %#v", value.Attributes["nasSyncthingDevices"])
 	}
 	_, err = NormalizeAccount(map[string]any{
-		"username":   "alice",
-		"attributes": map[string]any{"nasSyncthingDevices": []any{}, "nasSyncthingDevice": []any{}},
-	}, 0)
-	wantError(t, err, "must not define both")
-	_, err = NormalizeAccount(map[string]any{
 		"username": "alice", "attributes": map[string]any{"nasSyncthingDevices": []any{nil}},
 	}, 0)
 	wantError(t, err, "invalid Syncthing devices")
 	_, err = NormalizeAccount(map[string]any{
-		"username": "alice", "attributes": map[string]any{"nasSyncthingDevice": map[string]any{"name": "Laptop"}},
+		"username": "alice", "attributes": map[string]any{"nasSyncthingDevices": map[string]any{"name": "Laptop"}},
 	}, 0)
 	wantError(t, err, "Device ID is required")
 	attrs := map[string]any{"other": "kept"}

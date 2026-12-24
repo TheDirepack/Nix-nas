@@ -867,8 +867,7 @@ for account in post-a post-b; do
     .active == true and
     .groups == ["nas_users"] and
     .attributes.nasManagedBySetup == true and
-    (.attributes | has("nasSyncthingDevices") | not) and
-    (.attributes | has("nasSyncthingDevice") | not)
+    (.attributes | has("nasSyncthingDevices") | not)
   ' >/dev/null
   [[ -d "/tank/shares/users/$account" ]] || fail "personal directory was not created for $account"
 done
