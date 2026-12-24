@@ -198,7 +198,7 @@ func TestMissingSigningKeyCannotEnableUnsignedBundles(t *testing.T) {
 	f := newFixture(t, "")
 	f.m.cfg.SigningKeyPath = f.path("missing-key")
 	_, err := f.m.sign(Manifest{})
-	mustFail(t, err, "signing key is unavailable")
+	mustFail(t, err, "authentication key is unavailable")
 }
 
 func TestSigningKeyFormatIsEnforced(t *testing.T) {

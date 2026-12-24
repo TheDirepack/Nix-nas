@@ -188,8 +188,7 @@ For a recovery drill:
 
 `nas-state` migrates control configuration, not these application databases. A
 bundle restores only on a NAS with the same host name, the same application
-settings registry, the same major and minor version, and the signing key that
-made it. For a new or renamed NAS, restore the Restic backup instead.
+settings registry, the same major and minor version, and the key that made it. For a new or renamed NAS, restore the Restic backup instead.
 Use Restic, ZFS replication or application-native recovery for bulk state; a
 same-pool snapshot is not independent disaster recovery. GUI display sockets,
 viewer streams, input state and temporary session tokens are recreated, not
@@ -252,12 +251,36 @@ Also verify the scheduled restore-check service. A backup is not considered prov
 
 For disaster-recovery order and independent-storage requirements, use the [Recovery runbook](../reference/project-RECOVERY.md).
 
+## The key of the state bundles
+
+`nas-state` authenticates each bundle with HMAC-SHA256 and one shared key. That shows that a bundle was made with this key and was not changed since. It is not a signature: whoever has the key can make a bundle that this NAS accepts, and the check does not tell who made it. It also does not hide the content. A bundle made with `--include-sensitive` contains secrets in plain text; keep it as private as the KeePassXC database.
+
+**Where it is.** The key is the entry `state-bundle-signing-key` in the KeePassXC database, 32 random bytes that `nas-secrets init` or the setup creates. While the NAS is unlocked, `/run/nas-secrets/state/bundle-signing-key` holds a copy that only `root` can read. It is on no other disk and in no bundle. So `root` on the unlocked NAS and everybody who can open a copy of the KeePassXC database can make a bundle.
+
+**Without the key** every bundle is refused before any of its content is extracted, including the automatic rollback bundles. To recover, restore the KeePassXC database from its offline copy or from the Restic backup, and run `sudo nas-secrets activate`. If the database is lost, the bundles are lost with it: use the files in the Restic backup instead.
+
+**Replace the key** when somebody else could have read it. Do it while no restore and no update is unfinished, because their rollback bundles need the old key:
+
+1. Rename the old entry, so that its value is kept:
+
+   ```bash
+   sudo keepassxc-cli edit --title state-bundle-key-until-2027-01 \
+     /var/lib/nas-control-plane/nas-secrets/NAS.kdbx '/NixOS NAS/state-bundle-signing-key'
+   ```
+
+   The paths are `nas.secrets.keepassDatabase` and `nas.secrets.keepassGroup`; add `--key-file` when a key file is configured.
+2. Run `sudo nas-secrets init`, which creates the missing entry, and `sudo nas-secrets activate`, which restarts the protected services.
+3. Make a new bundle with `nas-state export` and check it with `nas-state validate`. Update the offline copy of the KeePassXC database.
+4. Delete the old bundles and `/var/lib/nas-state/rollback-*.tar.gz`, unless you need one of them.
+
+The NAS uses exactly one key and refuses bundles of the old one. To open an old bundle that you trust, put the old value back into the entry, activate, restore the bundle, and then return to the new key. If the old key leaked, do not do that with a bundle that left your hands.
+
 ## Interrupted control-configuration restore
 
 A failed automatic rollback or an interrupted `nas-state restore` blocks further
 restores. Inspect `/var/lib/nas-state/restore-operation.json` from a local
-administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the signing
-key and any relevant update recovery marker. `nas-state prune-rollbacks` pins the
+administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the
+[key of the state bundles](#the-key-of-the-state-bundles) and any relevant update recovery marker. `nas-state prune-rollbacks` pins the
 rollback named by an unresolved journal regardless of retention count or age.
 An unreadable or unrecognized journal stops restore and pruning for inspection.
 

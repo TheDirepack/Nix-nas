@@ -404,7 +404,7 @@ func TestSignedBundleRejectsManifestTampering(t *testing.T) {
 		f.rewriteTyped(staging, false, func(m *Manifest) { m.Complete = !m.Complete })
 	})
 	_, err := f.m.validateBundle(tampered)
-	mustFail(t, err, "signature verification failed")
+	mustFail(t, err, "bundle authentication failed")
 }
 
 func TestManifestMustBeTheFirstArchiveMember(t *testing.T) {
@@ -461,7 +461,7 @@ func TestManifestSemanticRulesAreEnforcedAfterSignatureChecks(t *testing.T) {
 		"schema version":        {func(m *Manifest) { m.SchemaVersion = 3 }, "Unsupported state bundle schema"},
 		"timestamps":            {func(m *Manifest) { m.SnapshotCompletedAt = m.SnapshotStartedAt - 1 }, "timestamps"},
 		"duplicate units":       {func(m *Manifest) { m.QuiescedUnits = []UnitName{unit("a.service"), unit("a.service")} }, "duplicates"},
-		"signature algorithm":   {func(m *Manifest) { m.SignatureAlgorithm = "md5" }, "signature metadata"},
+		"signature algorithm":   {func(m *Manifest) { m.SignatureAlgorithm = "md5" }, "authentication metadata"},
 		"registry digest":       {func(m *Manifest) { m.RegistryDigest, _ = NewDigest(strings.Repeat("0", 64)) }, "does not match this appliance"},
 		"unknown authority":     {func(m *Manifest) { m.Entries[0].Name = an("nope") }, "order"},
 		"changed source":        {func(m *Manifest) { m.Entries[0].Source = "/etc" }, "contract changed"},
@@ -542,7 +542,7 @@ func TestBadSignatureCausesNoRestoreMutation(t *testing.T) {
 		f.rewriteTyped(staging, false, func(m *Manifest) { m.Entries[0].Digest = digestOf(strings.Repeat("0", 64)) })
 	})
 	_, err := f.restore(tampered, RestoreOptions{IncludeSensitive: true})
-	mustFail(t, err, "signature")
+	mustFail(t, err, "bundle authentication failed")
 	if f.read(public) != "original\n" || f.read(secret) != "original-secret\n" {
 		t.Fatal("restore mutated state from a forged bundle")
 	}
@@ -556,7 +556,7 @@ func TestExtractionOnlyHappensAfterSignatureVerification(t *testing.T) {
 	})
 	destination := f.path("never-extracted")
 	_, err := f.m.stageBundle(tampered, destination)
-	mustFail(t, err, "signature verification failed")
+	mustFail(t, err, "bundle authentication failed")
 	if _, statErr := os.Stat(destination); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatal("an unverified bundle was extracted")
 	}
@@ -609,4 +609,39 @@ func TestUnknownAuthorityIsNotResolved(t *testing.T) {
 	}
 	_, err = index.lookup(an("unknown"))
 	mustFail(t, err, "not in the registry")
+}
+
+// A rotated key must refuse old bundles and change nothing; the old key from
+// the KeePassXC history opens them again.
+func TestBundleOpensOnlyWithTheKeyThatMadeIt(t *testing.T) {
+	f := newFixture(t, "")
+	public, _, _ := f.standard("bundle\n", "sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, true)
+	mustNotFail(t, os.WriteFile(public, []byte("live\n"), 0o640))
+	restore := func() error {
+		_, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true})
+		return err
+	}
+	original := f.read(f.cfg.SigningKeyPath)
+
+	mustNotFail(t, os.Remove(f.cfg.SigningKeyPath))
+	mustFail(t, restore(), "authentication key is unavailable")
+	mustNotFail(t, os.WriteFile(f.cfg.SigningKeyPath, []byte(strings.Repeat("cd", 32)+"\n"), 0o600))
+	mustFail(t, restore(), "bundle authentication failed")
+	if f.read(public) != "live\n" {
+		t.Fatal("a refused bundle changed the state")
+	}
+	replacement := f.path("rotated.tar.gz")
+	f.export(replacement, true)
+	_, err := f.m.validateBundle(replacement)
+	mustNotFail(t, err)
+
+	mustNotFail(t, os.WriteFile(f.cfg.SigningKeyPath, []byte(original), 0o600))
+	_, err = f.m.validateBundle(replacement)
+	mustFail(t, err, "bundle authentication failed")
+	mustNotFail(t, restore())
+	if f.read(public) != "bundle\n" {
+		t.Fatalf("public = %q", f.read(public))
+	}
 }

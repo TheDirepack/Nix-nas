@@ -60,5 +60,5 @@ func TestValidateArchiveFromPreviousExporter(t *testing.T) {
 		f.rewriteRaw(staging, func(manifest map[string]any) { manifest["hostName"] = "different" })
 	})
 	_, err = f.m.validateBundle(tampered)
-	mustFail(t, err, "signature verification failed")
+	mustFail(t, err, "bundle authentication failed")
 }

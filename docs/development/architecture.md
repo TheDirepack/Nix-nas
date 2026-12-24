@@ -53,7 +53,7 @@ probes remain unavailable rather than becoming empty successful results.
 | Application desired state | V2 `/var/lib/nas-control/services/`, one YAML file per application (mutable, seed-once from Nix, one revision for all files) |
 | Application runtime topology | V2 effective-state compiler + native systemd/Podman/Caddy/Authentik/firewalld projections (finite, no daemon) |
 | ZFS pool/dataset state | ZFS, with Sanoid/Syncoid for snapshot/replication policy |
-| Appliance-state bundles | `nas-state` registry and signed manifests |
+| Appliance-state bundles | `nas-state` registry and manifests authenticated with a shared key |
 | Metrics | Telegraf + VictoriaMetrics |
 | Alert rule evaluation/routing | vmalert + Alertmanager |
 

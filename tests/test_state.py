@@ -179,7 +179,7 @@ class NasStateCommandTests(unittest.TestCase):
             "restore", str(tampered), "--apply", "--confirm-host", socket.gethostname(), "--include-sensitive"
         )
         self.assertEqual(1, result.returncode)
-        self.assertIn("signature verification failed", result.stderr)
+        self.assertIn("bundle authentication failed", result.stderr)
         self.assertEqual("two\n", self.public.read_text())
 
     def test_path_traversal_and_special_members_are_rejected(self) -> None:

@@ -28,12 +28,13 @@ func (d *Digest) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// Signature is the lowercase hex HMAC of a manifest body.
+// Signature is the lowercase hex HMAC of a manifest body. It proves that the
+// maker had the shared key, not who the maker was.
 type Signature struct{ hex string }
 
 func NewSignature(text string) (Signature, error) {
 	if !staterule.LowerHex(text, 64) {
-		return Signature{}, stateErrorf("State bundle signature metadata is invalid")
+		return Signature{}, stateErrorf("State bundle authentication metadata is invalid")
 	}
 	return Signature{text}, nil
 }

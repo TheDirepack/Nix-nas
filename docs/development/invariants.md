@@ -16,6 +16,8 @@ Do not introduce another account database, share database, secret database, or m
 
 Runtime-managed upstream state is authoritative in appliance-managed mode. `nas-state` is the versioned export, diff, validation, and guarded restore boundary. Sensitive authorities require explicit inclusion; restore creates and validates a rollback bundle before applying changes. Nix remains authoritative for packages, units, listeners, and immutable defaults.
 
+A bundle is authenticated with a key shared by the maker and the reader. Text for operators must not call that a signature or claim that it names the maker.
+
 A change that is in effect and then fails a directory sync or its clean-up is an `outcome.Error`, not an ordinary failure. A caller reports it and goes on; it must not undo the change. An ordinary failure means that this step changed nothing. No restore or apply is atomic across several authorities, and none may claim it.
 
 ## Locked boot

@@ -25,7 +25,7 @@ func ReplaceAuthority(source, destination string, uid, gid int, rootMode fs.File
 }
 
 // Sign returns the hex HMAC-SHA256 of the manifest bytes under the key stored
-// at keyPath.
+// at keyPath. The key is shared: whoever can verify a bundle can also make one.
 func Sign(keyPath string, manifest io.Reader) (string, error) { return sign(keyPath, manifest) }
 
 // VerifySignature checks the HMAC-SHA256 of the manifest bytes against the

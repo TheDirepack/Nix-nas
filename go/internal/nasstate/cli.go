@@ -30,6 +30,10 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+
+A bundle is authenticated with a key that this NAS shares with its KeePassXC
+database (HMAC-SHA256). That is not a signature: whoever has the key can make
+a bundle that this NAS accepts.
 `
 )
 
