@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -36,29 +35,25 @@ func (jobPayload) isPayload()       {}
 func (jobActionPayload) isPayload() {}
 func (socketPayload) isPayload()    {}
 
-// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ requires len(args) == 1
-// @ ensures err == nil ==> res != nil
-func parseJob(args []string, _ io.Reader) (res payload, err error) {
-	if !inputrule.Exact(args[0], inputrule.LowerHex, 24) {
+// @ ensures err == nil ==> admits("first-start-job-status", res)
+func parseJob(id string) (res payload, err error) {
+	if !inputrule.Exact(id, inputrule.LowerHex, 24) {
 		return nil, errors.New("Invalid first-start job identifier")
 	}
-	return jobPayload{args[0]}, nil
+	return jobPayload{id}, nil
 }
 
-// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ requires len(args) == 1
-// @ ensures err == nil ==> res != nil
-func parseJobAction(args []string, _ io.Reader) (res payload, err error) {
-	if !routerule.ValidID(args[0]) {
+// @ ensures err == nil ==> admits("action", res)
+func parseJobAction(name string) (res payload, err error) {
+	if !routerule.ValidID(name) {
 		return nil, errors.New("Unknown action: invalid V2 job identifier")
 	}
-	return jobActionPayload{args[0]}, nil
+	return jobActionPayload{name}, nil
 }
 
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ ensures err == nil ==> res != nil
-func parseSocket(args []string, _ io.Reader) (res payload, err error) {
+// @ ensures err == nil ==> typeOf(res) == type[socketPayload]
+func parseSocket(args []string) (res payload, err error) {
 	if len(args) != 0 {
 		return socketPayload{args[0]}, nil
 	}
@@ -71,8 +66,18 @@ func parseSocket(args []string, _ io.Reader) (res payload, err error) {
 
 type jsonObject map[string]json.RawMessage
 
+/*@
+pred (o jsonObject) Mem() {
+	acc(o, _) && forall k string :: { o[k] } k elem domain(o) ==> acc(readable(o[k]), _)
+}
+
+pred readable(b []byte) {
+	forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], _)
+}
+@*/
+
 // @ requires 0 < limit && limit <= maxServicesInput
-// @ ensures err == nil ==> res != nil
+// @ ensures err == nil ==> res != nil && res.Mem()
 func readObject(input io.Reader, limit int) (res jsonObject, err error) {
 	data, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
 	if err != nil {
@@ -83,7 +88,9 @@ func readObject(input io.Reader, limit int) (res jsonObject, err error) {
 	}
 	// @ assert len(data) <= limit
 	if len(data) == 0 {
-		return jsonObject{}, nil
+		res = jsonObject{}
+		// @ fold res.Mem()
+		return res, nil
 	}
 	if !utf8.Valid(data) || !json.Valid(data) {
 		return nil, errors.New("Invalid JSON request")
@@ -96,6 +103,7 @@ func readObject(input io.Reader, limit int) (res jsonObject, err error) {
 }
 
 // @ trusted
+// @ ensures err == nil && res != nil ==> res.Mem()
 // @ decreases _
 func decodeObject(data []byte) (res jsonObject, err error) {
 	var object jsonObject
@@ -103,13 +111,18 @@ func decodeObject(data []byte) (res jsonObject, err error) {
 	return object, err
 }
 
-// @ trusted
-// @ ensures len(raw) > 0 ==> ok
+// field returns the text of one member. A decoded value is never empty.
+//
+// @ requires acc(o.Mem(), _)
 // @ ensures ok ==> len(raw) > 0 && forall j int :: { &raw[j] } 0 <= j && j < len(raw) ==> acc(&raw[j], _)
-// @ decreases _
+// @ decreases
 func (o jsonObject) field(name string) (raw json.RawMessage, ok bool) {
+	// @ unfold acc(o.Mem(), _)
 	raw, ok = o[name]
-	return raw, ok
+	// @ ghost if ok {
+	// @ 	unfold acc(readable(raw), _)
+	// @ }
+	return raw, ok && len(raw) > 0
 }
 
 // @ trusted
@@ -120,6 +133,7 @@ func decodeString(raw []byte, out *string) (err error) {
 	return json.Unmarshal(raw, out)
 }
 
+// @ requires acc(o.Mem(), _)
 // @ ensures err == nil ==> res != ""
 func (o jsonObject) requiredString(field string, limit int) (res string, err error) {
 	var value /*@@@*/ string
@@ -146,15 +160,18 @@ type reconcilePayload struct {
 func (operationPayload) isPayload() {}
 func (reconcilePayload) isPayload() {}
 
-func parseSourceControl(_ []string, input io.Reader) (payload, error) {
-	return parseOperation("source-control", input)
+// operationAllowed lists the operations of the two actions that take one.
+//
+// @ pure
+// @ decreases
+func operationAllowed(name, operation string) bool {
+	return name == "source-control" && (operation == "status" || operation == "diff" || operation == "log") ||
+		name == "update-control" && (operation == "preview" || operation == "sync" || operation == "apply")
 }
 
-func parseUpdateControl(_ []string, input io.Reader) (payload, error) {
-	return parseOperation("update", input)
-}
-
-func parseOperation(surface string, input io.Reader) (payload, error) {
+// @ requires name == "source-control" || name == "update-control"
+// @ ensures err == nil ==> admits(name, res)
+func parseOperation(name string, input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
@@ -163,17 +180,18 @@ func parseOperation(surface string, input io.Reader) (payload, error) {
 	if err != nil {
 		return nil, err
 	}
-	allowed := []string{"status", "diff", "log"}
-	if surface == "update" {
-		allowed = []string{"preview", "sync", "apply"}
-	}
-	if !slices.Contains(allowed, op) {
-		return nil, fmt.Errorf("Unsupported %s operation", surface)
+	if !operationAllowed(name, op) {
+		label := name
+		if label == "update-control" {
+			label = "update"
+		}
+		return nil, fmt.Errorf("Unsupported %s operation", label)
 	}
 	return operationPayload{op}, nil
 }
 
-func parseReconcile(_ []string, input io.Reader) (payload, error) {
+// @ ensures err == nil ==> typeOf(res) == type[reconcilePayload]
+func parseReconcile(input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
@@ -195,7 +213,8 @@ func (replacePayload) isPayload() {}
 func (removePayload) isPayload()  {}
 func (splitPayload) isPayload()   {}
 
-func parseServicesMode(_ []string, input io.Reader) (payload, error) {
+// @ ensures err == nil ==> typeOf(res) == type[modePayload]
+func parseServicesMode(input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
@@ -210,7 +229,9 @@ func parseServicesMode(_ []string, input io.Reader) (payload, error) {
 
 // parseServicesReplace takes the text of an application file as yaml, or its
 // values as document. Without an application, the request replaces everything.
-func parseServicesReplace(_ []string, input io.Reader) (payload, error) {
+//
+// @ ensures err == nil ==> typeOf(res) == type[replacePayload]
+func parseServicesReplace(input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxServicesInput)
 	if err != nil {
 		return nil, err
@@ -239,7 +260,8 @@ func parseServicesReplace(_ []string, input io.Reader) (payload, error) {
 	return request, nil
 }
 
-func parseServicesRemove(_ []string, input io.Reader) (payload, error) {
+// @ ensures err == nil ==> typeOf(res) == type[removePayload]
+func parseServicesRemove(input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
@@ -252,7 +274,8 @@ func parseServicesRemove(_ []string, input io.Reader) (payload, error) {
 	return removePayload{revision, application}, err
 }
 
-func parseServicesSplit(_ []string, input io.Reader) (payload, error) {
+// @ ensures err == nil ==> typeOf(res) == type[splitPayload]
+func parseServicesSplit(input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
 	if err != nil {
 		return nil, err
@@ -261,20 +284,51 @@ func parseServicesSplit(_ []string, input io.Reader) (payload, error) {
 	return splitPayload{revision}, err
 }
 
-var actions = map[string]action{
-	"overview":               {},
-	"operations":             {},
-	"first-start-status":     {},
-	"first-start-job-status": {[]string{"job_id"}, parseJob},
-	"first-start-reconcile":  {parse: parseReconcile},
-	"action":                 {[]string{"name"}, parseJobAction},
-	"source-control":         {parse: parseSourceControl},
-	"update-control":         {parse: parseUpdateControl},
-	"services-document":      {},
-	"services-set":           {parse: parseServicesMode},
-	"services-replace":       {parse: parseServicesReplace},
-	"services-review":        {parse: parseServicesReplace},
-	"services-remove":        {parse: parseServicesRemove},
-	"services-split":         {parse: parseServicesSplit},
-	"serve":                  {[]string{"[--socket-path SOCKET_PATH]"}, parseSocket},
+/*@
+// admits ties each action to the one payload that its handler takes.
+ghost
+pure
+decreases
+func admits(name string, request payload) bool {
+	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document") ? typeOf(request) == type[emptyPayload] :
+		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
+		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
+		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
+		(name == "source-control" || name == "update-control") ? typeOf(request) == type[operationPayload] && operationAllowed(name, request.(operationPayload).Operation) :
+		name == "services-set" ? typeOf(request) == type[modePayload] :
+		(name == "services-replace" || name == "services-review") ? typeOf(request) == type[replacePayload] :
+		name == "services-remove" ? typeOf(request) == type[removePayload] :
+		name == "services-split" ? typeOf(request) == type[splitPayload] :
+		name == "serve" && typeOf(request) == type[socketPayload]
+}
+@*/
+
+// parseRequest reads the payload of an allow-listed action.
+//
+// @ requires isAction(name)
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ requires name != "serve" ==> len(args) == arity(name)
+// @ ensures err == nil ==> admits(name, res)
+func parseRequest(name string, args []string, stdin io.Reader) (res payload, err error) {
+	switch name {
+	case "first-start-job-status":
+		return parseJob(args[0])
+	case "action":
+		return parseJobAction(args[0])
+	case "serve":
+		return parseSocket(args)
+	case "first-start-reconcile":
+		return parseReconcile(stdin)
+	case "source-control", "update-control":
+		return parseOperation(name, stdin)
+	case "services-set":
+		return parseServicesMode(stdin)
+	case "services-replace", "services-review":
+		return parseServicesReplace(stdin)
+	case "services-remove":
+		return parseServicesRemove(stdin)
+	case "services-split":
+		return parseServicesSplit(stdin)
+	}
+	return emptyPayload{}, nil
 }
