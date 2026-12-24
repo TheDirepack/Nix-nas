@@ -18,7 +18,7 @@ internal/cockpitgaterule cockpitgaterule AccessToken Account Both Decide Member 
 internal/config config Parse abs newEmail
 internal/firewallrule egress LocalBlocks Reach
 internal/firewallrule firewallrule AdmitAdmin AdmitOther ClaimsManagement ClaimsSensitive Management ParsePort parseNumber
-internal/firstrunrule accounts AccountOK AdministratorOK
+internal/firstrunrule accounts AccountOK AdministratorOK FirstLoginOpen
 internal/firstrunrule admit Admit JobWrite Resume lowerHex
 internal/firstrunrule completion Enter FindEvidence Settle ending
 internal/firstrunrule steps Abandonable Complete ManualRecovery Repeatable hasAll

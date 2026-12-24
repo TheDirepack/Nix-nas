@@ -32,3 +32,34 @@ func AdministratorOK(name string) (res bool) {
 	_, err := syspath.NewAccount(name)
 	return err == nil
 }
+
+/*@
+ghost
+decreases
+pure func lockSpec(c byte) bool { return c == '!' || c == '*' }
+@*/
+
+// FirstLoginOpen decides from the shadow entry of the disposable administrator
+// whether setup may set a new password. That must never replace one that the
+// owner chose. pending says that setup set a password and was interrupted
+// before it expired it. A password that is locked keeps its hash behind the
+// mark, so it is a choice too.
+//
+// @ ensures pending ==> open
+// @ ensures open && !pending && !(forall i int :: { hash[i] } 0 <= i && i < len(hash) ==> lockSpec(hash[i])) ==> lastChange == "0" && hash[0] != '!'
+// @ ensures (forall i int :: { hash[i] } 0 <= i && i < len(hash) ==> lockSpec(hash[i])) ==> open
+// @ decreases
+func FirstLoginOpen(hash, lastChange string, pending bool) (open bool) {
+	if pending {
+		return true
+	}
+	// @ invariant 0 <= i && i <= len(hash)
+	// @ invariant forall j int :: { hash[j] } 0 <= j && j < i ==> lockSpec(hash[j])
+	// @ decreases len(hash) - i
+	for i := 0; i < len(hash); i++ {
+		if hash[i] != '!' && hash[i] != '*' {
+			return lastChange == "0" && hash[0] != '!'
+		}
+	}
+	return true
+}

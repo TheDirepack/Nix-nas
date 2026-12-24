@@ -43,18 +43,17 @@ func firstLoginPassword() (secret.Secret, error) {
 	return secret.FromBytes(password), nil
 }
 
-// firstLoginOpen reports whether nobody chose a password for the account yet.
-// A locked password keeps its hash behind the mark, so it is a choice too.
-func firstLoginOpen(shadow, account string) (bool, error) {
+// shadowEntry returns the password hash of an account and the day of its last
+// change.
+func shadowEntry(shadow, account string) (hash, lastChange string, err error) {
 	for line := range strings.SplitSeq(shadow, "\n") {
 		fields := strings.Split(line, ":")
 		if fields[0] != account || len(fields) < 3 {
 			continue
 		}
-		hash, lastChange := fields[1], fields[2]
-		return strings.Trim(hash, "!*") == "" || lastChange == "0" && !strings.HasPrefix(hash, "!"), nil
+		return fields[1], fields[2], nil
 	}
-	return false, setupErrorf("%s has no password entry", account)
+	return "", "", setupErrorf("%s has no password entry", account)
 }
 
 // prepareBootstrapLogin creates the disposable administrator. Until its owner
@@ -79,18 +78,17 @@ func (s *Setup) prepareBootstrapLogin() error {
 	if err != nil {
 		return err
 	}
-	open, err := firstLoginOpen(string(shadow), BootstrapAdminUser)
+	hash, lastChange, err := shadowEntry(string(shadow), BootstrapAdminUser)
 	clear(shadow)
 	if err != nil {
 		return err
 	}
 	marker := filepath.Join(filepath.Dir(s.Cfg.StatePath), firstLoginMarker)
-	if _, err := os.Lstat(marker); err == nil {
-		open = true
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+	_, markerErr := os.Lstat(marker)
+	if markerErr != nil && !errors.Is(markerErr, fs.ErrNotExist) {
+		return markerErr
 	}
-	if !open {
+	if !firstrunrule.FirstLoginOpen(hash, lastChange, markerErr == nil) {
 		return nil
 	}
 	password, err := firstLoginPassword()
