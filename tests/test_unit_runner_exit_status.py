@@ -39,6 +39,10 @@ class UnitRunnerExitStatusTests(unittest.TestCase):
         self.check({"bad": failing}, 1, "Unit test failure: test_bad.py", "deadline exceeded")
         self.check({"empty": "print('x')\n"}, 1, "No test ran: test_empty.py")
         self.check({"skipped": CASE + "self.skipTest('x')\n"}, 1, "all discovered tests were skipped")
+        class_skip = "import unittest\n@classmethod\ndef skip(cls):\n    raise unittest.SkipTest('x')\n"
+        class_skip += CASE + "pass\nFixture.setUpClass = skip\n"
+        self.check({"class_skipped": class_skip}, 1, "No test ran: test_class_skipped.py")
+        self.check({"exits": "import sys\nsys.exit(1)\n"}, 1, "Unit test failure: test_exits.py")
         self.check({"broken": "import missing_module\n"}, 1, "missing_module")
         self.check({"leak": CASE + "subprocess.Popen(['sleep', '30'])\n"}, 1, "Leaked process: test_leak.py")
         self.check({"slow": hanging, "bad": failing}, 124, "Unit test timeout: test_slow.py", "before", "failure")

@@ -91,13 +91,15 @@ def run_file(path: pathlib.Path, timeout: int, env: dict[str, str], quiet: bool)
     skipped = int(match[1]) if (match := re.search(r"^OK \(.*?skipped=(\d+)", output, re.MULTILINE)) else 0
     if timed_out:
         return "Unit test timeout", f"exceeded {timeout}s\n{output}"
-    if process.returncode != 0 and ran:
+    # unittest exits 5 when it found no test.
+    if process.returncode != 0 and (ran or process.returncode != 5):
         return "Unit test failure", output
     if leaked:
         return "Leaked process", output + "\nthe test left a process running\n"
-    if ran == skipped and path.name not in MAY_SKIP:
-        return "No test ran", ("all discovered tests were skipped\n" if ran else "no tests discovered\n") + output
-    return "", f"{ran - skipped} of {ran} test(s) ran"
+    # A skip of a whole class counts as skipped, but not as run.
+    if ran <= skipped and path.name not in MAY_SKIP:
+        return "No test ran", ("all discovered tests were skipped\n" if skipped else "no tests discovered\n") + output
+    return "", f"{max(ran - skipped, 0)} of {ran} test(s) ran"
 
 
 def main() -> int:

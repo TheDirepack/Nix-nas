@@ -59,7 +59,7 @@ usage() {
 Usage: scripts/qemu-test.sh [static|native|installer|persistent-start|persistent-test|persistent-stop|persistent-reset|all|clean]
 
   static     Run repository tests, Nix evaluation, and build the installable VM closure.
-  native     Build and execute both runNixOSTest QEMU integration tests.
+  native     Build and execute the NixOS VM test.
   installer  Download/verify the NixOS 26.11 ISO, install the NAS into a fresh
              QEMU disk, reboot it, and execute the in-guest full-stack suite.
   persistent-start
@@ -233,7 +233,6 @@ stage_source_tree() {
   if ! python3 - "$ROOT" "$temporary" <<'PYSTAGE'
 from __future__ import annotations
 
-import json
 import hashlib
 import os
 import pathlib

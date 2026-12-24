@@ -141,7 +141,7 @@ probe rolls the update back.
 - protected services are stopped;
 - a Managed Services reconciliation is pending or running, or its state cannot
   be read;
-- an enabled application is down, or the list of applications cannot be read.
+- the list of applications cannot be read.
 
 **Source & updates** shows these reasons and disables Apply, and
 `nas.autoUpdate.apply` cannot be enabled without a probe and

@@ -1124,6 +1124,13 @@ wait_syncthing_sync_success() {
     sleep 1
   done
 }
+stop_sync_lock_holder() {
+  rm -f /run/nas-vm-syncthing-lock-held
+  [[ -n "${sync_lock_holder:-}" ]] || return 0
+  nas_vm_stop_process "$sync_lock_holder" "$(nas_vm_kill_after_seconds)" || true
+  sync_lock_holder=""
+}
+nas_vm_cleanup_add stop_sync_lock_holder
 rm -f /run/nas-vm-syncthing-lock-held
 nas-operation-run --action vm-syncthing-lock-collision --class runtime -- \
   sh -c 'touch /run/nas-vm-syncthing-lock-held; while [ -e /run/nas-vm-syncthing-lock-held ]; do sleep 1; done' &
@@ -1141,6 +1148,7 @@ while [[ "$(systemctl show nas-syncthing-sync.service --property=ExecMainStatus 
 done
 rm -f /run/nas-vm-syncthing-lock-held
 wait "$sync_lock_holder"
+sync_lock_holder=""
 wait_syncthing_sync_success
 pass "scheduled Syncthing sync retries runtime-lock contention and recovers"
 if [[ -f /var/lib/syncthing/.config/syncthing/apikey ]]; then
