@@ -17,8 +17,8 @@ from tests.go_binaries import SCHEMA_DIGEST, binary
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def load_vendor_hash():
-    spec = importlib.util.spec_from_file_location("go_vendor_hash", ROOT / "scripts/go-vendor-hash.py")
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / f"scripts/{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -126,7 +126,9 @@ class GoToolingTests(unittest.TestCase):
             (tree / "d/e").write_text("nested\n", encoding="utf-8")
             (tree / "d/e").chmod(0o644)
             # Reference value from `nix-hash --type sha256 --sri`.
-            self.assertEqual(load_vendor_hash().nar_sri(tree), "sha256-lnFXrlb4WW4VrV7D3Wg1RRMqFd6ZC1bmlzSGIc/FmTs=")
+            self.assertEqual(
+                load_script("go-vendor-hash").nar_sri(tree), "sha256-lnFXrlb4WW4VrV7D3Wg1RRMqFd6ZC1bmlzSGIc/FmTs="
+            )
 
     def test_nix_packaging_pins_a_vendor_hash_and_the_go_entry_points(self) -> None:
         nix = (ROOT / "modules/nas/internal/secret-tools.nix").read_text(encoding="utf-8")
@@ -225,6 +227,24 @@ class GoToolingTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("not available" if runtime == "native" else "invalid NAS_GOBRA_RUNTIME", result.stderr)
+
+    def test_go_packages_import_only_their_layer(self) -> None:
+        boundary = load_script("check-architecture-boundary")
+        self.assertEqual(boundary.layering(), [])
+        for package, imported, allowed in (
+            ("internal/claimrule", "os", False),
+            ("internal/claimrule", "internal/statefile", False),
+            ("internal/claimrule", "internal/routerule", True),
+            ("internal/podman", "internal/systemd", False),
+            ("internal/caddy", "internal/editor", False),
+            ("internal/podman", "internal/appsource", True),
+            ("internal/unitplan", "internal/podman", False),
+            ("internal/reconcile", "internal/apply", False),
+            ("internal/apply", "internal/projection", True),
+            ("internal/nassetup", "cmd/nas-v2", False),
+        ):
+            with self.subTest(package=package, imported=imported):
+                self.assertEqual(boundary.layer_fault(package, imported) == "", allowed)
 
     def test_nas_v2_accepts_only_the_schema_of_its_build(self) -> None:
         self.assertIn(f'"-X {SCHEMA_DIGEST}=', (ROOT / "modules/nas/internal/secret-tools.nix").read_text())
