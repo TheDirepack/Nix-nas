@@ -578,7 +578,7 @@ On the appliance's own site the paths `/`, `/identity`, `/flows`, `/setup`,
 `/notifications` and everything beneath the named ones belong to the appliance; a route that claims one is rejected with `route-reserved`. A disabled
 service reserves neither paths nor ports.
 
-Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, removed prefixes, and request and response headers. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
+Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, changed path prefixes, and request and response headers. `proxy.stripPrefix` removes a prefix before the request reaches the application, and `proxy.addPrefix` then puts one in front, also in the `Destination` header of WebDAV. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
 
 ## 14. Editor
 
