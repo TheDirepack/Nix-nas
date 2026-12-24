@@ -29,7 +29,7 @@ The default V2 seed declares one administrator capability group for each applica
 
 | Administrator capability group | Route it satisfies |
 |---|---|
-| `application.copyparty.admin` | Route check of `/shares/admin`, also through WebDAV (`/shares/dav/shares/admin`); the seeded configuration-volume ACL still admits only `nas_admin` |
+| `application.copyparty.admin` | Route check of `/shares/admin`, also through WebDAV (`/shares/dav/admin`); the seeded configuration-volume ACL still admits only `nas_admin` |
 | `application.syncthing.admin` | `/syncthing` global Syncthing UI |
 | `application.vaultwarden.admin` | `/vault/admin` |
 | `application.ups-web.admin` | `/ups/` |

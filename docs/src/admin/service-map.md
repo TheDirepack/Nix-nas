@@ -8,7 +8,7 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Trusted administrators | Authentik `nas_admin` | Authentik Directory | Explicit group membership |
 | User application access | Authentik capability groups | Authentik Directory | Group membership |
 | File volumes, ACLs, quotas, flags, shares | CopyParty | CopyParty UI/config volume | `/var/lib/copyparty/user.d`, CopyParty DBs |
-| User file operations | CopyParty | `/shares/`, `/share/` | ZFS-backed data paths |
+| User file operations | CopyParty | `/shares/` | ZFS-backed data paths |
 | Personal Syncthing devices | Authentik user attribute | `/settings/syncthing` | `attributes.nasSyncthingDevices` |
 | Global Syncthing configuration | Syncthing + NAS reconciler | `/syncthing/` | Syncthing config directory |
 | Application lifecycle, runtime, routes, listeners, resources and network policy | Managed Services V2 | **NAS Overview** / `nas-managed-services-control` | `/var/lib/nas-control/services/` |
