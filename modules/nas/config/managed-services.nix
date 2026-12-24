@@ -193,7 +193,7 @@ in
           "/run/nas-control"
           "/run/systemd/system"
           quadletRuntimePath
-        ];
+        ] ++ lib.optional firewalldEnabled "/var/lib/nas-firewall";
       };
     };
 

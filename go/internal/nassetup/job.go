@@ -137,30 +137,23 @@ func ensureJobDirectory(root string) error {
 }
 
 // recoverJobIdentity extracts the bounded result identity of a rejected
-// request: only a well-formed reservation token and job id, never execution
-// fields, so rejected detached jobs do not remain pending.
-func recoverJobIdentity(request []byte) (reservation, jobID string) {
+// request: only a well-formed job id, never execution fields, so rejected
+// detached jobs do not remain pending.
+func recoverJobIdentity(request []byte) string {
 	var identity struct {
-		ReservationToken string `json:"reservationToken"`
-		JobID            string `json:"jobId"`
+		JobID string `json:"jobId"`
 	}
-	if decodeLenient(request, &identity) != nil {
-		return "", ""
+	if decodeLenient(request, &identity) != nil || !firstrunrule.ValidJobID(identity.JobID) {
+		return ""
 	}
-	if firstrunrule.ValidReservation(identity.ReservationToken) {
-		reservation = identity.ReservationToken
-	}
-	if firstrunrule.ValidJobID(identity.JobID) {
-		jobID = identity.JobID
-	}
-	return reservation, jobID
+	return identity.JobID
 }
 
 // RunFirstStartJob is the systemd worker: it validates the root-owned request
 // and secret files, deletes them, runs first start and records the outcome
 // in a bounded job document that never contains a secret.
 func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setupReport, err error) {
-	var reservation, jobID, resultPath string
+	var jobID, resultPath string
 	var secrets setupconfig.FirstStartSecrets
 	defer func() {
 		if err != nil && resultPath != "" && jobID != "" {
@@ -178,9 +171,6 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 		secrets.Administrator.Password.Destroy()
 		_ = os.Remove(passwordFile)
 		_ = os.Remove(requestFile)
-		if reservation != "" {
-			_ = s.CancelReservation(reservation)
-		}
 	}()
 
 	requestBytes, err := s.readSecureJobFile(requestFile, "First-start job request", maxJobRequestBytes)
@@ -189,11 +179,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 	}
 	request, err := setupconfig.ParseFirstStartRequest(string(requestBytes))
 	if err != nil {
-		// A valid reservation belongs to this job even if a later request
-		// field fails validation; cancellation still runs.
-		var recovered string
-		reservation, recovered = recoverJobIdentity(requestBytes)
-		if recovered != "" {
+		if recovered := recoverJobIdentity(requestBytes); recovered != "" {
 			jobID = recovered
 			resultPath = filepath.Join(s.Cfg.jobsDir(), jobID+".json")
 		}
@@ -203,7 +189,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 	if err != nil {
 		return nil, setupErrorf("First-start job plan digest is invalid")
 	}
-	reservation, jobID = request.ReservationToken, request.JobID
+	jobID = request.JobID
 	resultRoot := s.Cfg.jobsDir()
 	resultPath = filepath.Join(resultRoot, jobID+".json")
 	if err = ensureJobDirectory(resultRoot); err != nil {

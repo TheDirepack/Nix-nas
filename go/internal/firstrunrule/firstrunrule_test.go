@@ -98,7 +98,7 @@ func TestIdentifiers(t *testing.T) {
 		name  string
 		valid func(string) bool
 		n     int
-	}{{"job", ValidJobID, 24}, {"reservation", ValidReservation, 32}} {
+	}{{"job", ValidJobID, 24}} {
 		for value, want := range map[string]bool{
 			hex(c.n): true, hex(c.n - 1): false, hex(c.n + 1): false, "": false,
 			strings.ToUpper(hex(c.n)): false, hex(c.n-1) + "g": false, hex(c.n-1) + "\n": false, "../" + hex(c.n-3): false,

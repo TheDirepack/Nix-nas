@@ -37,6 +37,35 @@ let
     vmStoragePath
     zfsKeyPath
   ;
+
+  # Both identity reconcilers talk to services on loopback, to the name service
+  # and to the journal. Root needs no capability to read the secrets, which it
+  # owns. Neither starts a unit or another program with more rights.
+  reconcilerSandbox = {
+    IPAddressAllow = "localhost";
+    IPAddressDeny = "any";
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    NoNewPrivileges = true;
+    PrivateDevices = true;
+    PrivateTmp = true;
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectHome = true;
+    ProtectHostname = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    ProtectProc = "invisible";
+    ProtectSystem = "strict";
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    SocketBindDeny = "any";
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" ];
+    UMask = "0077";
+  };
 in
 {
   config.systemd.services = {
@@ -139,6 +168,8 @@ in
       unitConfig.RequiresMountsFor = [ ];
     };
 
+    # The runtime selector always writes the environment, so its absence is a
+    # fault. A failed condition would let the protected target count as started.
     authentik-migrate = {
       onFailure = failureAlert;
       # The first-boot Authentik runtime exists before protected secrets are
@@ -146,21 +177,21 @@ in
       # skipped when Caddy is already running during a generation switch.
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     authentik-worker = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     authentik = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
     };
 
     nas-identity-bootstrap = {
@@ -235,7 +266,10 @@ in
         Restart = "on-failure";
         RestartSec = "5s";
         ExecStart = "${nasIdentitySync}/bin/nas-identity-sync status";
-        UMask = "0077";
+      } // reconcilerSandbox // {
+        # It reads Authentik and writes nothing.
+        CapabilityBoundingSet = "";
+        RestrictSUIDSGID = true;
       };
       environment.NAS_PUBLIC_HOST = cfg.identity.publicHost;
     };
@@ -266,8 +300,8 @@ in
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
-      requires = [ "nas-copyparty-share-root.service" ];
-      after = [ "nas-copyparty-share-root.service" ];
+      requires = [ "nas-zfs-mount-guard.service" "nas-copyparty-share-root.service" ];
+      after = [ "nas-zfs-mount-guard.service" "nas-copyparty-share-root.service" ];
       unitConfig = {
         RequiresMountsFor = [ cfg.zfsRoot copypartyDataDir ];
         ConditionPathExists = "${secretRoot}/ready";
@@ -393,6 +427,29 @@ in
         SuccessExitStatus = [ "SIGTERM" ];
         RestartForceExitStatus = [ 75 ];
         RestartSec = "5s";
+      } // reconcilerSandbox // {
+        ReadWritePaths = [
+          "/run/nas-operations"
+          "/var/lib/nas-identity-sync"
+          # The receive folder of each user, and the personal share around it.
+          # Missing until the share root is prepared.
+          "-${shareRoot}/users"
+        ];
+        CapabilityBoundingSet = [
+          # The shares belong to copyparty, and an administrator may have
+          # created the lock file.
+          "CAP_DAC_OVERRIDE"
+          # A new folder gets its owner, its group and the setgid bit, which
+          # RestrictSUIDSGID would refuse.
+          "CAP_CHOWN"
+          "CAP_FOWNER"
+          "CAP_FSETID"
+          # A child reads the API key as the syncthing account, and is killed
+          # when it hangs.
+          "CAP_SETUID"
+          "CAP_SETGID"
+          "CAP_KILL"
+        ];
       };
     };
 
@@ -439,7 +496,8 @@ in
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" "caddy.service" "nas-caddy-ca-export.service" ];
       requires = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" ];
-      after = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" ];
+      wants = [ "authentik.service" ];
+      after = [ "nas-caddy-ca-export.service" "nas-zfs-mount-guard.service" "authentik.service" ];
       environment = {
         SSL_CERT_FILE = caddyCaExportPath;
         NIX_SSL_CERT_FILE = caddyCaExportPath;

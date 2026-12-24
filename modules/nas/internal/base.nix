@@ -99,6 +99,7 @@ let
     "authentik.service"
     "authentik-worker.service"
     "nas-cockpit-sso.service"
+    "nas-cockpit-gate.service"
   ];
 
   # Secret activation owns only host/security substrate. In particular, do not

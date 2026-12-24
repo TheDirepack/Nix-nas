@@ -68,11 +68,11 @@ func TestMissingPoolIsCriticalAfterSetup(t *testing.T) {
 func TestUnfinishedUpdateIsCritical(t *testing.T) {
 	d, root := fixture(t)
 	d.cfg.UpdateRecovery = filepath.Join(root, "marker")
-	if got := d.updateChecks(); got != nil {
+	if got := d.updateCheck(); got.Status != OK {
 		t.Errorf("no update: %+v", got)
 	}
 	write(t, d.cfg.UpdateRecovery, `{"reason":"power"}`)
-	if got := d.updateChecks(); len(got) != 1 || got[0].Status != Critical || text(got[0].Detail) != "power" {
+	if got := d.updateCheck(); got.Status != Critical || text(got.Detail) != "power" {
 		t.Errorf("unfinished: %+v", got)
 	}
 }

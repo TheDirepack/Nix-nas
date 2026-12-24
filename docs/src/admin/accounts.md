@@ -93,20 +93,26 @@ Prefer Authentik's UI for normal password changes and MFA recovery. When using N
 Cockpit access grants root-equivalent appliance administration through a
 shared host session. Only members of `nas_admin` have
 access; add only trusted NAS administrators to it.
-Removing the membership, disabling the account, or signing out of Authentik does not
-close an already-open Cockpit WebSocket connection.
 
-For immediate disconnection, first remove the unwanted account from `nas_admin`
-or disable the account, and end its sessions in Authentik. From a trusted local
-console or authorized SSH recovery session, run:
+A session ends within one minute after its administrator signs out of Authentik,
+is removed from `nas_admin`, or is disabled. While Authentik is down, this can
+take eleven minutes. Signing out in one browser also ends the Cockpit sessions of
+the same administrator in other browsers. Commands in a terminal of the page end
+with the session. Jobs that run on their own, such as a backup or an update,
+continue. There is no idle limit, so sign out when you leave a shared computer.
+
+Other pages of the NAS keep the groups from the time of the sign-in for up to one
+hour. After you remove someone from a group, also end their sessions in Authentik
+under **Directory > Users**, on the **Sessions** tab of the user.
+
+To disconnect everyone at once, run this from a trusted local console or an
+authorized SSH session:
 
 ```bash
 sudo systemctl restart nas-cockpit-sso.service
 ```
 
-This disconnects every console user. Confirm that the removed account cannot
-open a fresh console session. Review any work already launched: closing a
-connection does not undo changes or necessarily stop independent jobs.
+Then review any work already launched: closing a connection does not undo changes.
 
 Applications served under paths on the same hostname as Cockpit and Authentik
 share their browser origin. Treat those applications as trusted browser code;

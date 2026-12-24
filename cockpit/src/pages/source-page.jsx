@@ -13,8 +13,8 @@ import {
   Title,
 } from "@patternfly/react-core";
 import {apiInput} from "../api.js";
-import {ConfirmDialog} from "../components/confirm-dialog.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
+import {useConfirm} from "../hooks/use-confirm.jsx";
 import {pretty} from "../lib/format.js";
 import {failedUpdates, revisionModel, updateApplyModel} from "../view-model.js";
 
@@ -34,6 +34,9 @@ const UPDATE_OPS = [
   },
 ];
 
+const APPLY_WARNING =
+  "The NAS switches to the validated candidate and restarts its services. If a health check fails, it returns to the current system by itself. Databases are not returned: if the new version changed one, restore it from the last backup.";
+
 export function SourcePage({data, mutate, busy}) {
   const revision = revisionModel(data?.update || {});
   const applyModel = updateApplyModel(data?.update || {});
@@ -44,15 +47,12 @@ export function SourcePage({data, mutate, busy}) {
     ? operations.busyClasses.includes("appliance") || operations.busyClasses.includes("update")
     : false;
   const [result, setResult] = useState(null);
-  const [confirmApply, setConfirmApply] = useState(false);
-  const run = async (command, operation, options) => {
-    try {
-      setResult(await mutate(() => apiInput([command], {operation}), options));
-    } catch (_reason) {
-      // The shared mutation hook reports the error.
-    }
-  };
-  const runSource = (operation) => run("source-control", operation);
+  const {ask, dialog} = useConfirm(busy);
+  const run = async (command, operation, options) =>
+    setResult(await mutate(() => apiInput([command], {operation}), options));
+  // The shared mutation hook reports the error of an action without a dialog.
+  const quietly = (action) => action.catch(() => {});
+  const runSource = (operation) => quietly(run("source-control", operation));
   const runUpdate = ({operation, label}) =>
     run("update-control", operation, {
       notice: `Started: ${label}. This page reports a failure; details are in the system logs.`,
@@ -162,30 +162,20 @@ export function SourcePage({data, mutate, busy}) {
                   busy || applianceBusy || (operation === "apply" && !applyModel.available)
                 }
                 onClick={() =>
-                  operation === "apply" ? setConfirmApply(true) : runUpdate({operation, label})
+                  operation === "apply"
+                    ? ask({
+                        title: "Confirm Apply validated candidate",
+                        text: APPLY_WARNING,
+                        action: () => runUpdate({operation, label}),
+                      })
+                    : quietly(runUpdate({operation, label}))
                 }
               >
                 {label}
               </Button>
             ))}
           </div>
-          {confirmApply ? (
-            <ConfirmDialog
-              title="Confirm Apply validated candidate"
-              busy={busy}
-              onConfirm={() => {
-                setConfirmApply(false);
-                runUpdate(UPDATE_OPS.find(({operation}) => operation === "apply"));
-              }}
-              onCancel={() => setConfirmApply(false)}
-            >
-              <p>
-                The NAS switches to the validated candidate and restarts its services. If a health
-                check fails, it returns to the current system by itself. Databases are not returned:
-                if the new version changed one, restore it from the last backup.
-              </p>
-            </ConfirmDialog>
-          ) : null}
+          {dialog}
         </CardBody>
       </Card>
       {result ? (

@@ -81,17 +81,53 @@ OCI, Python, Quadlet and Compose applications run on their own isolated Podman n
 the service sets `network: {mode: host}`. A host-network container runs as
 root on the host's loopback interface and can reach every local management
 listener, so request host networking only for images you would trust as a
-local root process. Containers created before this default changed that relied
-on the host network implicitly need either `mode: host` or route and listener
-publications like the example below.
+local root process.
+
+### What an isolated application can reach
+
+Two settings under `network` decide about outgoing connections. They do not
+depend on each other:
+
+| Setting | Decides about | Default |
+|---|---|---|
+| `outboundDefault: allow` or `deny` | public IPv4 addresses, which means the internet | `allow` (`deny` for a coding session) |
+| `lanAccess: true` or `false` | every other IPv4 address: your home network, networks behind your router or a VPN, virtual machines, `100.64.0.0/10`, link-local addresses and multicast | `false` |
+
+With the defaults an application reaches the internet, but not your router, your
+television or another computer at home. It can still look up names: Podman's
+resolver on the NAS asks for it. To open a single device, list it. An entry
+works with every combination of the two settings:
+
+```yaml
+network:
+  allowedEgress:
+    - {cidr: 192.168.1.20/32, ports: [1883]}
+```
+
+- The NAS itself is not part of the local network here. `allowedHostPorts` lists
+  the ports of the NAS that the application may open.
+- Applications never reach each other, not even through a listener that is open
+  to the local network. Put programs that belong together into one Compose
+  application.
+- The address decides, not the cable. A device at home with a public IPv4
+  address counts as the internet, and so does the public address of your router.
+- Application networks carry only IPv4. An application that sets up IPv6 itself
+  gets through only with `outboundDefault: allow` and `lanAccess: true`, because
+  devices at home have public IPv6 addresses.
+
+### Image builds and containers started by hand
+
+The image build of a Python application, `podman build`, and a container that you
+start with `podman run` use Podman's own network. They reach the internet and
+Podman's resolver. They reach no other port of the NAS, no private address and no
+application. This applies once the applications were set up for the first time. A
+network that you create with `podman network create` has no access at all.
 
 ## Isolated applications sharing a container port
 
-Two isolated OCI/Quadlet applications can both listen on container port `8080`,
-but they need different host-side publication ports. In the existing V2 model,
-`routes.web.target.port` is the endpoint Caddy connects to **on the host**, not
-necessarily the container port. Set a matching TCP listener's `exposure.port`
-to that host port and its `targetPort` to the container port:
+Applications on isolated networks can listen on the same container port. In
+`routes.web.target.port` write the port on which the program listens **inside
+its container**; nothing else has to be chosen:
 
 ```yaml
 schemaVersion: 3
@@ -104,33 +140,18 @@ services:
       image: docker.io/library/python:3-alpine
       command: [python, -m, http.server, "8080"]
     network: {mode: isolated, outboundDefault: deny}
-    listeners:
-      web:
-        protocol: tcp
-        exposure: {port: 18080}
-        targetPort: 8080
-        firewall: false
     routes:
       web:
-        target: {type: http, host: 127.0.0.1, port: 18080}
+        target: {type: http, port: 8080}
         exposure: {type: path, paths: [/alpha]}
         auth: {mode: identity}
 ```
 
-Configure the application's native server to listen on `8080`; V2 does not
-change its native listening port. For a second application, use a different
-service ID, path, and host port (for example `beta`, `/beta`, and `18081`), retaining `targetPort: 8080`. Assign the appropriate
-`application.<service>.access` group in Authentik as usual.
+A second application may use port `8080` as well. Assign the group
+`application.<service>.access` in Authentik as usual.
 
-This produces one loopback-only mapping per app (`127.0.0.1:18080:8080/tcp`
-and `127.0.0.1:18081:8080/tcp`). `firewall: false` avoids a direct LAN listener;
-the route grants host-to-container access to the translated container port.
-Without remapping, routes retain same-port publication.
-
-Choose unused host ports explicitly; there is no automatic port allocator.
-Do not use 2443 while ntfy is enabled. Validation rejects isolated route publications overlapping another V2 service's
-declared listener or local route backend. An application that is off blocks nothing.
-Save through the existing revision-checked editor so concurrent edits cannot
-silently replace one another. Ports occupied by software outside V2 are not
-discovered by offline validation; a runtime bind failure must be repaired by
-choosing an unused port, not by widening the bind address or firewall rules.
+The NAS gives each such port a loopback address of its own, on port 1000. Only
+Caddy and `root` can connect to it, so other local users cannot go around the
+sign-in. To see the address, run `podman port systemd-nas-v2-<id>`. A `listener`
+is only needed for clients that do not use the web, and its `exposure.port` must
+be free on the NAS.

@@ -24,6 +24,7 @@ import {ServicesPage} from "./pages/services-page.jsx";
 import {ApplicationsPage} from "./pages/applications-page.jsx";
 import {OperationsPage} from "./pages/operations-page.jsx";
 import {SourcePage} from "./pages/source-page.jsx";
+import {setupModel} from "./view-model.js";
 import {SetupPage} from "./pages/setup-page.jsx";
 
 const PAGES = [
@@ -127,7 +128,16 @@ export default function App() {
               {data.authentikTokenWarning}
             </Alert>
           ) : null}
-          {data && data.protectedReady === false ? (
+          {data && data.protectedReady === false && setupModel(data).complete ? (
+            <Alert variant="info" isInline title="The NAS is locked">
+              Files, applications and accounts are available after you{" "}
+              <a href="/unlock/" target="_top">
+                unlock the NAS
+              </a>
+              .
+            </Alert>
+          ) : null}
+          {data && data.protectedReady === false && !setupModel(data).complete ? (
             <Card>
               <CardHeader>
                 <CardTitle>Setup is not finished</CardTitle>

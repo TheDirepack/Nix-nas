@@ -133,7 +133,6 @@ func TestCapabilityFollowsJobState(t *testing.T) {
 			_ = os.Remove(filepath.Join(e.app.Cfg.JobsDir, job+".json"))
 			_ = os.WriteFile(filepath.Join(e.app.Cfg.JobsDir, job+".json"), []byte("{"), 0o600)
 		}, false},
-		{"cancelled revokes", func(t *testing.T, e *testEnv) { e.writeJob(t, job, "cancelled") }, false},
 		{"unknown status revokes", func(t *testing.T, e *testEnv) { e.writeJob(t, job, "mystery") }, false},
 		{"failed stays authorized", func(t *testing.T, e *testEnv) { e.writeJob(t, job, "failed") }, true},
 		{"complete stays authorized", func(t *testing.T, e *testEnv) { e.writeJob(t, job, "complete") }, true},

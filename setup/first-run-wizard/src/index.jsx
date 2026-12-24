@@ -41,10 +41,12 @@ const App = () => {
   const [plan, setPlan] = React.useState(null);
   const [planError, setPlanError] = React.useState('');
   const [planRequest, setPlanRequest] = React.useState(0);
-  // Counts plan fetches that settled, so callers can wait for a fresh answer.
-  const [planSettled, setPlanSettled] = React.useState(0);
 
   const setup = useSetupJob();
+  const { planAnswered } = setup;
+  const { phase, job } = setup.state;
+  // The other steps stay closed while setup runs or may run.
+  const locked = phase === 'running' || phase === 'uncertain';
 
   React.useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -79,17 +81,17 @@ const App = () => {
       .then((value) => {
         if (cancelled) return;
         setPlan(value);
-        setPlanSettled((count) => count + 1);
+        planAnswered(value, '');
       })
       .catch((reason) => {
         if (cancelled) return;
         setPlanError(reason.message);
-        setPlanSettled((count) => count + 1);
+        planAnswered(null, reason.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [planRequest]);
+  }, [planRequest, planAnswered]);
 
   const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm);
   const accountProblem = firstError(errors);
@@ -120,11 +122,11 @@ const App = () => {
         </label>
       </header>
       <main className="nas-setup-main" ref={nameWizardToggleFromVisibleStep}>
-        <SetupNotice plan={plan} idle={setup.looked && !setup.job} onRefresh={refreshPlan} />
+        <SetupNotice plan={plan} idle={phase === 'absent'} onRefresh={refreshPlan} />
         <Wizard
           // A job found after a page load opens on the step that follows it.
-          key={setup.job ? 'job' : 'form'}
-          startIndex={setup.job ? 3 : 1}
+          key={job ? 'job' : 'form'}
+          startIndex={job ? 3 : 1}
           className="nas-setup-wizard"
           navAriaLabel="First-run setup steps"
           mainAriaLabel="First-run setup content"
@@ -133,7 +135,7 @@ const App = () => {
           <WizardStep
             id="wizard-admin"
             step={1}
-            isDisabled={setup.running}
+            isDisabled={locked}
             name="Admin Account"
             footer={{ isCancelHidden: true, isNextDisabled: Boolean(accountProblem) }}
           >
@@ -147,7 +149,7 @@ const App = () => {
               onKeePassPasswordConfirm={setKeePassPasswordConfirm}
             />
           </WizardStep>
-          <WizardStep id="wizard-storage" step={2} name="Storage" isDisabled={setup.running}>
+          <WizardStep id="wizard-storage" step={2} name="Storage" isDisabled={locked}>
             <StorageStep
               plan={plan}
               planError={planError}
@@ -171,8 +173,6 @@ const App = () => {
               allowDestructive={allowDestructive}
               encryptStorage={encryptStorage}
               plan={plan}
-              planError={planError}
-              planSettled={planSettled}
               onRefreshPlan={refreshPlan}
               setup={setup}
             />

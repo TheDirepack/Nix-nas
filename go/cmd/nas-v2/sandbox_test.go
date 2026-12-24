@@ -30,10 +30,10 @@ func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
 		if _, err := sandboxDirectives(sandbox); err == nil {
 			t.Errorf("%s: systemd sandbox accepted an unsafe path", name)
 		}
-		if _, err := sandbox.args(); err == nil {
+		if _, err := sandbox.args(true); err == nil {
 			t.Errorf("%s: OCI sandbox accepted an unsafe path", name)
 		}
-		if _, err := quadletSandboxLines(sandbox); err == nil {
+		if _, err := quadletSandboxLines(sandbox, true); err == nil {
 			t.Errorf("%s: Quadlet sandbox accepted an unsafe path", name)
 		}
 	}
@@ -51,14 +51,14 @@ func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
 			t.Errorf("missing %q in %v", expected, lines)
 		}
 	}
-	args, err := withTmpfs("/var/tmp", "67108864").args()
+	args, err := withTmpfs("/var/tmp", "67108864").args(true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(args, "--tmpfs") || !slices.Contains(args, "/var/tmp:size=67108864") {
 		t.Fatalf("OCI tmpfs was not rendered: %v", args)
 	}
-	quadlet, err := quadletSandboxLines(withTmpfs("/var/tmp", "67108864"))
+	quadlet, err := quadletSandboxLines(withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)
 	}

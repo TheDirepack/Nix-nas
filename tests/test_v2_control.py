@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import concurrent.futures
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -153,6 +155,29 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             self.assertEqual(desired.read_bytes(), before)
             self.assertEqual(readable.returncode, 0, readable.stderr)
 
+    def test_parallel_changes_of_one_revision_have_one_winner(self):
+        with tempfile.TemporaryDirectory() as raw, concurrent.futures.ThreadPoolExecutor(8) as pool:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            systemctl = systemctl_fixture(root)
+            revision = json.loads(control_call(desired, effective, "document").stdout)["revision"]
+            changed = desired.read_text().replace("Demo", "Renamed")
+            replace = ("replace-document", "-", revision)
+            calls = [((*replace,), changed + f"# {index}\n") for index in range(5)]
+            calls += [(("document",), None)] * 5
+            results = list(
+                pool.map(
+                    lambda call: control_call(desired, effective, *call[0], data=call[1], systemctl=systemctl), calls
+                )
+            )
+            codes = [result.returncode for result in results[:5]]
+            self.assertEqual(sorted(codes), [0, 1, 1, 1, 1], [result.stderr for result in results])
+            self.assertEqual(desired.read_text(), calls[codes.index(0)][1])
+            for read in results[5:]:
+                self.assertEqual(read.returncode, 0, read.stderr)
+                document = json.loads(read.stdout)
+                self.assertEqual(hashlib.sha256(document["yaml"].encode()).hexdigest(), document["revision"])
+
     def test_status_3_marks_a_saved_change_that_was_not_applied(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
@@ -180,6 +205,58 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
                 data="schemaVersion: 3\nservices: {}\n",
             )
             self.assertEqual(repaired.returncode, 0, repaired.stderr)
+
+    def test_review_names_new_access_and_saves_nothing(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            systemctl = systemctl_fixture(root)
+            before = desired.read_text()
+            document = json.loads(control_call(desired, effective, "document").stdout)
+            changed = document["files"][0]["document"]
+            changed["services"]["web"] = {
+                "name": "Web",
+                "workload": {"kind": "daemon"},
+                "runtime": {"type": "oci", "image": "example"},
+                "routes": {
+                    "web": {
+                        "target": {"type": "http", "port": 8080},
+                        "exposure": {"type": "path", "paths": ["/web"]},
+                        "auth": {"mode": "public"},
+                    }
+                },
+            }
+            command = ("review-json-document", "-", document["revision"])
+            result = control_call(desired, effective, *command, data=json.dumps(changed), systemctl=systemctl)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # The accepted rights of the other service are no news.
+            self.assertEqual(
+                [(fact["service"], fact["kind"]) for fact in json.loads(result.stdout)["review"]],
+                [("web", "public-route")],
+            )
+            stale = control_call(desired, effective, command[0], "-", "0" * 64, data=json.dumps(changed))
+            self.assertIn("revision conflict", stale.stderr)
+            changed["services"]["web"]["runtime"] = {"type": "unknown"}
+            refused = control_call(desired, effective, *command, data=json.dumps(changed))
+            self.assertEqual(refused.returncode, 1)
+            self.assertEqual(desired.read_text(), before)
+            self.assertFalse((root / "calls").exists())
+
+    def test_review_names_the_internet_only_for_an_application_that_lacked_it(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            app = {"name": "App", "workload": {"kind": "daemon"}, "runtime": {"type": "oci", "image": "example"}}
+            sealed = {**app, "network": {"outboundDefault": "deny"}}
+            desired.write_text(json.dumps({"schemaVersion": 3, "services": {"sealed": sealed}}))
+            document = json.loads(control_call(desired, effective, "document").stdout)
+            changed = json.dumps({"schemaVersion": 3, "services": {"sealed": app, "new": app}})
+            result = control_call(desired, effective, "review-json-document", "-", document["revision"], data=changed)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                [(fact["service"], fact["kind"]) for fact in json.loads(result.stdout)["review"]],
+                [("sealed", "internet")],
+            )
 
     def test_document_and_replace_require_exact_revision(self):
         for command in ("replace-document", "replace-json-document"):

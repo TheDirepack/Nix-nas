@@ -207,6 +207,8 @@ func TestCompletedStateAndJournalMustAgree(t *testing.T) {
 	report := completedReport("a")
 	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "fingerprint", nil)
 	mustOK(t, err)
+	mustOK(t, journal.StartStep("final-state"))
+	mustOK(t, journal.CompleteStep("final-state", nil))
 	mustOK(t, journal.Complete(map[string]any{"planDigest": mustDigest("b").String()}))
 	mustErr(t, s.finishInterruptedSetupJournal(&report), "does not match")
 }

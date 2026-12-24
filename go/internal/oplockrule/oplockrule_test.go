@@ -137,7 +137,7 @@ func TestAdmit(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Admit(tc.lockHeld, tc.record, tc.token, tc.held, tc.heldOK, tc.requested); got != tc.want {
+			if got := Admit(tc.lockHeld, tc.record, tc.token, tc.token, tc.held, tc.heldOK, tc.requested); got != tc.want {
 				t.Fatalf("Admit = %v, want %v", got, tc.want)
 			}
 		})

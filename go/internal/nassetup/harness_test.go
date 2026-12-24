@@ -193,7 +193,6 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		Prompt:            func(string) (secret.Secret, error) { return secret.Secret{}, os.ErrInvalid },
 		ReadFile:          os.ReadFile,
 		Acquire:           func(_ string, _ []string, _ bool, fn func() error) error { return fn() },
-		CancelReservation: func(string) error { return nil },
 		CoordinationToken: func() (string, error) { return testToken, nil },
 		FS:                recordingFS{runner},
 	}

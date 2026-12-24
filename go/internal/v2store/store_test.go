@@ -1,12 +1,15 @@
 package v2store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -192,6 +195,48 @@ func TestReplaceNeedsTheUnchangedSnapshot(t *testing.T) {
 		if _, err := current.Replace(next); err == nil {
 			t.Errorf("accepted %q", next)
 		}
+	}
+}
+
+// A state restore exchanges the whole directory while others read it.
+func TestReadSeesOneVersionWhileARestoreExchangesTheDirectory(t *testing.T) {
+	version := func(name string) Files {
+		return Files{"a.yaml": []byte("# " + name + "\n"), "b.yaml": []byte("# " + name + "\n")}
+	}
+	live, other := split(t, version("one")), split(t, version("two"))
+	exchange := func() {
+		if err := unix.Renameat2(unix.AT_FDCWD, live.path, unix.AT_FDCWD, other.path, unix.RENAME_EXCHANGE); err != nil {
+			t.Error(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 500 {
+			exchange()
+		}
+	}()
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+		got, err := Read(live.path)
+		if errors.Is(err, errReplaced) {
+			continue
+		}
+		if err != nil || !got.Files.Equal(version("one")) && !got.Files.Equal(version("two")) {
+			t.Fatalf("%v %q", err, got.Files)
+		}
+	}
+	stale, err := Read(live.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange()
+	if _, err := stale.Replace(Files{"a.yaml": []byte("schemaVersion: 3\n")}); err == nil {
+		t.Fatal("an edit overwrote the restored state")
 	}
 }
 

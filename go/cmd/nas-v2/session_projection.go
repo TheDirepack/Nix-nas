@@ -16,6 +16,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
@@ -206,7 +207,21 @@ func (resources sessionResources) args() ([]string, error) {
 	return args, nil
 }
 
-func (sandbox sessionSandbox) args() ([]string, error) {
+// capabilities returns the Linux capabilities of the classes in
+// addCapabilities. A class that the compiler would refuse is refused here too.
+func (sandbox sessionSandbox) capabilities(container, isolated bool) ([]string, error) {
+	var names []string
+	for _, class := range sandbox.AddCapabilities {
+		granted, ok := v2service.Grants(class, container, isolated)
+		if !ok {
+			return nil, fmt.Errorf("sandbox capability class %q is not available to this application", class)
+		}
+		names = append(names, granted...)
+	}
+	return names, nil
+}
+
+func (sandbox sessionSandbox) args(isolated bool) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -220,7 +235,11 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 	if sandbox.NoNewPrivileges != nil && *sandbox.NoNewPrivileges {
 		args = append(args, "--security-opt", "no-new-privileges")
 	}
-	for _, capability := range sandbox.AddCapabilities {
+	added, err := sandbox.capabilities(true, isolated)
+	if err != nil {
+		return nil, err
+	}
+	for _, capability := range added {
 		args = append(args, "--cap-add", capability)
 	}
 	for _, capability := range sandbox.DropCapabilities {
@@ -259,7 +278,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			if !routerule.ValidID(dependency.Service) {
 				return nil, nil, fmt.Errorf("invalid readiness dependency for %q", id)
 			}
-			ready := "nas-v2-ready-" + dependency.Service + ".service"
+			ready := readinessUnitName(dependency.Service)
 			requiredUnits[ready], after[ready] = true, true
 		} else {
 			after[owner] = true
@@ -323,7 +342,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	if err != nil {
 		return err
 	}
-	sandbox, err := service.Sandbox.args()
+	sandbox, err := service.Sandbox.args(policy.mode() == "isolated")
 	if err != nil {
 		return err
 	}

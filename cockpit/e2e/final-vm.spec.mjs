@@ -206,6 +206,25 @@ test("final VM exposes the installed Cockpit NAS component after real authentica
   expect(errors).toEqual([]);
 });
 
+test("signing out of Authentik ends the open Cockpit session @sign-out", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180_000);
+  const sockets = [];
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname.endsWith("/cockpit/socket")) sockets.push(socket);
+  });
+  await openNasOverview(page);
+  expect(sockets.some((socket) => !socket.isClosed())).toBe(true);
+  const other = await context.newPage();
+  await other.goto("/identity/flows/-/default/invalidation/");
+  // nas-cockpit-gate asks Authentik every 20 seconds.
+  await expect
+    .poll(() => sockets.every((socket) => socket.isClosed()), {timeout: 90_000})
+    .toBe(true);
+});
+
 test("the proxy isolates the Cockpit console and allows only same-origin frames", async ({
   page,
 }) => {

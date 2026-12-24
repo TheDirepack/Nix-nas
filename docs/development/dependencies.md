@@ -82,6 +82,13 @@ The upstream unit may use implicit `Type=simple`, which does not guarantee that
 acquires that name after initializing firewall state; the baseline and guards
 must remain ordered after this readiness boundary.
 
+Netavark adds the subnet of each container network to firewalld's `trusted` zone
+when it finds firewalld on the system bus, with every firewall driver and
+without a setting to prevent it (2.1.0). A source binding wins over an
+interface binding, so the policies of the applications would not apply until the
+next reload. `network-firewall.nix` therefore starts Netavark with an unusable
+bus address. Netavark's own nftables rules for NAT and port mapping stay.
+
 ## Authentik upstream-package migration
 
 Use the locked upstream `pkgs.authentik`. Its `ak migrate` runs only the Django

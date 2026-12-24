@@ -42,14 +42,23 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Caddy strips client-supplied identity headers before trusted forward-auth headers are used. It also strips what a client says about the original request (`Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`); a backend gets those values from Caddy alone.
 - The cookies of Authentik (`authentik_*`) reach only Authentik and its outpost. Every route to another backend removes them after forward-auth, because a backend that sees them can act as the user everywhere.
 - The rules shared by all sites are in `services/nas_policy/proxy-policy.caddy`. A rule that must run before the routes needs a directive that Caddy sorts before `handle`; the order in the file does not decide it.
-- Cockpit privileged actions use a fixed allow-list and validated arguments.
+- Cockpit privileged actions use a fixed allow-list and validated arguments. The page **NAS Overview** starts one command, `nas-cockpit-api`; its `actions` table lists everything the page can do. An operation that needs another command gets an entry there, never a second `cockpit.spawn` target.
 - `nas-v2` is one binary with several names. Nix grants each caller one name with fixed arguments; a sudo or Cockpit entry for one of them must never allow another subcommand.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
-- Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. The V2 compiler rejects every route to its socket and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
+- Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. Caddy reaches only `nas-cockpit-gate`, and only the gate reaches the bridge.
+- A Cockpit connection ends within one minute after its sign-in ended, its account was disabled or its user left `nas_admin`, and within eleven minutes when Authentik does not answer. `nas-cockpit-gate` asks Authentik for the user and their sessions; the headers of forward-auth do not count, because they repeat the groups from the time of the sign-in. The gate removes the token before Cockpit sees the request.
+- The V2 compiler rejects every route to the sockets of Cockpit and its gate and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
 - Setup routes that a capability alone authorizes (job status and reboot) have a socket and connection slots of their own, are decided from the request head, and take no body. Caddy forward-authenticates every other setup route and limits its body before the setup API sees the request.
-- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table admits only the listed service users to loopback listeners without a login. A new client of such a listener must be added there. Authentik believes the forwarding headers of `127.0.0.2` alone, an address only Caddy may use. Grafana listens on a Unix socket that only its group, which Caddy joins, can open.
+- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table admits only the listed service users to loopback listeners without a login. It admits only root and Caddy to the published route ports of isolated containers (`127.128.0.0/9` port 1000) and to the containers behind them. A new client of such a listener must be added there. Authentik believes the forwarding headers of `127.0.0.2` alone, an address only Caddy may use. Grafana listens on a Unix socket that only its group, which Caddy joins, can open.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
+- The firewalld policies of an application apply through the zone of its bridge. No source binding may win over it, so Netavark must not find firewalld: it would move every container subnet to the `trusted` zone.
+- `outboundDefault` decides about public addresses and `lanAccess` about all others, by destination and never by the port of the NAS, which is the same for both (`firewallrule.Reach`). IPv6 needs both, because the devices of a home network have public IPv6 addresses.
+- Image builds and containers started by hand run on Podman's default network: the internet and Podman's resolver, nothing else. A build never uses the host network, where UID 0 passes the loopback guard.
+- No container opens a port that another container publishes. firewalld and Netavark accept redirected connections unseen, so `nas-loopback-guard` drops them.
+- `nas-v2 firewalld-reconcile` exchanges the whole firewalld configuration at once and keeps the previous one until the running rules are verified. It changes only objects in the V2 namespace.
+- An application asks for named classes of capabilities. No class may contain a capability that owns the host (GOBRA-V2P-16).
+- The access that a change adds is computed by the compiler (`v2spec.Review`) and shown before it is saved. JavaScript does not derive it.
 
 ## Secrets and privileged input
 
@@ -79,6 +88,14 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - `recovery-set.json` describes the backup that contains it. A part that could not be made is recorded without a digest, fails the backup unit and never passes the restore check. Its digests detect damage, not an author.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
+
+## Health
+
+- `nas-doctor` alone turns the reports of the owners into the health of the appliance. It is read-only. Cockpit and other callers show its answers and derive none.
+- Unknown, stale and failed are different answers, and none of them counts as good. A process that runs does not prove that its application works.
+- An essential unit fails when something it needs is missing: it uses `Assert…=`, not `Condition…=`. The exceptions are listed in `tests/nixos/unit-graph.nix`.
+- Monitoring, an optional application or onboarding must not be able to fail file sharing, the protected target, Caddy or the way into Cockpit.
+- A request that may have taken effect is never repeated without a look at the current state.
 
 ## Tests
 

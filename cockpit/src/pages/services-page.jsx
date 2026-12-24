@@ -20,13 +20,14 @@ import {
   removeManagedServicesApplication,
   replaceManagedServicesDocument,
   replaceManagedServicesJsonDocument,
+  reviewManagedServicesDocument,
   setManagedServiceMode,
   splitManagedServices,
 } from "../api.js";
 import {SchemaEditor} from "../schema-editor.jsx";
 import {ServiceCard} from "../components/service-card.jsx";
-import {ConfirmDialog} from "../components/confirm-dialog.jsx";
 import {SectionHeader} from "../components/section-header.jsx";
+import {useConfirm} from "../hooks/use-confirm.jsx";
 import {message} from "../lib/format.js";
 import {managedServiceOperationsBusy, managedServiceRows} from "../view-model.js";
 
@@ -47,7 +48,7 @@ export function ServicesPage({data, mutate, busy}) {
   const [editorError, setEditorError] = useState("");
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
-  const [question, setQuestion] = useState(null);
+  const {ask, dialog} = useConfirm(serviceBusy);
   const editorRequest = useRef(false);
 
   useEffect(() => {
@@ -72,7 +73,7 @@ export function ServicesPage({data, mutate, busy}) {
 
   const discarding = (action) => {
     if (!dirty) return action();
-    setQuestion({
+    ask({
       title: "Discard unsaved edits?",
       text: `The edits in ${application}.yaml are not saved.`,
       action,
@@ -137,25 +138,62 @@ export function ServicesPage({data, mutate, busy}) {
     }
   };
 
+  const draft = () => [
+    editorMode === "form" ? formValue : yaml,
+    document.revision,
+    document.split ? application : null,
+  ];
+
   const saveDocument = () => {
-    const name = document.split ? application : null;
-    return submit(
-      editorMode === "form"
-        ? () => replaceManagedServicesJsonDocument(formValue, document.revision, name)
-        : () => replaceManagedServicesDocument(yaml, document.revision, name),
-    );
+    const replace =
+      editorMode === "form" ? replaceManagedServicesJsonDocument : replaceManagedServicesDocument;
+    return confirmed(() => replace(...draft()));
+  };
+
+  // The compiler names the access that the change adds. Without any, it saves.
+  const reviewDocument = async () => {
+    if (editorRequest.current || needsReload || serviceBusy) return;
+    editorRequest.current = true;
+    setSaving(true);
+    setEditorError("");
+    let review;
+    try {
+      ({review} = await reviewManagedServicesDocument(...draft()));
+      if (!Array.isArray(review)) throw new Error("The server did not return a review.");
+    } catch (reason) {
+      setEditorError(`${REJECTED} ${message(reason)}`);
+      return;
+    } finally {
+      editorRequest.current = false;
+      setSaving(false);
+    }
+    if (review.length === 0) {
+      // The editor shows the failure.
+      await saveDocument().catch(() => {});
+      return;
+    }
+    ask({
+      title: "Allow this access?",
+      text: "This change opens an application or gives it more rights:",
+      facts: review.map((fact) => `${fact.service}: ${fact.text}`),
+      action: saveDocument,
+    });
   };
 
   const removeApplication = () => {
     if (!file.unsaved) {
-      return submit(() => removeManagedServicesApplication(document.revision, application));
+      return confirmed(() => removeManagedServicesApplication(document.revision, application));
     }
     const next = {...document, files: document.files.filter((entry) => entry !== file)};
     setDocument(next);
     showApplication(next, "");
   };
 
-  const submit = async (operation) => {
+  // Saves and reports a failure in the editor.
+  const submit = (operation) => confirmed(operation).catch(() => {});
+
+  // The same for an action that a dialog asked for, which shows the failure too.
+  const confirmed = async (operation) => {
     if (editorRequest.current || needsReload || serviceBusy) return;
     editorRequest.current = true;
     setSaving(true);
@@ -176,6 +214,7 @@ export function ServicesPage({data, mutate, busy}) {
       const rejected = changeRejected(reason);
       setNeedsReload(!rejected);
       setEditorError(`${rejected ? REJECTED : UNKNOWN} ${message(reason)}`);
+      throw reason;
     } finally {
       editorRequest.current = false;
       setSaving(false);
@@ -191,18 +230,7 @@ export function ServicesPage({data, mutate, busy}) {
         onAction={loadDocument}
         actionDisabled={saving || document !== null}
       />
-      {question ? (
-        <ConfirmDialog
-          title={question.title}
-          onConfirm={() => {
-            setQuestion(null);
-            question.action();
-          }}
-          onCancel={() => setQuestion(null)}
-        >
-          <p>{question.text}</p>
-        </ConfirmDialog>
-      ) : null}
+      {dialog}
       {data?.managedServices?.error ? (
         <Alert variant="danger" isInline title="Some application settings cannot be read">
           {data.managedServices.error}
@@ -217,13 +245,13 @@ export function ServicesPage({data, mutate, busy}) {
               service={service}
               disabled={serviceBusy || document !== null}
               onMode={(serviceId, mode) => {
-                const change = () =>
-                  mutate(() => setManagedServiceMode(serviceId, mode)).catch(() => {});
+                const change = () => mutate(() => setManagedServiceMode(serviceId, mode));
                 if (mode !== "off") {
-                  change();
+                  // The shared mutation hook reports the error.
+                  change().catch(() => {});
                   return;
                 }
-                setQuestion({
+                ask({
                   title: `Turn off ${service.label || serviceId}?`,
                   text: "It stops now, and nobody can use it until you turn it on again. Its data stays.",
                   action: change,
@@ -293,7 +321,7 @@ export function ServicesPage({data, mutate, busy}) {
                 <Button
                   variant="danger"
                   onClick={() =>
-                    setQuestion({
+                    ask({
                       title: `Delete ${application}.yaml?`,
                       text: "Its services stop and disappear from the NAS. Their stored data stays, but the NAS forgets who may use it. To stop it for a while, turn it off instead.",
                       action: removeApplication,
@@ -351,7 +379,7 @@ export function ServicesPage({data, mutate, busy}) {
             )}
             <div className="nas-actions">
               <Button
-                onClick={saveDocument}
+                onClick={reviewDocument}
                 isLoading={saving}
                 isDisabled={
                   saving ||

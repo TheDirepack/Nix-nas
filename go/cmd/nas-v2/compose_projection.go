@@ -53,8 +53,7 @@ func (project composeProject) files() (map[string][]byte, []string, error) {
 	return files, units, nil
 }
 
-// checkTargets refuses a V2 setting that does not name one of the containers,
-// and a host port that two containers would publish.
+// checkTargets refuses a V2 setting that does not name one of the containers.
 func (project composeProject) checkTargets() error {
 	check := func(kind, target string) error {
 		if _, found := project.model.Services[target]; !found {
@@ -83,30 +82,14 @@ func (project composeProject) checkTargets() error {
 		}
 	}
 	network := project.network.Services[project.id]
-	routed := map[int]string{}
 	for _, id := range network.routeIDs() {
-		route := network.Routes[id]
-		if err := check("route "+id, route.RuntimeTarget); err != nil {
+		if err := check("route "+id, network.Routes[id].RuntimeTarget); err != nil {
 			return err
 		}
-		if other := cmp.Or(routed[route.Target.Port], route.RuntimeTarget); other != route.RuntimeTarget {
-			return fmt.Errorf("containers %q and %q of Compose application %q publish port %d", other, route.RuntimeTarget, project.id, route.Target.Port)
-		}
-		routed[route.Target.Port] = route.RuntimeTarget
 	}
 	for _, id := range network.listenerIDs() {
-		listener := network.Listeners[id]
-		if err := check("listener "+id, listener.RuntimeTarget); err != nil {
+		if err := check("listener "+id, network.Listeners[id].RuntimeTarget); err != nil {
 			return err
-		}
-		first, last := listener.Exposure.Start, listener.Exposure.End
-		if listener.Exposure.Port != nil {
-			first, last = listener.Exposure.Port, listener.Exposure.Port
-		}
-		for port, target := range routed {
-			if listener.Protocol == "tcp" && first != nil && last != nil && *first <= port && port <= *last && target != listener.RuntimeTarget {
-				return fmt.Errorf("containers %q and %q of Compose application %q publish port %d", target, listener.RuntimeTarget, project.id, port)
-			}
 		}
 	}
 	return nil

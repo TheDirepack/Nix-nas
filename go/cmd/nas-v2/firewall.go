@@ -1,17 +1,19 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,9 +24,9 @@ import (
 
 type firewallObject struct {
 	kind, name      string
-	priority        int
 	ingress, egress string
-	commands        [][]string
+	// config is the content of the object's file for firewalld.
+	config          any
 	policy          firewallrule.Policy
 	ports, forwards []firewallrule.Port
 	// toHost is every port the policy opens or redirects to: ordinary ports,
@@ -39,13 +41,14 @@ func validPort(port, protocol string) bool {
 }
 
 type richFirewallRule struct {
+	Action      string  `json:"action"`
 	Family      string  `json:"family"`
 	Destination string  `json:"destination"`
 	Port        *string `json:"port"`
 	Protocol    *string `json:"protocol"`
 }
 
-func (rule richFirewallRule) argument() (string, error) {
+func (rule richFirewallRule) config() (firewallRuleXML, error) {
 	prefix, err := netip.ParsePrefix(rule.Destination)
 	addr := prefix.Addr()
 	if err != nil {
@@ -56,19 +59,28 @@ func (rule richFirewallRule) argument() (string, error) {
 		family = "ipv4"
 	}
 	if err != nil || addr.Zone() != "" || rule.Family != family {
-		return "", errors.New("invalid native rich-rule destination or family")
+		return firewallRuleXML{}, errors.New("invalid native rich-rule destination or family")
 	}
-	command := fmt.Sprintf(`rule family="%s" priority="-10" destination address="%s"`, family, rule.Destination)
+	config := firewallRuleXML{Family: family, Destination: firewallAddressXML{rule.Destination}}
+	// A destination that an application lists wins over the range that holds it.
+	switch rule.Action {
+	case "accept":
+		config.Priority, config.Accept = -10, &struct{}{}
+	case "drop":
+		config.Priority, config.Drop = -5, &struct{}{}
+	default:
+		return firewallRuleXML{}, errors.New("invalid native rich-rule action")
+	}
 	if (rule.Port == nil) != (rule.Protocol == nil) {
-		return "", errors.New("invalid native rich-rule port")
+		return firewallRuleXML{}, errors.New("invalid native rich-rule port")
 	}
 	if rule.Port != nil {
 		if !validPort(*rule.Port, *rule.Protocol) {
-			return "", errors.New("invalid native rich-rule port")
+			return firewallRuleXML{}, errors.New("invalid native rich-rule port")
 		}
-		command += fmt.Sprintf(` port port="%s" protocol="%s"`, *rule.Port, *rule.Protocol)
+		config.Port = &firewallPortXML{Port: *rule.Port, Protocol: *rule.Protocol}
 	}
-	return command + " accept", nil
+	return config, nil
 }
 
 func strictFirewallObject(raw json.RawMessage, value any) error {
@@ -94,13 +106,11 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 		if err := strictFirewallObject(raw, &zone); err != nil {
 			return firewallObject{}, err
 		}
-		if header.Name[3] != 'z' || !inputrule.HexTail(zone.Interface, "nv2", 11) {
+		if header.Name[3] != 'z' || (!inputrule.HexTail(zone.Interface, "nv2", 11) &&
+			(header.Name != defaultNetworkZone || zone.Interface != defaultNetworkBridge)) {
 			return firewallObject{}, errors.New("invalid projected native zone")
 		}
-		result.commands = [][]string{
-			{"--new-zone=" + zone.Name},
-			{"--zone=" + zone.Name, "--add-interface=" + zone.Interface},
-		}
+		result.config = firewallZoneXML{Interface: firewallNameXML{zone.Interface}}
 		return result, nil
 	case "policy":
 		if header.Name[3] == 'z' {
@@ -132,15 +142,11 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 	if policy.Ports == nil || policy.ForwardPorts == nil || policy.RichRules == nil {
 		return firewallObject{}, errors.New("invalid native policy collections")
 	}
-	result.priority, result.ingress, result.egress = policy.Priority, policy.Ingress, policy.Egress
+	result.ingress, result.egress = policy.Ingress, policy.Egress
 	result.policy = firewallrule.Policy{Name: policy.Name, Target: policy.Target, Ingress: policy.Ingress, Egress: policy.Egress, Priority: policy.Priority}
-	prefix := "--policy=" + policy.Name
-	result.commands = [][]string{
-		{"--new-policy=" + policy.Name},
-		{prefix, "--set-target=" + policy.Target},
-		{prefix, "--set-priority=" + strconv.Itoa(policy.Priority)},
-		{prefix, "--add-ingress-zone=" + policy.Ingress},
-		{prefix, "--add-egress-zone=" + policy.Egress},
+	config := firewallPolicyXML{
+		Target: policy.Target, Priority: policy.Priority,
+		Ingress: firewallNameXML{policy.Ingress}, Egress: firewallNameXML{policy.Egress},
 	}
 	for _, item := range policy.Ports {
 		if len(item) != 2 {
@@ -152,8 +158,8 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		}
 		result.ports = append(result.ports, port)
 		result.toHost = append(result.toHost, port)
-		result.commands = append(result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
 	}
+	config.Ports = joinedPorts(result.ports)
 	for _, item := range policy.ForwardPorts {
 		if len(item) != 3 || !validPort(item[2], item[1]) {
 			return firewallObject{}, errors.New("invalid native forward port")
@@ -168,20 +174,22 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		}
 		result.forwards = append(result.forwards, port)
 		result.toHost = append(result.toHost, target)
-		argument := fmt.Sprintf("--add-forward-port=port=%s:proto=%s:toport=%s", item[0], item[1], item[2])
-		result.commands = append(result.commands, []string{prefix, argument})
+		config.Forwards = append(config.Forwards, firewallPortXML{Port: item[0], Protocol: item[1], ToPort: item[2]})
 	}
 	for _, rawRule := range policy.RichRules {
 		var rule richFirewallRule
 		if err := strictFirewallObject(rawRule, &rule); err != nil {
 			return firewallObject{}, err
 		}
-		argument, err := rule.argument()
+		ruleConfig, err := rule.config()
 		if err != nil {
 			return firewallObject{}, err
 		}
-		result.commands = append(result.commands, []string{prefix, "--add-rich-rule=" + argument})
+		config.Rules = append(config.Rules, ruleConfig)
 		result.richRules++
+		if ruleConfig.Drop != nil {
+			continue
+		}
 		if rule.Port == nil {
 			result.toHost = append(result.toHost, firewallrule.Port{First: 1, Last: 65535, Protocol: "tcp"}, firewallrule.Port{First: 1, Last: 65535, Protocol: "udp"})
 		} else {
@@ -192,6 +200,7 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 			result.toHost = append(result.toHost, port)
 		}
 	}
+	result.config = config
 	return result, nil
 }
 
@@ -227,15 +236,17 @@ func readFirewallManifest(path string) (map[string]firewallObject, error) {
 	return objects, nil
 }
 
-type firewallCLI struct {
-	ctx  context.Context
-	path string
+type firewalldHost struct {
+	client, offline string
+	// config is firewalld's system configuration. The next version is staged
+	// beside it, so both can be exchanged in one step.
+	config string
 }
 
-func (cli firewallCLI) command(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(cli.ctx, time.Minute)
+func (host firewalldHost) run(ctx context.Context, binary string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, cli.path, []string(args)...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
+	output, err := exec.CommandContext(ctx, binary, args...).Output() // #nosec G204 -- binary pinned by Nix, fixed arguments
 	if err == nil {
 		return string(output), nil
 	}
@@ -244,62 +255,138 @@ func (cli firewallCLI) command(args ...string) (string, error) {
 	if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 		detail = strings.TrimSpace(string(exit.Stderr))
 	}
-	return "", fmt.Errorf("firewall-cmd %s: %w: %.4000s", strings.Join(args, " "), err, detail)
+	return "", fmt.Errorf("%s %s: %w: %.4000s", filepath.Base(binary), strings.Join(args, " "), err, detail)
 }
 
-func (cli firewallCLI) permanent(args ...string) (string, error) {
-	return cli.command(append([]string{"--permanent"}, []string(args)...)...)
-}
-
-func (cli firewallCLI) clearOwnedObjects() (bool, error) {
-	zones, err := cli.permanent("--get-zones")
-	if err != nil {
-		return false, err
-	}
-	policies, err := cli.permanent("--get-policies")
-	if err != nil {
-		return false, err
-	}
-	var changed bool
-	for _, group := range []struct{ kind, names string }{{"policy", policies}, {"zone", zones}} {
-		names := strings.Fields(group.names)
-		slices.Sort(names)
-		for _, name := range slices.Compact(names) {
-			if !v2request.OwnsFirewallObject(name) || (name[3] == 'z') != (group.kind == "zone") {
-				continue
+// ownedBlocks splits the output of --list-all-zones or --list-all-policies
+// into the objects of V2. The order inside a set differs between two listings.
+func ownedBlocks(listing string) map[string][]string {
+	blocks := map[string][]string{}
+	name := ""
+	for line := range strings.Lines(listing) {
+		words := strings.Fields(line)
+		if len(words) == 0 {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			name = words[0]
+			if v2request.OwnsFirewallObject(name) {
+				blocks[name] = []string{}
 			}
-			if _, err := cli.permanent("--delete-" + group.kind + "=" + name); err != nil {
-				return false, err
-			}
-			changed = true
+			continue
+		}
+		if _, owned := blocks[name]; owned {
+			slices.Sort(words)
+			blocks[name] = append(blocks[name], strings.Join(words, " "))
 		}
 	}
-	return changed, nil
+	for _, lines := range blocks {
+		slices.Sort(lines)
+	}
+	return blocks
 }
 
-func (cli firewallCLI) verify(objects []firewallObject) error {
-	if _, err := cli.command("--state"); err != nil {
+// verify compares the running objects of V2 with those that firewalld read
+// from its files.
+func (host firewalldHost) verify(ctx context.Context, names []string) error {
+	if _, err := host.run(ctx, host.client, "--state"); err != nil {
 		return err
 	}
-	zones, err := cli.command("--get-zones")
-	if err != nil {
-		return err
-	}
-	policies, err := cli.command("--get-policies")
-	if err != nil {
-		return err
-	}
-	zoneNames, policyNames := strings.Fields(zones), strings.Fields(policies)
-	for _, object := range objects {
-		names := policyNames
-		if object.kind == "zone" {
-			names = zoneNames
+	running := map[string][]string{}
+	for _, list := range []string{"--list-all-zones", "--list-all-policies"} {
+		runtime, err := host.run(ctx, host.client, list)
+		if err != nil {
+			return err
 		}
-		if !slices.Contains(names, object.name) {
-			return fmt.Errorf("firewalld reload omitted projected objects: %s", object.name)
+		permanent, err := host.run(ctx, host.client, "--permanent", list)
+		if err != nil {
+			return err
 		}
+		blocks, configured := ownedBlocks(runtime), ownedBlocks(permanent)
+		for name, lines := range blocks {
+			if !slices.Equal(lines, configured[name]) {
+				return fmt.Errorf("firewalld runs %s differently from its configuration", name)
+			}
+		}
+		maps.Copy(running, blocks)
+	}
+	for _, name := range names {
+		if _, present := running[name]; !present {
+			return fmt.Errorf("firewalld reload omitted projected objects: %s", name)
+		}
+		delete(running, name)
+	}
+	for name := range running {
+		return fmt.Errorf("firewalld still runs the removed object %s", name)
 	}
 	return nil
+}
+
+func (host firewalldHost) activate(ctx context.Context, names []string) error {
+	if _, err := host.run(ctx, host.client, "--reload"); err != nil {
+		return err
+	}
+	return host.verify(ctx, names)
+}
+
+// replace installs exactly the given objects of V2 and leaves every other file
+// alone. firewalld reads either the old or the new configuration, also after a
+// power cut.
+func (host firewalldHost) replace(ctx context.Context, objects []firewallObject, names []string) (bool, error) {
+	current, err := readFirewallTree(host.config)
+	if err != nil {
+		return false, err
+	}
+	next, err := current.withObjects(objects)
+	if err != nil {
+		return false, err
+	}
+	// The staging directory of an interrupted run means that firewalld may not
+	// have read the current configuration.
+	staging := host.config + ".next"
+	_, interrupted := os.Lstat(staging)
+	if maps.Equal(current, next) && errors.Is(interrupted, fs.ErrNotExist) && host.verify(ctx, names) == nil {
+		return false, nil
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return false, err
+	}
+	if err := next.write(staging); err != nil {
+		return false, err
+	}
+	if _, err := host.run(ctx, host.offline, "--system-config="+staging, "--check-config"); err != nil {
+		return false, errors.Join(err, os.RemoveAll(staging))
+	}
+	if err := exchangeDirectories(staging, host.config); err != nil {
+		return false, err
+	}
+	// firewall-cmd --permanent takes no lock of ours, so a rule can arrive
+	// between the read and the exchange.
+	previous, err := readFirewallTree(staging)
+	if err == nil && !maps.Equal(previous, current) {
+		err = errors.New("the firewalld configuration changed during the apply")
+	}
+	if err == nil {
+		err = host.activate(ctx, names)
+	}
+	if err != nil {
+		return false, errors.Join(err, host.restore(ctx, staging))
+	}
+	return true, os.RemoveAll(staging)
+}
+
+// restore also runs when the apply was cancelled, because firewalld must not
+// keep a configuration that failed its check.
+func (host firewalldHost) restore(ctx context.Context, previous string) error {
+	ctx = context.WithoutCancel(ctx)
+	err := exchangeDirectories(previous, host.config)
+	if err == nil {
+		_, err = host.run(ctx, host.client, "--reload")
+	}
+	if err != nil {
+		return fmt.Errorf("the previous firewall is not restored: %w", err)
+	}
+	return os.RemoveAll(previous)
 }
 
 // admitFirewall refuses, before firewalld is touched, a manifest that would
@@ -328,62 +415,34 @@ func admitFirewall(objects []firewallObject, lan string) error {
 	return nil
 }
 
-func reconcileFirewall(ctx context.Context, path, executable, lan string) (map[string]any, error) {
+func reconcileFirewall(ctx context.Context, path, lan string, host firewalldHost) (map[string]any, error) {
 	objects, err := readFirewallManifest(path)
 	if err != nil {
 		return nil, err
 	}
+	names := slices.Sorted(maps.Keys(objects))
 	ordered := make([]firewallObject, 0, len(objects))
-	names := make([]string, 0, len(objects))
-	for name, object := range objects {
-		ordered = append(ordered, object)
-		names = append(names, name)
+	for _, name := range names {
+		ordered = append(ordered, objects[name])
 	}
-	slices.Sort(names)
-	slices.SortFunc(ordered, func(a, b firewallObject) int {
-		if a.kind != b.kind {
-			return cmp.Compare(b.kind, a.kind)
-		}
-		if priority := cmp.Compare(a.priority, b.priority); priority != 0 {
-			return priority
-		}
-		return cmp.Compare(a.name, b.name)
-	})
 	if err := admitFirewall(ordered, lan); err != nil {
 		return nil, err
 	}
-	cli := firewallCLI{ctx: ctx, path: executable}
-	deleted, err := cli.clearOwnedObjects()
+	changed, err := host.replace(ctx, ordered, names)
 	if err != nil {
 		return nil, err
 	}
-	for _, object := range ordered {
-		for _, command := range object.commands {
-			if _, err := cli.permanent(command...); err != nil {
-				return nil, err
-			}
-		}
-	}
-	for _, args := range []string{"--check-config", "--reload"} {
-		if _, err := cli.command(args); err != nil {
-			return nil, err
-		}
-	}
-	if err := cli.verify(ordered); err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"ok": true, "changed": deleted || len(ordered) != 0,
-		"objects":         names,
-		"runtimeVerified": true, "nativePermanentApi": true,
-	}, nil
+	return map[string]any{"ok": true, "changed": changed, "objects": names, "runtimeVerified": true}, nil
 }
 
 func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("nas-v2 firewalld-reconcile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	path := flags.String("manifest", "", "path to the generated firewalld manifest")
-	binary := flags.String("firewall-cmd", "firewall-cmd", "firewall-cmd executable")
+	var host firewalldHost
+	flags.StringVar(&host.client, "firewall-cmd", "firewall-cmd", "firewall-cmd executable")
+	flags.StringVar(&host.offline, "firewall-offline-cmd", "firewall-offline-cmd", "firewall-offline-cmd executable")
+	flags.StringVar(&host.config, "config-root", "", "firewalld's system configuration directory")
 	lan := flags.String("lan-zone", "", "firewalld zone of the trusted LAN that the management policy admits")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -391,11 +450,12 @@ func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		}
 		return 2
 	}
-	if *path == "" || *binary == "" || *lan == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE --lan-zone ZONE [--firewall-cmd FILE]")
+	host.config = filepath.Clean(host.config)
+	if *path == "" || host.client == "" || host.offline == "" || !filepath.IsAbs(host.config) || *lan == "" || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE --lan-zone ZONE --config-root DIRECTORY [--firewall-cmd FILE] [--firewall-offline-cmd FILE]")
 		return 2
 	}
-	result, err := reconcileFirewall(ctx, *path, *binary, *lan)
+	result, err := reconcileFirewall(ctx, *path, *lan, host)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}

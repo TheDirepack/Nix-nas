@@ -30,6 +30,7 @@ let
     siteHost
     siteOrigin
     nasCockpitApi
+    nasCockpitGate
     nasKeepass
     nasManagedServicesControl
     nasSecrets
@@ -223,16 +224,68 @@ in
     };
 
     systemd.sockets.nas-cockpit-sso = {
-      description = "Caddy-only Cockpit root session Unix listener";
+      description = "Cockpit root session Unix listener for nas-cockpit-gate";
       wantedBy = [ "sockets.target" ];
       socketConfig = {
         ListenStream = "/run/nas-cockpit-sso/ws.sock";
         SocketUser = "root";
-        SocketGroup = config.services.caddy.group;
-        SocketMode = "0660";
+        SocketGroup = "root";
+        SocketMode = "0600";
         DirectoryMode = "0755";
         Service = "nas-cockpit-sso.service";
         RemoveOnStop = true;
+      };
+    };
+
+    # Caddy checks a user when a connection opens. The gate checks again while
+    # it is open, so a logout also ends a Cockpit session that is in use.
+    systemd.sockets.nas-cockpit-gate = {
+      description = "Caddy-only listener of the Cockpit gate";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/nas-cockpit-sso/gate.sock";
+        SocketUser = "root";
+        SocketGroup = config.services.caddy.group;
+        SocketMode = "0660";
+        DirectoryMode = "0755";
+        RemoveOnStop = true;
+      };
+    };
+    systemd.services.nas-cockpit-gate = {
+      description = "Re-checks the Authentik sign-in behind every Cockpit connection";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "nas-cockpit-gate.socket" ];
+      after = [ "nas-cockpit-gate.socket" ];
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          "${nasCockpitGate}/bin/nas-cockpit-gate"
+          "--cockpit-socket" "/run/nas-cockpit-sso/ws.sock"
+          "--authentik-url" "http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}"
+          "--token-file" authentikRuntimeApiTokenFile
+        ];
+        # Root, because the socket behind the gate is a root session and the
+        # token belongs to root. It needs no capability for either.
+        Restart = "always";
+        RestartSec = "2s";
+        CapabilityBoundingSet = "";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+        RestrictNamespaces = true;
+        SocketBindDeny = "any";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        IPAddressDeny = "any";
+        IPAddressAllow = "127.0.0.1";
       };
     };
 
@@ -244,12 +297,11 @@ in
       path = [ nasCockpitApi nasManagedServicesControl nasSecrets ];
       wantedBy = [ "multi-user.target" ];
       after = [ "nas-first-start.service" "nas-cockpit-sso.socket" "user@0.service" ];
-      wants = [ "user@0.service" ];
-      requires = [ "nas-cockpit-sso.socket" ]
+      # Cockpit is the way to repair a failed first-start preparation, so it
+      # waits for that unit but does not depend on its result.
+      wants = [ "user@0.service" ]
         ++ lib.optional cfg.firstStart.enable "nas-first-start.service";
-      # NixOS activation restarts first-start while switching generations;
-      # propagate that restart so the shared Cockpit bridge is not left dead.
-      partOf = [ "nas-first-start.service" ];
+      requires = [ "nas-cockpit-sso.socket" ];
       # The shared bridge runs unauthenticated-by-design behind the Caddy
       # Authentik gate; it needs a writable HOME for agent/ssh state.
       environment.HOME = "/var/lib/nas-cockpit-sso";
@@ -421,10 +473,6 @@ in
           ensureDBOwnership = true;
         }
       ];
-    };
-    systemd.services.postgresql = {
-      requires = [ "nas-bootstrap-runtime-select.service" ];
-      after = [ "nas-bootstrap-runtime-select.service" ];
     };
     systemd.services.authentik-migrate = {
       description = "Migrate the Authentik database";
@@ -602,26 +650,14 @@ in
     };
 
     systemd.services.copyparty = {
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
-      unitConfig.RequiresMountsFor = [ cfg.zfsRoot copypartyDataDir ];
       environment.XDG_CONFIG_HOME = lib.mkForce copypartyDataDir;
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.WorkingDirectory = lib.mkForce copypartyDataDir;
-    };
-    systemd.services.syncthing = lib.mkIf cfg.syncthing.enable {
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
-      unitConfig.RequiresMountsFor = [ cfg.zfsRoot syncthingDataDir ];
     };
     # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
     # the public name.
     networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ siteHost ]; };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
-      requires = [ "nas-zfs-mount-guard.service" ];
-      wants = [ "authentik.service" ];
-      after = [ "nas-zfs-mount-guard.service" "authentik.service" ];
-      unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.ReadWritePaths = [ vaultwardenDataDir ];
     };
@@ -632,9 +668,8 @@ in
     before = [ "postgresql.service" "authentik-migrate.service" "authentik-worker.service" "authentik.service" ];
     requires = [ "nas-bootstrap-authentik-secrets.service" ]
       ++ lib.optional cfg.firstStart.enable "nas-bootstrap-administrator.service";
-    # Pull the identity stack from the selector itself. The runtime files are
-    # created by this unit, so multi-user.target may evaluate the dependent
-    # ConditionPathExists checks too early and permanently skip them.
+    # A new bootstrap identity restarts only this unit and expects the identity
+    # stack to follow.
     wants = [
       "nas-bootstrap-authentik-secrets.service"
       "authentik-migrate.service"

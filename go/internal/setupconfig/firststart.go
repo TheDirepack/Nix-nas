@@ -17,7 +17,6 @@ import (
 // FirstStartRequest is the validated first-start systemd job request.
 type FirstStartRequest struct {
 	JobID                   string
-	ReservationToken        string
 	Config                  string
 	PlanDigest              string
 	Devices                 []string
@@ -26,7 +25,7 @@ type FirstStartRequest struct {
 }
 
 var firstStartRequestKeys = []string{
-	"schemaVersion", "jobId", "reservationToken", "config", "planDigest",
+	"schemaVersion", "jobId", "config", "planDigest",
 	"devices", "allowDestructiveStorage", "encryptStorage",
 }
 
@@ -54,9 +53,6 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 	matches := func(key string, valid func(string) bool) (string, bool) {
 		s, ok := m[key].(string)
 		return s, ok && valid(s)
-	}
-	if request.ReservationToken, ok = matches("reservationToken", firstrunrule.ValidReservation); !ok {
-		return nil, setupErrorf("First-start reservation token is invalid")
 	}
 	if request.JobID, ok = matches("jobId", firstrunrule.ValidJobID); !ok {
 		return nil, setupErrorf("First-start job identifier is invalid")

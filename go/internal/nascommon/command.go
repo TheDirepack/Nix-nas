@@ -29,6 +29,9 @@ type RunOptions struct {
 	// never be reflected into errors or journals.
 	HasInput bool
 	Input    string
+	// ShowErrors keeps the failure output of a child with Input. Use it only
+	// when the input is no secret.
+	ShowErrors bool
 	// Env entries override the inherited environment.
 	Env map[string]string
 	// MaxOutputBytes bounds each captured stream; 0 selects 1 MiB and a
@@ -126,7 +129,7 @@ func RunCommand(argv []string, opts RunOptions) (CommandResult, error) {
 	}
 
 	switch {
-	case timedOut && opts.HasInput:
+	case timedOut && opts.HasInput && !opts.ShowErrors:
 		return CommandResult{124, "", "Command timed out after receiving protected standard input"}, nil
 	case timedOut:
 		return CommandResult{124, stdout.text(), "Command timed out"}, nil
@@ -135,7 +138,7 @@ func RunCommand(argv []string, opts RunOptions) (CommandResult, error) {
 	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		code = -int(status.Signal())
 	}
-	if code != 0 && opts.HasInput {
+	if code != 0 && opts.HasInput && !opts.ShowErrors {
 		return CommandResult{code, "", "Command failed after receiving protected standard input"}, nil
 	}
 	return CommandResult{code, stdout.text(), stderr.text()}, nil

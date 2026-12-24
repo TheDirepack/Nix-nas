@@ -30,16 +30,15 @@ func (d *Doctor) setupAge() time.Duration {
 	return max(1, d.now().Sub(info.ModTime()))
 }
 
-// healthChecks looks at the running machine: pools, units, space and backups.
-func (d *Doctor) healthChecks() []Check {
-	checks := []Check{d.poolCheck(), d.unitCheck(), d.spaceCheck("/"), d.backupCheck(d.backup())}
+func (d *Doctor) storageChecks() []Check {
+	checks := []Check{d.poolCheck(), d.spaceCheck("/")}
 	if _, err := os.Stat("/boot"); err == nil {
 		checks = append(checks, d.spaceCheck("/boot"))
 	}
 	if d.cfg.Dataset != "" && d.setupAge() > 0 {
 		checks = append(checks, d.datasetCheck(), d.encryptionCheck())
 	}
-	return append(checks, d.updateChecks()...)
+	return checks
 }
 
 // output runs a fixed command and returns its trimmed standard output.
@@ -97,8 +96,6 @@ func (d *Doctor) poolCheck() Check {
 	return check(id, OK, fmt.Sprintf("%d ZFS pool(s) are online with free space", pools))
 }
 
-// datasetCheck separates a locked dataset, which is normal after a boot, from
-// one that is missing or not mounted.
 // encryptionCheck says what a stolen disk gives away. The system disk holds the
 // KeePass database, the identities and the logs, and ZFS never encrypts it.
 func (d *Doctor) encryptionCheck() Check {
@@ -113,6 +110,8 @@ func (d *Doctor) encryptionCheck() Check {
 	return check(id, OK, "The NAS dataset is encrypted ("+out+"); this does not cover the system disk")
 }
 
+// datasetCheck separates a locked dataset, which is normal after a boot, from
+// one that is missing or not mounted.
 func (d *Doctor) datasetCheck() Check {
 	const id = "storage.dataset"
 	out, err := d.output("zfs", "get", "-H", "-o", "value", "mounted,keystatus", d.cfg.Dataset)
@@ -131,17 +130,20 @@ func (d *Doctor) datasetCheck() Check {
 	return check(id, OK, "The NAS dataset is unlocked and mounted")
 }
 
-func (d *Doctor) updateChecks() []Check {
+func (d *Doctor) updateCheck() Check {
 	raw, err := os.ReadFile(d.cfg.UpdateRecovery)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
-		return nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return check("update.recovery", OK, "No system update waits for recovery")
+	case errors.Is(err, fs.ErrPermission):
+		return check("update.recovery", Info, "Only root can see whether a system update waits for recovery").observed(MissingObservation)
 	}
 	var marker struct {
 		Reason string `json:"reason"`
 	}
 	_ = json.Unmarshal(raw, &marker)
-	return []Check{check("update.recovery", Critical, "A system update was not completed or rolled back").detail(marker.Reason).
-		remediation("Follow \"Failed Nix generation or deployment\" in the recovery guide")}
+	return check("update.recovery", Critical, "A system update was not completed or rolled back").detail(marker.Reason).
+		remediation("Follow \"Failed Nix generation or deployment\" in the recovery guide")
 }
 
 func worse(a, b Status) Status {
@@ -199,33 +201,40 @@ func freePercent(path string) (uint64, error) {
 func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	const id = "backup.runs"
 	if status.Error != "" {
-		return check(id, Warning, "Backup status is unavailable").detail(status.Error)
+		return check(id, Warning, "Backup status is unavailable").detail(status.Error).observed(MissingObservation)
 	}
 	overdue := d.setupAge() > firstBackupDeadline
 	level, problems, waiting := OK, []string{}, []string{}
+	// Only an old result: the runs that happened were good.
+	onlyOld := true
 	for _, row := range status.Rows {
 		run := row.ID == "last-backup" || row.ID == "replication"
 		// A backup that is too old or cannot clean up does not repair itself.
 		blocked := row.State == "attention" && (row.ID == "backup-age" || row.ID == "cleanup")
 		never := row.ID == "last-backup" && status.LastBackup == nil || row.ID == "replication" && status.LastReplication == nil
 		text := row.Label + ": " + row.Summary
+		old := row.ID == "backup-age" || run && row.State != "attention" && never && overdue
 		switch {
 		case blocked || run && (row.State == "attention" || row.State != "ok" && never && overdue):
 			level = Critical
-			problems = append(problems, text)
+			problems, onlyOld = append(problems, text), onlyOld && old
 		case row.State == "attention":
 			level = worse(level, Warning)
-			problems = append(problems, text)
+			problems, onlyOld = append(problems, text), false
 		case run && row.State != "ok":
 			waiting = append(waiting, text)
 		}
 	}
 	switch {
 	case len(problems) != 0:
-		return check(id, level, "The backup needs attention").detail(strings.Join(problems, "; ")).
+		result := check(id, level, "The backup needs attention").detail(strings.Join(problems, "; ")).
 			remediation("See Backups in Cockpit or run nas-backup-status")
+		if onlyOld {
+			result = result.observed(StaleObservation)
+		}
+		return result
 	case len(waiting) != 0:
-		return check(id, Info, "A backup run has no result yet").detail(strings.Join(waiting, "; "))
+		return check(id, Info, "A backup run has no result yet").detail(strings.Join(waiting, "; ")).observed(MissingObservation)
 	}
 	return check(id, OK, "The last backup and replication runs succeeded and are recent")
 }

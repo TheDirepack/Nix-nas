@@ -256,9 +256,13 @@ func validateServicePolicy(location string, service, profiles object) error {
 	kind, _ := service["workload"].(object)["kind"].(string)
 	sandbox, _ := service["sandbox"].(object)
 	for i, value := range items(sandbox, "addCapabilities") {
-		if name := value.(string); !v2service.Capability(name, runtime != "systemd", mode == "isolated") {
-			return policyError("capability-grant", fmt.Sprintf("%s.sandbox.addCapabilities[%d]", location, i),
-				name+" is not available to this application: it reaches beyond its container or its network")
+		class := value.(string)
+		path := fmt.Sprintf("%s.sandbox.addCapabilities[%d]", location, i)
+		if sandbox["mode"] != "strict" {
+			return policyError("capability-grant", path, "capabilities need the sandbox mode strict; the mode inherit keeps what the unit or the source sets")
+		}
+		if _, ok := v2service.Grants(class, runtime != "systemd", mode == "isolated"); !ok {
+			return policyError("capability-grant", path, class+" is not available to this application: it would reach beyond its container or its network")
 		}
 	}
 	routes, _ := service["routes"].(object)

@@ -30,10 +30,11 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-unlock-api` | `unlockapi` | Backend of the `/unlock/` page on a Unix socket |
 | `nas-zfs` | | Lock and unlock, encrypted datasets, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
+| `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Where the backup is and how the last runs ended |
-| `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS |
+| `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
@@ -53,8 +54,9 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
+| `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
-| `firewallrule`, `routerule` | ports of the management plane, and the order and guards of Caddy routes |
+| `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
 | `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
 
 ## Managed Services V2 (`go/cmd/nas-v2/`)
@@ -63,11 +65,12 @@ These packages take facts and return a decision. They do no I/O. Another package
 |---|---|
 | `main.go`, `control.go`, `editor*.go` | The names of the binary, the control commands, and edits with a revision |
 | `bootstrap.go`, `history.go`, `source_watch.go` | First files, Git history, watched sources |
+| `editor_status.go`, `milestones.go` | How far the desired state of each application got |
 | `compile.go`, `apply*.go`, `guard.go`, `readiness.go` | Offline compile, apply with rollback, readiness gates |
 | `generation.go`, `activation.go`, `cleanup.go` | Generations and their removal |
 | `source_admission.go`, `native_validation.go` | What a Quadlet, Compose or VM source may contain |
 | `systemd_*.go`, `quadlet_projection.go`, `python_projection.go`, `compose_*.go`, `libvirt*.go`, `session*.go` | One runtime each |
-| `network_projection.go`, `podman_network.go`, `firewall.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
+| `network_projection.go`, `podman_network.go`, `firewall.go`, `firewall_store.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
 | `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
 | `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
 

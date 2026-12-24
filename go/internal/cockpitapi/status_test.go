@@ -79,6 +79,32 @@ func TestOverviewReportsBackupStatusAndContainsItsFailure(t *testing.T) {
 	}
 }
 
+func TestOverviewPassesOnTheAreasOfTheDoctor(t *testing.T) {
+	const area = `{"id":"backup","label":"Backup","state":"stale","summary":"The last backup is old"}`
+	for name, test := range map[string]struct {
+		code   int
+		output string
+		want   string
+	}{
+		"critical finding":   {2, `{"status":"critical","checks":[{"secret":"x"}],"areas":[` + area + `]}`, area},
+		"command not found":  {127, "", ""},
+		"failed without one": {1, "nas-doctor: cannot run", ""},
+		"no areas":           {0, `{"status":"ok","areas":[]}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			env.host.on([]string{"nas-doctor", "--json"}, nascommon.CommandResult{ReturnCode: test.code, Stdout: test.output}, nil)
+			value, err := env.app.healthStatus()
+			if (err == nil) != (test.want != "") {
+				t.Fatalf("error %v", err)
+			}
+			if err == nil && string(value) != `{"areas":[`+test.want+`]}` {
+				t.Fatalf("health %s", value)
+			}
+		})
+	}
+}
+
 func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	env := newTestEnv(t)
 	env.host.on([]string{"nas-managed-services-control", "status"},

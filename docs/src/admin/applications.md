@@ -38,9 +38,9 @@ A command that is none of these belongs in the NixOS configuration as a unit.
            auth: {mode: identity, capability: access}
    ```
 
-The program must listen on all addresses of its container, `0.0.0.0`. The route publishes the port to the reverse proxy only.
+The program must listen on all addresses of its container, `0.0.0.0`. `target.port` is the port inside the container, so several applications can use the same one. Only the reverse proxy can reach it.
 
-The first build needs an internet connection. Later starts use the image layers that are already there and take a newer base image when the registry can be reached. A change in the source builds a new image and restarts the application.
+The first build needs an internet connection. It reaches public addresses only, so a package server in your home network does not work. Later starts use the image layers that are already there and take a newer base image when the registry can be reached. A change in the source builds a new image and restarts the application.
 
 - To stay on one Python version, set `runtime.image`, for example to `docker.io/library/python:3.14-slim`.
 - To write to a storage resource, set `runtime.uid` to the user that owns it. The application never runs as `root`.
@@ -63,6 +63,27 @@ The file describes the containers only. Move the rest to the V2 document:
 
 Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored unencrypted on the system disk and in the system backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
 
+## Before you save
+
+If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses or to ports of the NAS, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
+
+Whoever can edit applications can give an application any of these rights, and so controls the whole NAS. Only members of `nas_admin` can do that. There is no editor with fewer rights.
+
+An application in a container that needs more than the defaults can ask for these in `sandbox.addCapabilities`:
+
+| Value | Allows |
+| --- | --- |
+| `bind-low-ports` | listen on ports below 1024 |
+| `lock-memory` | keep memory out of swap |
+| `realtime` | raise its priority |
+| `own-files` | change the owner and the mode of its files |
+| `switch-user` | start its programs as another user |
+| `administer-network` | configure the network of its own container |
+
+With `runtime.type: oci` the container has `bind-low-ports`, `own-files` and `switch-user` already, unless `sandbox.dropCapabilities` removes them.
+
+A container is no safe place for a program that you do not trust: `root` in a container is `root` of the NAS behind the limits of the container. Run such a program in a virtual machine.
+
 ## What the appliance does with your applications
 
 - A change is applied in one step. If a changed application does not start, all applications return to the version that ran before, and the error names the unit.
@@ -80,3 +101,14 @@ A storage resource with `backup: {enabled: true}` is part of the system backup. 
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.
+
+## Read the state of an application
+
+A card under **Managed services** in Cockpit answers four questions separately:
+
+- **Runtime**: what runs now.
+- **Policy**: the mode that you chose.
+- **Settings**: whether your last saved change is in effect. *Not published* and *Not applied* mean that it is not; after a restart this is normal until the NAS has started the applications. *Partly in effect* means that a unit does not have the state it must have.
+- **Health**: *Healthy* only after a readiness check passed, or after the last run of a job succeeded. *Not checked* is no fault: the application has no readiness check, or it is idle.
+
+Below them stands one sentence for each problem, for example a unit that used up its start attempts. Such a unit does not start again by itself: repair the cause, run `sudo systemctl reset-failed UNIT`, and start the application again.

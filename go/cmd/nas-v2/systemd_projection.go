@@ -34,6 +34,9 @@ type systemdProjectionEffective struct {
 	Derived  struct {
 		Runtime map[string]struct{ OwnerUnit string }
 		Routes  []caddyRoute
+		// Readiness replaces the probes of an application whose container ports
+		// have a publication.
+		Readiness map[string]*readinessDescriptor
 	}
 }
 
@@ -116,7 +119,7 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 			if !routerule.ValidID(dep.Service) {
 				return nil, errors.New("invalid dependency service identifier")
 			}
-			gate := "nas-v2-ready-" + dep.Service + ".service"
+			gate := readinessUnitName(dep.Service)
 			requiredUnits[gate], after[gate] = true, true
 		} else {
 			after[owner] = true
@@ -315,6 +318,8 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 	}
 }
 
+func readinessUnitName(id string) string { return "nas-v2-ready-" + id + ".service" }
+
 func (projector *systemdProjector) readinessUnit(id, owner string, service systemdService) (string, error) {
 	if service.Readiness == nil {
 		return "", nil
@@ -357,7 +362,7 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	if err != nil {
 		return "", err
 	}
-	ready := "nas-v2-ready-" + id + ".service"
+	ready := readinessUnitName(id)
 	unit := []string{"Description=Managed Services V2 readiness gate for " + id, "Requires=" + owner, "After=" + owner, "PartOf=" + owner}
 	process := []string{"Type=oneshot", fmt.Sprintf("TimeoutStartSec=%d", timeout+10),
 		"ExecStart=" + systemdExecQuote(runner) + " readiness --config " + systemdExecQuote(descriptor) + " --systemctl " + systemdExecQuote(control),
@@ -408,6 +413,9 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	var service systemdService
 	if err := json.Unmarshal(raw, &service); err != nil {
 		return err
+	}
+	if published := projector.effective.Derived.Readiness[id]; published != nil {
+		service.Readiness = published
 	}
 	owner, err := projector.owner(id)
 	if err != nil {

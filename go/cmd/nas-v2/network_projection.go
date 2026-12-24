@@ -175,11 +175,65 @@ func (projection *nativeFirewallProjection) add(owner, target string, object any
 	return nil
 }
 
+func (projection *nativeFirewallProjection) addZone(owner, name, bridge string) error {
+	return projection.add(owner, "zones/"+name, map[string]string{"kind": "zone", "name": name, "interface": bridge})
+}
+
 func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativePolicy) error {
 	return projection.add(owner, "policies/"+policy.Name, policy)
 }
 
 var remoteAdminPolicy = firewallName("m", "remote-admin")
+
+// Podman's own network, which no application of V2 uses. No service ID starts
+// with a colon.
+const (
+	defaultNetworkID     = ":default-network"
+	defaultNetworkBridge = "podman0"
+)
+
+var defaultNetworkZone = firewallName("z", defaultNetworkID)
+
+// addDefaultNetwork lets image builds and containers that an administrator
+// starts by hand reach the internet, and Podman's resolver on the bridge.
+func (projection *nativeFirewallProjection) addDefaultNetwork() error {
+	const owner = "_default-network"
+	if err := projection.addZone(owner, defaultNetworkZone, defaultNetworkBridge); err != nil {
+		return err
+	}
+	host := projectedPolicy(firewallName("h", defaultNetworkID), "DROP", -50, defaultNetworkZone, firewallrule.HostZone)
+	host.Ports = [][2]string{{"53", "tcp"}, {"53", "udp"}}
+	if err := projection.addPolicy(owner, host); err != nil {
+		return err
+	}
+	world := outboundPolicy(firewallName("w", defaultNetworkID), defaultNetworkZone, nil, firewallrule.Reach(true, false))
+	return projection.addPolicy(owner, world)
+}
+
+// outboundPolicy covers every port of the host. A home router is both the
+// internet and the local network, so only the address tells them apart.
+func outboundPolicy(name, zone string, allowed []map[string]string, reach firewallrule.Egress) nativePolicy {
+	policy := projectedPolicy(name, reach.Target, 50, zone, "ANY")
+	policy.RichRules = append(policy.RichRules, allowed...)
+	if reach.LocalRule != "" {
+		for _, block := range firewallrule.LocalBlocks() {
+			policy.RichRules = append(policy.RichRules, map[string]string{"action": reach.LocalRule, "family": "ipv4",
+				"destination": fmt.Sprintf("%d.%d.%d.0/%d", block.A, block.B, block.C, block.Bits)})
+		}
+	}
+	if reach.RefuseIPv6 {
+		policy.RichRules = append(policy.RichRules, map[string]string{"action": "drop", "family": "ipv6", "destination": "::/0"})
+	}
+	return policy
+}
+
+// addAppliance projects what does not depend on the applications.
+func (projection *nativeFirewallProjection) addAppliance(lanZone string) error {
+	if err := projection.addRemoteAdmin(lanZone); err != nil {
+		return err
+	}
+	return projection.addDefaultNetwork()
+}
 
 // addRemoteAdmin keeps the management ports reachable from the LAN ahead of
 // every policy that application listeners project.
@@ -227,7 +281,7 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 		}
 		destination := prefix.String()
 		if len(allowed.Ports) == 0 {
-			rules = append(rules, map[string]string{"family": family, "destination": destination})
+			rules = append(rules, map[string]string{"action": "accept", "family": family, "destination": destination})
 			continue
 		}
 		for _, port := range uniquePorts(allowed.Ports) {
@@ -235,7 +289,7 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 				return nil, errors.New("allowedEgress ports are invalid")
 			}
 			for _, protocol := range []string{"tcp", "udp"} {
-				rules = append(rules, map[string]string{"family": family, "destination": destination,
+				rules = append(rules, map[string]string{"action": "accept", "family": family, "destination": destination,
 					"port": strconv.Itoa(port), "protocol": protocol})
 			}
 		}
@@ -326,7 +380,6 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 
 func (service networkService) firewallRoutes() ([][2]string, error) {
 	ports := [][2]string{}
-	listeners := service.listenerIDs()
 	for _, id := range service.routeIDs() {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
@@ -335,17 +388,8 @@ func (service networkService) firewallRoutes() ([][2]string, error) {
 		if target.Port < 1 || target.Port > 65535 {
 			return nil, fmt.Errorf("compiled route %q is missing a TCP port", id)
 		}
-		port := target.Port
-		for _, listenerID := range listeners {
-			listener := service.Listeners[listenerID]
-			if listener.Protocol == "tcp" && listener.Exposure.Port != nil && *listener.Exposure.Port == port {
-				if listener.TargetPort != nil {
-					port = *listener.TargetPort
-				}
-				break
-			}
-		}
-		ports = append(ports, [2]string{strconv.Itoa(port), "tcp"})
+		// Podman redirects the publication before the policy sees the packet.
+		ports = append(ports, [2]string{strconv.Itoa(target.Port), "tcp"})
 	}
 	return uniquePortPairs(ports), nil
 }
@@ -370,7 +414,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		return err
 	}
 	zone := firewallName("z", id)
-	if err := projection.add(id, "zones/"+zone, map[string]string{"kind": "zone", "name": zone, "interface": bridgeName(id)}); err != nil {
+	if err := projection.addZone(id, zone, bridgeName(id)); err != nil {
 		return err
 	}
 	host := projectedPolicy(firewallName("h", id), "DROP", -50, zone, "HOST")
@@ -385,17 +429,8 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		}
 		host.Ports = append(host.Ports, [2]string{strconv.Itoa(port), "tcp"}, [2]string{strconv.Itoa(port), "udp"})
 	}
-	lan := projectedPolicy(firewallName("l", id), "DROP", -100, zone, lanZone)
-	if policy.LanAccess {
-		lan.Target = "ACCEPT"
-	}
-	world := projectedPolicy(firewallName("w", id), "DROP", 50, zone, "ANY")
-	if policy.defaultEgress() == "allow" {
-		world.Target = "ACCEPT"
-	}
-	// The policy of the LAN comes first and drops what it does not list.
-	lan.RichRules, world.RichRules = rules, rules
-	policies := []nativePolicy{host, lan, world}
+	reach := firewallrule.Reach(policy.defaultEgress() == "allow", policy.LanAccess)
+	policies := []nativePolicy{host, outboundPolicy(firewallName("w", id), zone, rules, reach)}
 	if len(routes) != 0 {
 		route := projectedPolicy(firewallName("r", id), "DROP", -50, "HOST", zone)
 		route.Ports = routes
@@ -507,7 +542,7 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 	case "all", "remote", "applications":
 		projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 		if *scope != "applications" {
-			err = projection.addRemoteAdmin(*lan)
+			err = projection.addAppliance(*lan)
 		}
 		if err == nil && *scope != "remote" {
 			var state networkEffective

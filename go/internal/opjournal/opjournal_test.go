@@ -139,29 +139,27 @@ func TestOpenResumeAndTerminalStateSemantics(t *testing.T) {
 	fixedClock(t, 10)
 	path := filepath.Join(t.TempDir(), "journal.json")
 	first, err := Open(path, "setup", "same", obj{"one": 1, "token": "hide"})
-	if err != nil || first.Value["status"] != "pending" {
+	if err != nil || first.value["status"] != "pending" {
 		t.Fatalf("%v %v", first, err)
 	}
-	if md := first.Value["metadata"].(obj); md["one"] != 1 || md["token"] != "[redacted]" {
+	if md := first.value["metadata"].(obj); md["one"] != 1 || md["token"] != "[redacted]" {
 		t.Fatalf("metadata %v", md)
 	}
-	if first.Value["startedAt"] != int64(10) || first.Value["schemaVersion"] != 1 {
-		t.Fatalf("%v", first.Value)
+	if first.value["startedAt"] != int64(10) || first.value["schemaVersion"] != 1 {
+		t.Fatalf("%v", first.value)
 	}
-	first.Value["status"] = "failed"
-	if err := first.Save(); err != nil {
+	if err := first.Fail("stopped", false); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := Open(path, "setup", "same", nil)
-	if err != nil || resumed.Value["status"] != "resuming" {
+	if err != nil || resumed.value["status"] != "resuming" {
 		t.Fatalf("%v %v", resumed, err)
 	}
-	resumed.Value["status"] = "complete"
-	if err := resumed.Save(); err != nil {
+	if err := resumed.Complete(nil); err != nil {
 		t.Fatal(err)
 	}
 	replacement, err := Open(path, "setup", "new", nil)
-	if err != nil || replacement.Value["status"] != "pending" || replacement.Value["fingerprint"] != "new" {
+	if err != nil || replacement.value["status"] != "pending" || replacement.value["fingerprint"] != "new" {
 		t.Fatalf("%v %v", replacement, err)
 	}
 	if got := readJSON(t, path); got["status"] != "pending" || got["metadata"].(obj) == nil {
@@ -179,6 +177,8 @@ func TestOpenRejectsWrongWorkflowFingerprintAndManualRecovery(t *testing.T) {
 		{obj{"schemaVersion": 1, "workflow": "setup", "fingerprint": "other", "status": "failed"}, "different setup"},
 		{obj{"schemaVersion": 1, "workflow": "setup", "fingerprint": "a", "status": "manual-recovery-required"}, "explicit recovery"},
 		{obj{"workflow": "setup", "fingerprint": "a"}, "reconciliation"},
+		{obj{"schemaVersion": 1, "workflow": "setup", "fingerprint": "a", "status": "done"}, "unrecognized status 'done'"},
+		{obj{"schemaVersion": 1, "workflow": "setup", "fingerprint": "a"}, "unrecognized status None"},
 		{obj{"schemaVersion": 7, "workflow": "setup", "fingerprint": "a", "status": "complete"}, "unsupported journal schemaVersion 7"},
 		{obj{"schemaVersion": "x", "status": "cancelled"}, "unsupported journal schemaVersion 'x'"},
 	}
@@ -205,7 +205,7 @@ func TestManualRecoveryAcknowledgementIsStrictAndDurable(t *testing.T) {
 	wantJournalError(t, err, "not awaiting")
 	writeJSON(t, path, obj{"schemaVersion": 1, "workflow": "setup", "status": "manual-recovery-required"})
 	result, err := AcknowledgeManualRecovery(path, "setup", "verified storage")
-	if err != nil || result.Value["status"] != "reconciled" || result.Value["recoveryNote"] != "verified storage" {
+	if err != nil || result.value["status"] != "reconciled" || result.value["recoveryNote"] != "verified storage" {
 		t.Fatalf("%v %v", result, err)
 	}
 	if got := readJSON(t, path); got["status"] != "reconciled" || got["recoveryNote"] != "verified storage" {
@@ -219,7 +219,7 @@ func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal.Value["steps"].(obj)["storage"] = obj{"error": "old"}
+	journal.value["steps"].(obj)["storage"] = obj{"error": "old"}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -227,20 +227,24 @@ func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 		}
 	}
 	must(journal.StartStep("storage"))
-	if journal.Value["status"] != "running" || journal.Value["currentStep"] != "storage" {
-		t.Fatalf("%v", journal.Value)
+	if journal.value["status"] != "running" || journal.value["currentStep"] != "storage" {
+		t.Fatalf("%v", journal.value)
 	}
-	if _, has := journal.Value["steps"].(obj)["storage"].(obj)["error"]; has {
+	if _, has := journal.value["steps"].(obj)["storage"].(obj)["error"]; has {
 		t.Fatal("error survived start")
 	}
 	must(journal.FailStep("storage", "unsafe", true))
-	if journal.Value["status"] != "manual-recovery-required" || journal.StepComplete("storage") {
-		t.Fatalf("%v", journal.Value)
+	if journal.value["status"] != "manual-recovery-required" || journal.StepComplete("storage") {
+		t.Fatalf("%v", journal.value)
 	}
+	_, err = AcknowledgeManualRecovery(path, "setup", "pool checked")
+	must(err)
+	journal, err = Open(path, "setup", "a", nil)
+	must(err)
 	must(journal.StartStep("storage"))
 	must(journal.CompleteStep("storage", obj{"pool": "tank", "password": "hide"}))
-	if !journal.StepComplete("storage") || journal.Value["currentStep"] != nil {
-		t.Fatalf("%v", journal.Value)
+	if !journal.StepComplete("storage") || journal.value["currentStep"] != nil {
+		t.Fatalf("%v", journal.value)
 	}
 	if !reflect.DeepEqual(journal.Result("storage"), obj{"pool": "tank", "password": "[redacted]"}) {
 		t.Fatalf("result %v", journal.Result("storage"))
@@ -249,13 +253,15 @@ func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 		t.Fatal("missing step")
 	}
 	must(journal.Fail("later", false))
-	if journal.Value["status"] != "failed" || journal.Value["error"] != "later" {
-		t.Fatalf("%v", journal.Value)
+	if journal.value["status"] != "failed" || journal.value["error"] != "later" {
+		t.Fatalf("%v", journal.value)
 	}
-	journal.Value["passwordVerifier"] = "verifier"
+	journal, err = Open(path, "setup", "a", nil)
+	must(err)
+	must(journal.SetField("passwordVerifier", "verifier"))
 	must(journal.Complete(obj{"ok": true}))
-	if journal.Value["status"] != "complete" || !reflect.DeepEqual(journal.Value["result"], obj{"ok": true}) {
-		t.Fatalf("%v", journal.Value)
+	if journal.value["status"] != "complete" || !reflect.DeepEqual(journal.value["result"], obj{"ok": true}) {
+		t.Fatalf("%v", journal.value)
 	}
 	if _, has := readJSON(t, path)["passwordVerifier"]; has {
 		t.Fatal("password verifier persisted after completion")
@@ -263,10 +269,10 @@ func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 }
 
 func TestStepMutatorsRejectMalformedStepContainers(t *testing.T) {
-	journal := &OperationJournal{Path: filepath.Join(t.TempDir(), "j.json"), Value: obj{"steps": []any{}}}
+	journal := &OperationJournal{filepath.Join(t.TempDir(), "j.json"), obj{"status": "pending", "steps": []any{}}}
 	wantJournalError(t, journal.StartStep("x"), "steps is not an object")
-	journal.Value["steps"] = obj{"x": "bad"}
-	wantJournalError(t, journal.CompleteStep("x", nil), "step x is not an object")
+	journal.value["steps"] = obj{"x": "bad"}
+	wantJournalError(t, journal.StartStep("x"), "step x is not an object")
 	if journal.StepComplete("x") || journal.Result("x") != nil {
 		t.Fatal("malformed record reported complete")
 	}
@@ -280,7 +286,7 @@ func TestJournalValuesRoundTripNumbersWithoutLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), "12345678901234567890") || journal.Value["big"] == nil {
+	if !strings.Contains(string(raw), "12345678901234567890") || journal.value["big"] == nil {
 		t.Fatalf("%s", raw)
 	}
 }
@@ -353,5 +359,108 @@ func TestAtomicWriteRejectsNonFiniteJSON(t *testing.T) {
 	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".operation.json.*"))
 	if len(leftovers) != 0 {
 		t.Fatalf("temporary files left: %v", leftovers)
+	}
+}
+
+// Each refused call must leave the file as it was: a caller that ignores the
+// order of a workflow cannot turn a stopped operation into a finished one.
+func TestIllegalTransitionsAreRefusedAndChangeNothing(t *testing.T) {
+	done := obj{"a": obj{"status": "complete"}, "b": obj{"status": "running"}}
+	start := func(j *OperationJournal) error { return j.StartStep("a") }
+	complete := func(j *OperationJournal) error { return j.CompleteStep("a", nil) }
+	failStep := func(j *OperationJournal) error { return j.FailStep("a", "x", false) }
+	lose := func(j *OperationJournal) error { return j.LoseStep("a", "x") }
+	fail := func(j *OperationJournal) error { return j.Fail("x", false) }
+	finish := func(j *OperationJournal) error { return j.Complete(nil) }
+	settle := func(j *OperationJournal) error { return j.Settle("a", nil) }
+	cancel := func(j *OperationJournal) error { return j.Cancel() }
+	set := func(j *OperationJournal) error { return j.SetField("metadata", obj{}) }
+	for _, tc := range []struct {
+		name, status string
+		current      any
+		calls        []func(*OperationJournal) error
+	}{
+		{"finished", "complete", nil, []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish, settle, cancel, set}},
+		{"cancelled", "cancelled", nil, []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish, settle, cancel, set}},
+		{"unknown status", "done", nil, []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish, settle, cancel, set}},
+		{"awaiting an operator", "manual-recovery-required", "a", []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish, settle}},
+		{"failed and not reopened", "failed", "a", []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish}},
+		{"acknowledged and not reopened", "reconciled", "a", []func(*OperationJournal) error{start, complete, failStep, lose, fail, finish}},
+		{"another step runs", "running", "b", []func(*OperationJournal) error{start, complete, failStep, lose, finish}},
+		{"no step runs", "running", nil, []func(*OperationJournal) error{complete, failStep}},
+		{"interrupted step not repeated", "resuming", "b", []func(*OperationJournal) error{complete, failStep, finish}},
+		{"nothing done", "pending", nil, []func(*OperationJournal) error{complete, failStep, finish}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.json")
+			writeJSON(t, path, obj{"schemaVersion": 1, "status": tc.status, "currentStep": tc.current, "steps": done})
+			before, _ := os.ReadFile(path)
+			for i, call := range tc.calls {
+				value, err := LoadJSON(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantJournalError(t, call(Attach(path, value)), "while its status is")
+				if after, _ := os.ReadFile(path); string(after) != string(before) {
+					t.Fatalf("refused call %d changed the journal: %s", i, after)
+				}
+			}
+		})
+	}
+}
+
+// A process that dies inside a step leaves it running. The next run repeats
+// that step, or an earlier one whose effect is gone, before it can finish.
+func TestInterruptedStepIsRepeatedAfterReopening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.json")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	journal, err := Open(path, "setup", "a", nil)
+	must(err)
+	must(journal.StartStep("one"))
+	must(journal.CompleteStep("one", nil))
+	must(journal.StartStep("two"))
+	for range 2 {
+		journal, err = Open(path, "setup", "a", nil)
+		must(err)
+	}
+	wantJournalError(t, journal.CompleteStep("two", nil), "cannot complete step two")
+	wantJournalError(t, journal.Complete(nil), "cannot complete")
+	must(journal.StartStep("one"))
+	must(journal.CompleteStep("one", nil))
+	must(journal.StartStep("two"))
+	must(journal.CompleteStep("two", nil))
+	wantJournalError(t, journal.CompleteStep("two", nil), "cannot complete step two")
+	must(journal.LoseStep("one", "gone"))
+	if got := readJSON(t, path); got["status"] != "manual-recovery-required" || got["currentStep"] != "one" {
+		t.Fatalf("%v", got)
+	}
+	if _, err := Open(path, "setup", "a", nil); err == nil {
+		t.Fatal("a journal that awaits an operator was reopened")
+	}
+	must(journal.Cancel())
+}
+
+func TestSettleCompletesAnInterruptedOperation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.json")
+	journal, err := Open(path, "setup", "a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"status", "steps", "currentStep", "fingerprint"} {
+		wantJournalError(t, journal.SetField(name, "complete"), "belongs to the operation journal")
+	}
+	if err := errors.Join(journal.SetField("pendingCompletion", obj{"plan": "a"}), journal.StartStep("last"),
+		journal.Settle("last", obj{"plan": "a"})); err != nil {
+		t.Fatal(err)
+	}
+	got := readJSON(t, path)
+	if got["status"] != "complete" || got["currentStep"] != nil || got["pendingCompletion"] != nil ||
+		!reflect.DeepEqual(journal.CompletedSteps(), []string{"last"}) || !journal.StepStarted("last") {
+		t.Fatalf("%v", got)
 	}
 }

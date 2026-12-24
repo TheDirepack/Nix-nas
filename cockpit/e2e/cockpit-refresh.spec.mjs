@@ -7,14 +7,21 @@ async function openServices(page, behavior) {
     window.saveAttempts = 0;
     window.cockpit = {
       spawn(args) {
+        if (args[0] !== "nas-cockpit-api") throw new Error(`Unexpected program ${args[0]}`);
         const command = args[1];
+        let request;
         const operation = Promise.resolve().then(() => {
           if (command === "overview") {
             if (++overviewReads === 2 && behavior === "overview-failure")
               throw new Error("Overview unavailable");
-            return JSON.stringify({protectedReady: true});
+            return JSON.stringify({
+              protectedReady: true,
+              managedServices: {
+                services: [{id: "music", requestedMode: "always", allowedModes: ["off", "always"]}],
+              },
+            });
           }
-          if (command === "document") {
+          if (command === "services-document") {
             if (++documentReads === 2 && behavior === "document-failure")
               throw new Error("Readback unavailable");
             return JSON.stringify({
@@ -29,20 +36,32 @@ async function openServices(page, behavior) {
               schema: {type: "object"},
             });
           }
-          if (
-            ["replace-json-document", "replace-document", "remove-application"].includes(command)
-          ) {
+          if (command === "services-review") {
+            const review =
+              behavior === "public"
+                ? [{service: "music", kind: "public-route", text: "Everyone can open /music."}]
+                : [];
+            return JSON.stringify({ok: true, review});
+          }
+          if (["services-replace", "services-remove"].includes(command)) {
             window.saveAttempts++;
-            window.savedArguments = args;
+            window.savedRequest = {command, ...request};
             if (window.saveAttempts === 1 && behavior === "unknown")
               throw new Error("Connection closed");
             if (window.saveAttempts === 1 && behavior === "rejected")
               throw Object.assign(new Error("services: must be a mapping"), {exit_status: 1});
             return JSON.stringify({ok: true});
           }
+          if (command === "services-set") {
+            if (++window.saveAttempts === 1)
+              throw Object.assign(new Error("another change is running"), {exit_status: 1});
+            return JSON.stringify({ok: true});
+          }
           throw new Error(`Unexpected command ${command}`);
         });
-        operation.input = () => {};
+        operation.input = (value) => {
+          request = JSON.parse(value);
+        };
         return operation;
       },
     };
@@ -71,7 +90,7 @@ test("each application file is edited and added on its own", async ({page}) => {
   await expect(files).toHaveValue("video");
   await save.click();
   await expect(page.getByText("Operation completed.")).toBeVisible();
-  expect(await page.evaluate(() => window.savedArguments.at(-1))).toBe("video");
+  expect(await page.evaluate(() => window.savedRequest.application)).toBe("video");
 });
 
 test("a successful save survives an overview failure", async ({page}) => {
@@ -114,6 +133,19 @@ test("a refused change keeps the edits and can be corrected at once", async ({pa
   expect(await page.evaluate(() => window.saveAttempts)).toBe(2);
 });
 
+test("a change that adds access is saved only after a confirmation", async ({page}) => {
+  const save = await openServices(page, "public");
+  const dialog = page.getByRole("dialog");
+  await save.click();
+  await expect(dialog).toContainText("music: Everyone can open /music.");
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(0);
+  await save.click();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(1);
+});
+
 test("unsaved edits survive other pages and are discarded only on request", async ({page}) => {
   await openServices(page, "none");
   await page.getByRole("button", {name: "Advanced YAML"}).click();
@@ -139,10 +171,22 @@ test("deleting an application asks first and names its file", async ({page}) => 
   await expect(page.getByRole("dialog")).toContainText("Delete music.yaml?");
   await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
   await expect(page.getByText("Operation completed.")).toBeVisible();
-  expect(await page.evaluate(() => window.savedArguments)).toEqual([
-    "nas-managed-services-control",
-    "remove-application",
-    "a".repeat(64),
-    "music",
-  ]);
+  expect(await page.evaluate(() => window.savedRequest)).toEqual({
+    command: "services-remove",
+    revision: "a".repeat(64),
+    application: "music",
+  });
+});
+
+test("a refused mode change stays in its dialog and can be confirmed again", async ({page}) => {
+  await openServices(page, "none");
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await page.getByRole("combobox", {name: "music runtime policy"}).selectOption("off");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(dialog.getByText("another change is running")).toBeVisible();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(2);
 });

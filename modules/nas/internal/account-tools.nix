@@ -271,11 +271,16 @@ let
     meta.mainProgram = "nas-cockpit-api";
   };
   nasCockpitApiScript = "${nasCockpitDispatch}/bin/nas-cockpit-api";
+  nasCockpitGate = buildNasGoModule {
+    pname = "nas-cockpit-gate";
+    subPackages = [ "cmd/nas-cockpit-gate" ];
+    meta.mainProgram = "nas-cockpit-gate";
+  };
   nasCockpitApi = pkgs.writeShellApplication {
     name = "nas-cockpit-api";
     runtimeInputs = [
       pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.systemd pkgs.zfs
-      nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
+      nasDoctor nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
@@ -297,6 +302,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
+    nasCockpitApiScript nasCockpitApi nasCockpitGate nasBackupStatus nasControl
   ;
 }

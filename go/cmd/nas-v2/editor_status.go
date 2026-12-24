@@ -133,8 +133,19 @@ func nativeOwnerUnit(id string, runtime, workload statusObject) string {
 	}
 }
 
+// withoutDevices drops the GPU requests, which the compiler replaces by the
+// devices of this appliance.
+func withoutDevices(service statusObject) statusObject {
+	result := maps.Clone(service)
+	if resources := maps.Clone(statusMap(service["resources"])); resources != nil {
+		delete(resources, "accelerators")
+		result["resources"] = resources
+	}
+	return result
+}
+
 func serviceStatusUnits(id string, desired, active, metadata statusObject) []statusObject {
-	if active == nil || !subsetEqual(active, desired) || metadata == nil {
+	if active == nil || !subsetEqual(active, withoutDevices(desired)) || metadata == nil {
 		return nil
 	}
 	runtime, workload := statusMap(active["runtime"]), statusMap(active["workload"])
@@ -143,31 +154,46 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 		metadata["type"] != runtime["type"] || metadata["managed"] != active["managed"] {
 		return nil
 	}
-	units := []statusObject{{"unit": owner, "role": "owner"}}
+	units := []statusObject{{"unit": owner, "role": roleOwner}}
 	if workload["kind"] == "job" {
 		for index := range statusList(workload["schedules"]) {
-			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
+			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": roleSchedule})
 		}
+	}
+	if desiredMode(active) == "on-demand" {
+		for _, route := range slices.Sorted(maps.Keys(statusMap(active["routes"]))) {
+			if name, err := activationRouteName(id, route); err == nil {
+				units = append(units, statusObject{"unit": "nas-v2-activate-" + name + ".socket", "role": roleActivation})
+			}
+		}
+	}
+	if active["readiness"] != nil {
+		units = append(units, statusObject{"unit": readinessUnitName(id), "role": roleReadiness})
 	}
 	return units
 }
 
-func effectiveStatus(path, revision string, desiredServices statusObject) (statusObject, statusObject) {
+// readEffective returns the generated state at path and the revision of the
+// desired state that it was compiled from, or nothing if it is not readable.
+func readEffective(path string) (statusObject, string) {
 	if path == "" {
-		return nil, nil
+		return nil, ""
 	}
 	file, err := os.Open(path) // #nosec G304 G703 -- caller explicitly selects the generated effective state
 	if err != nil {
-		return nil, nil
+		return nil, ""
 	}
 	defer file.Close()
 	var value statusObject
 	decoder := json.NewDecoder(io.LimitReader(file, 64<<20))
 	decoder.UseNumber()
-	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF ||
-		value["schemaVersion"] != json.Number("3") || statusMap(value["provenance"])["desiredSha256"] != revision {
-		return nil, nil
+	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF || value["schemaVersion"] != json.Number("3") {
+		return nil, ""
 	}
+	return value, statusString(statusMap(value["provenance"])["desiredSha256"], "")
+}
+
+func effectiveStatus(value, desiredServices statusObject) (statusObject, statusObject) {
 	services := statusMap(value["services"])
 	runtimes := statusMap(statusMap(value["derived"])["runtime"])
 	want := slices.Sorted(maps.Keys(desiredServices))
@@ -222,7 +248,11 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err := decoder.Decode(&expected); err != nil {
 		return nil, err
 	}
-	active, runtime := effectiveStatus(effectivePath, snapshot.Revision(), expected)
+	generated, published := readEffective(effectivePath)
+	var active, runtime statusObject
+	if published == snapshot.Revision() {
+		active, runtime = effectiveStatus(generated, expected)
+	}
 	rows := []statusObject{}
 	for _, id := range slices.Sorted(maps.Keys(services)) {
 		service, running := statusMap(services[id]), statusMap(active[id])
@@ -246,7 +276,8 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 			"allowedModes": allowedModes(service), "idleSeconds": workload["idleSeconds"], "units": units,
 		})
 	}
-	result := map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows}
+	result := map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows,
+		"revisions": map[string]any{"desired": snapshot.Revision(), "published": nullRevision(published)}}
 	if broken != nil {
 		result["error"] = broken.Error()
 	}

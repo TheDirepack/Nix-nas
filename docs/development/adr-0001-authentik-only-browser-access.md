@@ -19,9 +19,10 @@ mode. Caddy's authentication and authorization checks protect access to it.
 - Network browser access to Cockpit passes through Caddy and Authentik. The
   bootstrap proxy and the installed proxy require membership of `nas_admin`
   before connecting to Cockpit.
-- Cockpit listens only on `/run/nas-cockpit-sso/ws.sock`, owned by root and the
-  Caddy group with mode `0660`. It inherits this socket from systemd and may not
-  bind TCP listeners. The packaged Cockpit TCP socket is disabled.
+- Cockpit listens only on `/run/nas-cockpit-sso/ws.sock`, which only root can open.
+  It inherits this socket from systemd and may not bind TCP listeners. The packaged Cockpit TCP socket is disabled.
+- `nas-cockpit-gate` listens on `/run/nas-cockpit-sso/gate.sock`, owned by root
+  and the Caddy group with mode `0660`. Caddy sends every Cockpit request there.
 - `cockpit-ws --no-tls --local-session cockpit-bridge` runs the shared host
   session. It does not independently validate Authentik JWTs or create a
   different Unix account/session for each browser user. The permissioned Unix
@@ -29,12 +30,20 @@ mode. Caddy's authentication and authorization checks protect access to it.
 - Caddy removes client-supplied identity headers, obtains identity from the
   Authentik outpost, and checks the route's groups on each HTTP request.
   V2 generates capabilities and routes but never assigns human memberships.
-- A WebSocket upgrade is one HTTP request. Subsequent messages on the upgraded
-  connection do not repeat forward authentication. Revoking a group, disabling
-  an account, or ending its Authentik session does not by itself close an
-  established Cockpit connection. Caddy closes the connection after eight hours
-  (`stream_timeout`), and a new one passes the checks again. There is no
-  per-user connection-revocation mechanism.
+- A WebSocket upgrade is one HTTP request, and forward authentication does not
+  see the messages after it. The gate therefore checks both ends.
+  - A new connection needs a live access token of an administrator. The gate sends
+    the token of the sign-in (`X-Authentik-Jwt`) to the userinfo address of
+    Authentik, which refuses the token of an ended session or a disabled account,
+    and otherwise lists the groups that the user has now.
+  - Every 20 seconds after that it reads the user and their browser sessions with
+    the API token of the appliance, because the access token lasts only one hour.
+    It closes the connections when the user is no enabled member of `nas_admin`
+    any more, or when one of the sessions from the time of the sign-in ended early.
+    Authentik does not say which session belongs to a token, so a sign-out in one
+    browser also ends the Cockpit connections of the same user in another.
+  - While Authentik does not answer, the last good answer counts for ten minutes.
+- Caddy still closes every connection after eight hours (`stream_timeout`).
 - Before setup completes, the bootstrap Authentik instance and authenticated
   setup wizard form the browser setup path. The `akadmin` password is randomly
   generated on first boot and obtained through the recovery plane. Setup
@@ -48,7 +57,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
 
 Implementation authority lives in `application-services.nix`,
 `caddy-bootstrap.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
-`go/cmd/nas-v2/caddy.go`. The behavioral Cockpit and Caddy tests cover their boundaries.
+`go/internal/cockpitgate`. The behavioral Cockpit and Caddy tests cover their boundaries.
 
 ## Consequences
 
@@ -57,22 +66,36 @@ users granted Cockpit access must be fully trusted appliance administrators:
 they enter the same privileged host session. Authentik and Caddy record browser
 access, but that does not give every backend command a separate Unix identity.
 
-Immediate removal of established console access requires a recovery-plane
-administrator to revoke the Authentik grants and sessions, then restart
-`nas-cockpit-sso.service`. This disconnects every console user. Verify that new
-access is denied; ending the transport does not undo work or necessarily stop
-independently launched jobs. See [Accounts and access](../src/admin/accounts.md).
+A sign-out, a removal from `nas_admin` or a disabled account ends the console
+access of that sign-in within a minute, or within eleven minutes while Authentik
+is down. An administrator who cannot wait restarts `nas-cockpit-sso.service`,
+which disconnects every console user. Ending the connection ends the programs
+that its page started; it does not undo work, and it does not stop jobs that run
+in units of their own. See [Accounts and access](../src/admin/accounts.md).
+
+There is no idle limit. Cockpit has one (`IdleTimeout`), but it acts on the
+shared session: the activity of one user keeps the others signed in, and its end
+disconnects all of them and ends their programs. It also protects nothing here,
+because reloading the page opens a new session while the Authentik sign-in lasts.
+The lifetime of that sign-in belongs to Authentik.
 
 V2 routes served under paths on the management hostname share its browser
 origin. Proxy capability checks and cross-origin response headers do not
 isolate scripts by path. Applications sharing that origin must be trusted;
 applications needing separate browser trust should use V2 hostname exposure.
 
-The remaining revocation and origin boundaries are tracked in
+The remaining origin boundary is tracked in
 [Known risks](known-risks.md). Caddy's [streaming documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)
 describes WebSocket tunneling, configuration-reload closure, and stream limits.
 
 ## Alternatives
+
+For the end of access, three smaller designs were compared. A short stream limit
+with a new connection would end the programs of every page at each limit, because
+Cockpit ties them to the connection. Asking the forward-auth outpost again would
+miss a removal from a group: it repeats the groups from the time of the sign-in.
+Restarting Cockpit from the identity synchronizer would disconnect every user and
+would miss a sign-out.
 
 A second PAM login would introduce another browser authentication authority.
 A custom token-to-Unix-session launcher would add token validation and session

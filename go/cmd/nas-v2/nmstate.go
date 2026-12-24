@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,12 +37,22 @@ type vlanEffective struct {
 	} `json:"services"`
 }
 
+type nmstateVLAN struct {
+	Parent string `json:"base-iface"`
+	ID     int    `json:"id"`
+}
+
+type nmstateVRF struct {
+	Ports []string `json:"port"`
+	Table uint64   `json:"route-table-id"`
+}
+
 type nmstateInterface struct {
 	Name  string         `json:"name"`
 	State string         `json:"state,omitempty"`
 	Type  string         `json:"type,omitempty"`
-	VLAN  map[string]any `json:"vlan,omitempty"`
-	VRF   map[string]any `json:"vrf,omitempty"`
+	VLAN  *nmstateVLAN   `json:"vlan,omitempty"`
+	VRF   *nmstateVRF    `json:"vrf,omitempty"`
 	IPv4  map[string]any `json:"ipv4,omitempty"`
 	IPv6  map[string]any `json:"ipv6,omitempty"`
 }
@@ -128,12 +139,12 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 		result.Interfaces = append(result.Interfaces,
 			nmstateInterface{
 				Name: vlanInterface, Type: "vlan", State: "up",
-				VLAN: map[string]any{"base-iface": value.parent, "id": value.id},
+				VLAN: &nmstateVLAN{Parent: value.parent, ID: value.id},
 				IPv4: map[string]any{"enabled": true, "dhcp": true, "auto-dns": false, "auto-routes": true, "auto-gateway": true},
 				IPv6: map[string]any{"enabled": true, "dhcp": true, "autoconf": true, "auto-dns": false, "auto-routes": true, "auto-gateway": true},
 			}, nmstateInterface{
 				Name: vrfInterface, Type: "vrf", State: "up",
-				VRF:  map[string]any{"port": []string{vlanInterface}, "route-table-id": value.table},
+				VRF:  &nmstateVRF{Ports: []string{vlanInterface}, Table: value.table},
 				IPv4: map[string]any{"enabled": false},
 				IPv6: map[string]any{"enabled": false},
 			})
@@ -141,18 +152,78 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 	return result, nil
 }
 
-func staleVLANs(desired, current nmstateInterfaces) []string {
-	wanted := make(map[string]bool)
-	for _, entry := range desired.Interfaces {
-		wanted[entry.Name] = true
-	}
-	stale := make(map[string]bool)
-	for _, entry := range current.Interfaces {
-		if !wanted[entry.Name] && (inputrule.HexTail(entry.Name, "nv2vrf", 7) || inputrule.HexTail(entry.Name, "nv2vl", 8)) {
-			stale[entry.Name] = true
+func ownedVLAN(name string) bool {
+	return inputrule.HexTail(name, "nv2vrf", 7) || inputrule.HexTail(name, "nv2vl", 8)
+}
+
+// check compares the interfaces of V2 with a state that nmstate reported.
+func (state nmstateInterfaces) check(reported nmstateInterfaces) error {
+	current := map[string]nmstateInterface{}
+	for _, entry := range reported.Interfaces {
+		if ownedVLAN(entry.Name) {
+			current[entry.Name] = entry
 		}
 	}
-	return append([]string{}, slices.Sorted(maps.Keys(stale))...)
+	for _, wanted := range state.Interfaces {
+		entry, present := current[wanted.Name]
+		delete(current, wanted.Name)
+		if !present || !wanted.sameLink(entry) {
+			return fmt.Errorf("interface %s is not in the requested state", wanted.Name)
+		}
+	}
+	for name := range current {
+		return fmt.Errorf("interface %s is still present", name)
+	}
+	return nil
+}
+
+func (entry nmstateInterface) sameLink(other nmstateInterface) bool {
+	if entry.Type != other.Type || entry.State != other.State ||
+		(entry.VLAN == nil) != (other.VLAN == nil) || (entry.VRF == nil) != (other.VRF == nil) {
+		return false
+	}
+	if entry.VLAN != nil && *entry.VLAN != *other.VLAN {
+		return false
+	}
+	if entry.VRF == nil {
+		return true
+	}
+	// The bridges of running containers are ports as well.
+	return entry.VRF.Table == other.VRF.Table && !slices.ContainsFunc(entry.VRF.Ports, func(port string) bool {
+		return !slices.Contains(other.VRF.Ports, port)
+	})
+}
+
+// owned returns the interfaces of V2, without the ports that Podman attached.
+func (state nmstateInterfaces) owned() nmstateInterfaces {
+	result := nmstateInterfaces{Interfaces: []nmstateInterface{}}
+	for _, entry := range state.Interfaces {
+		if !ownedVLAN(entry.Name) {
+			continue
+		}
+		if entry.VRF != nil {
+			ports := slices.DeleteFunc(slices.Clone(entry.VRF.Ports), func(port string) bool { return !ownedVLAN(port) })
+			entry.VRF = &nmstateVRF{Ports: ports, Table: entry.VRF.Table}
+		}
+		result.Interfaces = append(result.Interfaces, entry)
+	}
+	return result
+}
+
+// removed names the interfaces of V2 that are in the other state only. A VRF
+// comes before the VLAN that is its port.
+func (state nmstateInterfaces) removed(other nmstateInterfaces) []string {
+	names := map[string]bool{}
+	for _, entry := range other.Interfaces {
+		names[entry.Name] = ownedVLAN(entry.Name)
+	}
+	for _, entry := range state.Interfaces {
+		names[entry.Name] = false
+	}
+	maps.DeleteFunc(names, func(_ string, stale bool) bool { return !stale })
+	sorted := slices.AppendSeq([]string{}, maps.Keys(names))
+	slices.SortFunc(sorted, func(a, b string) int { return cmp.Compare(b, a) })
+	return sorted
 }
 
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
@@ -172,41 +243,77 @@ func nmstateCommand(parent context.Context, seconds int, executable string, inpu
 	return result, nil
 }
 
+type nmstateHost struct{ binary string }
+
+func (host nmstateHost) show(ctx context.Context) (nmstateInterfaces, error) {
+	reported, err := nmstateCommand(ctx, 30, host.binary, nil, "show", "--json")
+	if err != nil {
+		return nmstateInterfaces{}, err
+	}
+	var current nmstateInterfaces
+	if err := json.Unmarshal(reported, &current); err != nil || current.Interfaces == nil {
+		return nmstateInterfaces{}, errors.New("nmstatectl show returned an invalid interface list")
+	}
+	return current, nil
+}
+
+// apply moves the interfaces of V2 from one state to another and reads the
+// result back.
+func (host nmstateHost) apply(ctx context.Context, from, to nmstateInterfaces) error {
+	request := nmstateInterfaces{Interfaces: slices.Clone(to.Interfaces)}
+	for _, name := range to.removed(from) {
+		request.Interfaces = append(request.Interfaces, nmstateInterface{Name: name, State: "absent"})
+	}
+	if len(request.Interfaces) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if _, err := nmstateCommand(ctx, 90, host.binary, bytes.NewReader(data), "apply", "-"); err != nil {
+		return err
+	}
+	current, err := host.show(ctx)
+	if err != nil {
+		return err
+	}
+	return to.check(current)
+}
+
+// restore brings the interfaces of V2 back after a failed apply. nmstate undoes
+// an apply that it rejects itself, which leaves nothing to do.
+func (host nmstateHost) restore(ctx context.Context, previous nmstateInterfaces) error {
+	ctx = context.WithoutCancel(ctx)
+	current, err := host.show(ctx)
+	if err == nil && previous.check(current) != nil {
+		err = host.apply(ctx, current, previous)
+	}
+	if err != nil {
+		return fmt.Errorf("the previous application VLANs are not restored: %w", err)
+	}
+	return nil
+}
+
 func reconcileVLANs(ctx context.Context, effective vlanEffective, parent, executable string) (map[string]any, error) {
 	desired, err := compileVLANs(effective, parent)
 	if err != nil {
 		return nil, err
 	}
-	reported, err := nmstateCommand(ctx, 30, executable, nil, "show", "--json")
+	host := nmstateHost{executable}
+	current, err := host.show(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var current nmstateInterfaces
-	if err := json.Unmarshal(reported, &current); err != nil || current.Interfaces == nil {
-		return nil, errors.New("nmstatectl show returned an invalid interface list")
+	if err := host.apply(ctx, current, desired); err != nil {
+		return nil, errors.Join(err, host.restore(ctx, current.owned()))
 	}
-	stale := staleVLANs(desired, current)
 	names := make([]string, 0, len(desired.Interfaces))
 	for _, entry := range desired.Interfaces {
 		names = append(names, entry.Name)
 	}
-	// VRFs reference the VLAN as a port, so delete the VRFs first.
-	for _, prefix := range []string{"nv2vrf", "nv2vl"} {
-		for _, name := range stale {
-			if strings.HasPrefix(name, prefix) {
-				desired.Interfaces = append(desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
-			}
-		}
-	}
-	data, err := json.Marshal(desired)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := nmstateCommand(ctx, 90, executable, bytes.NewReader(data), "apply", "-"); err != nil {
-		return nil, err
-	}
 	slices.Sort(names)
-	return map[string]any{"ok": true, "desiredInterfaces": names, "removedInterfaces": stale}, nil
+	return map[string]any{"ok": true, "desiredInterfaces": names, "removedInterfaces": desired.removed(current)}, nil
 }
 
 func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) int {

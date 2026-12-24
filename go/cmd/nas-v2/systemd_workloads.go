@@ -141,18 +141,22 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 		}
 		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
 	}
-	for _, capability := range slices.Concat(sandbox.AddCapabilities, sandbox.DropCapabilities) {
+	added, err := sandbox.capabilities(false, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, capability := range sandbox.DropCapabilities {
 		if !inputrule.Capability(capability) {
 			return nil, errors.New("sandbox contains an invalid capability")
 		}
 	}
-	for _, capability := range sandbox.AddCapabilities {
+	for _, capability := range added {
 		if slices.Contains(sandbox.DropCapabilities, capability) {
 			return nil, errors.New("sandbox capability may not be both added and dropped")
 		}
 	}
-	if len(sandbox.AddCapabilities) != 0 {
-		caps := strings.Join(sandbox.AddCapabilities, " ")
+	if len(added) != 0 {
+		caps := strings.Join(added, " ")
 		lines = append(lines, "CapabilityBoundingSet="+caps, "AmbientCapabilities="+caps)
 	} else if len(sandbox.DropCapabilities) != 0 {
 		lines = append(lines, "CapabilityBoundingSet=~"+strings.Join(sandbox.DropCapabilities, " "))

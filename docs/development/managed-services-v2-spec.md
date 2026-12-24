@@ -158,6 +158,8 @@ that NixOS owns keep their NixOS lifecycle declarations; V2 adds only explicit
 drop-in policy to them. Transient session targets are not part of the target,
 because restarting a target cannot recreate their instances.
 
+The status gives `milestones` for each service (`published`, `applied`, `converged`, `healthy`; each `yes`, `no` or `unknown`) and `problems`, one sentence for each unit that was skipped, refused, failed or used up its start attempts, or for a definition that did not take effect. `converged` covers the units in `startUnits` only. `healthy` is `yes` only after a readiness gate passed for the running instance, or after a successful run of a job. [The architecture](architecture.md#how-far-a-change-of-an-application-got) says what of this survives a restart.
+
 ### 5.2 Dependencies
 
 ```yaml
@@ -328,13 +330,41 @@ A container gets the device through CDI or a device node, a systemd unit through
 
 `resources` limits CPU, memory and the number of processes. `sandbox` sets a read-only root, temporary file systems, writable paths and capabilities. The runtimes `python` and `oci` use the mode `strict` by default. The others use `inherit`, which keeps what the unit or the source says.
 
-`addCapabilities` takes only capabilities that stay inside the application
-(`capability-grant`, GOBRA-V2P-16). `CAP_NET_BIND_SERVICE`, `CAP_IPC_LOCK` and
-`CAP_SYS_NICE` are available to every runtime. Podman's default set, such as
-`CAP_CHOWN` and `CAP_SETUID`, needs a container. `CAP_NET_ADMIN` and
-`CAP_NET_RAW` need a container with `isolated` networking. No service gets
-`CAP_SYS_ADMIN`, `CAP_SYS_MODULE` or another capability that owns the host; a
+`addCapabilities` takes classes, not names of Linux capabilities
+(`v2service.Grants`, GOBRA-V2P-16):
+
+| Class | Capabilities | Available to |
+| --- | --- | --- |
+| `bind-low-ports` | `CAP_NET_BIND_SERVICE` | every runtime |
+| `lock-memory` | `CAP_IPC_LOCK` | every runtime |
+| `realtime` | `CAP_SYS_NICE` | every runtime |
+| `own-files` | `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID` | containers |
+| `switch-user` | `CAP_KILL`, `CAP_SETGID`, `CAP_SETUID` | containers |
+| `administer-network` | `CAP_NET_ADMIN`, `CAP_NET_RAW` | containers with an `isolated` network |
+
+The schema refuses every other value. A class that the runtime cannot have, or
+a class together with the mode `inherit`, is refused with `capability-grant`.
+No class contains a capability that owns the host, such as `CAP_SYS_ADMIN`; a
 program that needs one belongs in the NixOS configuration.
+
+### 8.1 What isolates a container
+
+V2 containers are rootful. This is the profile of `oci` and `python` in the
+mode `strict`:
+
+| Boundary | State |
+| --- | --- |
+| Users | No user namespace. UID 0 in an `oci` container is UID 0 of the host. `python` runs as `runtime.uid`, never as 0 |
+| Capabilities | `oci`: Podman's default set, less `dropCapabilities`, plus `addCapabilities`. `python`: none, plus `addCapabilities` |
+| System calls | Podman's default seccomp filter |
+| Privileges | `no-new-privileges`, unless `noNewPrivileges: false` |
+| Files | Read-only root. Writable are only `writablePaths`, `tmpfs` and attached storage |
+| Namespaces | PID, IPC, UTS and mount namespaces of its own; a network of its own unless `mode: host` |
+| Sockets and devices | No Podman socket and no host devices, except a declared accelerator |
+| Limits | `resources` as cgroup limits; without them only Podman's defaults apply |
+
+A kernel or container-runtime flaw that lets UID 0 leave its namespaces is
+therefore host root. The VM test checks this profile on a running container.
 
 There is no switch for a privileged container.
 
@@ -401,6 +431,26 @@ Modes:
 - `isolated`;
 - `none`.
 
+The address of the destination decides what an isolated workload reaches, not
+the port of the NAS: on a home network the internet and the devices are behind
+the same one. `firewallrule.LocalBlocks` lists the IPv4 addresses that are not
+public (GOBRA-FW-06).
+
+| `outboundDefault` | `lanAccess` | public IPv4 | local IPv4 | IPv6 |
+|---|---|---|---|---|
+| `allow` (default) | `false` (default) | yes | no | no |
+| `allow` | `true` | yes | yes | yes |
+| `deny` | `true` | no | yes | no |
+| `deny` | `false` | no | no | no |
+
+`allowedEgress` opens its destinations in every row, also inside the local
+ranges. No setting opens the NAS itself or another application. V2 networks have
+no IPv6; the last column is for a workload that adds an address on its own.
+
+Podman's default network has a zone and policies of its own in the same
+projection, with the first row and port 53 of the host. Image builds and
+containers that an administrator starts by hand use it.
+
 `allowedHostPorts` opens host ports to an isolated workload over both TCP and
 UDP. It may include the web front door (80 and 443) so a workload can reach
 Caddy, but never SSH (22) or mDNS (5353); either is rejected with
@@ -410,6 +460,20 @@ Podman's resolver answers on the host end of the bridge. V2 opens port 53 of the
 host to a workload that may reach other networks, and to a Compose application,
 whose containers use it to find each other. On a network without egress the
 resolver answers only for containers.
+
+Podman's internal networks publish no port. A workload that may reach nothing
+but has a route or a listener therefore gets a normal bridge. It has no default
+route, unless a listener has clients on other networks, and its resolver gets no
+server to ask. The firewalld policies drop everything else that it sends.
+
+Those policies select a workload by the zone of its bridge. Netavark would put
+the subnet of each network into firewalld's `trusted` zone, which wins over that
+zone, so the appliance runs Netavark without access to the system bus.
+
+Neither firewalld nor the isolation of Netavark looks at a connection that Podman
+redirected to a published port. The chain `published-ports` of
+`nas-loopback-guard` therefore drops such connections when they come from a
+container.
 
 Direct OCI, Python, Quadlet and Compose services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
@@ -445,7 +509,8 @@ listeners:
 The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
-network, where remapping becomes a firewalld forward to a host port. In an
+network, where remapping becomes a firewalld forward to a host port. TCP port
+1000 is reserved for publications (section 13). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
 Listeners use TCP or UDP. An exposed port is in 1–65535. A range has
@@ -459,7 +524,6 @@ routes:
   web:
     target:
       type: http
-      host: 127.0.0.1
       port: 3000
     exposure:
       type: path
@@ -476,13 +540,19 @@ routes:
       icon: app
 ```
 
-For isolated OCI/Quadlet runtimes, `target.port` remains the host-side Caddy
-endpoint. An existing TCP listener with the same `exposure.port` may map it to
-a different container `targetPort`; that mapping is published only once and
-the container-zone route policy uses the translated port. Isolated publications
-must not claim another service's listener or local backend port. Host ports
-are explicitly selected in the existing authority, not allocated by a second
-registry. See the [operator mapping example](../src/admin/networking.md#isolated-applications-sharing-a-container-port).
+For an isolated container, `target.port` is the port **inside the container**.
+V2 publishes it for Caddy at a loopback address of its own,
+`127.128.0.0/9` port 1000, which is a hash of the service, the container and the
+port (`v2spec.Publication`). Applications may therefore listen on the same
+container port, and an address stays the same across applies. `target.host` must
+be a loopback name, and `unix-http` is refused (`route-target`). Two
+publications with the same address are refused (`publication-conflict`), which a
+renamed service solves. A readiness probe names the container port as well, and
+runs against the publication.
+
+An unprivileged process cannot bind port 1000, and `nas-loopback-guard` lets
+only root and Caddy connect to a publication or, past it, to the address of the
+container. For every other runtime `target` is the address on the host.
 
 On the appliance's own site the paths `/`, `/identity`, `/flows`, `/setup`,
 `/settings`, `/unlock`, `/cockpit`, `/metrics`, `/victoriametrics`, `/alerts`,
@@ -493,4 +563,6 @@ Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstre
 
 ## 14. Editor
 
-Cockpit edits one application at a time. It validates a draft, shows the plan, writes the file with the expected revision, and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.
+Cockpit edits one application at a time. `nas-cockpit-api services-review` compiles the draft without saving it. If the draft adds access that the saved state does not have, Cockpit lists it and asks before it writes the file with the expected revision and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.
+
+The list comes from `v2spec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.

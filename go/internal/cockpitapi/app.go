@@ -29,11 +29,8 @@ const (
 	maxJSONInputBytes      = 128 * 1024
 )
 
-var (
-	firstStartOps = []string{"appliance", "first-start", "identity", "runtime", "secrets", "state", "storage", "update"}
-	// protectedRestartConflicts are the operation classes protected-restart admits against.
-	protectedRestartConflicts = []string{"identity", "runtime"}
-)
+// protectedRestartConflicts are the operation classes protected-restart admits against.
+var protectedRestartConflicts = []string{"identity", "runtime"}
 
 // APIError is an expected appliance operation failure. Status is the HTTP
 // status used by the setup API; zero means 400.
@@ -71,13 +68,13 @@ type App struct {
 	Cfg    Config
 	Stderr io.Writer
 
-	Runner            Runner
-	Syslog            func(priority syslog.Priority, message string) error
-	BackupStatus      func() (json.RawMessage, error)
-	OperationState    func() (oplock.State, error)
-	ReserveOperation  func(action string, classes []string) (oplock.OperationReservation, error)
-	CancelReservation func(token string) error
-	Hostname          func() (string, error)
+	Runner         Runner
+	Syslog         func(priority syslog.Priority, message string) error
+	BackupStatus   func() (json.RawMessage, error)
+	OperationState func() (oplock.State, error)
+	// OperationFree is a hint for the caller; the started worker takes the lock.
+	OperationFree func(action string) error
+	Hostname      func() (string, error)
 	// Now is a monotonic clock in nanoseconds.
 	Now func() int64
 	// Policy returns the current peer policy for the setup socket.
@@ -103,13 +100,12 @@ func New(cfg Config) *App {
 		BackupStatus: func() (json.RawMessage, error) {
 			return marshalPlain(backupstatus.StatusFromEnvironment())
 		},
-		OperationState:    oplock.OperationState,
-		ReserveOperation:  oplock.ReserveOperation,
-		CancelReservation: oplock.CancelReservation,
-		Hostname:          os.Hostname,
-		Now:               monotonicNanos,
-		ProbeTimeout:      35 * time.Second,
-		Syslog:            defaultSyslog().write,
+		OperationState: oplock.OperationState,
+		OperationFree:  oplock.CheckFree,
+		Hostname:       os.Hostname,
+		Now:            monotonicNanos,
+		ProbeTimeout:   35 * time.Second,
+		Syslog:         defaultSyslog().write,
 	}
 	a.Policy = a.defaultPolicy
 	return a

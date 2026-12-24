@@ -1,0 +1,134 @@
+# Check the evaluated unit graph of one NixOS configuration and return its
+# problems. scripts/nix-config-matrix.sh applies this to every supported
+# profile; unit-graph-eval.nix proves that each rule can fail.
+{ config, lib, ... }:
+
+let
+  inherit (config) systemd;
+  toSet = names: lib.genAttrs names (_: true);
+
+  # systemd adds these orderings itself, so a cycle through them is absent from
+  # the declared dependencies.
+  implicit = {
+    service.after = [ "sysinit.target" "basic.target" ];
+    socket = { after = [ "sysinit.target" ]; before = [ "sockets.target" ]; };
+    path = { after = [ "sysinit.target" ]; before = [ "paths.target" ]; };
+    timer = { after = [ "sysinit.target" ]; before = [ "timers.target" ]; };
+    target = { };
+  };
+  hasDefaultDependencies = unit: !(lib.elem (unit.unitConfig.DefaultDependencies or true) [ false "no" "false" ]);
+  collect = kind: units: lib.mapAttrs' (name: unit:
+    let
+      defaults = lib.optionalAttrs (hasDefaultDependencies unit) implicit.${kind};
+      activates = lib.optional (kind != "service" && kind != "target") (
+        { socket = unit.socketConfig or { }; path = unit.pathConfig or { }; timer = unit.timerConfig or { }; }.${kind}
+          .${if kind == "socket" then "Service" else "Unit"} or "${name}.service"
+      );
+    in
+    lib.nameValuePair "${name}.${kind}" {
+      required = unit.requires ++ unit.requisite ++ unit.bindsTo;
+      wanted = unit.wants;
+      neededBy = unit.requiredBy;
+      wantedBy = unit.wantedBy;
+      after = unit.after ++ defaults.after or [ ];
+      before = unit.before ++ defaults.before or [ ] ++ activates;
+      conditions = lib.attrNames (lib.filterAttrs
+        (name: value: lib.hasPrefix "Condition" name && value != [ ] && value != null) (unit.unitConfig or { }));
+      isTarget = kind == "target";
+    }) (lib.filterAttrs (_: unit: unit.enable) units);
+  declared = collect "service" systemd.services
+    // collect "socket" systemd.sockets
+    // collect "path" systemd.paths
+    // collect "timer" systemd.timers
+    // collect "target" systemd.targets;
+  nothing = {
+    required = [ ]; wanted = [ ]; neededBy = [ ]; wantedBy = [ ];
+    after = [ ]; before = [ ]; conditions = [ ]; isTarget = true;
+  };
+  units = lib.genAttrs [ "sockets.target" "paths.target" "timers.target" ] (_: nothing) // declared // {
+    "basic.target" = nothing // (declared."basic.target" or { }) // {
+      after = [ "sysinit.target" "sockets.target" "paths.target" ] ++ (declared."basic.target".after or [ ]);
+    };
+  };
+
+  # Reverse every edge once instead of searching all units for each of them.
+  reverse = field: lib.zipAttrs (lib.concatLists (lib.mapAttrsToList
+    (name: unit: map (other: { ${other} = name; }) unit.${field}) units));
+  neededBy = reverse "neededBy";
+  wantedBy = reverse "wantedBy";
+  orderedBefore = reverse "before";
+  requiredOf = name: lib.unique ((units.${name}.required or [ ]) ++ (neededBy.${name} or [ ]));
+  # A target is ordered after everything it pulls in.
+  afterOf = name:
+    (units.${name}.after or [ ])
+    ++ (orderedBefore.${name} or [ ])
+    ++ lib.optionals (units.${name}.isTarget or false)
+      (requiredOf name ++ units.${name}.wanted ++ (wantedBy.${name} or [ ]));
+  after = lib.mapAttrs (name: _: toSet (afterOf name)) units;
+
+  ordering = lib.toposort (first: second: after.${second} ? ${first}) (lib.attrNames units);
+  requirements = root: lib.sort lib.lessThan (lib.filter (name: name != root) (map (item: item.key) (lib.genericClosure {
+    startSet = [ { key = root; } ];
+    operator = item: map (name: { key = name; }) (requiredOf item.key);
+  })));
+
+  storage = [ "nas-zfs-mount-guard.service" "zfs.target" ]
+    ++ lib.optional config.nas.zfsEncryption.enable "nas-zfs-unlock.service";
+  # Everything whose failure may stop the unit named on the left. An optional
+  # application, monitoring or onboarding must never appear on the right.
+  essential = {
+    "nas-protected-services.target" = storage ++ [
+      "authentik-migrate.service"
+      "authentik-worker.service"
+      "authentik.service"
+      "caddy.service"
+      "nas-authentik-blueprints.service"
+      "nas-bootstrap-authentik-secrets.service"
+      "nas-bootstrap-runtime-select.service"
+      "nas-caddy-bootstrap.service"
+      "postgresql.service"
+    ]
+    # Only a disposable account of a NAS without setup; it is skipped afterwards.
+    ++ lib.optional config.nas.firstStart.enable "nas-bootstrap-administrator.service"
+    ++ lib.optional (systemd.services ? nas-installation-input-validation) "nas-installation-input-validation.service";
+    "nas-managed-services-reconcile.service" = storage ++ [
+      "firewalld.service"
+      "nas-containers-storage-check.service"
+      "nas-managed-services-seed.service"
+    ];
+    "copyparty.service" = storage ++ [ "nas-copyparty-share-root.service" ];
+    "caddy.service" = [ "nas-caddy-bootstrap.service" ];
+    "nas-cockpit-sso.service" = [ "nas-cockpit-sso.socket" ];
+    "nas-cockpit-gate.service" = [ "nas-cockpit-gate.socket" ];
+    "nas-unlock-api.service" = [ ];
+  };
+  # systemd reports a start that a condition skipped as a success, and a unit
+  # that requires it starts anyway. These are the skips that are correct: before
+  # setup, or behind the mount assertion of the guard.
+  allowedConditions = {
+    "nas-bootstrap-administrator.service" = [ "ConditionPathExists" ];
+    "nas-zfs-mount-guard.service" = [ "ConditionPathExists" ];
+    "nas-zfs-unlock.service" = [ "ConditionPathExists" ];
+    "nas-managed-services-reconcile.service" = [ "ConditionPathExists" ];
+    "nas-managed-services-seed.service" = [ "ConditionPathIsMountPoint" ];
+    "nas-containers-storage-check.service" = [ "ConditionPathIsMountPoint" ];
+    "nas-copyparty-share-root.service" = [ "ConditionPathIsMountPoint" ];
+    "copyparty.service" = [ "ConditionPathExists" "ConditionPathIsMountPoint" ];
+  };
+  roots = lib.filter (root: units ? ${root}) (lib.attrNames essential);
+  essentialUnits = lib.unique (lib.concatMap (root: [ root ] ++ requirements root) roots);
+
+  cycles = lib.optional (ordering ? cycle)
+    "ordering cycle: ${lib.concatStringsSep " -> " (ordering.cycle ++ ordering.loops)}";
+  missingRoots = map (root: "essential unit ${root} is not defined")
+    (lib.filter (root: !(units ? ${root})) (lib.attrNames essential));
+  dependencyProblems = lib.concatMap (root:
+    map (name: "${root} must not depend on ${name}") (lib.subtractLists essential.${root} (requirements root))
+    ++ map (name: "${root} no longer requires ${name}") (lib.subtractLists (requirements root) essential.${root})) roots;
+  unordered = lib.concatMap (name: map (required: "${name} requires ${required} but may start before it")
+    (lib.filter (required: !(after.${name} ? ${required})) (requiredOf name)))
+    (lib.filter (name: units ? ${name}) essentialUnits);
+  silentSkips = lib.concatMap (name: map (condition: "${name} hides a fault behind ${condition}; use the matching Assert")
+    (lib.subtractLists (allowedConditions.${name} or [ ]) (units.${name}.conditions or [ ]))) essentialUnits;
+in
+cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips

@@ -13,7 +13,7 @@ import (
 
 func validRequest() map[string]any {
 	return map[string]any{
-		"schemaVersion": 1, "jobId": strings.Repeat("a", 24), "reservationToken": strings.Repeat("b", 32),
+		"schemaVersion": 1, "jobId": strings.Repeat("a", 24),
 		"config": "/etc/nas-control/setup.json", "planDigest": strings.Repeat("c", 64),
 		"devices": []any{"/dev/disk/by-id/example"}, "allowDestructiveStorage": false,
 		"encryptStorage": true,
@@ -27,7 +27,6 @@ type jobFixture struct {
 	root     string
 	request  string
 	password string
-	canceled []string
 	ran      *FirstRunArgs
 }
 
@@ -40,7 +39,6 @@ func newJobFixture(t *testing.T, request map[string]any, secrets string) *jobFix
 	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
 	mustOK(t, os.WriteFile(f.password, []byte(secrets), 0o600))
 	s.Cfg.StatePath = filepath.Join(root, "state.json")
-	s.CancelReservation = func(token string) error { f.canceled = append(f.canceled, token); return nil }
 	s.RunFirstRun = func(args FirstRunArgs) (*setupReport, error) {
 		f.ran = &args
 		report := completedReport("c")
@@ -81,9 +79,6 @@ func TestJobRunsFirstStartAndRecordsABoundedResult(t *testing.T) {
 			t.Fatalf("%s must be deleted", path)
 		}
 	}
-	if len(f.canceled) != 1 || f.canceled[0] != strings.Repeat("b", 32) {
-		t.Fatalf("%v", f.canceled)
-	}
 	if raw, _ := os.ReadFile(f.jobPath()); strings.Contains(string(raw), "long-enough-password") || strings.Contains(string(raw), "valid keepass") {
 		t.Fatal("a secret reached the job document")
 	}
@@ -99,9 +94,6 @@ func TestJobRecordsFailureOfTheRunWithoutSecrets(t *testing.T) {
 	document := readJSON(t, f.jobPath())
 	if document["status"] != "failed" || !strings.Contains(document["error"].(string), "conflicts") {
 		t.Fatalf("%v", document)
-	}
-	if len(f.canceled) != 1 {
-		t.Fatalf("the reservation must be released: %v", f.canceled)
 	}
 	for _, path := range []string{f.request, f.password} {
 		if _, err := os.Stat(path); err == nil {
@@ -137,9 +129,6 @@ func TestRejectedWorkerRequestRecordsFailureWithoutRunningSetup(t *testing.T) {
 			if info.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700 || f.ran != nil {
 				t.Fatal("private result and no run")
 			}
-			if len(f.canceled) != 1 || f.canceled[0] != strings.Repeat("b", 32) {
-				t.Fatalf("%v", f.canceled)
-			}
 			for _, path := range []string{f.request, f.password} {
 				if _, err := os.Stat(path); err == nil {
 					t.Fatalf("%s must be deleted", path)
@@ -163,8 +152,8 @@ func TestInvalidJobIdentifiersNeverSelectAResultPath(t *testing.T) {
 			}
 			return nil
 		})
-		if len(found) != 0 || f.ran != nil || len(f.canceled) != 1 || f.canceled[0] != strings.Repeat("b", 32) {
-			t.Fatalf("%v %v %v", found, f.ran, f.canceled)
+		if len(found) != 0 || f.ran != nil {
+			t.Fatalf("%v %v", found, f.ran)
 		}
 	}
 }
@@ -175,9 +164,6 @@ func TestInvalidRequestReleasesAValidPreexistingReservation(t *testing.T) {
 	f := newJobFixture(t, request, "{}")
 	_, err := f.s.RunFirstStartJob(f.request, f.password)
 	mustErr(t, err, "plan digest")
-	if len(f.canceled) != 1 || f.canceled[0] != strings.Repeat("b", 32) {
-		t.Fatalf("%v", f.canceled)
-	}
 }
 
 func TestJobRejectsNonStringKeePassPassword(t *testing.T) {

@@ -44,9 +44,70 @@ type uncertainError struct{ error }
 
 func (e uncertainError) Unwrap() error { return e.error }
 
+type desiredChange func(v2store.Snapshot) (v2store.Files, error)
+
+// compileChange checks the complete desired state that a change would make.
+func compileChange(options offlineOptions, current v2store.Snapshot, change desiredChange) (v2store.Files, map[string]any, error) {
+	files, err := change(current)
+	if err != nil {
+		return nil, nil, err
+	}
+	document, err := v2spec.ParseFiles(files)
+	if err != nil {
+		return nil, nil, err
+	}
+	effective, err := compileDocument(document, options, false)
+	if err == nil && options.platform != "" {
+		var units map[string]any
+		// A GPU that is absent now is reported by the apply.
+		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
+		if err == nil {
+			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", v2spec.AppRoot))
+		}
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("desired-state update is invalid: %w", err)
+	}
+	return files, effective, nil
+}
+
+// reviewDesiredChange compiles a change without saving it and returns the facts
+// that the saved desired state does not have yet.
+func reviewDesiredChange(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
+	current, err := v2store.Read(options.spec)
+	if err != nil {
+		return nil, err
+	}
+	if current.Revision() != expected {
+		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current.Revision())
+	}
+	_, effective, err := compileChange(options, current, change)
+	if err != nil {
+		return nil, err
+	}
+	known := []map[string]string{}
+	services := map[string]any{}
+	// A saved state that no longer compiles has no accepted facts.
+	if document, err := current.Document(); err == nil {
+		if saved, err := compileDocument(document, options, false); err == nil {
+			known = v2spec.Review(saved)
+			services = saved["services"].(map[string]any)
+		}
+	}
+	added := slices.DeleteFunc(v2spec.Review(effective), func(fact map[string]string) bool {
+		// Every new application reaches the internet unless it says otherwise.
+		// Asking each time would only teach people to confirm.
+		if services[fact["service"]] == nil && fact["kind"] == v2spec.ReachesInternet {
+			return true
+		}
+		return slices.ContainsFunc(known, func(other map[string]string) bool { return maps.Equal(fact, other) })
+	})
+	return map[string]any{"ok": true, "review": added}, nil
+}
+
 // changeDesiredState publishes a complete validated set of files. The revision
 // must be the one that the caller edited.
-func changeDesiredState(options offlineOptions, expected string, change func(v2store.Snapshot) (v2store.Files, error)) (map[string]any, error) {
+func changeDesiredState(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
 	path := options.spec
 	lock, err := v2store.Lock(path, -1)
 	if err != nil {
@@ -64,25 +125,9 @@ func changeDesiredState(options offlineOptions, expected string, change func(v2s
 	case expected != current.Revision():
 		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current.Revision())
 	}
-	files, err := change(current)
+	files, effective, err := compileChange(options, current, change)
 	if err != nil {
 		return nil, err
-	}
-	document, err := v2spec.ParseFiles(files)
-	if err != nil {
-		return nil, err
-	}
-	effective, err := compileDocument(document, options, false)
-	if err == nil && options.platform != "" {
-		var units map[string]any
-		// A GPU that is absent now is reported by the apply.
-		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
-		if err == nil {
-			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", v2spec.AppRoot))
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("desired-state update is invalid: %w", err)
 	}
 	if current.Files == nil {
 		if err := createDesiredFile(path, files[v2store.SingleName(path)]); err != nil {
@@ -281,6 +326,15 @@ type documentInput struct {
 }
 
 func replaceDesiredInput(input io.Reader, options offlineOptions, request documentInput) (map[string]any, error) {
+	change, err := replacement(input, options, request)
+	if err != nil {
+		return nil, err
+	}
+	return changeDesiredState(options, request.revision, change)
+}
+
+// replacement reads the new content of one file or of the whole document.
+func replacement(input io.Reader, options offlineOptions, request documentInput) (desiredChange, error) {
 	raw, err := v2spec.ReadYAML(input)
 	if err != nil {
 		return nil, err
@@ -303,7 +357,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 		}
 		return raw
 	}
-	return changeDesiredState(options, request.revision, func(current v2store.Snapshot) (v2store.Files, error) {
+	return func(current v2store.Snapshot) (v2store.Files, error) {
 		single := v2store.SingleName(options.spec)
 		if !current.Split {
 			if request.application != "" && request.application+".yaml" != single {
@@ -324,7 +378,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 		files := maps.Clone(current.Files)
 		files[name] = render(files[name])
 		return files, nil
-	})
+	}, nil
 }
 
 func removeDesiredApplication(options offlineOptions, revision, application string) (map[string]any, error) {

@@ -92,10 +92,12 @@ func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
 	return snapshot, scanner.Err()
 }
 
+// controlStateLabel describes only what runs. The mode, and whether the
+// application reached its desired state and works, are separate answers.
 func controlStateLabel(states []string, unavailable, running bool, mode, kind string) (string, string) {
 	switch {
 	case mode == "off" && !slices.ContainsFunc(states, func(s string) bool { return s != "inactive" }):
-		return "Off", "neutral"
+		return "Stopped", "neutral"
 	case unavailable || len(states) == 0 || slices.Contains(states, "unknown"):
 		return "Status unavailable", "warning"
 	case slices.Contains(states, "failed"):
@@ -143,14 +145,20 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 		}
 		loadFailed := load == "not-found" || load == "error" || load == "bad-setting"
 		active := phase == "active" && !loadFailed
+		if unit["role"] == roleReadiness {
+			// The result of the gate is the health answer, not the state.
+			loadFailed = false
+		}
 		unavailable = unavailable || loadFailed || (mode == "on-demand" && load == "masked" && phase == "inactive")
-		running = running || active && unit["role"] == "owner"
+		running = running || active && unit["role"] == roleOwner
 		unit["active"], unit["loadState"], unit["activeState"], unit["subState"] = active, load, phase, sub
 		unit["memoryBytes"] = nil
 		if memory, err := strconv.ParseUint(state["MemoryCurrent"], 10, 64); err == nil && memory != math.MaxUint64 {
 			unit["memoryBytes"] = memory
 		}
-		phases = append(phases, phase)
+		if unit["role"] != roleReadiness && unit["role"] != roleActivation {
+			phases = append(phases, phase)
+		}
 	}
 	row["running"], row["resident"] = running, mode == "always"
 	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
@@ -182,7 +190,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 		}
 		// The target of a Compose application stays active without its containers.
 		for _, unit := range applied.Members[statusString(rowUnits[0]["unit"], "")] {
-			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": "container"})
+			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": roleContainer})
 		}
 		row["units"] = rowUnits
 	}
@@ -202,7 +210,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	var states map[string]map[string]string
 	if len(units) != 0 {
-		args := []string{"show", "--property=Id,LoadState,ActiveState,SubState,MemoryCurrent", "--"}
+		args := []string{"show", "--property=" + statusProperties, "--"}
 		output, err := control.systemd(ctx, 30*time.Second, append(args, units...)...)
 		if err != nil {
 			return nil, err
@@ -212,13 +220,19 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 			return nil, err
 		}
 	}
+	revisionsValue := result["revisions"]
+	revisions := revisionsValue.(map[string]any)
+	appliedLink := filepath.Join(filepath.Dir(control.effective), appliedLinkName)
+	_, appliedRevision := readEffective(filepath.Join(appliedLink, filepath.Base(control.effective)))
+	revisions["applied"] = nullRevision(appliedRevision)
 	checkTime := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, row := range rows {
 		enrichServiceStatus(row, states, checkTime)
+		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = blueprintConvergenceStatus(
-		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "applied"))
+		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), appliedLink)
 	return result, nil
 }
 
@@ -333,9 +347,16 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	if inputFile != nil {
 		defer inputFile.Close()
 	}
-	request := documentInput{revision: args[2], json: action == "replace-json-document"}
+	request := documentInput{revision: args[2], json: strings.HasSuffix(action, "-json-document")}
 	if len(args) == 4 {
 		request.application = args[3]
+	}
+	if strings.HasPrefix(action, "review-") {
+		change, err := replacement(input, control.options, request)
+		if err != nil {
+			return nil, err
+		}
+		return reviewDesiredChange(control.options, request.revision, change)
 	}
 	result, err := replaceDesiredInput(input, control.options, request)
 	if err != nil {
@@ -353,6 +374,10 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
   replace-document FILE REVISION [APPLICATION]     replace the YAML of one application
   replace-json-document FILE REVISION [APPLICATION]
                                                    replace one application, or everything, from JSON
+  review-document FILE REVISION [APPLICATION]
+  review-json-document FILE REVISION [APPLICATION]
+                                                   check a replacement without saving it and list
+                                                   the exposure and the rights that it adds
   remove-application REVISION APPLICATION          remove one application file
   split REVISION                                   give each service its own file
 
@@ -368,6 +393,7 @@ var controlArguments = map[string]struct {
 	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
 	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true},
 	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
+	"review-document": {3, 4, 2, false}, "review-json-document": {3, 4, 2, false},
 	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
 }
 

@@ -24,7 +24,7 @@ func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, error) {
 func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
 	proof, runner, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
 	mustOK(t, err)
-	if !proof.retired() || runner.calls[0].line() != "env "+oplockEnv()+" nas-identity-sync retire-setup-application" {
+	if !proof.retired() || runner.calls[0].line() != "nas-identity-sync retire-setup-application" {
 		t.Fatalf("%+v %v", proof, runner.lines())
 	}
 }
@@ -44,6 +44,7 @@ func TestResumedJournalRepeatsARetirementItCannotProve(t *testing.T) {
 	} {
 		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
 		mustOK(t, err)
+		mustOK(t, journal.StartStep("setup-application-retirement"))
 		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
 		called := false
 		_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
@@ -62,6 +63,7 @@ func TestResumedJournalAcceptsRecordedDeletions(t *testing.T) {
 	} {
 		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
 		mustOK(t, err)
+		mustOK(t, journal.StartStep("setup-application-retirement"))
 		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
 		got, err := runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
 			func() (retirementProof, error) { t.Fatal("must not rerun"); return retirementProof{}, nil })
