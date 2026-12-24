@@ -60,6 +60,11 @@ let
           proxy.stripPrefix = "/shares/dav";
           portal.visible = false;
         };
+        # Without its prefix, a WebDAV path names a volume from the root.
+        dav-admin = (pathRoute [ "/shares/dav/shares/admin" ] copypartyTarget (identity "admin")) // {
+          proxy.stripPrefix = "/shares/dav";
+          portal.visible = false;
+        };
         files = (pathRoute [ "/shares" ] copypartyTarget (identity "files")) // {
           portal = portal "Files" "Files" "folder" 10;
         };
@@ -93,7 +98,10 @@ let
         (capability "access" "Use Vaultwarden")
         (capability "admin" "Access Vaultwarden administration")
       ];
-      routes = {
+      # Vaultwarden limits and logs sign-in attempts by this address.
+      routes = lib.mapAttrs (_: route: route // {
+        proxy.requestHeaders.X-Real-IP = "{http.request.remote.host}";
+      }) {
         admin = (pathRoute [ "/vault/admin" ] (httpTarget vaultwardenPort) (identity "admin")) // { portal.visible = false; };
         # The Bitwarden apps and extensions cannot complete a browser sign-in in
         # front of the server. Vaultwarden authenticates these paths itself.

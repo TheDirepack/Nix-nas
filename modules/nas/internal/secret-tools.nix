@@ -82,7 +82,6 @@ let
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
     protectedTarget = "nas-protected-services.target";
-    v2SystemdState = "/run/nas-control/systemd-reconciled.json";
     bootstrapAuthentikDir = bootstrapAuthentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;
     authentikApiTokenFile = authentikApiTokenFile;

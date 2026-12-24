@@ -53,7 +53,7 @@ probes remain unavailable rather than becoming empty successful results.
 | Application desired state | V2 `/var/lib/nas-control/services/`, one YAML file per application (mutable, seed-once from Nix, one revision for all files) |
 | Application runtime topology | V2 effective-state compiler + native systemd/Podman/Caddy/Authentik/firewalld projections (finite, no daemon) |
 | ZFS pool/dataset state | ZFS, with Sanoid/Syncoid for snapshot/replication policy |
-| Appliance-state bundles | `nas-state` registry and signed manifests |
+| Appliance-state bundles | `nas-state` registry and manifests authenticated with a shared key |
 | Metrics | Telegraf + VictoriaMetrics |
 | Alert rule evaluation/routing | vmalert + Alertmanager |
 
@@ -69,7 +69,7 @@ Root activation uses Linux descriptor-relative operations for staging, swapping,
 
 Authentik authenticates users and owns group membership. Caddy removes client-supplied identity headers, performs forward authentication, and applies generated capability checks at the edge. Applications keep their own native authorization where applicable. Browser visibility is convenience only; server-side policy is the security boundary.
 
-Capability definitions come from V2 `application.<service>.<capability>` objects (generated in the native Authentik blueprint, never assigned by V2) and fail closed when a protected route references an unknown capability. Caddy strips forged `Remote-*` / `X-Authentik-*` headers, forward-authenticates to Authentik, then checks `X-Authentik-Groups` for `nas_admin` or `application.<service>.<capability>`. The appliance's own pages (Cockpit, metrics, alerts) admit only `nas_admin`; they are defined in `modules/nas/internal/appliance-pages.nix`, not in V2.
+Capability definitions come from V2 `application.<service>.<capability>` objects (generated in the native Authentik blueprint, never assigned by V2) and fail closed when a protected route references an unknown capability. Caddy strips forged `Remote-*` / `X-Authentik-*` headers and what the client says about the original request (`services/nas_policy/proxy-policy.caddy`), forward-authenticates to Authentik, then checks `X-Authentik-Groups` for `nas_admin` or `application.<service>.<capability>`. The appliance's own pages (Cockpit, metrics, alerts) admit only `nas_admin`; they are defined in `modules/nas/internal/appliance-pages.nix`, not in V2.
 
 ## Locked boot and secrets
 

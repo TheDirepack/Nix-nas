@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"net"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,6 +28,13 @@ import (
 const identityStreamLimit = "8h"
 
 const caddyPathSnippet = "nas_v2_managed_paths"
+
+// The shared proxy policy (services/nas_policy/proxy-policy.caddy) defines
+// these snippets. It is loaded before the generated file.
+const (
+	caddySiteSnippet    = "nas_site_policy"
+	caddySessionSnippet = "nas_strip_session"
+)
 
 // The administrator group names one access-control group entry: an empty value
 // would match users without groups and a "|" would span two entries. Every
@@ -56,7 +62,6 @@ type caddyRoute struct {
 
 type caddyPolicy struct {
 	identityHeaders []string
-	probes          []string
 	upstream        string
 }
 
@@ -280,6 +285,8 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
 `)
+		case routerule.StripSession:
+			out.WriteString("      import " + caddySessionSnippet + "\n")
 		case routerule.RemoveHeader:
 			fmt.Fprintf(out, "      request_header -%s\n", proxy.RemoveRequestHeaders[step.Index])
 		case routerule.StaticHeader:
@@ -305,10 +312,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 }
 
 func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []caddyPlacement, start int) error {
-	fmt.Fprintf(out, "\nhttps://%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n", placements[0].hostname)
-	for _, line := range policy.probes {
-		fmt.Fprintf(out, "  %s\n", line)
-	}
+	fmt.Fprintf(out, "\nhttps://%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n  import %s\n", placements[0].hostname, caddySiteSnippet)
 	for i, placement := range placements {
 		if err := policy.writeRoute(out, placement, "hostpath_"+strconv.Itoa(start+i)); err != nil {
 			return err
@@ -392,7 +396,6 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 	identityPath := flags.String("authentik-path", "/identity/", "Authentik path")
 	lanHost := flags.String("lan-host", "nas.local", "appliance hostname")
 	identityRegistry := flags.String("identity-headers", "", "trusted identity header registry")
-	probePolicy := flags.String("probe-policy", "", "shared Caddy request probe policy")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -407,11 +410,6 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		return !v2request.SafeHeaderName(header)
 	})) {
 		err = errors.New("invalid trusted identity header registry")
-	}
-	if err == nil {
-		var probes []byte
-		probes, err = os.ReadFile(*probePolicy) // #nosec G304 G703 -- the caller supplies the packaged shared probe policy
-		policy.probes = strings.Split(strings.TrimSuffix(string(probes), "\n"), "\n")
 	}
 	var state caddyEffective
 	if err == nil {

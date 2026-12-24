@@ -30,6 +30,9 @@ func TestHealthChecksReportTheRunningMachine(t *testing.T) {
 		{d.datasetCheck, "no\nunavailable\n", 0, Info, ""},
 		{d.datasetCheck, "no\navailable\n", 0, Critical, ""},
 		{d.datasetCheck, "", 1, Critical, ""},
+		{d.encryptionCheck, "aes-256-gcm\n", 0, OK, ""},
+		{d.encryptionCheck, "off\n", 0, Info, ""},
+		{d.encryptionCheck, "", 1, Indeterminate, ""},
 		{d.unitCheck, "", 0, OK, ""},
 		{d.unitCheck, "a.service loaded failed failed A\nb.service loaded failed failed B\n", 0, Warning, "a.service, b.service"},
 		{d.unitCheck, "", 1, Indeterminate, ""},
@@ -90,6 +93,8 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	expect("healthy", healthy, OK)
 	expect("no second copy", backupstatus.Status{Rows: append(healthy.Rows, row("user-files", "attention"))}, Warning)
 	expect("failed", backupstatus.Status{Rows: []backupstatus.Row{row("replication", "attention")}}, Critical)
+	expect("backup too old", backupstatus.Status{Rows: append(healthy.Rows, row("backup-age", "attention"))}, Critical)
+	expect("blocked clean-up", backupstatus.Status{Rows: append(healthy.Rows, row("cleanup", "attention"))}, Critical)
 	expect("no policy", backupstatus.Status{Error: "no policy"}, Warning)
 	expect("new appliance", never, Info)
 	write(t, d.cfg.SetupState, "{}")

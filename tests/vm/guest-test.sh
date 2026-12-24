@@ -401,14 +401,24 @@ systemctl start nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
-# nas-bootstrap-administrator expires the bootstrap password (chage -d 0), so
-# the first login must complete the forced change before the command runs.
+# The console shows a random password for the first login and nothing else may
+# hold it. It is expired, so the first login must complete the forced change
+# before the command runs.
 # Expect's default timeout action falls through to wait(1), which blocks
 # forever while su waits for input, so every branch terminates the child.
 # Prompt patterns must start with ".*": expect's gate keeper derives a
 # case-sensitive literal prefix from an inline (?i) option and would never
 # evaluate the regex against PAM's capitalised prompts.
-bootstrap_linux_password='nas-admin-first-boot'
+first_login_issue=/run/issue.d/90-nas-first-login.issue
+[[ "$(stat -c '%a %U' "$first_login_issue")" == "600 root" ]] || fail "the first-login password is readable by others"
+bootstrap_linux_password="$(sed -n 's/^    //p' "$first_login_issue")"
+[[ "$bootstrap_linux_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
+script -qec "agetty --show-issue" /dev/null </dev/null | \
+  grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null || \
+  fail "the console login does not print the first-login password"
+if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null; then
+  fail "the journal holds the first-login password"
+fi
 rotated_linux_password='Rotated-VM-Password-2026'
 bootstrap_login_log=/tmp/nas-bootstrap-login.log
 rm -f -- "$bootstrap_login_log"
@@ -472,6 +482,10 @@ fi
 bootstrap_last_change="$(getent shadow akadmin | cut -d: -f3)"
 [[ "$bootstrap_last_change" =~ ^[0-9]+$ && "$bootstrap_last_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
+# A restart of the unit would also restart Authentik, which depends on it.
+nas-setup prepare-bootstrap-login
+[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$bootstrap_last_change" ]] || \
+  fail "a later start replaced the password that the owner of akadmin chose"
 pass "the bootstrap Linux credential authenticates and its forced first-login password change succeeds"
 AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
 # This credential is created at runtime, never stored in a fixed development
@@ -1210,6 +1224,9 @@ for unit in restic-backups-nas-boot-system.service nas-backup-restore-verify.ser
     fail "$unit failed"
   }
 done
+restic-nas-boot-system dump latest /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-recovery-set.json
+jq -e '.host.id != "" and .system.desiredRevision != "" and (.parts | length >= 4 and all(.digest != ""))' \
+  /tmp/nas-recovery-set.json >/dev/null || { cat /tmp/nas-recovery-set.json >&2; fail "the backup does not describe itself"; }
 [[ ! -e /var/lib/nas-backup/restore-verify ]] || fail "restore verification left the restored files behind"
 nas-backup-status status >/tmp/nas-backup-status.json
 jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVerification.result == "success"' \
@@ -1638,7 +1655,7 @@ for unit in \
 done
 wait_http http://127.0.0.1:8428/victoriametrics/ping
 wait_http http://127.0.0.1:9093/-/ready
-wait_http http://127.0.0.1:3000/api/health
+wait_http http://grafana/api/health --unix-socket /run/grafana/grafana.sock
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:2586/v1/health || fail "ntfy is not healthy"
 curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
   "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \

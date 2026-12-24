@@ -463,6 +463,9 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	}
 	defer sess.Close()
 
+	if _, err := a.sweepRuntime(ctx); err != nil {
+		return a.report(ctx, err)
+	}
 	base, err := a.privateRuntimeBase(ctx)
 	if err != nil {
 		return a.report(ctx, err)
@@ -495,7 +498,11 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	if err != nil {
 		return a.report(ctx, err)
 	}
-	plan, err := txn.NewPlan(a.S.SecretRoot, txDir.Join(syspath.MustName("new")), txDir.Join(syspath.MustName("previous")), &txDir, a.S.ProtectedTarget)
+	previous, err := syspath.NewName(previousTree)
+	if err != nil {
+		return a.report(ctx, formatFail(err))
+	}
+	plan, err := txn.NewPlan(a.S.SecretRoot, txDir.Join(syspath.MustName("new")), txDir.Join(previous), &txDir, a.S.ProtectedTarget)
 	if err != nil {
 		return a.report(ctx, formatFail(err))
 	}

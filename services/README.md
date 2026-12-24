@@ -5,4 +5,4 @@
 | File | Use |
 |---|---|
 | `identity-headers.json` | The identity headers that Caddy removes from requests and accepts from Authentik. |
-| `proxy-probes.caddy` | The probe rules in the bootstrap and the managed Caddy configuration. |
+| `proxy-policy.caddy` | What every Caddy site shares: the answer to probes, the request headers and the cookies that no backend may get from a client. |

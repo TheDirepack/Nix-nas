@@ -223,7 +223,7 @@ if read -r input; then exit 1; fi
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             restore = root / "restore"
-            snapshot = restore / "tank" / "projects" / ".zfs" / "snapshot" / "nas-v2-restic-test"
+            snapshot = restore / "tank" / "projects" / ".zfs" / "snapshot" / "nas-v2-restic-1-1"
             snapshot.mkdir(parents=True)
             (snapshot / "project.txt").write_text("restored\n", encoding="utf-8")
             inventory = self.write_inventory(

@@ -29,9 +29,8 @@ let
     };
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
-  # Names the ZFS snapshots that a run made, so it must survive a power cut.
-  v2BackupRuntimeState = "/var/lib/nas-backup/runtime-state.json";
   backupPolicy = import ../internal/backup-policy.nix { inherit lib; } cfg;
+  v2BackupRuntimeState = backupPolicy.runtime.runtimeState;
   localResticRepository = backupPolicy.localRepository;
   inherit (backupPolicy) usesLocalRepository;
   # Any repository file may name an rclone: repository, which Restic resolves
@@ -84,7 +83,20 @@ let
   '';
 
   backupInventoryCopy = "${backupStage}/applications.json";
+  controlStateBundle = "${backupStage}/control-state.tar.gz";
+  recoverySet = "${backupStage}/recovery-set.json";
   backupFailures = "${backupStage}/failures";
+  # A recording that fails must not change the result of the run, but the status
+  # then knows nothing about that run.
+  recordRun = verb: name: "-${pkgs.writeShellScript "nas-backup-status-${verb}-${name}" ''
+    ${nasBackupStatus}/bin/nas-backup-status ${verb} ${name} && exit 0
+    ${lib.optionalString cfg.alerting.enable ''
+      ${nasInternal.nasAlert}/bin/nas-alert \
+        ${lib.escapeShellArg "The result of a ${name} run is not recorded"} \
+        ${lib.escapeShellArg "The status of the ${name} on ${config.networking.hostName} is unknown until the next recorded run. Check the free space and the permissions of ${backupPolicy.runtime.recordDirectory}, read the journal of the unit, then start it again."}
+    ''}
+    exit 1
+  ''}";
   startDump = dump: ''
     ${pkgs.systemd}/bin/systemctl start ${dump.unit} \
       || echo ${lib.escapeShellArg "${dump.unit} failed"} >> ${lib.escapeShellArg backupFailures}
@@ -146,8 +158,8 @@ let
   ]
   ++ lib.optional cfg.syncthing.enable syncthingConfigDir
   ++ lib.optional (cfg.secrets.keepassKeyFile != null) cfg.secrets.keepassKeyFile
-  # The restore check compares the backup with its own list of applications.
-  ++ [ backupInventoryCopy ]
+  # The restore check compares the backup with its own lists.
+  ++ [ backupInventoryCopy controlStateBundle recoverySet ]
   ++ map (dump: dump.artifact) databaseDumps;
 
   syncoidArgs =
@@ -306,6 +318,26 @@ in
             --zfs ${pkgs.zfs}/bin/zfs \
             --systemctl ${pkgs.systemd}/bin/systemctl \
             || echo "Application data; see the messages above" >> ${lib.escapeShellArg backupFailures}
+
+          # The desired state is also in the encrypted dataset, which a new host
+          # cannot open at first. Another operation may hold the lock.
+          rm -f ${lib.escapeShellArg controlStateBundle}
+          { ${pkgs.coreutils}/bin/timeout 30m ${nasInternal.nasState}/bin/nas-state export --wait --include-sensitive ${lib.escapeShellArg controlStateBundle} \
+              | ${pkgs.jq}/bin/jq -e .complete >/dev/null \
+            && ${nasInternal.nasState}/bin/nas-state validate ${lib.escapeShellArg controlStateBundle} >/dev/null; } \
+            || echo "The control state (nas-state)" >> ${lib.escapeShellArg backupFailures}
+          rm -f ${lib.escapeShellArg recoverySet}
+          ${nasInternal.nasV2}/bin/nas-v2 backup-recovery-set \
+            --output ${lib.escapeShellArg recoverySet} \
+            --inventory ${lib.escapeShellArg v2BackupInventory} \
+            --state ${lib.escapeShellArg v2BackupRuntimeState} \
+            --host-name ${lib.escapeShellArg config.networking.hostName} \
+            --host-id ${lib.escapeShellArg (toString config.networking.hostId)} \
+            --version ${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))} \
+            --part ${lib.escapeShellArg "control-state=${controlStateBundle}"} \
+            ${lib.concatMapStringsSep " " (dump: "--part ${lib.escapeShellArg "${baseNameOf dump.artifact}=${dump.artifact}"}") databaseDumps} \
+            --live ${lib.escapeShellArg "keepass-database=${cfg.secrets.keepassDatabase}"} \
+            || echo "The recovery set; see the messages above" >> ${lib.escapeShellArg backupFailures}
         '';
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
@@ -335,9 +367,9 @@ in
       environment = rcloneEnvironment;
       # Durable attempt/result for nas-backup-status; a recording failure must
       # not change the backup result.
-      serviceConfig.ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start backup" ];
+      serviceConfig.ExecStartPre = [ (recordRun "start" "backup") ];
       serviceConfig.ExecStartPost = backupComplete;
-      serviceConfig.ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record backup" ];
+      serviceConfig.ExecStopPost = [ (recordRun "record" "backup") ];
     };
 
     systemd.services.nas-backup-authentik-dump = {
@@ -397,8 +429,8 @@ in
         # restic needs a cache; this is the one of the backup itself.
         CacheDirectory = "restic-backups-nas-boot-system";
         CacheDirectoryMode = "0700";
-        ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start restore-verify" ];
-        ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record restore-verify" ];
+        ExecStartPre = [ (recordRun "start" "restore-verify") ];
+        ExecStopPost = [ (recordRun "record" "restore-verify") ];
       };
       path = [ pkgs.coreutils ] ++ lib.optional rcloneRequired pkgs.rclone;
       environment = rcloneEnvironment // {
@@ -433,6 +465,7 @@ in
         ${nasInternal.nasV2}/bin/nas-v2 backup-verify \
           --inventory "$restore_root"${lib.escapeShellArg backupInventoryCopy} \
           --restore-root "$restore_root" \
+          --recovery-set "$restore_root"${lib.escapeShellArg recoverySet} \
           ${lib.concatMapStringsSep " " (dump: "--dump ${lib.escapeShellArg dump.artifact}") databaseDumps} \
           --sqlite ${pkgs.sqlite}/bin/sqlite3 \
           --pg-restore ${config.services.postgresql.package}/bin/pg_restore
@@ -458,9 +491,9 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
-        ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start replication" ];
+        ExecStartPre = [ (recordRun "start" "replication") ];
         ExecStart = "${pkgs.sanoid}/bin/syncoid ${lib.escapeShellArgs syncoidArgs}";
-        ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record replication" ];
+        ExecStopPost = [ (recordRun "record" "replication") ];
         Nice = 10;
         IOSchedulingClass = "best-effort";
         IOSchedulingPriority = 7;

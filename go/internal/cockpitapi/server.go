@@ -24,17 +24,18 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-// The setup API listens on a permissioned Unix socket only: no TCP listener
+// The setup API listens on permissioned Unix sockets only: no TCP listener
 // exists, and only root and the Caddy service user may connect.
+
+// capabilitySocketName is the second socket, beside the configured one.
+const capabilitySocketName = "capability.sock"
 
 const (
 	routeFirstStart = "/setup/api/first-start"
 	routeStorage    = "/setup/api/storage-options"
 	routePlan       = "/setup/api/first-start/plan"
-	routeJob        = "/setup/api/first-start/job"
 	routeResume     = "/setup/api/first-start/resume"
 	routeFirstRun   = "/setup/api/first-run"
-	routeReboot     = "/setup/api/reboot"
 )
 
 // routeLabel maps a request target to a log-safe route name without paths or queries.
@@ -147,9 +148,11 @@ func (l *gatedListener) Accept() (net.Conn, error) {
 
 // Server is the bound setup API.
 type Server struct {
-	app    *App
+	surfaces []surfaceServer
+}
+
+type surfaceServer struct {
 	http   *http.Server
-	gate   chan struct{}
 	listen net.Listener
 }
 
@@ -187,10 +190,31 @@ func (a *App) permissionSetupSocket(path string) error {
 	return os.Chmod(path, 0o770)
 }
 
-// NewServer binds and permissions the setup socket.
+// NewServer binds the setup socket and the capability socket beside it.
 func (a *App) NewServer(path string) (*Server, error) {
+	server := &Server{}
+	for _, socket := range []struct {
+		surface surface
+		path    string
+	}{
+		{forwardAuthSurface, path},
+		{capabilitySurface, filepath.Join(filepath.Dir(path), capabilitySocketName)},
+	} {
+		bound, err := a.bindSurface(socket.surface, socket.path)
+		if err != nil {
+			for _, other := range server.surfaces {
+				_ = other.listen.Close()
+			}
+			return nil, err
+		}
+		server.surfaces = append(server.surfaces, bound)
+	}
+	return server, nil
+}
+
+func (a *App) bindSurface(served surface, path string) (surfaceServer, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, err
+		return surfaceServer{}, err
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().Type() == os.ModeSocket {
 		_ = os.Remove(path)
@@ -200,11 +224,11 @@ func (a *App) NewServer(path string) (*Server, error) {
 	listener, err := net.Listen("unix", path)
 	unix.Umask(previous)
 	if err != nil {
-		return nil, err
+		return surfaceServer{}, err
 	}
 	if err := a.permissionSetupSocket(path); err != nil {
 		_ = listener.Close()
-		return nil, err
+		return surfaceServer{}, err
 	}
 	limit := a.Cfg.MaxConnections
 	if limit < 1 {
@@ -212,7 +236,7 @@ func (a *App) NewServer(path string) (*Server, error) {
 	}
 	gate := make(chan struct{}, limit)
 	server := &http.Server{
-		Handler: &setupHandler{app: a},
+		Handler: &setupHandler{app: a, surface: served},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			if c, ok := conn.(*gatedConn); ok {
 				return context.WithValue(ctx, authorizedKey{}, c.auth)
@@ -226,19 +250,33 @@ func (a *App) NewServer(path string) (*Server, error) {
 		ErrorLog:    log.New(diagnosticWriter{a}, "", 0),
 	}
 	server.SetKeepAlivesEnabled(false)
-	return &Server{app: a, http: server, gate: gate, listen: &gatedListener{Listener: listener, app: a, gate: gate}}, nil
+	return surfaceServer{server, &gatedListener{Listener: listener, app: a, gate: gate}}, nil
 }
 
-// Serve blocks until Close.
+// Serve blocks until Close. When one surface fails, the other one stops too.
 func (s *Server) Serve() error {
-	err := s.http.Serve(s.listen)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	results := make(chan error, len(s.surfaces))
+	for _, bound := range s.surfaces {
+		go func() { results <- bound.http.Serve(bound.listen) }()
 	}
-	return err
+	var failure error
+	for range s.surfaces {
+		if err := <-results; !errors.Is(err, http.ErrServerClosed) {
+			failure = errors.Join(failure, err, s.Close())
+		}
+	}
+	return failure
 }
 
-func (s *Server) Close() error { return s.http.Close() }
+// Close also closes a listener that is not served yet.
+func (s *Server) Close() error {
+	var failure error
+	for _, bound := range s.surfaces {
+		failure = errors.Join(failure, bound.http.Close())
+		_ = bound.listen.Close()
+	}
+	return failure
+}
 
 // Serve runs the setup API on an absolute socket path until interrupted.
 func (a *App) Serve(path string) error {
@@ -260,7 +298,10 @@ func (a *App) Serve(path string) error {
 
 type authorizedKey struct{}
 
-type setupHandler struct{ app *App }
+type setupHandler struct {
+	app     *App
+	surface surface
+}
 
 type errorBody struct {
 	Error string `json:"error"`
@@ -287,6 +328,31 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth, ok := r.Context().Value(authorizedKey{}).(Authorized)
 	if !ok || !auth.valid {
 		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
+		return
+	}
+	// The server would otherwise wait for a body that nobody will read, and
+	// keep the connection's slot until the deadline.
+	refuse := func(err error) {
+		_ = control.SetReadDeadline(time.Now())
+		fail(err)
+	}
+	if !h.surface.serves(r.RequestURI) {
+		refuse(statusError(http.StatusNotFound, "Not found"))
+		return
+	}
+	if h.surface == capabilitySurface {
+		action, err := a.admitCapability(r)
+		if err != nil {
+			refuse(err)
+			return
+		}
+		_ = control.SetReadDeadline(time.Time{})
+		status, payload, err := action(auth)
+		if err != nil {
+			fail(err)
+			return
+		}
+		send(status, payload)
 		return
 	}
 	switch r.Method {
@@ -334,6 +400,45 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		send(http.StatusNotImplemented, errorBody{"Unsupported method"})
 	}
+}
+
+// admitCapability decides on a request of the capability surface from its head
+// alone. The body is never read: no action of this surface takes one.
+func (a *App) admitCapability(r *http.Request) (func(Authorized) (int, any, error), error) {
+	var action func(Authorized) (int, any, error)
+	switch {
+	case r.Method == http.MethodGet && r.RequestURI == routeJob:
+		authority, err := a.authorizedJob(r)
+		if err != nil {
+			return nil, err
+		}
+		action = func(Authorized) (int, any, error) {
+			status, err := a.liveJobStatus(authority.Job())
+			return 200, status, err
+		}
+	case r.Method == http.MethodPost && r.RequestURI == routeReboot:
+		if !OriginPermitted(r.Host, r.Header.Values("Origin")) {
+			return nil, statusError(403, "Cross-origin setup requests are not permitted")
+		}
+		authority, err := a.authorizeReboot(r)
+		if err != nil {
+			return nil, err
+		}
+		action = func(auth Authorized) (int, any, error) {
+			release, err := a.submissionGuard()
+			if err != nil {
+				return 0, nil, err
+			}
+			defer release()
+			return a.handleReboot(auth, authority)
+		}
+	default:
+		return nil, statusError(http.StatusMethodNotAllowed, "Unsupported method")
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+		return nil, apiErrorf("This request takes no message body")
+	}
+	return action, nil
 }
 
 // readBody enforces the request framing. GET requests may not carry a body;
@@ -440,13 +545,6 @@ func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
 	case routeStorage:
 		options, err := a.commandDocument([]string{a.setupEntry(), "storage-options"}, false, seconds(60), nil)
 		return 200, options, err
-	case routeJob:
-		authority, err := a.authorizedJob(r)
-		if err != nil {
-			return 0, nil, err
-		}
-		status, err := a.liveJobStatus(authority.Job())
-		return 200, status, err
 	}
 	return 404, errorBody{"Not found"}, nil
 }
@@ -480,15 +578,6 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 			return 0, nil, err
 		}
 		return a.handleResume(auth)
-	case routeReboot:
-		if err := emptyBody(body); err != nil {
-			return 0, nil, err
-		}
-		authority, err := a.authorizeReboot(r)
-		if err != nil {
-			return 0, nil, err
-		}
-		return a.handleReboot(auth, authority)
 	}
 	if _, err := objectBody(body); err != nil {
 		return 0, nil, err

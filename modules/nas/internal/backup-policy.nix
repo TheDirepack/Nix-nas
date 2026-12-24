@@ -62,5 +62,7 @@ rec {
     zfsPool = cfg.zfsPool;
     zfsRoot = cfg.zfsRoot;
     recordDirectory = "/var/lib/nas-backup/status";
+    # Names the ZFS snapshots that a run made, so it must survive a power cut.
+    runtimeState = "/var/lib/nas-backup/runtime-state.json";
   };
 }

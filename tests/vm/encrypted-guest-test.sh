@@ -75,6 +75,24 @@ wait_reconciliation_idle() {
   [[ ! -e /run/nas-control/reconcile.pending ]] || fail "managed-services reconciliation remains pending"
 }
 
+# The status and the redirect of a request without a sign-in.
+site_response() {
+  curl --silent --insecure --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+    --connect-timeout 3 --max-time 20 --resolve nas-test.local:443:127.0.0.1 "https://nas-test.local$1" || true
+}
+
+wait_site() {
+  local path=$1 expected=$2 response='' deadline=$((SECONDS + TEST_TIMEOUT))
+  while ((SECONDS < deadline)); do
+    response="$(site_response "$path")"
+    # shellcheck disable=SC2053
+    [[ "$response" == $expected ]] && return 0
+    sleep 2
+  done
+  journalctl -b -n 80 --no-pager -u caddy.service -u authentik.service -u nas-authentik-proxy-outpost.service >&2
+  fail "$path did not answer as expected ($response)"
+}
+
 prime_nasadmin_sudo() {
   local password
   runuser -u nasadmin -- sudo -n -v >/dev/null 2>&1 && return 0
@@ -213,7 +231,7 @@ job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
 job_status=pending job_result=""
 while ((SECONDS < job_deadline)); do
   if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
-    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "$setup_sock" \
+    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "${setup_sock%/*}/capability.sock" \
       "$setup_api/first-start/job" 2>&1)"; then
     job_status="$(jq -er .status <<<"$job_result")"
     [[ "$job_status" == complete || "$job_status" == failed ]] && break
@@ -372,7 +390,32 @@ wait_inactive nas-zfs-unlock.service
 [[ "$(zfs get -H -o value mounted tank/nas)" == "no" ]]
 [[ ! -e /run/nas-secrets/zfs/dataset-key ]]
 
-activate_secrets
+# The lock stops Caddy and Authentik with the protected services. The browser can
+# unlock the NAS only if they come back, and then they may serve nothing else.
+for unit in caddy.service authentik.service nas-authentik-proxy-outpost.service nas-unlock-api.service; do
+  wait_active "$unit"
+done
+wait_site /shares/ '303 https://nas-test.local/unlock/'
+wait_site /unlock/ '30[27] https://*'
+for path in / /cockpit/ /setup/ /identity/if/user/ /identity/api/v3/core/users/ /identity/api/v3/core/users/me/; do
+  [[ "$(site_response "$path")" == '303 https://nas-test.local/unlock/' ]] || \
+    fail "$path is served while the NAS is locked at runtime ($(site_response "$path"))"
+done
+! systemctl is-active --quiet copyparty.service || fail "CopyParty runs while the NAS is locked at runtime"
+pass "a runtime lock leaves only sign-in and the unlock page"
+
+# The service refuses a line end in the password.
+unlock_status="$(printf '%s' "$KEEPASS_PASSWORD" | \
+  curl --silent --show-error --max-time "$(nas_vm_timeout_value secretActivation)" \
+  --unix-socket /run/nas-unlock/unlock.sock --output /tmp/nas-browser-unlock.json --write-out '%{http_code}' \
+  -H 'Host: nas-test.local' -H 'Origin: https://nas-test.local' -H 'Remote-User: nasadmin' \
+  -H 'Remote-Groups: nas_admin' -H 'Content-Type: application/octet-stream' --data-binary @- \
+  http://nas-test.local/unlock/api/activate)"
+[[ "$unlock_status" == 200 ]] || {
+  journalctl -b -n 120 --no-pager >&2
+  fail "the browser unlock failed (HTTP $unlock_status): $(cat /tmp/nas-browser-unlock.json)"
+}
+jq -e '.unlocked == true and .locked == false' /tmp/nas-browser-unlock.json >/dev/null
 wait_active nas-protected-services.target
 nas-zfs-mount-check
 [[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
@@ -384,7 +427,9 @@ target_start="$(systemctl show nas-protected-services.target --property=ActiveEn
   fail "protected services started outside the unlock and mount-guard ordering"
 # Nothing here starts the applications: activation has to bring them back.
 wait_active copyparty.service
-pass "nas-zfs-lock and secret reactivation complete a full lock/unlock cycle"
+wait_site /shares/ '30[27] https://*'
+! journalctl -b --quiet --no-pager _PID=1 --grep 'ordering cycle' | grep . || fail "systemd broke an ordering cycle"
+pass "nas-zfs-lock and a browser unlock complete a full lock/unlock cycle"
 
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-encrypted-failed || true
 [[ ! -s /tmp/nas-encrypted-failed ]] || { cat /tmp/nas-encrypted-failed >&2; fail "unexpected failed units remain"; }

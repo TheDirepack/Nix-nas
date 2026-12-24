@@ -66,6 +66,9 @@ type Config struct {
 	CommandMaxOutput       int
 	StorageBin             string
 	SysBlockRoot           string
+	ShadowPath             string
+	// FirstLoginIssue is one of the files that agetty prints on a console.
+	FirstLoginIssue string
 }
 
 func envString(name, fallback string) string {
@@ -131,6 +134,8 @@ func ConfigFromEnv() (Config, error) {
 		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
 		SysBlockRoot:           "/sys/dev/block",
+		ShadowPath:             "/etc/shadow",
+		FirstLoginIssue:        "/run/issue.d/90-nas-first-login.issue",
 	}, nil
 }
 

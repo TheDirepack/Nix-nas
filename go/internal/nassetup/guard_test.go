@@ -346,13 +346,13 @@ func TestVerifyOrCreateDatabaseMapsArguments(t *testing.T) {
 			var adminSeen bool
 			s.VerifyDatabase = func(db *setupkp.Database, m setupkp.Mode, _ secret.KeePassPassword, admin *secret.Secret, d setupkp.DatasetEncryption) (setupkp.Result, error) {
 				seen, mode, dataset, adminSeen = db, m, d, admin != nil
-				return setupkp.Result{Name: "created"}, nil
+				return setupkp.Result{Name: "created", Kept: "/kept"}, nil
 			}
 			admin := newSecret("administrator-password")
 			got, err := s.verifyOrCreateDatabase(keepassPassword(t, "correct horse battery staple"), tc.create, &admin)
 			mustOK(t, err)
-			if got != "created" || mode != tc.wantMode || dataset != tc.wantData || !adminSeen {
-				t.Fatalf("%q %v %v", got, mode, dataset)
+			if got != (databaseResult{"created", "/kept"}) || mode != tc.wantMode || dataset != tc.wantData || !adminSeen {
+				t.Fatalf("%+v %v %v", got, mode, dataset)
 			}
 			if seen.Path.String() != s.Cfg.KeepassDatabase || seen.Owner.String() != "nasadmin" || (tc.keyFile != "") != (seen.KeyFile != nil) {
 				t.Fatalf("%+v", seen)

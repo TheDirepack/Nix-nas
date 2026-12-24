@@ -287,8 +287,6 @@ def expected_route(baseline: dict) -> list[str]:
         "caddy-project",
         "--identity-headers",
         "/etc/nas-control/identity-headers.json",
-        "--probe-policy",
-        "/etc/nas-control/proxy-probes.caddy",
         input_text=json.dumps(effective),
     ).splitlines()
     first = next(index for index, line in enumerate(lines) if line.startswith("  @"))

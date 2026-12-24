@@ -3,6 +3,7 @@ package nasstate
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/user"
 	"strconv"
@@ -140,7 +141,11 @@ func (m *Manager) stateTempDir(prefix string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return directory, func() { removeTree(directory) }, nil
+	return directory, func() {
+		if err := removeTree(directory); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: a private copy of the state remains in %s: %v\n", directory, err)
+		}
+	}, nil
 }
 
 func (m *Manager) secureRollbackRoot() error {

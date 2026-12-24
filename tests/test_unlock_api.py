@@ -303,6 +303,28 @@ class UnlockApiTests(unittest.TestCase):
                 self.assertEqual(status, expected)
         self.assertEqual(self.fixture.log(), [])
 
+    def test_no_refusal_or_failure_logs_or_returns_the_body(self) -> None:
+        secret = "synthetic-credential"
+        cookie = {"Cookie": f"authentik_proxy_1a2b3c4d={secret}", "Authorization": f"Bearer {secret}"}
+        for headers, raw, expected in (
+            ({}, secret.encode(), 401),
+            ({"Content-Type": "text/plain"}, secret.encode(), 415),
+            ({"Origin": "https://other.example.test"}, secret.encode(), 403),
+            ({"Remote-Groups": "nas_users"}, secret.encode(), 403),
+            ({}, secret.encode() + b"\n", 400),
+            ({}, secret.encode() * 400, 400),
+        ):
+            with self.subTest(expected=expected, headers=headers):
+                status, body, _ = self.request("POST", "/unlock/api/activate", headers={**cookie, **headers}, raw=raw)
+                self.assertEqual(status, expected)
+                self.assertNotIn(secret, json.dumps(body))
+        self.process.terminate()
+        self.process.wait(timeout=10)
+        assert self.process.stderr is not None
+        journal = self.process.stderr.read().decode()
+        self.assertIn("unlock attempt by Authentik user", journal)
+        self.assertNotIn(secret, journal)
+
     def test_missing_content_length_and_chunked_bodies_are_refused(self) -> None:
         connection = UnixHTTPConnection(str(self.socket_path))
         connection.putrequest("POST", "/unlock/api/activate", skip_host=True)

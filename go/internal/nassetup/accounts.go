@@ -413,7 +413,7 @@ func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error
 		}
 	}
 	command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
-	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser)
+	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser, s.Cfg.FirstLoginIssue)
 	if _, err := s.runRoot(command, RunOpts{}); err != nil {
 		return adminState{}, err
 	}

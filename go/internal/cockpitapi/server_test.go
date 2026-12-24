@@ -97,6 +97,9 @@ func exchange(t *testing.T, socket, method, target string, headers map[string]st
 	if host == "" {
 		host = "setup"
 	}
+	if path, _, _ := strings.Cut(target, "?"); capabilitySurface.serves(path) {
+		socket = filepath.Join(filepath.Dir(socket), capabilitySocketName)
+	}
 	lines := []string{method + " " + target + " HTTP/1.0", "Host: " + host}
 	if method == "POST" {
 		lines = append(lines, fmt.Sprintf("Content-Length: %d", len(body)))
@@ -169,7 +172,7 @@ func TestServerReplacesAStaleSocketButNotAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = first.http.Close()
+	_ = first.Close()
 	second, err := env.app.NewServer(stale)
 	if err != nil {
 		t.Fatalf("stale socket not replaced: %v", err)
@@ -251,6 +254,64 @@ func TestRequestFramingRejectsAbusiveBodies(t *testing.T) {
 	}
 	if len(env.host.calls) != 0 {
 		t.Fatalf("rejected framing reached a subprocess: %v", env.host.calls)
+	}
+}
+
+// Anyone can reach the capability surface through Caddy, so its requests must
+// neither hold a connection nor take one from the signed-in administrator.
+func TestCapabilitySurfaceCannotStarveTheForwardAuthenticatedOne(t *testing.T) {
+	env := newTestEnv(t)
+	env.app.Cfg.MaxConnections = 2
+	_, socket := liveServer(t, env)
+	public := filepath.Join(filepath.Dir(socket), capabilitySocketName)
+	for i := 0; i < 2; i++ {
+		conn, err := net.Dial("unix", public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := rawExchange(t, socket, "GET /setup/api/unknown HTTP/1.0\r\n\r\n"); !strings.Contains(got, "404") {
+		t.Fatalf("held capability connections reached the other surface: %q", got)
+	}
+}
+
+func TestCapabilityRequestsAreDecidedFromTheirHead(t *testing.T) {
+	env := newTestEnv(t)
+	job := jobID("a")
+	env.writeJob(t, job.String(), "complete")
+	env.completedPrepared(t)
+	valid := capabilityHeader + ": " + issue(t, env, job.String()) + "\r\n"
+	_, socket := liveServer(t, env)
+	public := filepath.Join(filepath.Dir(socket), capabilitySocketName)
+	release, err := env.app.submissionGuard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for name, test := range map[string]struct{ socket, request, status string }{
+		"no capability":        {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n{", "401"},
+		"chunked, none":        {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", "401"},
+		"poll, none":           {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "401"},
+		"body":                 {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 2\r\n\r\n", "400"},
+		"chunked body":         {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Transfer-Encoding: chunked\r\n\r\n", "400"},
+		"foreign origin":       {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n" + valid + "\r\n", "403"},
+		"method":               {public, "PUT /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 9\r\n\r\n", "405"},
+		"guarded submission":   {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "409"},
+		"route of the other":   {public, "POST /setup/api/first-run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
+		"reboot on the other":  {socket, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
+		"polling on the other": {socket, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// rawExchange returns once the server closed the connection, although
+			// the announced body never arrives.
+			started := time.Now()
+			got := rawExchange(t, test.socket, test.request)
+			if !strings.HasPrefix(got, "HTTP/1.1 "+test.status) || time.Since(started) > 3*time.Second {
+				t.Fatalf("after %v: %q", time.Since(started), got)
+			}
+		})
 	}
 }
 
@@ -856,7 +917,7 @@ func TestCompletedCapabilityAuthorizesRebootWithoutAJobAndIsRevoked(t *testing.T
 	}
 	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: capability.String()}, "{}", "")
+	got := exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: capability.String()}, "", "")
 	if got.status != 200 || got.body["rebooting"] != true {
 		t.Fatalf("%+v", got)
 	}
@@ -1031,7 +1092,7 @@ func TestRebootRevokesCapabilitiesAndClearsActiveJob(t *testing.T) {
 	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
 	_, socket := liveServer(t, env)
 	headers := map[string]string{capabilityHeader: running}
-	if got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "{}", ""); got.status != 400 {
+	if got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "", ""); got.status != 400 {
 		t.Fatalf("reboot before completion: %+v", got)
 	}
 	if tokenJob, ok := lookupJob(env, running); !ok || tokenJob != job.String() {
@@ -1039,7 +1100,7 @@ func TestRebootRevokesCapabilitiesAndClearsActiveJob(t *testing.T) {
 	}
 	env.completedPrepared(t)
 	env.writeJob(t, job.String(), "complete")
-	got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "{}", "")
+	got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "", "")
 	if got.status != 200 || got.body["rebooting"] != true {
 		t.Fatalf("%+v", got)
 	}
@@ -1049,7 +1110,7 @@ func TestRebootRevokesCapabilitiesAndClearsActiveJob(t *testing.T) {
 	if _, ok := lookupJob(env, running); ok {
 		t.Fatal("capability survived the reboot")
 	}
-	if got := exchange(t, socket, "POST", "/setup/api/reboot", nil, "{}", ""); got.status != 401 {
+	if got := exchange(t, socket, "POST", "/setup/api/reboot", nil, "", ""); got.status != 401 {
 		t.Fatalf("reboot without capability: %+v", got)
 	}
 }
@@ -1064,7 +1125,7 @@ func TestCapabilityBytesNeverReachLogs(t *testing.T) {
 	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
 	token := got.body["capability"].(string)
 	exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-	exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: token}, "{}", "")
+	exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: token}, "", "")
 	if len(env.host.logged()) == 0 {
 		t.Fatal("nothing logged")
 	}

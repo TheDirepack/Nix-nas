@@ -7,7 +7,6 @@ fake privileged tools instead.
 
 from __future__ import annotations
 
-import json
 import os
 import pty
 import select
@@ -132,18 +131,6 @@ class RuntimeActivationTests(Base):
         self.assert_ok(self.app.run("activate-stdin"))
         joined = "\n".join(self.app.log())
         self.assertIn("systemctl start nas-protected-services.target", joined)
-        started = [line.split()[-1] for line in self.app.log() if line.startswith("systemctl start")]
-        self.assertNotIn("app-one.service", started)
-        for document in (
-            {"schemaVersion": 2, "startUnits": []},
-            {"schemaVersion": 1, "startUnits": "x.service"},
-            {"schemaVersion": 1, "startUnits": ["--root=/tmp.service"]},
-            {"schemaVersion": 1, "startUnits": [7]},
-        ):
-            with self.subTest(document=document):
-                self.app.v2_state.write_text(json.dumps(document))
-                result = self.app.run("activate-stdin")
-                self.assert_ok(result)
 
     def test_failed_target_start_rolls_back_to_the_previous_tree(self) -> None:
         self.app.seed_live_tree()
@@ -460,6 +447,32 @@ class LifecycleTests(Base):
             self.app.index(f"rm -rf -- {self.app.secret_root}"),
         )
         self.assertFalse(self.app.secret_root.exists())
+
+    def test_stop_and_activation_sweep_what_a_killed_activation_left(self) -> None:
+        staging, transactions = self.app.runtime / "staging", self.app.runtime / "transactions"
+        outside = self.app.root / "outside"
+        outside.mkdir()
+        (outside / "file").write_text("untouched")
+        for command in ("stop", "activate-stdin"):
+            with self.subTest(command=command):
+                left = [
+                    staging / "4711/nas-secrets.1",
+                    transactions / "transaction.1/new",
+                    transactions / "transaction.2/retired",
+                ]
+                kept = transactions / "transaction.3/previous"
+                for tree in (*left, kept):
+                    tree.mkdir(parents=True, exist_ok=True)
+                    (tree / "key").write_text("left behind")
+                (staging / "link").symlink_to(outside)
+                (transactions / "transaction.4").symlink_to(outside)
+                result = self.app.run(command, stdin=KEEPASS + "\n" if command != "stop" else "")
+                self.assert_ok(result)
+                self.assertEqual([tree for tree in left if tree.exists()], [])
+                self.assertEqual((kept / "key").read_text(), "left behind")
+                self.assertIn(f"sudo rm -rf -- {kept.parent}", result.stderr)
+                self.assertNotIn("transaction.1", result.stderr)
+                self.assertEqual((outside / "file").read_text(), "untouched")
 
     def test_stop_after_setup_brings_the_locked_sign_in_page_back(self) -> None:
         start = (

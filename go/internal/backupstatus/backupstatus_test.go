@@ -169,6 +169,7 @@ func newFixture(t *testing.T, root string, overrides map[string]any) *fixture {
 		"localRepository": "/tank/backups/restic-system", "repositoryFile": f.repository,
 		"replicationTarget": "", "restoreVerification": true,
 		"zfsPool": "tank", "zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
+		"runtimeState": filepath.Join(root, "runtime-state.json"),
 	}
 	for key, value := range overrides {
 		f.policy[key] = value
@@ -510,7 +511,7 @@ func TestLegacyResultsAreUsableButCannotAcknowledgeOutstandingAttempts(t *testin
 	aID := strings.Repeat("a", 32)
 	for _, ids := range [][2]any{{nil, nil}, {nil, aID}, {aID, nil}, {"", ""}} {
 		attempt := map[string]any{"startedAt": "2026-11-09T03:00:00+00:00", "repository": fingerprint}
-		record := map[string]any{"startedAt": attempt["startedAt"], "repository": fingerprint, "finishedAt": "2026-11-10T03:00:00+00:00", "result": "success"}
+		record := map[string]any{"startedAt": attempt["startedAt"], "repository": fingerprint, "finishedAt": "2026-11-09T03:00:00+00:00", "result": "success"}
 		if ids[0] != nil {
 			attempt["runId"] = ids[0]
 		}
@@ -1021,4 +1022,110 @@ func TestMain(m *testing.M) {
 	// The recorded runs in these tests end on this day.
 	now = func() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC) }
 	os.Exit(m.Run())
+}
+
+func (f *fixture) evidence(want map[string]string) map[string]map[string]any {
+	f.t.Helper()
+	value := f.status()
+	got := value["evidence"].(map[string]any)
+	if got["replacementHostVerified"] != "unknown" {
+		f.t.Errorf("no observation of this host proves a replacement host: %v", got)
+	}
+	for key, answer := range want {
+		if got[key] != answer {
+			f.t.Errorf("%s = %v, want %s", key, got[key], answer)
+		}
+	}
+	return rowsOf(value)
+}
+
+func TestEvidenceIsAnsweredOneByOne(t *testing.T) {
+	for _, tc := range []struct{ name, repository, independent string }{
+		{"network", "b2:bucket:nas", "yes"},
+		{"this host", "rest:http://127.0.0.1:8000/nas", "no"},
+		{"system disk", "/var/lib/restic", "no"},
+		{"same pool", "/tank/backups/restic", "no"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "", nil)
+			f.setRepository(tc.repository)
+			f.evidence(map[string]string{"configured": "yes", "successful": "unknown", "current": "unknown", "restoreVerified": "unknown"})
+			f.mustRun(success(), "record", "backup")
+			f.mustRun(success(), "record", "restore-verify")
+			rows := f.evidence(map[string]string{"configured": "yes", "successful": "yes", "current": "yes",
+				"independent": tc.independent, "restoreVerified": "yes"})
+			if state := map[string]string{"yes": "ok", "no": "attention"}[tc.independent]; rows["independent-copy"]["state"] != state {
+				t.Errorf("independent copy: %v", rows["independent-copy"])
+			}
+			if ok := f.status()["ok"]; ok != (tc.independent == "yes") {
+				t.Errorf("ok = %v", ok)
+			}
+		})
+	}
+	f := newFixture(t, "", nil) // its repository file does not exist
+	f.evidence(map[string]string{"configured": "unknown", "independent": "unknown", "current": "unknown"})
+}
+
+func TestAFailedRecordingIsNeverReadAsSuccess(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	policy := f.loaded()
+	mustRecord(t, policy, "backup", success(), utc(2026, 11, 8, 3, 0, 0, 0))
+	mustAttempt(t, policy, "backup", utc(2026, 11, 9, 3, 0, 0, 0))
+	// ExecStopPost could not write its result.
+	records := filepath.Join(f.root, "records")
+	if err := os.Rename(records, records+".away"); err != nil {
+		t.Fatal(err)
+	}
+	f.write(records, "not a directory")
+	if code, _, _ := f.run(success(), "record", "backup"); code == 0 {
+		t.Fatal("the failed recording was not reported")
+	}
+	if err := errors.Join(os.Remove(records), os.Rename(records+".away", records)); err != nil {
+		t.Fatal(err)
+	}
+	f.evidence(map[string]string{"successful": "unknown", "current": "unknown"})
+}
+
+func TestAgeNeedsAPlausibleClock(t *testing.T) {
+	for finished, want := range map[time.Time]string{
+		utc(2026, 11, 9, 3, 0, 0, 0):  "yes",
+		utc(2026, 11, 5, 3, 0, 0, 0):  "no",
+		utc(2026, 11, 20, 3, 0, 0, 0): "unknown",
+	} {
+		f := newFixture(t, "", nil)
+		f.setRepository("b2:bucket:nas")
+		mustRecord(t, f.loaded(), "backup", success(), finished)
+		rows := f.evidence(map[string]string{"successful": "yes", "current": want})
+		if rows["last-backup"]["state"] != "ok" || rows["backup-age"]["summary"] != map[string]string{"yes": "Yes", "no": "No", "unknown": "Unknown"}[want] {
+			t.Errorf("%s: %v", finished, rows)
+		}
+	}
+}
+
+func TestCleanupThatAnEarlierRunLeftIsReported(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	policy := f.loaded()
+	state := filepath.Join(f.root, "runtime-state.json")
+	if row := rowsOf(f.status())["cleanup"]; row != nil {
+		t.Fatalf("nothing remains, but: %v", row)
+	}
+	f.write(state, `{"schemaVersion":1,"snapshots":[{"dataset":"tank/a","name":"nas-v2-restic-1-1"}],"nativeDumps":[]}`)
+	row := rowsOf(f.status())["cleanup"]
+	if row["summary"] != "Incomplete" || !strings.Contains(row["detail"].(string), "tank/a@nas-v2-restic-1-1") {
+		t.Fatalf("row = %v", row)
+	}
+	mustAttempt(t, policy, "backup", time.Time{})
+	if row := rowsOf(f.status())["cleanup"]; row != nil {
+		t.Fatalf("a running backup owns its snapshots: %v", row)
+	}
+	mustRecord(t, policy, "backup", success(), time.Time{})
+	if rowsOf(f.status())["cleanup"]["summary"] != "Incomplete" {
+		t.Fatal("the leftover disappeared with the run")
+	}
+	f.write(state, "{broken")
+	if row := rowsOf(f.status())["cleanup"]; row["summary"] != "Blocked" || row["state"] != "attention" {
+		t.Fatalf("row = %v", row)
+	}
 }

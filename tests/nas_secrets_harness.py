@@ -229,8 +229,6 @@ class Appliance:
         self.boot.mkdir(parents=True)
         self.setup_state = self.root / "var/lib/nas-setup/state.json"
         self.setup_state.parent.mkdir(parents=True)
-        self.v2_state = self.root / "run/nas-control/systemd-reconciled.json"
-        self.v2_state.parent.mkdir(parents=True)
         for name, text in (
             ("keepassxc-cli", FAKE_KEEPASS),
             ("sudo", FAKE_SUDO),
@@ -256,7 +254,6 @@ class Appliance:
                     "lockFile": str(self.root / "nas-secrets.lock"),
                     "setupState": str(self.setup_state),
                     "protectedTarget": "nas-protected-services.target",
-                    "v2SystemdState": str(self.v2_state),
                     "bootstrapAuthentikDir": str(self.boot),
                     "authentikRuntimeEnvironmentFile": str(self.authentik_run / "environment"),
                     "authentikUnlockedEnvironmentFile": str(self.authentik_run / "unlocked-environment"),

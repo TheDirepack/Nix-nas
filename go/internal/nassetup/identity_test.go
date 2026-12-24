@@ -466,7 +466,7 @@ func TestFinalizingLocalAdministratorRemovesBootstrapAndPersistsOnlyUsername(t *
 		t.Fatalf("retirement %v", retirement)
 	}
 	if !hasInfix(cleanup, "--property=ProtectHome=no") || !hasInfix(cleanup, "--property=ReadWritePaths=/home") ||
-		strings.Join(cleanup[len(cleanup)-6:], " ") != "rm --recursive --force --one-file-system -- /home/akadmin" {
+		strings.Join(cleanup[len(cleanup)-7:], " ") != "rm --recursive --force --one-file-system -- /home/akadmin /run/first-login.issue" {
 		t.Fatalf("cleanup %v", cleanup)
 	}
 }
@@ -481,7 +481,7 @@ func TestFinalizingCleansAPartialBootstrapRetirement(t *testing.T) {
 	}
 	_, err := s.finalizeLocalAdministrator(mustUser(t, "nasadmin"))
 	mustOK(t, err)
-	if len(runner.calls) != 4 || runner.findLine("userdel") != nil || !strings.HasSuffix(runner.calls[3].line(), "/home/akadmin") {
+	if len(runner.calls) != 4 || runner.findLine("userdel") != nil || !strings.HasSuffix(runner.calls[3].line(), "/home/akadmin /run/first-login.issue") {
 		t.Fatalf("%v", runner.lines())
 	}
 }

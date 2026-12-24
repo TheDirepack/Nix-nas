@@ -213,11 +213,10 @@ func (m *Manager) extractUnverified(bundle, destination string) error {
 		return causedErrorf(err, "unable to extract state member %s: %v", name, err)
 	})
 	if walkErr != nil {
-		extraction.Abort()
 		if errors.Is(walkErr, errStreamLimit) {
-			return readFailure(walkErr)
+			walkErr = readFailure(walkErr)
 		}
-		return walkErr
+		return errors.Join(walkErr, extraction.Abort())
 	}
 	if err := extraction.Commit(); err != nil {
 		return causedErrorf(err, "%s", err.Error())

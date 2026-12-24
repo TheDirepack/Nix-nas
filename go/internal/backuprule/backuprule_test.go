@@ -42,3 +42,32 @@ func TestDecisions(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotNameGrammar(t *testing.T) {
+	for name, want := range map[string]bool{
+		"nas-v2-restic-1798000000000000000-4194304": true,
+		"nas-v2-restic-1-1":                         true,
+		"nas-v2-restic-":                            false,
+		"nas-v2-restic-1":                           false,
+		"nas-v2-restic-1-":                          false,
+		"nas-v2-restic--1":                          false,
+		"nas-v2-restic-01-1":                        false,
+		"nas-v2-restic-1-1-1":                       false,
+		"nas-v2-restic-1-1 ":                        false,
+		"nas-v2-restic-keep":                        false,
+		"nas-v2-restic-111111111111111111111-1":     false,
+		"autosnap_2026-12-24_00:00:00_daily":        false,
+	} {
+		if SnapshotName(name) != want {
+			t.Errorf("SnapshotName(%q) = %v", name, !want)
+		}
+		if got, ok := OwnSnapshot("tank/data@"+name, "tank/data"); ok != want || (ok && got != name) {
+			t.Errorf("OwnSnapshot(%q) = %q, %v", name, got, ok)
+		}
+	}
+	for _, reference := range []string{"tank/data/x@nas-v2-restic-1-1", "tank/data#nas-v2-restic-1-1", "tank/data", "tank@nas-v2-restic-1-1"} {
+		if _, ok := OwnSnapshot(reference, "tank/data"); ok {
+			t.Errorf("%q accepted", reference)
+		}
+	}
+}

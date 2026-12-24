@@ -47,7 +47,8 @@ The bundled flow writes `attributes.nasSyncthingDevices` for the authenticated a
 
 - Client-provided `Remote-*` and `X-Authentik-*` headers are removed.
 - Authentik login and outpost callback paths bypass forward-auth recursion.
-- Backend listeners remain loopback/Unix-socket scoped where practical.
+- Backend listeners remain loopback/Unix-socket scoped where practical. Loopback listeners without a login admit only the service users that need them.
+- The Authentik session cookies never reach an application.
 - Caddy route authorization and upstream application authorization remain independent layers.
 
 ## Managed Services V2 authorization
@@ -79,7 +80,7 @@ A Restic repository on the same ZFS pool is not an independent disaster backup. 
 
 ## Locked-state recovery boundary
 
-While the protected stack is locked, no browser management endpoint is exposed. After setup, Caddy serves only Authentik sign-in and the `/unlock/` page and API. Both require forward-auth and `nas_admin` membership. Authentik runs on a per-boot signing key, and its user and admin interfaces redirect to `/unlock/`. Cockpit, CopyParty, and managed applications remain unavailable until `nas-secrets activate` succeeds.
+While the protected stack is locked, no browser management endpoint is exposed. After setup, Caddy serves only Authentik sign-in and the `/unlock/` page and API. Both require forward-auth and `nas_admin` membership. Authentik runs on a per-boot signing key, answers only on the paths a sign-in needs, and redirects its user and admin interfaces and the rest of its API to `/unlock/`. Cockpit, CopyParty, and managed applications remain unavailable until `nas-secrets activate` succeeds.
 
 `nas-secrets activate` reads the KeePass password from standard input and never stores it in a URL, argument, environment variable, Nix store path, browser storage, or disk file. The browser path reaches it through `nas-unlock-api`, a root Unix socket that only Caddy can connect to. It accepts one password as the raw body of a same-origin request, runs one attempt at a time with exponential backoff, and logs the Authentik user. Cockpit does not collect the KeePass password.
 

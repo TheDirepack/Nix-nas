@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import http.client
-import json
 import pathlib
 import socket
 import subprocess
@@ -10,14 +9,13 @@ import tempfile
 import time
 import unittest
 
-from test_caddy_locked_notice import BOOTSTRAP_NIX, ROOT, nix_string
-from test_v2_caddy_validate import _caddy_binary
+from tests.caddy_site import BOOTSTRAP_NIX, appliance_site, caddy_binary, nix_string
 
 
 class SetupAdministratorGateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.caddy = _caddy_binary()
+        cls.caddy = caddy_binary()
         if cls.caddy is None:
             raise unittest.SkipTest("caddy binary not available")
 
@@ -36,53 +34,9 @@ class SetupAdministratorGateTests(unittest.TestCase):
         static = root / "share/nas-portal-wizard"
         static.mkdir(parents=True)
         (static / "index.html").write_text("setup wizard")
-        helpers = (ROOT / "modules/nas/internal/caddy-helpers.nix").read_text()
-        forward_auth = nix_string(helpers, "caddyForwardAuth =")
-        identity_headers = json.loads((ROOT / "services/nas_policy/identity-headers.json").read_text())
-        forward_auth = forward_auth.replace(
-            '${args.lib.concatMapStringsSep "\\n" (header: "request_header -${header}") identityHeaders}',
-            "\n".join(f"request_header -{header}" for header in identity_headers),
-        )
-        forward_auth = forward_auth.replace("${toString authentikOutpostPort}", str(auth_port))
-        forward_auth = forward_auth.replace("${authentikOutpostPath}", "/outpost.goauthentik.io/auth/caddy")
-        cookie_headers = nix_string(helpers, "authentikCookieHeaders =")
-        policy = helpers.split('authentikCsp = "', 1)[1].split('";\n', 1)[0]
-        policy = policy.replace('${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}', "").strip()
-        proxy = nix_string(helpers, "proxy =").replace("${csrf}", "")
-        routes = nix_string(helpers.split("proxy =", 1)[1].split("'';", 1)[1], "in").replace("${proxy}", proxy)
-        page = nix_string(helpers, "adminPage =")
-        cockpit = {
-            "${name}": "cockpit",
-            "${upstream}": f"127.0.0.1:{backend_port}",
-            "${directives}": "",
-            "${proxy}": "",
-        }
-        for key, value in cockpit.items():
-            page = page.replace(key, value)
-        source = BOOTSTRAP_NIX.read_text()
-        bootstrap = nix_string(source, 'writeShellScript "bootstrap-caddyfile-gen"')
+        bootstrap = nix_string(BOOTSTRAP_NIX.read_text(), 'writeShellScript "bootstrap-caddyfile-gen"')
         bootstrap = bootstrap.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
-        substitutions = {
-            '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
-            "${caddyGlobalOptions}": "{\n admin off\n auto_https off\n}",
-            "https://${siteHost}": f"http://127.0.0.1:{self.port}",
-            "${caddySiteHeaders}": "",
-            "${caddyForwardAuth}": forward_auth,
-            "${authentikRoutes { }}": routes,
-            "${authentikCookieHeaders}": cookie_headers,
-            "${builtins.toJSON authentikCsp}": json.dumps(policy),
-            "${cfg.identity.authentikPath}": "/identity/",
-            '${args.lib.removeSuffix "/" cfg.identity.authentikPath}': "/identity",
-            "${toString authentikPort}": str(auth_port),
-            "${toString authentikOutpostPort}": str(auth_port),
-            "${adminGroupPattern}": helpers.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
-            "${firstRunWizardStatic}": str(root),
-            "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
-            "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
-        }
-        for key, value in substitutions.items():
-            bootstrap = bootstrap.replace(key, value)
-        self.assertNotIn("${", bootstrap)
+        bootstrap = appliance_site(bootstrap, port=self.port, auth_port=auth_port, backend_port=backend_port, root=root)
         auth = (
             f"http://127.0.0.1:{auth_port} {{\n route {{\n"
             " @anonymous header X-Test-Anonymous yes\n respond @anonymous 401\n"
@@ -124,10 +78,18 @@ class SetupAdministratorGateTests(unittest.TestCase):
         self.process.terminate()
         self.process.wait(timeout=5)
 
-    def request(self, path: str, *, groups: str = "nas_users", method: str = "GET", **headers: str) -> int:
+    def request(
+        self,
+        path: str,
+        *,
+        groups: str = "nas_users",
+        method: str = "GET",
+        body: bytes | str | None = None,
+        **headers: str,
+    ) -> int:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
         try:
-            connection.request(method, path, headers={"X-Test-Groups": groups, **headers})
+            connection.request(method, path, body, headers={"X-Test-Groups": groups, **headers})
             response = connection.getresponse()
             response.read()
             return response.status
@@ -219,6 +181,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path, method=method, **{"X-Test-Anonymous": "yes"}), 200)
+
+    def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
+        administrator = {"groups": "nas_admin", "method": "POST"}
+        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * 128 * 1024, **administrator), 200)
+        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
+        self.assertEqual(self.request("/setup/api/reboot", method="POST", body=b"{}"), 413)
 
 
 if __name__ == "__main__":

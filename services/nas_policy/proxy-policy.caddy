@@ -1,0 +1,32 @@
+# Rules every Caddy site of the appliance shares. This file is loaded at the top
+# level of the Caddyfile, before the first site and the generated routes.
+
+&(nas_probe) {
+  respond 405
+}
+
+(nas_site_policy) {
+  @nas_probe expression `{method} == "TRACE" || {method} == "TRACK" || ({method} == "OPTIONS" && {header.Max-Forwards} != "")`
+  # Caddy sorts handle blocks with one path before those without. Only a
+  # directive that sorts before handle answers a probe on every route.
+  invoke @nas_probe nas_probe
+
+  # What a backend learns about the original request comes from Caddy alone.
+  request_header -Forwarded
+  request_header -X-Forwarded-*
+  request_header -X-Original-*
+  request_header -X-Real-Ip
+  request_header -X-Rewrite-Url
+  # CGI and WSGI backends read Remote_User as Remote-User.
+  request_header -Remote_*
+  request_header -X_Authentik_*
+  request_header -X_Forwarded_*
+  request_header -X_Original_*
+  request_header -X_Real_Ip
+}
+
+# Authentik's cookies sign the browser in everywhere, so an application must not
+# see them. The other cookies stay as they are.
+(nas_strip_session) {
+  request_header Cookie `^(?:[ \t]*authentik_[^;]*(?:;[ \t]*|$))+|;[ \t]*authentik_[^;]*` ""
+}

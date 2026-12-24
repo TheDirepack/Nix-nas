@@ -20,8 +20,8 @@ case "$1" in
 esac
 `)
 	policy := writeProjectionFixture(t, root, "probes", "respond /health 200\n")
-	projectionOutput(t, 0, "(nas_v2_managed_paths) {}", "caddy-validate", "--binary", validator, "--probe-policy", policy)
-	projectionOutput(t, 1, "invalid", "caddy-validate", "--binary", validator, "--probe-policy", policy, "--lan-host", "invalid host")
+	projectionOutput(t, 0, "(nas_v2_managed_paths) {}", "caddy-validate", "--binary", validator, "--proxy-policy", policy)
+	projectionOutput(t, 1, "invalid", "caddy-validate", "--binary", validator, "--proxy-policy", policy, "--lan-host", "invalid host")
 	projectionOutput(t, 0, "<domain/>", "vm-validate", "--binary", validator)
 	projectionOutput(t, 1, "<domain/>", "vm-validate", "--binary", "relative")
 	files := map[string][]byte{"units/app.target": []byte("[Unit]\n"), "containers/app.container": []byte("[Container]\n"), "vm/demo.xml": []byte("<domain/>")}

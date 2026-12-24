@@ -45,6 +45,10 @@ func TestPlanOrdersEveryRoute(t *testing.T) {
 							len(position[RemoveHeader]) != remove || len(position[StaticHeader]) != static {
 							t.Fatalf("%+v: counts %v", shape, position)
 						}
+						if session := position[StripSession]; len(session) != 1 || session[0] >= position[Proxy][0] ||
+							auth == Identity && session[0] <= position[ForwardAuth][0] {
+							t.Fatalf("%+v: the session is dropped at %v in %v", shape, session, plan)
+						}
 						if auth != Identity {
 							for _, kind := range []Kind{ForwardAuth, DenyWithoutIdentity, DenyWithoutCapability, SetRemoteHeaders} {
 								if len(position[kind]) != 0 || !slices.Equal(position[StripIdentity], []int{0}) {

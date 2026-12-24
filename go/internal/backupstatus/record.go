@@ -138,11 +138,11 @@ func newRunID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func timestamp(now time.Time) string {
-	if now.IsZero() {
-		now = time.Now()
+func timestamp(at time.Time) string {
+	if at.IsZero() {
+		at = now()
 	}
-	return now.UTC().Format(time.RFC3339)
+	return at.UTC().Format(time.RFC3339)
 }
 
 func optional(value string, ok bool) *string {

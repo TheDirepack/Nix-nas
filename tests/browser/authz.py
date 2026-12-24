@@ -1252,6 +1252,7 @@ def main() -> int:
         RouteExpectation("/victoriametrics/", True),
         RouteExpectation("/cockpit/", True),
         RouteExpectation("/shares/admin/", True),
+        RouteExpectation("/shares/dav/shares/admin/", True),
         RouteExpectation("/vault/admin/", True),
     ]
     run_account(

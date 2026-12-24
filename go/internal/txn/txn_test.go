@@ -473,7 +473,7 @@ func TestCommitCleanupFailureKeepsNewTreeAuthoritative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := w.p("previous").String()
+	prev := w.p("retired").String()
 	w.fs.failRm = func(p string) bool { return p == prev }
 	done, cerr := sw.Commit(context.Background())
 	if cerr == nil || done.Phase() != PhaseCommitCleanupFailed {
