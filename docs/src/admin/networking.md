@@ -13,7 +13,7 @@ Interfaces not listed in `nas.trustedInterfaces` remain fail-closed by default.
 | Authentik | `https://<nas-hostname>.local/identity/` |
 | CopyParty | `https://<nas-hostname>.local/shares/` |
 | CopyParty WebDAV | `https://<nas-hostname>.local/shares/dav/` |
-| Native CopyParty share links | `https://<nas-hostname>.local/share/` |
+| Native CopyParty share links | `https://<nas-hostname>.local/shares/s/` |
 
 Every interface is a path on one hostname. Set `nas.identity.publicHost` to
 change it, for example to a DNS name or to `name:port` when a router forwards
@@ -27,8 +27,7 @@ reports `route-auth`. The application then signs its users in itself
 on-demand application needs `mode: identity` and therefore a path.
 
 Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
-route. CopyParty share links stay at `/share/` because CopyParty requires its
-share folder at the top level.
+route.
 
 ## Locked-state recovery
 

@@ -807,7 +807,7 @@ done
 wait_active nas-identity-sync.timer
 [[ -S /run/copyparty/http.sock ]] || fail "CopyParty Unix socket is missing"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
-copyparty_code="$(http_code --unix-socket /run/copyparty/http.sock http://localhost/)"
+copyparty_code="$(http_code --unix-socket /run/copyparty/http.sock http://localhost/shares/)"
 case "$copyparty_code" in
   200|301|302|303|307|308|401|403) : ;;
   *) fail "CopyParty backend returned HTTP $copyparty_code" ;;
@@ -954,6 +954,40 @@ for expected in \
 done
 [[ -d /tank/shares/users/no-folder ]] || fail "CopyParty did not create the folder of a new user"
 rm -rf -- /tank/shares/users/never-signed-in /tank/shares/admin/private.txt
+
+# A share link opens its files for everyone, and nothing else for anyone.
+# CopyParty bans an address after nine refusals, so this asks for few.
+copyparty_as_alice() {
+  curl --silent --show-error --fail-with-body --max-time 20 --unix-socket /run/copyparty/http.sock \
+    -H 'Remote-User: alice' -H 'Remote-Groups: application.copyparty.files' "$@"
+}
+share_code() {
+  http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "${@:2}" "https://$PUBLIC_HOST/shares/s/$1"
+}
+printf 'shared\n' > /tank/shares/users/alice/vm-shared.txt
+printf 'private\n' > /tank/shares/users/alice/vm-private.txt
+chown copyparty:copyparty /tank/shares/users/alice/vm-{shared,private}.txt
+for share in 'vm-open|' 'vm-password|vm-share-secret'; do
+  created="$(jq -cn --arg key "${share%%|*}" --arg password "${share#*|}" \
+    '{k: $key, vp: ["/shares/users/alice/vm-shared.txt"], pw: $password, exp: "", perms: ["read"]}' |
+    copyparty_as_alice -H "Host: $PUBLIC_HOST" -H 'Content-Type: application/json' --data-binary @- 'http://localhost/shares/?share')"
+  [[ "$created" == "created share: http"*"://$PUBLIC_HOST/shares/s/${share%%|*}/vm-shared.txt"* ]] ||
+    fail "CopyParty did not create the share ${share%%|*}: $created"
+done
+[[ "$(share_code vm-open/vm-shared.txt)" == 200 ]] || fail "a share link does not open its file"
+[[ "$(share_code vm-open/vm-private.txt -H 'Remote-User: alice' -H 'Remote-Groups: nas_admin')" == 404 ]] ||
+  fail "a share link opens a file that was not shared"
+[[ "$(share_code vm-password/vm-shared.txt)" == 403 ]] || fail "a share with a password opens without it"
+[[ "$(share_code vm-password/vm-shared.txt --user x:vm-share-secret)" == 200 ]] || fail "a share does not take its password"
+[[ "$(share_code ../.cpr/w/browser.css --path-as-is)" == 200 ]] || fail "the page of a share link has no style sheet"
+# Without an earlier end, the new one takes effect at once.
+copyparty_as_alice -X POST 'http://localhost/shares/?skey=vm-open&eshare=t0' >/dev/null
+[[ "$(share_code vm-open/vm-shared.txt)" == 403 ]] || fail "an expired share link still opens its file"
+for share in vm-open vm-password; do
+  copyparty_as_alice -X POST "http://localhost/shares/?skey=$share&eshare=rm" >/dev/null
+done
+rm -f -- /tank/shares/users/alice/vm-{shared,private}.txt
+pass "share links work without a sign-in and stay within their files"
 
 # The Bitwarden apps start their sign-in without a browser session. The redirect
 # proves that Vaultwarden reached its Authentik provider over the public name.

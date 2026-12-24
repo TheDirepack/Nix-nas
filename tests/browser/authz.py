@@ -986,7 +986,7 @@ def native_share_response(origin: str) -> dict[str, Any]:
             _PinnedHTTPSHandler(browser_address, ssl._create_unverified_context()),
         )
         headers["Host"] = parsed.netloc
-    request = urllib.request.Request(request_origin + "/share/not-a-real-token", headers=headers)
+    request = urllib.request.Request(request_origin + "/shares/s/not-a-real-token", headers=headers)
     context = ssl._create_unverified_context()
     try:
         response_context = (
@@ -1252,7 +1252,7 @@ def main() -> int:
         RouteExpectation("/victoriametrics/", True),
         RouteExpectation("/cockpit/", True),
         RouteExpectation("/shares/admin/", True),
-        RouteExpectation("/shares/dav/shares/admin/", True),
+        RouteExpectation("/shares/dav/admin/", True),
         RouteExpectation("/vault/admin/", True),
     ]
     run_account(

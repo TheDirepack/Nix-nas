@@ -132,7 +132,8 @@ func newHost(t *testing.T) *host {
 	t.Cleanup(route.Close)
 	h.Management = route.Listener.Addr().String()
 	h.write("ca.crt", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: route.Certificate().Raw})))
-	h.listen("copyparty.sock", ok)
+	// CopyParty serves everything below this address.
+	h.listen("copyparty.sock", http.StripPrefix("/shares/", ok))
 	h.listen("cockpit.sock", ok)
 
 	// The lock belongs to this test, not to the machine.
