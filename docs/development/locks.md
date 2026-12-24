@@ -27,7 +27,7 @@ A command that runs inside an operation does not take the lock again. It proves 
 2. A child finds the token. `ValidateCoordinationToken` admits it when the lock is held now, the digest matches, and the classes of the parent cover those of the child. The class `appliance` covers all.
 3. The delegation ends when the parent releases the lock or dies. The token then matches nothing, also when a child still runs. A parent must therefore wait for its children.
 
-Never put the token in an argument, a file or a log: every local user can read the arguments of a process. `sudo` drops it unless it is called with `--preserve-env=NAS_OPERATION_COORDINATION_TOKEN`. A systemd unit does not inherit it.
+Never put the token in an argument, a file or a log: every local user can read the arguments of a process. `sudo` keeps it only for the group `wheel` (`security.sudo.extraConfig` in `modules/nas/config/system.nix`). A systemd unit does not inherit it.
 
 ## Exceptions
 

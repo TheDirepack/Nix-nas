@@ -300,7 +300,7 @@ func (s *Setup) runRoot(argv []string, opts RunOpts) (Completed, error) {
 		}
 		return Completed{}, setupErrorf("Privileged setup authorization expired: %s", detail)
 	}
-	return s.run(append([]string{"sudo", "-n", "--preserve-env=" + oplock.CoordinationTokenEnv, "--"}, argv...), opts)
+	return s.run(append([]string{"sudo", "-n", "--"}, argv...), opts)
 }
 
 func (s *Setup) runRootNoninteractive(argv []string, opts RunOpts) (Completed, error) {

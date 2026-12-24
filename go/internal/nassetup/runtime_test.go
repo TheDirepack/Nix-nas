@@ -123,7 +123,7 @@ func TestPrivilegedRunnerBranches(t *testing.T) {
 	runner.calls = nil
 	_, err = s.runRoot([]string{"x"}, RunOpts{})
 	mustOK(t, err)
-	if got := runner.lines(); len(got) != 2 || got[0] != "sudo -n -v" || got[1] != "sudo -n --preserve-env=NAS_OPERATION_COORDINATION_TOKEN -- x" {
+	if got := runner.lines(); len(got) != 2 || got[0] != "sudo -n -v" || got[1] != "sudo -n -- x" {
 		t.Fatalf("sudo path: %v", got)
 	}
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return exit(1, "expired"), nil }
