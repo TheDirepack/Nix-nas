@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import json
-import importlib.resources
 import os
+import pathlib
 import shutil
 import subprocess
 from typing import Any
 
-_POLICY = importlib.resources.files("nas_policy")
+_POLICY = pathlib.Path(__file__).resolve().parents[2] / "services/nas_policy"
 IDENTITY_HEADERS = tuple(json.loads(_POLICY.joinpath("identity-headers.json").read_text()))
 TRUSTED_IDENTITY_HEADERS = frozenset(IDENTITY_HEADERS)
 
@@ -30,31 +30,25 @@ def generate_caddyfile(
     if not runner:
         raise CaddyProjectionError("V2 Caddy projector binary is unavailable")
     try:
-        with (
-            importlib.resources.as_file(_POLICY.joinpath("identity-headers.json")) as registry,
-            importlib.resources.as_file(_POLICY.joinpath("proxy-probes.caddy")) as probes,
-        ):
-            result = subprocess.run(
-                [
-                    runner,
-                    "caddy-project",
-                    "--authentik-upstream",
-                    authentik_upstream,
-                    "--authentik-path",
-                    authentik_path,
-                    "--lan-host",
-                    lan_host,
-                    "--identity-headers",
-                    str(registry),
-                    "--probe-policy",
-                    str(probes),
-                ],
-                input=json.dumps(effective),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
+        result = subprocess.run(
+            [
+                runner,
+                "caddy-project",
+                "--authentik-upstream",
+                authentik_upstream,
+                "--authentik-path",
+                authentik_path,
+                "--lan-host",
+                lan_host,
+                "--identity-headers",
+                str(_POLICY / "identity-headers.json"),
+            ],
+            input=json.dumps(effective),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CaddyProjectionError(f"unable to launch V2 Caddy projection: {error}") from error
     if result.returncode:
@@ -70,15 +64,23 @@ def validate_caddyfile(caddyfile: str, *, caddy_bin: str | None = None, lan_host
     if not runner:
         raise CaddyProjectionError("V2 Caddy validator binary is unavailable")
     try:
-        with importlib.resources.as_file(_POLICY.joinpath("proxy-probes.caddy")) as probes:
-            result = subprocess.run(
-                [runner, "caddy-validate", "--binary", binary, "--lan-host", lan_host, "--probe-policy", str(probes)],
-                input=caddyfile,
-                capture_output=True,
-                text=True,
-                timeout=35,
-                check=False,
-            )
+        result = subprocess.run(
+            [
+                runner,
+                "caddy-validate",
+                "--binary",
+                binary,
+                "--lan-host",
+                lan_host,
+                "--proxy-policy",
+                str(_POLICY / "proxy-policy.caddy"),
+            ],
+            input=caddyfile,
+            capture_output=True,
+            text=True,
+            timeout=35,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CaddyProjectionError(f"unable to launch V2 Caddy validator: {error}") from error
     if result.returncode:

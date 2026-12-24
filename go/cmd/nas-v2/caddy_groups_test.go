@@ -70,15 +70,13 @@ func TestCaddyProjectRefusesRegistriesThatMissAWrittenHeader(t *testing.T) {
 		if err := os.WriteFile(path, reduced, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		projectionOutput(t, 1, routeFixture, "caddy-project", "--identity-headers", path,
-			"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
+		projectionOutput(t, 1, routeFixture, "caddy-project", "--identity-headers", path)
 	}
 }
 
 func TestCaddyRoutesWriteOnlyRegisteredIdentityHeaders(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
-	rendered := projectionOutput(t, 0, routeFixture, "caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"),
-		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
+	rendered := projectionOutput(t, 0, routeFixture, "caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"))
 	required := routerule.RequiredHeaders()
 	written := regexp.MustCompile(`(?m)^ +request_header ((?:Remote|X-Authentik)-[A-Za-z]+) `).FindAllStringSubmatch(rendered, -1)
 	if len(written) == 0 {

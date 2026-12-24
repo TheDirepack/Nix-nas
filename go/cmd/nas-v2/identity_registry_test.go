@@ -16,7 +16,7 @@ func managedCaddyOptions(t *testing.T) caddyApplyOptions {
 		output: "/run/nas-control/caddy-managed.conf", executable: "caddy",
 		lanHost: "nas.local", upstream: "127.0.0.1:1022", authentikPath: "/identity/",
 		identityRegistry: filepath.Join(dir, "identity-headers.json"),
-		probePolicy:      filepath.Join(dir, "proxy-probes.caddy"),
+		proxyPolicy:      filepath.Join(dir, "proxy-policy.caddy"),
 	}
 }
 

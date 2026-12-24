@@ -23,6 +23,7 @@ let
     request_header Remote-Name {http.request.header.X-Authentik-Name}
     request_header Remote-Email {http.request.header.X-Authentik-Email}
     request_header Remote-UID {http.request.header.X-Authentik-Uid}
+    import nas_strip_session
   '';
   # Authentik's native UI needs inline script/style support. Only its own
   # routes use this compatibility fallback; existing upstream CSP wins.
@@ -32,8 +33,9 @@ let
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
   # Authentik's interface and flows. csrf is a directive that gives Authentik its
-  # own CSRF header back where the site strips identity headers.
-  authentikRoutes = { csrf ? "" }: let
+  # own CSRF header back where the site strips identity headers. matcher selects the
+  # requests that reach Authentik.
+  authentikRoutes = { csrf ? "", matcher ? "path ${cfg.identity.authentikPath}*" }: let
     proxy = ''
       header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
       reverse_proxy 127.0.0.1:${toString authentikPort} {
@@ -48,17 +50,31 @@ let
     handle ${args.lib.removeSuffix "/" cfg.identity.authentikPath} {
       redir * ${cfg.identity.authentikPath}
     }
-    @authentikUi path ${cfg.identity.authentikPath}*
+    @authentikUi {
+      ${matcher}
+    }
     handle @authentikUi {
       ${proxy}
     }
-    @authentikFlows path /flows/*
+    # The web interface of Authentik uses this address without its path prefix.
+    @authentikFlows path /flows/-/default/authentication/
     handle @authentikFlows {
       uri replace /flows ${cfg.identity.authentikPath}flows
       ${proxy}
     }
   '';
-  # The setup capability authenticates its holder and must not reach a log.
+  # Caddy never logs a request body, and it redacts Cookie and Authorization.
+  # The setup capability authenticates its holder too, so no log may keep it.
+  caddyLogFormat = ''
+    format filter {
+      request>headers>X-Nas-Setup-Capability delete
+      # ntfy clients that cannot set a header send their login here.
+      request>uri query {
+        replace auth REDACTED
+      }
+      wrap json
+    }
+  '';
   caddyLog = ''
     log {
       output file ${args.config.services.caddy.logDir}/access.log {
@@ -67,14 +83,7 @@ let
         roll_keep 10
         roll_keep_for 720h
       }
-      format filter {
-        request>headers>X-Nas-Setup-Capability delete
-        # ntfy clients that cannot set a header send their login here.
-        request>uri query {
-          replace auth REDACTED
-        }
-        wrap json
-      }
+      ${caddyLogFormat}
     }
   '';
   # Authentik joins group names with "|" and nothing else.
@@ -102,6 +111,7 @@ in
   inherit
     caddyForwardAuth
     caddyLog
+    caddyLogFormat
     authentikRoutes
     adminGroupPattern
     appliancePages

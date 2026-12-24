@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 import hashlib
 import pathlib
-import shutil
 import sys
 import unittest
 import http.client
@@ -12,6 +10,7 @@ import subprocess
 import tempfile
 import time
 
+from tests.caddy_site import caddy_binary, proxy_policy
 from tests.v2_caddy_fixture import caddy_state
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -24,16 +23,9 @@ from tests.v2_cli import nas_v2_caddy as caddy  # noqa: E402
 from tests import v2_compile as v2  # noqa: E402
 
 
-def _caddy_binary() -> str | None:
-    configured = os.environ.get("CADDY_BIN")
-    if configured and pathlib.Path(configured).is_file():
-        return configured
-    return shutil.which("caddy")
-
-
 class ManagedServicesV2CaddyValidationDiscoveryTests(unittest.TestCase):
     def test_validation_suite_is_discoverable_without_caddy(self) -> None:
-        binary = _caddy_binary()
+        binary = caddy_binary()
         self.assertTrue(binary is None or pathlib.Path(binary).is_file())
 
 
@@ -41,67 +33,12 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.schema = v2.load_schema(SCHEMA)
-        cls.caddy_bin = _caddy_binary()
+        cls.caddy_bin = caddy_binary()
         if cls.caddy_bin is None:
             raise unittest.SkipTest("caddy binary not available")
 
     def compile(self, services: dict) -> dict:
         return v2.compile_document({"schemaVersion": 3, "services": services}, self.schema)
-
-    def test_proxy_probe_methods_stop_at_edge_and_normal_options_remains_available(self):
-        assert self.caddy_bin is not None
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        with tempfile.TemporaryDirectory() as raw:
-            config = pathlib.Path(raw) / "Caddyfile"
-            policy = (SERVICES / "nas_policy/proxy-probes.caddy").read_text()
-            config.write_text(
-                "{\n  admin off\n}\nhttp://127.0.0.1:"
-                + str(port)
-                + " {\n"
-                + policy
-                + "\nhandle /identity {\n  redir * /identity/\n}\n"
-                + 'respond "application" 200\n}\n'
-            )
-            process = subprocess.Popen(
-                [self.caddy_bin, "run", "--config", str(config), "--adapter", "caddyfile"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            try:
-                for attempt in range(100):
-                    try:
-                        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                            break
-                    except OSError:
-                        time.sleep(0.02)
-                cors = {"Origin": "https://example.test", "Access-Control-Request-Method": "POST"}
-                for path, method, headers, expected, body in (
-                    ("/cockpit/", "TRACE", {}, 405, b""),
-                    ("/cockpit/", "TRACK", {}, 405, b""),
-                    ("/cockpit/", "OPTIONS", {"Max-Forwards": "0"}, 405, b""),
-                    ("/cockpit/", "OPTIONS", {"Max-Forwards": "7"}, 405, b""),
-                    ("/cockpit/", "OPTIONS", cors, 200, b"application"),
-                    ("/cockpit/", "GET", {}, 200, b"application"),
-                    ("/cockpit/", "POST", {}, 200, b"application"),
-                    ("/cockpit/", "PROPFIND", {}, 200, b"application"),
-                    ("/identity", "TRACE", {}, 405, b""),
-                    ("/identity", "TRACK", {}, 405, b""),
-                    ("/identity", "OPTIONS", {"Max-Forwards": "7"}, 405, b""),
-                    ("/identity", "GET", {}, 302, b""),
-                    ("/identity", "OPTIONS", cors, 302, b""),
-                ):
-                    with self.subTest(path=path, method=method, headers=headers):
-                        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-                        connection.request(method, path, headers=headers)
-                        response = connection.getresponse()
-                        self.assertEqual(response.status, expected)
-                        self.assertEqual(response.read(), body)
-                        connection.close()
-            finally:
-                process.terminate()
-                process.wait(timeout=5)
 
     def test_hyphenated_capability_grants_are_enforced_by_real_caddy(self):
         assert self.caddy_bin is not None
@@ -122,6 +59,7 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
             config = pathlib.Path(raw) / "Caddyfile"
             config.write_text(
                 "{\n admin off\n}\n"
+                + proxy_policy()
                 + f"http://127.0.0.1:{auth_port} {{\n"
                 + " header X-Authentik-Username baseline\n"
                 + ' header X-Authentik-Groups "{http.request.header.X-Test-Groups}"\n respond 200\n}\n'

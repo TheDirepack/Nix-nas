@@ -10,6 +10,7 @@ let
     caddyAdminAddress
     caddyForwardAuth
     caddyLog
+    caddyLogFormat
     cfg
     ntfyOrigin
     siteHost
@@ -23,90 +24,94 @@ in
     # The full configuration is loaded from /etc/caddy/caddy_config; without
     # this, Caddy falls back to its TCP admin listener on localhost:2019.
     globalConfig = "admin ${caddyAdminAddress}";
-    logFormat = ''format json'';
-    virtualHosts.${siteHost}.extraConfig = ''
-      tls internal
-      encode zstd gzip
-      ${builtins.readFile ../../../services/nas_policy/proxy-probes.caddy}
-      header {
-        -Server
-        -X-Powered-By
-        # The certificate authority is new after a reinstallation. A browser that
-        # remembers this header then offers no way past the warning.
-        Strict-Transport-Security "max-age=86400"
-        X-Content-Type-Options "nosniff"
-        Referrer-Policy "no-referrer"
-        Permissions-Policy "camera=(), microphone=(), geolocation=()"
-        Cross-Origin-Embedder-Policy "require-corp"
-        Cross-Origin-Opener-Policy "same-origin"
-        Cross-Origin-Resource-Policy "same-origin"
-      }
-
-      # Authentik's own web interface sends its CSRF token in a header that the
-      # next lines remove. Only the route to Authentik gets it back.
-      vars authentik_csrf {http.request.header.X-Authentik-Csrf}
-
-      # Recreate identity headers only from Authentik forward-auth.
-      request_header -Remote-*
-      request_header -X-Authentik-*
-      request_header -Remote_*
-      request_header -X_Authentik_*
-
-      ${caddyLog}
-
-      # Authentik bootstrap/global routes remain static until Caddy itself moves
-      # behind a non-cyclic V2 bootstrap boundary.
-      @authentikOutpost path /outpost.goauthentik.io/*
-      handle @authentikOutpost {
-        reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
-          header_up Host {http.request.host}
-          header_up X-Forwarded-Proto https
-          header_up X-Forwarded-For {remote_host}
-          header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
+    logFormat = caddyLogFormat;
+    extraConfig = builtins.readFile ../../../services/nas_policy/proxy-policy.caddy;
+    virtualHosts.${siteHost} = {
+      # The log below replaces the default log of the module, which has no filter.
+      logFormat = null;
+      extraConfig = ''
+        tls internal
+        encode zstd gzip
+        import nas_site_policy
+        header {
+          -Server
+          -X-Powered-By
+          # The certificate authority is new after a reinstallation. A browser that
+          # remembers this header then offers no way past the warning.
+          Strict-Transport-Security "max-age=86400"
+          X-Content-Type-Options "nosniff"
+          Referrer-Policy "no-referrer"
+          Permissions-Policy "camera=(), microphone=(), geolocation=()"
+          Cross-Origin-Embedder-Policy "require-corp"
+          Cross-Origin-Opener-Policy "same-origin"
+          Cross-Origin-Resource-Policy "same-origin"
         }
-      }
-      ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
-      # Managed Services V2 adds the routes of the applications.
-      ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
-      # Keep the setup job of the open wizard page usable across the final Caddy
-      # transition. The setup service is absent after the subsequent reboot.
-      handle /setup/api/first-start/job {
-        reverse_proxy unix//run/nas-setup-api/setup.sock
-      }
-      handle /setup/api/reboot {
-        reverse_proxy unix//run/nas-setup-api/setup.sock
-      }
-      # A page that lost its capability asks for a new one here.
-      handle /setup/api/first-start/resume {
-        route {
-          ${caddyForwardAuth}
-          @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-          respond @missingSetupResumeAdmin 403
+
+        # Authentik's own web interface sends its CSRF token in a header that the
+        # next lines remove. Only the route to Authentik gets it back.
+        vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+
+        # Recreate identity headers only from Authentik forward-auth.
+        request_header -Remote-*
+        request_header -X-Authentik-*
+
+        ${caddyLog}
+
+        # Authentik bootstrap/global routes remain static until Caddy itself moves
+        # behind a non-cyclic V2 bootstrap boundary.
+        @authentikOutpost path /outpost.goauthentik.io/*
+        handle @authentikOutpost {
+          reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
+            header_up Host {http.request.host}
+            header_up X-Forwarded-Proto https
+            header_up X-Forwarded-For {remote_host}
+            header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
+          }
+        }
+        ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
+        # Managed Services V2 adds the routes of the applications.
+        ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
+        # Keep the setup job of the open wizard page usable across the final Caddy
+        # transition. The setup service is absent after the subsequent reboot.
+        handle /setup/api/first-start/job {
           reverse_proxy unix//run/nas-setup-api/setup.sock
         }
-      }
-      handle /settings/syncthing {
-        route {
-          ${caddyForwardAuth}
-          @missingSyncthingSettingsAccess {
-            not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
-          }
-          respond @missingSyncthingSettingsAccess 403
-          redir * ${cfg.identity.authentikPath}if/flow/nas-user-settings/
+        handle /setup/api/reboot {
+          reverse_proxy unix//run/nas-setup-api/setup.sock
         }
-      }
-      handle /settings* {
-        redir * ${cfg.identity.authentikPath}if/user/
-      }
+        # A page that lost its capability asks for a new one here.
+        handle /setup/api/first-start/resume {
+          route {
+            ${caddyForwardAuth}
+            @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
+            respond @missingSetupResumeAdmin 403
+            reverse_proxy unix//run/nas-setup-api/setup.sock
+          }
+        }
+        handle /settings/syncthing {
+          route {
+            ${caddyForwardAuth}
+            @missingSyncthingSettingsAccess {
+              not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
+            }
+            respond @missingSyncthingSettingsAccess 403
+            redir * ${cfg.identity.authentikPath}if/flow/nas-user-settings/
+          }
+        }
+        handle /settings* {
+          redir * ${cfg.identity.authentikPath}if/user/
+        }
 
-      # Authentik owns the appliance home page and application launcher.
-      handle {
-        redir * ${cfg.identity.authentikPath}if/user/ 303
-      }
-    '';
+        # Authentik owns the appliance home page and application launcher.
+        handle {
+          redir * ${cfg.identity.authentikPath}if/user/ 303
+        }
+      '';
+    };
     # ntfy has no sub-path support: its topics and web app need a whole origin.
     # It checks its own credentials, so phones and scripts work without a browser.
     virtualHosts.${lib.removePrefix "https://" ntfyOrigin} = lib.mkIf cfg.observability.ntfy.enable {
+      logFormat = null;
       extraConfig = ''
         tls internal
         header {
@@ -116,6 +121,9 @@ in
           Referrer-Policy "no-referrer"
         }
         ${caddyLog}
+        import nas_site_policy
+        # Cookies ignore the port, so the browser sends those of the main site too.
+        import nas_strip_session
         reverse_proxy 127.0.0.1:${toString cfg.observability.ntfy.port}
       '';
     };

@@ -123,7 +123,7 @@ func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
 		"NAS_V2_APPLY_BUDGET":            "",
 		"NAS_V2_CADDY_BIN":               truePath,
 		"NAS_V2_IDENTITY_HEADERS":        filepath.Join(policy, "identity-headers.json"),
-		"NAS_V2_PROBE_POLICY":            filepath.Join(policy, "proxy-probes.caddy"),
+		"NAS_V2_PROXY_POLICY":            filepath.Join(policy, "proxy-policy.caddy"),
 		"NAS_V2_SYSTEMD_ANALYZE_BIN":     truePath,
 		"NAS_V2_SYSTEMCTL_BIN":           truePath,
 	} {

@@ -39,7 +39,7 @@ def apply_configuration(root: pathlib.Path) -> tuple[dict[str, str], pathlib.Pat
         "NAS_V2_APPLY_BUDGET": "",
         "NAS_V2_CADDY_BIN": "/bin/true",
         "NAS_V2_IDENTITY_HEADERS": str(policy / "identity-headers.json"),
-        "NAS_V2_PROBE_POLICY": str(policy / "proxy-probes.caddy"),
+        "NAS_V2_PROXY_POLICY": str(policy / "proxy-policy.caddy"),
         "NAS_V2_SYSTEMD_ANALYZE_BIN": "/bin/true",
         "NAS_V2_SYSTEMCTL_BIN": "/bin/true",
         "NAS_V2_VLAN_PARENT": "",

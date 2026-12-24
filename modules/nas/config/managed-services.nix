@@ -74,7 +74,7 @@ in
     environment.etc."nas-control/managed-services-v3.schema.json".source =
       ../../../schemas/managed-services-v3.schema.json;
     environment.etc."nas-control/identity-headers.json".source = ../../../services/nas_policy/identity-headers.json;
-    environment.etc."nas-control/proxy-probes.caddy".source = ../../../services/nas_policy/proxy-probes.caddy;
+    environment.etc."nas-control/proxy-policy.caddy".source = ../../../services/nas_policy/proxy-policy.caddy;
     environment.etc."nas-control/platform-capabilities.json" = {
       mode = "0644";
       text = builtins.toJSON platformCapabilities + "\n";
@@ -152,7 +152,7 @@ in
         NAS_V2_FIREWALLD = firewalldProjectionPath;
         NAS_V2_CADDY_BIN = "${config.services.caddy.package}/bin/caddy";
         NAS_V2_IDENTITY_HEADERS = "${v2Source}/nas_policy/identity-headers.json";
-        NAS_V2_PROBE_POLICY = "${v2Source}/nas_policy/proxy-probes.caddy";
+        NAS_V2_PROXY_POLICY = "${v2Source}/nas_policy/proxy-policy.caddy";
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
         NAS_V2_LAN_HOST = nasInternal.siteHost;

@@ -21,11 +21,12 @@ let
   admin ${caddyAdminAddress}
   ${caddyLog}
 }
+${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}
 '';
   caddySiteHeaders = ''
   tls internal
   encode zstd gzip
-  ${builtins.readFile ../../../services/nas_policy/proxy-probes.caddy}
+  import nas_site_policy
   header {
     -Server
     X-Content-Type-Options "nosniff"

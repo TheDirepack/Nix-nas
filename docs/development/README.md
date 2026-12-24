@@ -20,7 +20,7 @@ This directory documents how the appliance is built and validated. It is intenti
 
 ```text
 modules/       NixOS options, implementation fragments, internal registries
-services/      policy data shared between processes: identity headers and Caddy probes
+services/      policy data shared between processes: identity headers and shared Caddy rules
 go/            the control plane: every nas-* command and its proofs
 cockpit/       Cockpit page (React, PatternFly) with its committed bundle
 setup/         first-run wizard and example setup files

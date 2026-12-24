@@ -32,9 +32,11 @@ func projectionJSONFile(path string, mode fs.FileMode, value any) (v2apply.File,
 
 type caddyApplyOptions struct {
 	output, executable, lanHost, upstream, authentikPath string
-	identityRegistry, probePolicy                        string
+	identityRegistry, proxyPolicy                        string
 }
 
+// readCaddyProjectionPolicy also returns the shared proxy policy, which the
+// generated file needs only for its validation.
 func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
 	policy := caddyPolicy{upstream: options.upstream}
 	if !inputrule.Hostname(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
@@ -50,15 +52,12 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
 	}
-	probePath, err := filepath.EvalSymlinks(options.probePolicy)
+	sharedPath, err := filepath.EvalSymlinks(options.proxyPolicy)
 	if err != nil {
 		return policy, nil, err
 	}
-	probes, err := readReconcileFile(probePath, true)
-	if err == nil {
-		policy.probes = strings.Split(strings.TrimSuffix(string(probes), "\n"), "\n")
-	}
-	return policy, probes, err
+	shared, err := readReconcileFile(sharedPath, true)
+	return policy, shared, err
 }
 
 func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (v2apply.File, error) {
@@ -66,7 +65,7 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return v2apply.File{}, err
 	}
-	policy, probes, err := readCaddyProjectionPolicy(config)
+	policy, shared, err := readCaddyProjectionPolicy(config)
 	if err != nil {
 		return v2apply.File{}, err
 	}
@@ -75,7 +74,7 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 		return v2apply.File{}, err
 	}
 	content := []byte(source)
-	if err := validateNativeArtifact(ctx, config.executable, "caddy-validate", config.lanHost, probes, content); err != nil {
+	if err := validateNativeArtifact(ctx, config.executable, "caddy-validate", config.lanHost, shared, content); err != nil {
 		return v2apply.File{}, err
 	}
 	return v2apply.File{Path: config.output, Data: content, Mode: 0o644}, nil

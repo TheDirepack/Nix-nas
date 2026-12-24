@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 check_mutation routerule 's/^\tif k == 0 {$/\tif false {/' 'res == atSpec(s, k)'
 check_mutation routerule 's/k == s.Require + 1 ? Step{StripIdentity, 0} :/k == s.Require + 1 ? Step{ForwardAuth, 0} :/; /^\t\t\tcase 1:$/{n;s/StripIdentity/ForwardAuth/}' 'k == s.Require + 2'
+check_mutation routerule 's/^\tif k == base {$/\tif false {/' 'res == atSpec(s, k)'
+check_mutation routerule 's/return s.Auth == Identity ? s.Require + 6 : s.Require + 1$/return s.Require + 1/' 's.Require + 2 < sessionSpec(s)'
 check_mutation routerule 's/^\tcase "upstream":$/\tcase "upstreamx":/' 'ok == ModeSpec(mode)'
 check_mutation routerule 's/if FindFold(registry, name) >= 0 {/if false {/' 'staticSpec(fixed[i], registry)' 'Assert might fail'
 check_mutation routerule "s/ || name\[0\] == '?' {/ {/" 'staticSpec(fixed[i], registry)' 'Assert might fail'

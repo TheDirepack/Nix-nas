@@ -70,7 +70,7 @@ func defaultManagedApply() managedApply {
 			authentikPath:    environmentOr("NAS_V2_AUTHENTIK_PATH", "/identity/"),
 			lanHost:          environmentOr("NAS_V2_LAN_HOST", "nas.local"),
 			identityRegistry: environmentOr("NAS_V2_IDENTITY_HEADERS", "/etc/nas-control/identity-headers.json"),
-			probePolicy:      environmentOr("NAS_V2_PROBE_POLICY", "/etc/nas-control/proxy-probes.caddy"),
+			proxyPolicy:      environmentOr("NAS_V2_PROXY_POLICY", "/etc/nas-control/proxy-policy.caddy"),
 		},
 		systemd: systemdProjectionOptions{
 			appRoot:   environmentOr("NAS_V2_APP_ROOT", "/var/lib/nas-control/apps"),
