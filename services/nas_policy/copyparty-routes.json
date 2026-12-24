@@ -1,0 +1,25 @@
+{
+  "admin": {
+    "exposure": { "type": "path", "paths": ["/shares/admin"] },
+    "auth": { "mode": "identity", "capability": "admin" }
+  },
+  "dav": {
+    "exposure": { "type": "path", "paths": ["/shares/dav"] },
+    "auth": { "mode": "identity", "capability": "webdav" },
+    "proxy": { "stripPrefix": "/shares/dav", "addPrefix": "/shares" }
+  },
+  "dav-admin": {
+    "exposure": { "type": "path", "paths": ["/shares/dav/admin"] },
+    "auth": { "mode": "identity", "capability": "admin" },
+    "proxy": { "stripPrefix": "/shares/dav", "addPrefix": "/shares" }
+  },
+  "files": {
+    "exposure": { "type": "path", "paths": ["/shares"] },
+    "auth": { "mode": "identity", "capability": "files" },
+    "portal": { "visible": true, "title": "Files", "category": "Files", "icon": "folder", "order": 10 }
+  },
+  "share": {
+    "exposure": { "type": "path", "paths": ["/shares/s", "/shares/.cpr"] },
+    "auth": { "mode": "upstream" }
+  }
+}

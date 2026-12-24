@@ -284,7 +284,7 @@ The NAS uses exactly one key and refuses bundles of the old one. To open an old 
 A failed automatic rollback or an interrupted `nas-state restore` blocks further
 restores. Inspect `/var/lib/nas-state/restore-operation.json` from a local
 administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the
-[key of the state bundles](#the-key-of-the-state-bundles) and any relevant update recovery marker. `nas-state prune-rollbacks` pins the
+[key of the state bundles](#the-key-of-the-state-bundles) and `/var/lib/nas-update/journal.json`. `nas-state prune-rollbacks` pins the
 rollback named by an unresolved journal regardless of retention count or age.
 An unreadable or unrecognized journal stops restore and pruning for inspection.
 

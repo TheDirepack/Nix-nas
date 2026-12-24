@@ -530,22 +530,10 @@ func TestPreparedStartRejectsWrongFieldTypes(t *testing.T) {
 
 func TestUpdateStatusSurfacesManualRecovery(t *testing.T) {
 	env := newTestEnv(t)
-	env.host.on([]string{"nas-update"}, ok(`{"ok":true}`), nil)
-	write := func(text string) {
-		if err := os.WriteFile(env.app.Cfg.UpdateManualRecovery, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(`{"status":"manual-recovery-required","note":"x"}`)
+	env.host.on([]string{"nas-update"}, ok(`{"ok":true,"manualRecovery":{"step":"rollback"}}`), nil)
 	status, _ := env.app.updateStatus()
-	doc := decode(t, status)
-	if doc["manualRecovery"].(map[string]any)["note"] != "x" {
-		t.Fatalf("status %v", doc)
-	}
-	write(`[1]`)
-	status, _ = env.app.updateStatus()
-	if _, present := decode(t, status)["manualRecovery"]; present {
-		t.Fatal("non-object recovery record surfaced")
+	if decode(t, status)["manualRecovery"].(map[string]any)["step"] != "rollback" {
+		t.Fatalf("status %v", status)
 	}
 }
 

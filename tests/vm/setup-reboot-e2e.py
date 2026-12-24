@@ -402,7 +402,7 @@ def verify_services(stage: str) -> None:
             "--show-error",
             "--unix-socket",
             "/run/copyparty/http.sock",
-            "http://localhost/",
+            "http://localhost/shares/",
         ),
         "CopyParty",
     )

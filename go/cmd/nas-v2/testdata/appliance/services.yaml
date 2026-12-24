@@ -59,6 +59,7 @@ services:
         target: {type: http, port: 8081}
         exposure: {type: path, paths: ["/photos-admin"]}
         auth: {mode: identity, capability: admin}
+        proxy: {stripPrefix: /photos-admin, addPrefix: /admin}
         portal: {visible: false}
       share:
         target: {type: http, port: 8080}

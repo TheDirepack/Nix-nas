@@ -54,7 +54,7 @@ type caddyRoute struct {
 		Port               int
 	}
 	Proxy struct {
-		StripPrefix                                     string
+		StripPrefix, AddPrefix                          string
 		RequestHeaders, ResponseHeaders, RequireHeaders map[string]string
 		RemoveRequestHeaders, TrustedIdentityHeaders    []string
 	}
@@ -237,7 +237,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 	}
 	required, static := slices.Sorted(maps.Keys(proxy.RequireHeaders)), slices.Sorted(maps.Keys(proxy.RequestHeaders))
 	shape, fault, at := routerule.Admit(route.AuthMode, route.OnDemandWake, static, proxy.TrustedIdentityHeaders,
-		policy.identityHeaders, len(required), len(proxy.RemoveRequestHeaders), proxy.StripPrefix != "")
+		policy.identityHeaders, len(required), len(proxy.RemoveRequestHeaders), proxy.StripPrefix != "" || proxy.AddPrefix != "")
 	if fault != routerule.FaultNone {
 		return routeFaultError(route, fault, static, proxy.TrustedIdentityHeaders, at)
 	}
@@ -248,6 +248,13 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 	}
 	if proxy.StripPrefix != "" && (!v2request.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}")) {
 		return errors.New("stripPrefix may not contain control characters or Caddy placeholders")
+	}
+	if proxy.AddPrefix != "" {
+		// Caddy reads the prefix as part of a URI and of a regular expression's replacement.
+		_, err := syspath.NewAbs(proxy.AddPrefix)
+		if err != nil || proxy.AddPrefix == "/" || !v2request.SafeCaddyWord(proxy.AddPrefix) || strings.ContainsAny(proxy.AddPrefix, "?%$") {
+			return errors.New("addPrefix must be a plain path without a slash at its end")
+		}
 	}
 	upstream, err := caddyRouteUpstream(route)
 	if err != nil {
@@ -292,7 +299,15 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		case routerule.StaticHeader:
 			fmt.Fprintf(out, "      request_header %s %s\n", static[step.Index], tokens.quote(proxy.RequestHeaders[static[step.Index]]))
 		case routerule.StripPrefix:
-			fmt.Fprintf(out, "      uri strip_prefix %s\n", tokens.quote(proxy.StripPrefix))
+			if proxy.StripPrefix != "" {
+				fmt.Fprintf(out, "      uri strip_prefix %s\n", tokens.quote(proxy.StripPrefix))
+			}
+			if proxy.AddPrefix != "" {
+				fmt.Fprintf(out, "      rewrite * %s\n", tokens.quote(proxy.AddPrefix+"{http.request.uri}"))
+				// A WebDAV MOVE or COPY names its target in this header.
+				target := "^([A-Za-z][A-Za-z0-9+.-]*://[^/]+)?(?i:" + regexp.QuoteMeta(strings.TrimRight(proxy.StripPrefix, "/")) + ")(/|$)"
+				fmt.Fprintf(out, "      request_header Destination %s %s\n", tokens.quote(target), tokens.quote("$1"+proxy.AddPrefix+"$2"))
+			}
 		case routerule.Proxy:
 			fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
 			for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {

@@ -198,7 +198,7 @@ func (j JobStatus) merge(fields ...field) (JobStatus, error) {
 	return JobStatus{raw: raw, ID: j.ID, Status: j.Status}, nil
 }
 
-// UpdateStatus is nas-update --status --json plus manual-recovery evidence.
+// UpdateStatus is nas-update --status --json.
 type UpdateStatus struct {
 	raw          json.RawMessage
 	blockers     *[]blocker

@@ -25,13 +25,12 @@ type Config struct {
 	V2Bin       string
 	V2Authority string
 
-	UpdateManualRecovery string
-	SetupState           string
-	SetupActiveJob       string
-	MachinesPage         string
-	CapabilityDir        string
-	CaddyUser            string
-	CaddyGroup           string
+	SetupState     string
+	SetupActiveJob string
+	MachinesPage   string
+	CapabilityDir  string
+	CaddyUser      string
+	CaddyGroup     string
 
 	JobsDir          string
 	RequestRoot      string
@@ -67,30 +66,29 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
 	// #nosec G101 -- the token warning setting names a runtime marker file.
 	return Config{
-		ZFSPool:              setting("NAS_ZFS_POOL", "tank"),
-		ZFSDataset:           setting("NAS_ZFS_DATASET", "tank/nas"),
-		ZFSRoot:              setting("NAS_ZFS_ROOT", "/tank"),
-		ConfigDir:            setting("NAS_CONFIG_DIR", "/etc/nixos/nixos-nas"),
-		PortalModel:          setting("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
-		FirstRunConfig:       setting("NAS_FIRST_RUN_CONFIG", "/var/lib/nas-first-start/first-run.json"),
-		IdentityURL:          setting("NAS_IDENTITY_URL", "/identity/if/user/"),
-		PublicHost:           setting("NAS_PUBLIC_HOST", ""),
-		SetupBin:             setting("NAS_SETUP_BIN", "nas-setup"),
-		V2Bin:                setting("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
-		V2Authority:          authority,
-		UpdateManualRecovery: setting("NAS_UPDATE_MANUAL_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
-		SetupState:           setting("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
-		MachinesPage:         "/run/current-system/sw/share/cockpit/machines/manifest.json",
-		SetupActiveJob:       setting("NAS_SETUP_ACTIVE_JOB", "/run/nas-first-start/active-job.json"),
-		CapabilityDir:        setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
-		CaddyUser:            setting("NAS_CADDY_USER", "caddy"),
-		CaddyGroup:           setting("NAS_CADDY_GROUP", "caddy"),
-		JobsDir:              "/var/lib/nas-setup/jobs",
-		RequestRoot:          "/run/nas-first-start",
-		ReadyPath:            "/run/nas-secrets/ready",
-		TokenWarningPath:     "/run/nas-secrets/authentik-token-warning",
-		MaxConnections:       8,
-		SocketTimeout:        30 * time.Second,
-		DiagnosticsStderr:    diagnostics == "1",
+		ZFSPool:           setting("NAS_ZFS_POOL", "tank"),
+		ZFSDataset:        setting("NAS_ZFS_DATASET", "tank/nas"),
+		ZFSRoot:           setting("NAS_ZFS_ROOT", "/tank"),
+		ConfigDir:         setting("NAS_CONFIG_DIR", "/etc/nixos/nixos-nas"),
+		PortalModel:       setting("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
+		FirstRunConfig:    setting("NAS_FIRST_RUN_CONFIG", "/var/lib/nas-first-start/first-run.json"),
+		IdentityURL:       setting("NAS_IDENTITY_URL", "/identity/if/user/"),
+		PublicHost:        setting("NAS_PUBLIC_HOST", ""),
+		SetupBin:          setting("NAS_SETUP_BIN", "nas-setup"),
+		V2Bin:             setting("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
+		V2Authority:       authority,
+		SetupState:        setting("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
+		MachinesPage:      "/run/current-system/sw/share/cockpit/machines/manifest.json",
+		SetupActiveJob:    setting("NAS_SETUP_ACTIVE_JOB", "/run/nas-first-start/active-job.json"),
+		CapabilityDir:     setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
+		CaddyUser:         setting("NAS_CADDY_USER", "caddy"),
+		CaddyGroup:        setting("NAS_CADDY_GROUP", "caddy"),
+		JobsDir:           "/var/lib/nas-setup/jobs",
+		RequestRoot:       "/run/nas-first-start",
+		ReadyPath:         "/run/nas-secrets/ready",
+		TokenWarningPath:  "/run/nas-secrets/authentik-token-warning",
+		MaxConnections:    8,
+		SocketTimeout:     30 * time.Second,
+		DiagnosticsStderr: diagnostics == "1",
 	}
 }

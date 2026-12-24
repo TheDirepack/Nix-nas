@@ -52,7 +52,7 @@ Disabling an account:
 - preserves unrelated custom Authentik groups; and
 - preserves the user's ZFS data.
 
-It does not end the public share links that the user created in CopyParty: they work without a sign-in. Open `/shares/?shares` as an administrator and delete them.
+It does not end the public share links that the user created in CopyParty: they work without a sign-in. [Delete them](copyparty.md#native-shares).
 
 With Vaultwarden, also disable the user in `/vault/admin`: the Bitwarden apps sign in to Vaultwarden itself and not to Authentik. When you delete the account, delete the user there too.
 

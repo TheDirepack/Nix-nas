@@ -2,12 +2,12 @@ package nasdoctor
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
 func TestHealthChecksReportTheRunningMachine(t *testing.T) {
@@ -65,15 +65,22 @@ func TestMissingPoolIsCriticalAfterSetup(t *testing.T) {
 	}
 }
 
+const unfinishedUpdate = `{"status":"manual-recovery-required","workflow":"os-update","steps":{"rollback":{"status":"failed","error":"power"}}}`
+
 func TestUnfinishedUpdateIsCritical(t *testing.T) {
-	d, root := fixture(t)
-	d.cfg.UpdateRecovery = filepath.Join(root, "marker")
+	d, _ := fixture(t)
 	if got := d.updateCheck(); got.Status != OK {
 		t.Errorf("no update: %+v", got)
 	}
-	write(t, d.cfg.UpdateRecovery, `{"reason":"power"}`)
-	if got := d.updateCheck(); got.Status != Critical || text(got.Detail) != "power" {
+	write(t, d.cfg.Update.Journal, unfinishedUpdate)
+	if got := d.updateCheck(); got.Status != Critical || !strings.Contains(text(got.Detail), "power") {
 		t.Errorf("unfinished: %+v", got)
+	}
+	d.operationState = func() (oplock.State, error) {
+		return oplock.State{Active: []oplock.ActiveInfo{{Action: "nas-update"}}}, nil
+	}
+	if got := d.updateCheck(); got.Status != Info {
+		t.Errorf("running: %+v", got)
 	}
 }
 

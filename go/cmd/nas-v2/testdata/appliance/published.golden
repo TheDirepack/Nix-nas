@@ -71,6 +71,9 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       import nas_strip_session
+      uri strip_prefix "/photos-admin"
+      rewrite * "/admin{http.request.uri}"
+      request_header Destination "^([A-Za-z][A-Za-z0-9+.-]*://[^/]+)?(?i:/photos-admin)(/|$)" "$1/admin$2"
       reverse_proxy 127.135.136.30:1000 {
         stream_timeout 8h
       }

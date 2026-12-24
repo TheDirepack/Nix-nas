@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -59,7 +60,7 @@ func (c Check) remediation(text string) Check { c.Remediation = &text; return c 
 type Config struct {
 	VersionFile      string
 	SetupState       string
-	UpdateRecovery   string
+	Update           osupdate.Paths
 	Ready            string
 	TokenWarning     string
 	Pool             string
@@ -96,7 +97,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 	return Config{
 		VersionFile:      pick("NAS_VERSION_FILE", "VERSION"),
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
-		UpdateRecovery:   pick("NAS_UPDATE_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
+		Update:           osupdate.DefaultPaths(),
 		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
 		Pool:             pick("NAS_ZFS_POOL", ""),

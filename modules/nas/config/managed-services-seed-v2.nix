@@ -54,22 +54,8 @@ let
           firewall = true;
         };
       };
-      routes = {
-        admin = (pathRoute [ "/shares/admin" ] copypartyTarget (identity "admin")) // { portal.visible = false; };
-        dav = (pathRoute [ "/shares/dav" ] copypartyTarget (identity "webdav")) // {
-          proxy.stripPrefix = "/shares/dav";
-          portal.visible = false;
-        };
-        # Without its prefix, a WebDAV path names a volume from the root.
-        dav-admin = (pathRoute [ "/shares/dav/shares/admin" ] copypartyTarget (identity "admin")) // {
-          proxy.stripPrefix = "/shares/dav";
-          portal.visible = false;
-        };
-        files = (pathRoute [ "/shares" ] copypartyTarget (identity "files")) // {
-          portal = portal "Files" "Files" "folder" 10;
-        };
-        share = (pathRoute [ "/share" ] copypartyTarget { mode = "upstream"; }) // { portal.visible = false; };
-      };
+      routes = lib.mapAttrs (_: route: route // { target = copypartyTarget; })
+        (lib.importJSON ../../../services/nas_policy/copyparty-routes.json);
     };
   }
   // lib.optionalAttrs cfg.syncthing.enable {

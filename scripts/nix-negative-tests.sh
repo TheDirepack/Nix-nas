@@ -61,6 +61,7 @@ cases=(
   'tests/nixos/invalid/update-probe-relative.nix|nas.update.externalProbeCommand must start with an absolute executable path'
   'tests/nixos/invalid/auto-update-apply-without-probe.nix|nas.autoUpdate.apply requires nas.update.externalProbeCommand'
   'tests/nixos/invalid/auto-update-apply-without-signers.nix|nas.autoUpdate.apply requires nas.update.allowedSigners'
+  'tests/nixos/invalid/authentik-unqualified-version.nix|This release supports Authentik 2026.5; the package set has 2026.6.0.'
 )
 valid_cases=(
   tests/nixos/valid/backup-repository-file.nix

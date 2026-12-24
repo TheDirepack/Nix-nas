@@ -185,6 +185,25 @@ A probe checks a systemd unit, a TCP port, an HTTP status or a path. Probes run 
 
 ## 6. Runtimes
 
+The schema accepts six runtime types. The VM test runs three of them on an installed NAS:
+
+| Runtime | Runs in the VM test | Otherwise |
+| --- | --- | --- |
+| `systemd` | CopyParty, Syncthing, Vaultwarden | |
+| `oci` | A daemon and a scheduled job: start, change, failed change, removal, lock and unlock | `session` is only projected |
+| `python` | A daemon, built without a network | The installation of packages is only projected |
+| `quadlet` | No | Projected; the Quadlet generator checks the unit |
+| `compose` | No | Projected; the Quadlet generator checks the units |
+| `vm` | No | Projected; `virsh` is a stand-in |
+
+"Projected" means that Go tests compile the document and compare or validate the
+units, but start nothing. V2 treats these types like the others: it validates,
+applies, checks the readiness and rolls back. Nobody has shown that such an
+application starts, stops with a lock, and survives an update, so try it on the
+NAS and give it a readiness probe. A host without the needed program refuses the
+apply and keeps the applied generation. A type that the schema does not name is
+refused before anything changes.
+
 ### 6.1 systemd
 
 ```yaml
@@ -559,7 +578,7 @@ On the appliance's own site the paths `/`, `/identity`, `/flows`, `/setup`,
 `/notifications` and everything beneath the named ones belong to the appliance; a route that claims one is rejected with `route-reserved`. A disabled
 service reserves neither paths nor ports.
 
-Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, removed prefixes, and request and response headers. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
+Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, changed path prefixes, and request and response headers. `proxy.stripPrefix` removes a prefix before the request reaches the application, and `proxy.addPrefix` then puts one in front, also in the `Destination` header of WebDAV. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
 
 ## 14. Editor
 

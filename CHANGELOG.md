@@ -61,10 +61,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Failed confirmations in Cockpit stay open with their error, and the setup wizard checks for a running setup when a submission gets no answer (#388).
 - A failed first-start preparation no longer stops Cockpit, and Cockpit no longer says "Setup is not finished" when the NAS is only locked (#383).
 - Applications with a GPU no longer show "Status unavailable".
+- **Breaking:** share links of CopyParty are at `/shares/s/…` instead of `/share/…`. The pages of CopyParty and of share links load their scripts and styles (#283).
+- **Breaking:** volumes in the CopyParty configuration are named without `/shares`, for example `[/users]`. The administration area over WebDAV is `/shares/dav/admin`.
+- WebDAV can rename and copy files at `/shares/dav/`.
+- `nas-update` builds exactly the verified commit and activates only that build. A failed rollback blocks the next `--apply` until it is acknowledged (#382).
+- Syncthing stays off after you turn it off, and its declared discovery settings take effect (#384).
+- Only Authentik 2026.5 is accepted (#366).
 
 ### Added
 
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
+- `nas-update` records each step. After a power cut or a failed rollback it says what runs and what to do; `nas-update --acknowledge-recovery` closes such an update (#382).
+- Releases have a software bill of materials (SBOM) and signed attestations (#366).
+- An application route can put a prefix in front of the path with `proxy.addPrefix`.
 - `nas-setup abandon-first-run` ends an unfinished first run that created no storage or accounts, so that another one can use other disks or passwords. The wizard can replace a storage plan until setup starts.
 - Vaultwarden can be used. Nothing created its sign-in in Authentik before, and the Bitwarden apps were stopped by the browser sign-in in front of it.
 - `nas.observability.ntfy.upstreamBaseUrl` enables push messages to iPhones. It is off by default, because it sends a hash of the topic to an outside server.

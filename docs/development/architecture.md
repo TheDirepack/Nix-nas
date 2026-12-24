@@ -78,7 +78,7 @@ CopyParty needs the mount guard and its share directory, not Authentik, monitori
 
 A failed `Condition…=` leaves a unit inactive with the result `success`, and a unit that requires it starts anyway. Use it on an essential unit only where the skip is correct, such as before setup. Use `Assert…=` where the missing thing is a fault.
 
-`tests/nixos/unit-graph.nix` checks this on the evaluated configuration of every supported profile: no ordering cycle, exactly the listed requirements for the essential units, an order for each requirement, and no unlisted condition. A new requirement of an essential unit must be added there on purpose.
+`tests/nixos/unit-graph.nix` checks this on the evaluated configuration of every supported profile: no ordering cycle, exactly the listed requirements for the essential units, an order for each requirement, no unlisted condition, and no unit that would start an application which an administrator turned off. A new requirement of an essential unit must be added there on purpose.
 
 ### Who defines the shared units
 
@@ -164,7 +164,7 @@ A change goes through the steps plan, validate, capture, apply, observe, verify,
 | Accounts (`nas-identity-sync`) | Plan from the live accounts, approval for each kind of deletion | Each object is read again; no compensation, a new run converges | Passwords and deleted accounts in Authentik |
 | Syncthing | Desired set in a journal | Read back; a new run converges | Deleting a `nas-*` folder from its configuration (the files stay) |
 | Restore (`nas-state`) | Authenticated bundle checked, writers stopped, rollback bundle made | Digests compared; a failure restores the rollback bundle | A cut connection after a network change |
-| Update (`nas-update`) | Candidate built, settings captured, probe required | Health checks and an outside probe; a failure returns to the old system | Migration of a database |
+| Update (`nas-update`) | Candidate built from the verified revision, settings captured, probe required, journal for each step | Health checks and an outside probe; a failure returns to the old system; after an interruption the next start compares the journal with the systems | Migration of a database |
 | Snapshot rollback in Cockpit | ZFS only | ZFS reports it; a marker snapshot follows | All data written after the snapshot |
 
 An adapter that cannot compensate says so in its result, and [known-risks.md](known-risks.md) names the recovery. Do not wrap the adapters in a common transaction: none exists across ZFS, Authentik and systemd.
