@@ -734,8 +734,9 @@ def verify_cross_user_file_access_blocked(
     path = f"/shares/users/{urllib.parse.quote(username, safe='')}/isolation-e2e.txt"
     for method, body in (("GET", None), ("PUT", "cross-user-overwrite"), ("DELETE", None)):
         result = authenticated_https_request(driver, origin, path, method, body)
-        if int(result.get("status", 0)) not in {403, 404}:
-            raise RuntimeError(f"cross-user {method} unexpectedly succeeded: {result!r}")
+        # CopyParty answers 401 to a signed-in user who may not write.
+        if int(result.get("status", 0)) not in {401, 403, 404}:
+            raise RuntimeError(f"cross-user {method} was not refused: {result!r}")
 
 
 def fetch_syncthing_request(driver: webdriver.Chrome, path: str) -> dict[str, Any]:
