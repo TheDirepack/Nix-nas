@@ -63,7 +63,7 @@ const (
 // @ ensures o == Activated || o == CommitCleanupFailed ==> res == http.StatusOK
 // @ ensures o == WrongPassword ==> res == http.StatusUnauthorized
 // @ ensures o == ActivationFailed || o == RecoveryRequired ==> res == http.StatusInternalServerError
-// @ ensures o == RolledBack ==> res == http.StatusInternalServerError
+// @ ensures o == RolledBack || o == RollbackIncomplete ==> res == http.StatusInternalServerError
 // @ ensures o == TimedOut ==> res == http.StatusGatewayTimeout
 // @ decreases
 func (o Outcome) status() (res int) {
@@ -72,9 +72,7 @@ func (o Outcome) status() (res int) {
 		return http.StatusOK
 	case WrongPassword:
 		return http.StatusUnauthorized
-	case ActivationFailed, RecoveryRequired, RollbackIncomplete:
-		return http.StatusInternalServerError
-	case RolledBack:
+	case ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete:
 		return http.StatusInternalServerError
 	case TimedOut:
 		return http.StatusGatewayTimeout
@@ -224,6 +222,9 @@ func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Res
 // Missing reports, interruptions and unexpected output leave recovery unknown.
 // @ preserves forall i int :: { &stdout[i] } 0 <= i && i < len(stdout) ==> acc(&stdout[i], _)
 // @ ensures Activated <= res && res <= TimedOut
+// @ ensures res == Activated ==> ok && code == 0
+// @ ensures res == WrongPassword ==> ok && code == keepass.ExitWrongPassword
+// @ ensures !ok ==> res == RecoveryRequired
 func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 	if code < 0 || code >= 128 {
 		return RecoveryRequired, false
@@ -258,9 +259,9 @@ func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 	return RecoveryRequired, false
 }
 
-// @ trusted
+// @ requires cancel != nil && cancel implements context.CancelSpec
 // @ decreases _
-func release(cancel context.CancelFunc) { cancel() }
+func release(cancel context.CancelFunc) { cancel() /*@ as context.CancelSpec @*/ }
 
 // RestoreLockedIdentity restarts the pre-unlock Authentik layer and Caddy, which
 // a rolled-back activation stops through PartOf= on the protected target.
@@ -587,7 +588,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // @ requires r.Method == http.MethodPost && r.URL.Path == "/unlock/api/activate" && r.URL.RawQuery == ""
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	// @ unfold acc(s.Mem(), _)
-	session, aerr /*@, originOK, nUsers, nGroups, groupsOK @*/ := authorize(r)
+	session, aerr /*@, origins, users, groups @*/ := authorize(r)
 	if aerr != nil {
 		writeError(w, aerr)
 		return
@@ -624,7 +625,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
 		return
 	}
-	// @ assert originOK && groupsOK && setupComplete && locked && slot.Token()
+	// @ assert OriginSpec(r.Host, origins) && SessionSpec(users, groups) && setupComplete && locked && slot.Token()
 	// @ unfold acc(s.Host.Mem(), _)
 	s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlock attempt by Authentik user %q", session.User()))
 	// The activation must finish even if the browser disconnects.
