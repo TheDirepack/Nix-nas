@@ -4,6 +4,8 @@
 
 Do not open a public issue for a vulnerability. Use **Report a vulnerability** on the [Security tab](https://github.com/TheDirepack/Nix-nas/security) of the repository, which sends a private report to the maintainers. Say which release or commit is affected and how to reproduce the problem.
 
+Only the newest release is supported. [Releases](https://github.com/TheDirepack/Nix-nas/blob/main/docs/development/releases.md) describes supported versions, emergency updates, and how to verify a download.
+
 ## Trust boundaries
 
 - Authentik is authoritative for users, credentials, MFA, groups, and application policy.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Package the committed tree as a source archive with its manifest, checksum
-# and provenance. Only committed files can enter the archive.
+# Package the committed tree as a source archive with its manifest, checksum,
+# SBOM and provenance. Only committed files can enter the archive.
 set -Eeuo pipefail
 
 die() {
@@ -51,6 +51,7 @@ python3 -m zipfile -e "$archive" "$work/check"
 
 cp -- "$stage/MANIFEST.sha256" "$work/out/$name.MANIFEST.sha256"
 (cd "$work/out" && sha256sum -- "$name.zip" > "$name.zip.sha256")
+python3 scripts/lib/sbom.py --root "$stage" > "$work/out/$name.cdx.json"
 python3 - "$work" "$name" "$version" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" <<'PY'
 import hashlib
 import json
@@ -68,6 +69,7 @@ provenance = {
     "archive": f"{name}.zip",
     "archiveSha256": hashlib.sha256((out / f"{name}.zip").read_bytes()).hexdigest(),
     "manifestSha256": hashlib.sha256((out / f"{name}.MANIFEST.sha256").read_bytes()).hexdigest(),
+    "sbomSha256": hashlib.sha256((out / f"{name}.cdx.json").read_bytes()).hexdigest(),
     "preflight": json.loads(pathlib.Path(work, "preflight.json").read_text(encoding="utf-8")),
     "workflowRunId": os.environ.get("GITHUB_RUN_ID"),
 }
