@@ -67,7 +67,7 @@ func (a *Authentik) token(ctx context.Context, user, token string) Verdict {
 		Groups []string `json:"groups"`
 	}
 	status := a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, &claims)
-	return cockpitgaterule.Token(status, claims.User == user, cockpitgaterule.Member(claims.Groups, nascommon.AdminGroup))
+	return cockpitgaterule.AccessToken(status, claims.User == user, cockpitgaterule.Member(claims.Groups, nascommon.AdminGroup))
 }
 
 // administrator asks whether the account is active and still an administrator.

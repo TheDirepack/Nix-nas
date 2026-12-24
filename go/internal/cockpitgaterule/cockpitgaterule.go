@@ -59,14 +59,14 @@ func Member(groups []string, admin string) (res bool /*@, ghost at int @*/) {
 	return false /*@, 0 @*/
 }
 
-// Token reads the answer to an access token. Only a refusal of the token itself
+// AccessToken reads the answer to an access token. Only a refusal of the token itself
 // and a token of someone else say something about the user.
 //
 // @ ensures res == Admin ==> status == statusOK && sameUser && member
 // @ ensures res == Refused ==> status == statusUnauthorized || status == statusForbidden || (status == statusOK && !(sameUser && member))
 // @ ensures status == statusOK && sameUser && member ==> res == Admin
 // @ decreases
-func Token(status int, sameUser, member bool) (res Verdict) {
+func AccessToken(status int, sameUser, member bool) (res Verdict) {
 	switch {
 	case status == statusUnauthorized || status == statusForbidden:
 		return Refused
