@@ -63,7 +63,11 @@ func runBackupRecoverySet(argv []string, stderr io.Writer) int {
 	}
 	flags.Func("part", "NAME=PATH of a file or directory that this run made (repeatable)", part(false))
 	flags.Func("live", "NAME=PATH of a file that can change during the backup (repeatable)", part(true))
-	if err := flags.Parse(argv); err != nil || flags.NArg() != 0 || *output == "" || len(set.Parts) == 0 {
+	if err := flags.Parse(argv); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 || *output == "" || len(set.Parts) == 0 {
+		fmt.Fprintln(stderr, "nas-v2-backup-recovery-set: --output and at least one --part or --live are required, without other arguments")
 		return 2
 	}
 	if err := set.Write(*output, sources); err != nil {
