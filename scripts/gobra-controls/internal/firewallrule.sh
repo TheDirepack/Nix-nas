@@ -12,3 +12,8 @@ check_mutation firewallrule 's/if isolated \&\& ClaimsSensitive(/if false \&\& C
 check_mutation firewallrule 's/if !isolated \&\& ClaimsManagement(t.First/if false \&\& ClaimsManagement(t.First/' 'hostSafe(p.Ingress, toHost[k])' 'Assert might fail'
 check_mutation firewallrule 's/ || (protocol == "udp" \&\& first <= 5353 \&\& 5353 <= last)$//' 'res == SensitiveSpec(first, last, protocol)'
 check_mutation firewallrule 's/if p.Egress != HostZone {/if true {/' 'hostSafe(p.Ingress, toHost[k])'
+check_mutation egress 's/{100, 64, 0, 10}, {127/{100, 64, 0, 12}, {127/' 'res[2] == localAt(2)'
+check_mutation egress 's/^requires octet(a) \&\& octet(b) \&\& octet(c)$/requires octet(a) \&\& octet(c)/' 'coversLocal(a, b, c) == LocalSpec(a, b, c)'
+check_mutation egress 's/res.LocalRule, res.RefuseIPv6 = "drop", true/res.RefuseIPv6 = true/' 'AdmitsSpec(res, true) == lan'
+check_mutation egress 's/res.LocalRule, res.RefuseIPv6 = "drop", true/res.LocalRule = "drop"/' 'AdmitsIPv6Spec(res) == (internet && lan)'
+check_mutation egress 's/if lan \&\& !internet {/if lan {\n\t\tres.Target = "ACCEPT"/' 'AdmitsSpec(res, false) == internet'

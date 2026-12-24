@@ -54,7 +54,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
-| `firewallrule`, `routerule` | ports of the management plane, and the order and guards of Caddy routes |
+| `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
 | `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
 
 ## Managed Services V2 (`go/cmd/nas-v2/`)
