@@ -49,22 +49,32 @@ ${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}
       install -D -m 0444 ${../../../web/unlock}/"$file" "$out/share/nas-unlock/$file"
     done
   '';
+  # What a sign-in needs from Authentik while the NAS is locked.
+  signInMatcher = let path = cfg.identity.authentikPath; in ''
+    # The flow page, its assets, the branding and the stages of the flow.
+    path ${path}if/flow/* ${path}static/* ${path}files/media/*
+    path ${path}api/v3/flows/executor/* ${path}api/v3/root/config/ ${path}api/v3/core/brands/current/
+    path ${path}api/v3/stages/authenticator/duo/*/enrollment_status/ ${path}ws/client/
+    # The entries into the sign-in and sign-out flows, and those of the outpost.
+    path ${path}flows/-/default/authentication/ ${path}flows/-/default/invalidation/ ${path}flows/-/cancel/
+    path ${path}application/o/authorize/ ${path}application/o/*/end-session/
+    # Sign-in through another identity provider.
+    path ${path}source/oauth/* ${path}source/saml/*
+    # Caddy matches the cleaned path, but Authentik gets the original one.
+    not vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//
+  '';
   # Completed setup with inactive secrets. Authentik runs on a boot-scoped key
   # so a nas_admin can sign in and submit the KeePass password to
-  # nas-unlock-api. Nothing else is proxied; the user and admin interfaces are
-  # withheld until KeePass is active. If Authentik or the outpost is down, the
-  # static notice points to the recovery console.
+  # nas-unlock-api. Nothing else is proxied: Authentik answers only on the paths
+  # that a sign-in needs. If Authentik or the outpost is down, the static notice
+  # points to the recovery console.
   lockedCaddyfile = pkgs.writeText "locked-caddyfile" ''
 ${caddyGlobalOptions}
 https://${siteHost} {
 ${caddySiteHeaders}
   header Cache-Control "no-store"
 
-  @authentikInterfaces path ${cfg.identity.authentikPath}if/admin* ${cfg.identity.authentikPath}if/user*
-  handle @authentikInterfaces {
-    redir * /unlock/ 303
-  }
-  ${authentikRoutes { }}
+  ${authentikRoutes { matcher = signInMatcher; }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {

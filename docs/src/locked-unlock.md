@@ -19,7 +19,7 @@ The page sends the password once, over HTTPS, to a root-only Unix socket that pa
 
 The delay is shared across all browser users, rather than assigned to a source address or account. This protects the single activation operation but means one user's failures delay other users too. Use the local recovery console if browser attempts are blocked by the shared delay.
 
-While locked, Authentik's user and admin interfaces redirect to `/unlock/`. Authentik uses a signing key generated for this boot only, so any session from before the unlock stops working once it completes.
+While locked, Authentik answers only what a sign-in needs, multi-factor stages included. Its user and admin interfaces and the rest of its API redirect to `/unlock/`. Authentik uses a signing key generated for this boot only, so any session from before the unlock stops working once it completes.
 
 If Authentik or its outpost cannot start, the browser shows a static notice instead and you must use the recovery console.
 

@@ -212,6 +212,8 @@ LOCKED_REDIRECT_ROUTES = (
     "/setup/api/first-start",
     "/identity/if/user/",
     "/identity/if/admin/",
+    "/identity/api/v3/core/users/",
+    "/identity/api/v3/core/users/me/",
     "/shares/",
     "/index.html/",
 )
@@ -317,8 +319,8 @@ def verify_locked_browser_surface() -> None:
     )
     if code.startswith("2") or "unlocked" in body:
         raise CheckError(f"unauthenticated unlock submission reached nas-unlock-api (HTTP {code})")
-    code, _location, _body = locked_request("/identity/-/health/live/")
-    if code not in {"200", "204"}:
+    code, _location, body = locked_request("/identity/api/v3/flows/executor/default-authentication-flow/")
+    if code != "200" or "ak-stage-identification" not in body:
         raise CheckError(f"Authentik sign-in is not served while locked (HTTP {code})")
     code, _location, body = locked_request("/setup/api/reboot", "--request", "POST", "--data", "{}")
     if code != "303" or "rebooting" in body:
@@ -422,7 +424,8 @@ def verify_services(stage: str) -> None:
         ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8428/victoriametrics/ping"), "VictoriaMetrics"
     )
     wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:9093/-/ready"), "Alertmanager")
-    wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:3000/api/health"), "Grafana")
+    grafana = ("--unix-socket", "/run/grafana/grafana.sock", "http://grafana/api/health")
+    wait_http(("curl", "--fail", "--silent", "--show-error", *grafana), "Grafana")
     wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:2586/v1/health"), "ntfy")
     wait_http(
         (
