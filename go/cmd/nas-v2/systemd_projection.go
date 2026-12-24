@@ -622,10 +622,10 @@ func runSystemdProjection(args []string, input io.Reader, stdout, stderr io.Writ
 		err = errors.New("effective systemd state exceeds its size limit")
 	}
 	if err == nil {
-		var projection systemdProjection
-		projection, err = projectSystemd(raw, options)
+		var projected systemdProjection
+		projected, err = projectSystemd(raw, options)
 		if err == nil {
-			err = json.NewEncoder(stdout).Encode(projection)
+			err = json.NewEncoder(stdout).Encode(projected)
 		}
 	}
 	if err != nil {

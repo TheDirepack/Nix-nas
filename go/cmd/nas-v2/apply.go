@@ -405,14 +405,14 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return err
 	}
 
-	history := desiredHistory{authority: options.spec, repository: options.history, git: options.git}
-	if err := history.ensureRepository(ctx); err != nil {
+	versions := desiredHistory{authority: options.spec, repository: options.history, git: options.git}
+	if err := versions.ensureRepository(ctx); err != nil {
 		return err
 	}
-	if _, err := history.bootstrap(ctx); err != nil {
+	if _, err := versions.bootstrap(ctx); err != nil {
 		return err
 	}
-	record, err := history.recordSnapshot(ctx, snapshot.Files, recordMessage)
+	record, err := versions.recordSnapshot(ctx, snapshot.Files, recordMessage)
 	if err != nil {
 		return err
 	}

@@ -55,32 +55,32 @@ func runSessionSystemdProjection(t *testing.T, effective map[string]any, output 
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection, err := projectSystemd(raw, systemdProjectionOptions{
+	projected, err := projectSystemd(raw, systemdProjectionOptions{
 		output: output, systemctl: "/usr/bin/systemctl", podman: "/usr/bin/podman",
 	})
 	if err != nil {
-		return projection, err
+		return projected, err
 	}
 	var network networkEffective
 	if err := json.Unmarshal(raw, &network); err != nil {
 		t.Fatal(err)
 	}
-	err = augmentV2Networks(&projection, network, output, true)
-	return projection, err
+	err = augmentV2Networks(&projected, network, output, true)
+	return projected, err
 }
 
 func readSessionProjection(t *testing.T, effective map[string]any, output string) (systemdProjection, sessionDescriptor) {
 	t.Helper()
-	projection, err := runSessionSystemdProjection(t, effective, output)
+	projected, err := runSessionSystemdProjection(t, effective, output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := projection.Files[filepath.Join(output, "descriptors/agent.session.json")]
+	data := projected.Files[filepath.Join(output, "descriptors/agent.session.json")]
 	var descriptor sessionDescriptor
 	if err := json.Unmarshal(data, &descriptor); err != nil {
 		t.Fatal(err)
 	}
-	return projection, descriptor
+	return projected, descriptor
 }
 
 func TestSessionSystemdProjection(t *testing.T) {

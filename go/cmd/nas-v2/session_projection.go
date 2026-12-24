@@ -419,7 +419,7 @@ func runSessionProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	flags := flag.NewFlagSet("session-project", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	systemctl := flags.String("systemctl", "", "pinned systemctl executable")
-	podman := flags.String("podman", "", "pinned Podman executable")
+	podmanBinary := flags.String("podman", "", "pinned Podman executable")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -437,7 +437,7 @@ func runSessionProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	}
 	if err == nil {
 		var entries []projectedSession
-		entries, err = projectSessions(state, network, *systemctl, *podman)
+		entries, err = projectSessions(state, network, *systemctl, *podmanBinary)
 		if err == nil {
 			err = json.NewEncoder(stdout).Encode(entries)
 		}

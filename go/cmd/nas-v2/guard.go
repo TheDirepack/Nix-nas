@@ -614,32 +614,32 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("guard", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var guard rollbackGuard
-	flags.StringVar(&guard.unit, "unit", defaultGuardUnit, "guard unit")
-	flags.StringVar(&guard.systemctl, "systemctl", "", "pinned systemctl executable")
-	flags.StringVar(&guard.directory, "state-dir", defaultGuardDirectory, "guard state directory")
+	var armed rollbackGuard
+	flags.StringVar(&armed.unit, "unit", defaultGuardUnit, "guard unit")
+	flags.StringVar(&armed.systemctl, "systemctl", "", "pinned systemctl executable")
+	flags.StringVar(&armed.directory, "state-dir", defaultGuardDirectory, "guard state directory")
 	if err := flags.Parse(args); err != nil || flags.NArg() == 0 {
 		return 2
 	}
-	unit, err := normalizeGuardUnit(guard.unit)
+	unit, err := normalizeGuardUnit(armed.unit)
 	if err == nil {
-		guard.unit = unit
-		guard.directory, err = backupPath(guard.directory, "guard state directory")
+		armed.unit = unit
+		armed.directory, err = backupPath(armed.directory, "guard state directory")
 	}
 	if err == nil {
-		err = os.MkdirAll(guard.directory, 0o700)
+		err = os.MkdirAll(armed.directory, 0o700)
 	}
 	if err == nil {
-		err = ensureRealDirectory(guard.directory)
+		err = ensureRealDirectory(armed.directory)
 	}
 	var result any
 	if err == nil {
 		if flags.Arg(0) != "fired" {
-			guard.systemctl, err = backupPath(guard.systemctl, "guard systemctl executable")
+			armed.systemctl, err = backupPath(armed.systemctl, "guard systemctl executable")
 		}
 	}
 	if err == nil {
-		result, err = guard.command(ctx, flags.Args(), stderr)
+		result, err = armed.command(ctx, flags.Args(), stderr)
 	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
