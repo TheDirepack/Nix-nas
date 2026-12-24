@@ -21,7 +21,7 @@ type gpuSelector = appspec.GPUSelector
 
 type gpuInventory = appspec.GPUInventory
 
-type PlatformInventory = appspec.Platform
+type Inventory = appspec.Platform
 
 func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -94,28 +94,28 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 	return byMinor, byUUID, nil
 }
 
-func LoadBase(path string) (PlatformInventory, error) {
+func LoadBase(path string) (Inventory, error) {
 	var raw struct {
 		SchemaVersion int              `json:"schemaVersion"`
 		Capabilities  map[string]*bool `json:"capabilities"`
 	}
 	if err := statefile.ReadDescriptor(path, &raw); err != nil {
-		return PlatformInventory{}, err
+		return Inventory{}, err
 	}
 	if raw.SchemaVersion != 1 || raw.Capabilities == nil {
-		return PlatformInventory{}, errors.New("base platform inventory must be a schemaVersion 1 object with capabilities")
+		return Inventory{}, errors.New("base platform inventory must be a schemaVersion 1 object with capabilities")
 	}
-	base := PlatformInventory{SchemaVersion: 1, Capabilities: make(map[string]bool)}
+	base := Inventory{SchemaVersion: 1, Capabilities: make(map[string]bool)}
 	for key, value := range raw.Capabilities {
 		if value == nil {
-			return PlatformInventory{}, errors.New("base platform inventory capabilities must be boolean")
+			return Inventory{}, errors.New("base platform inventory capabilities must be boolean")
 		}
 		base.Capabilities[key] = *value
 	}
 	return base, nil
 }
 
-func Probe(ctx context.Context, base PlatformInventory, drmRoot, devRoot, driverRoot, toolkit string) (PlatformInventory, error) {
+func Probe(ctx context.Context, base Inventory, drmRoot, devRoot, driverRoot, toolkit string) (Inventory, error) {
 	base.Accelerators = make(map[string]*gpuInventory)
 	for _, vendor := range []string{"NVIDIA", "AMD", "Intel"} {
 		base.Accelerators[vendor] = &gpuInventory{
@@ -126,7 +126,7 @@ func Probe(ctx context.Context, base PlatformInventory, drmRoot, devRoot, driver
 	vendors := map[string]string{"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA"}
 	drm, err := probeEntries(drmRoot)
 	if err != nil {
-		return PlatformInventory{}, err
+		return Inventory{}, err
 	}
 	for _, entry := range drm {
 		name := entry.Name()
@@ -147,7 +147,7 @@ func Probe(ctx context.Context, base PlatformInventory, drmRoot, devRoot, driver
 
 	entries, err := probeEntries(devRoot)
 	if err != nil {
-		return PlatformInventory{}, err
+		return Inventory{}, err
 	}
 	minors := make(map[int]bool)
 	for _, entry := range entries {
@@ -181,7 +181,7 @@ func Probe(ctx context.Context, base PlatformInventory, drmRoot, devRoot, driver
 	if cdiEnabled {
 		byMinor, nvidia.MinorByUUID, err = driverIdentities(driverRoot)
 		if err != nil {
-			return PlatformInventory{}, err
+			return Inventory{}, err
 		}
 		listed = listedCDIDevices(ctx, toolkit)
 		if len(listed) == 0 || listed[appspec.NVIDIASelectorPrefix+"all"] {

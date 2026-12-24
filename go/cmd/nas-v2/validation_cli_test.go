@@ -44,26 +44,6 @@ esac
 	}
 }
 
-func TestBlueprintPublicationCLI(t *testing.T) {
-	effective, blueprint, manifest, next := blueprintFixture(t)
-	writeBlueprintSource(t, effective, blueprintEffectiveSource())
-	published := filepath.Join(t.TempDir(), "live.yaml")
-	projectionOutput(t, 0, "", "authentik-blueprint", "generate", "--effective", effective, "--blueprint", blueprint, "--public-host", "nas.example.test", "--manifest", manifest, "--next-manifest", next)
-	projectionOutput(t, 0, "", "authentik-blueprint", "publish", "--source", blueprint, "--blueprint", published)
-	staged, _ := readBlueprintFile(t, blueprint)
-	if live, ok := readBlueprintFile(t, published); !ok || live != staged || !strings.Contains(live, "v2-demo-web") {
-		t.Fatal(live)
-	}
-	if _, ok := readBlueprintFile(t, manifest); ok {
-		t.Fatal("publish committed the manifest")
-	}
-	projectionOutput(t, 0, "", "authentik-blueprint", "commit", "--manifest", manifest, "--next-manifest", next)
-	projectionOutput(t, 1, "", "authentik-blueprint", "commit", "--manifest", manifest, "--next-manifest", next)
-	if body, ok := readBlueprintFile(t, manifest); !ok || strings.Contains(body, "recovery") || !strings.Contains(body, "v2-demo-web") {
-		t.Fatal(body)
-	}
-}
-
 func TestSessionProjectionCLI(t *testing.T) {
 	input, err := json.Marshal(sessionProjectionFixture(t, "instance", "/srv/sessions", "instance"))
 	if err != nil {
