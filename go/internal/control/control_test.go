@@ -1,4 +1,4 @@
-package main
+package control
 
 import (
 	"encoding/json"
@@ -13,10 +13,10 @@ import (
 func TestFailedApplyReportsItsCause(t *testing.T) {
 	dir := t.TempDir()
 	journal := filepath.Join(dir, "journalctl")
-	control := managedControl{systemctl: filepath.Join(dir, "systemctl"), journalctl: journal, unit: "x.service"}
+	control := Control{Systemctl: filepath.Join(dir, "systemctl"), journalctl: journal, unit: "x.service"}
 	id := strings.Repeat("0a", 16)
 	for path, script := range map[string]string{
-		control.systemctl: "echo " + id,
+		control.Systemctl: "echo " + id,
 		journal:           `case "$*" in *` + id + `) printf 'Starting\nV2 reconcile failed: service "x": no source\nother\n';; esac`,
 	} {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {

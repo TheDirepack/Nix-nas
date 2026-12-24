@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/control"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
@@ -19,7 +20,7 @@ import (
 
 // observedAppliance is the reference appliance after one complete apply.
 type observedAppliance struct {
-	control managedControl
+	control control.Control
 	state   unitplan.Lifecycle
 	units   map[string]map[string]string
 	path    string
@@ -68,8 +69,8 @@ func applied(t *testing.T) *observedAppliance {
 	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\ncat "+appliance.path+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	appliance.control = managedControl{options: options.Options, effective: filepath.Join(run, "effective.json"),
-		reconciled: filepath.Join(run, apply.AppliedStateName), systemctl: systemctl}
+	appliance.control = control.Control{Options: options.Options, Effective: filepath.Join(run, "effective.json"),
+		Reconciled: filepath.Join(run, apply.AppliedStateName), Systemctl: systemctl}
 	for _, unit := range appliance.state.OwnedUnits {
 		appliance.units[unit] = map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
 			"ConditionResult": "no", "AssertResult": "no"}
@@ -101,8 +102,8 @@ func (appliance *observedAppliance) row(t *testing.T, id string) map[string]any 
 		t.Fatal(err)
 	}
 	if appliance.rebooted {
-		appliance.control.reconciled += ".absent"
-	} else if err := os.WriteFile(appliance.control.reconciled, raw, 0o600); err != nil {
+		appliance.control.Reconciled += ".absent"
+	} else if err := os.WriteFile(appliance.control.Reconciled, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var output strings.Builder
@@ -116,7 +117,7 @@ func (appliance *observedAppliance) row(t *testing.T, id string) map[string]any 
 	if err := os.WriteFile(appliance.path, []byte(output.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := appliance.control.status(t.Context())
+	result, err := appliance.control.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,18 +201,18 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 			appliance.state.Skipped = map[string]string{"camera": "no such device"}
 		}, "yes", "no", "no", "unknown", "Left out: no such device"},
 		{"apply stopped halfway", "camera", func(appliance *observedAppliance) {
-			raw, err := os.ReadFile(appliance.control.effective)
+			raw, err := os.ReadFile(appliance.control.Effective)
 			if err != nil {
 				t.Fatal(err)
 			}
-			appliance.control.effective = filepath.Join(t.TempDir(), "effective.json")
-			if err := os.WriteFile(appliance.control.effective, raw, 0o600); err != nil {
+			appliance.control.Effective = filepath.Join(t.TempDir(), "effective.json")
+			if err := os.WriteFile(appliance.control.Effective, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}, "yes", "no", "no", "unknown", "not applied completely"},
 		// /run is empty after a reboot; only the desired state survives it.
 		{"after a reboot", "camera", func(appliance *observedAppliance) {
-			appliance.control.effective = filepath.Join(t.TempDir(), "effective.json")
+			appliance.control.Effective = filepath.Join(t.TempDir(), "effective.json")
 			appliance.rebooted = true
 		}, "no", "no", "no", "unknown", "not published"},
 		{"unit that systemd did not report", "camera", func(appliance *observedAppliance) {
