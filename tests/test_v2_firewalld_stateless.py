@@ -108,7 +108,9 @@ class V2NativeFirewalldTests(unittest.TestCase):
     def running(self) -> dict[str, str]:
         return json.loads((self.root / "running").read_text(encoding="utf-8"))
 
-    def run_reconcile(self, objects: list[dict], *, version: int = 2, admin: bool = True, **variables: str):
+    def run_reconcile(
+        self, objects: list[dict], *, version: int = 2, admin: bool = True, environment: dict[str, str] | None = None
+    ):
         manifest = self.root / "manifest.json"
         objects = [ADMIN, *objects] if admin else objects
         manifest.write_text(json.dumps({"schemaVersion": version, "objects": objects}), encoding="utf-8")
@@ -129,7 +131,7 @@ class V2NativeFirewalldTests(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            env={**os.environ, **variables},
+            env={**os.environ, **(environment or {})},
             check=False,
             timeout=15,
         )
@@ -259,14 +261,14 @@ class V2NativeFirewalldTests(unittest.TestCase):
         for fault, expected in (("OMIT_RUNTIME", "omitted projected objects"), ("CHANGE_RUNTIME", "differently")):
             with self.subTest(fault=fault):
                 tree = self.tree()
-                result = self.run_reconcile([ZONE, POLICY], **{fault: "1"})
+                result = self.run_reconcile([ZONE, POLICY], environment={fault: "1"})
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(expected, result.stderr)
                 self.assertEqual(self.tree(), tree)
 
     def test_a_rule_added_during_the_apply_survives(self) -> None:
         tree = self.tree()
-        result = self.run_reconcile([ZONE, POLICY], EDIT_DURING_CHECK="1")
+        result = self.run_reconcile([ZONE, POLICY], environment={"EDIT_DURING_CHECK": "1"})
         self.assertEqual(result.returncode, 1)
         self.assertIn("changed during the apply", result.stderr)
         self.assertEqual(self.tree(), {**tree, "zones/operator.xml": "<zone/>"})
