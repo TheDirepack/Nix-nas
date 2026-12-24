@@ -124,27 +124,6 @@ let
     "${cockpitSharedBridge}"
   ];
 
-  # Expects $target to hold the control-plane root. Releases before the
-  # credential directory kept these files in the authentik-owned data
-  # directory. rename(2) moves the entry itself, so a planted symlink arrives
-  # as a symlink. Every run then validates whatever is in place, including an
-  # entry an interrupted earlier run moved, before any root consumer reads it.
-  migrateBootstrapAuthentikCredentials = ''
-    ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
-    for name in environment api-token outpost-token; do
-      legacy="$target/authentik/$name"
-      current="$target/authentik-credentials/$name"
-      if [[ ! -e "$current" && ! -L "$current" ]] && [[ -e "$legacy" || -L "$legacy" ]]; then
-        ${pkgs.coreutils}/bin/mv -T -- "$legacy" "$current"
-      fi
-      if [[ -e "$current" || -L "$current" ]]; then
-        if [[ -L "$current" || ! -f "$current" ]] || [[ "$(${pkgs.coreutils}/bin/stat -c %u -- "$current")" != 0 ]]; then
-          echo "Discarding untrusted Authentik credential entry $name" >&2
-          ${pkgs.coreutils}/bin/rm -rf -- "$current"
-        fi
-      fi
-    done
-  '';
   authentikOutpostCredentialDir = "/run/nas-authentik-outpost";
   # Runs as root (ExecStartPre=+). Every source is a root-owned file or a link
   # that runtime selection or activation created to one, so these reads cannot
@@ -686,7 +665,7 @@ in
       ExecStart = pkgs.writeShellScript "nas-bootstrap-runtime-select" ''
         set -euo pipefail
         target=${lib.escapeShellArg bootstrapRuntimeRoot}
-        ${migrateBootstrapAuthentikCredentials}
+        ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
         environment="$target/authentik-credentials/environment"
         api_token="$target/authentik-credentials/api-token"
         outpost_token="$target/authentik-credentials/outpost-token"
@@ -756,9 +735,9 @@ in
         ${pkgs.coreutils}/bin/chown root:authentik "$locked_environment"
         ${pkgs.coreutils}/bin/chmod 0640 "$locked_environment"
         ${pkgs.coreutils}/bin/mv -f -- "$locked_environment" ${lib.escapeShellArg authentikRuntimeEnvironmentFile}
-        # The outpost token is the only boot-side Authentik credential after
-        # setup. A superuser API token on disk is legacy and is retired once
-        # activation has written the outpost token.
+        # The outpost token is the only Authentik credential that stays on disk
+        # after setup. The API token of the first start goes at the first locked
+        # boot that has the outpost token.
         if [[ -s "$outpost_token" ]]; then
           ${pkgs.coreutils}/bin/rm -f -- "$api_token"
           ${pkgs.coreutils}/bin/ln -s "$outpost_token" ${lib.escapeShellArg authentikRuntimeOutpostTokenFile}
@@ -781,7 +760,7 @@ in
       ExecStart = pkgs.writeShellScript "nas-bootstrap-authentik-secrets" ''
         set -euo pipefail
         target=${lib.escapeShellArg bootstrapRuntimeRoot}
-        ${migrateBootstrapAuthentikCredentials}
+        ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
         environment=${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment"}
         # Completed setup retires this file. Recreating it would bring back a
         # persistent key and AUTHENTIK_BOOTSTRAP_PASSWORD, which recreates akadmin.
