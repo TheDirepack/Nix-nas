@@ -91,6 +91,16 @@ func (project ComposeProject) checkTargets() error {
 			return err
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(network.Interfaces)) {
+		if err := check("interface "+id, network.Interfaces[id].RuntimeTarget); err != nil {
+			return err
+		}
+	}
+	for _, connection := range network.Connections {
+		if err := check("connection to "+connection.Service, connection.RuntimeTarget); err != nil {
+			return err
+		}
+	}
 	for _, id := range network.ListenerIDs() {
 		if err := check("listener "+id, network.Listeners[id].RuntimeTarget); err != nil {
 			return err
@@ -133,18 +143,14 @@ func (project ComposeProject) policy(name string) ([]string, error) {
 			delete(exposed.Listeners, id)
 		}
 	}
+	exposed.Interfaces = maps.Clone(exposed.Interfaces)
+	maps.DeleteFunc(exposed.Interfaces, func(_ string, offer appmodel.Interface) bool { return offer.RuntimeTarget != name })
+	exposed.Connections = slices.DeleteFunc(slices.Clone(exposed.Connections), func(connection appmodel.Connection) bool {
+		return connection.RuntimeTarget != name
+	})
 	network := project.Network
 	network.Services = map[string]appmodel.NetworkService{project.ID: exposed}
-	lines, err := quadletPolicyLines(project.State, network, project.ID, service)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := network.Policy(exposed)
-	if err == nil && policy.EffectiveMode() == "isolated" {
-		// The containers of one application find each other by name.
-		lines = append(lines, "NetworkAlias="+name)
-	}
-	return lines, err
+	return quadletPolicyLines(project.State, network, project.ID, name, service)
 }
 
 func (project ComposeProject) container(name string) (string, error) {

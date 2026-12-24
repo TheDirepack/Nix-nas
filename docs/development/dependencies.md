@@ -47,6 +47,10 @@ The NixOS 26.11 release-branch revision in the lock provides Linux 6.18.70 and
 OpenZFS 2.4.5. That OpenZFS release
 supports Linux up to 7.3. Qualify both a fresh boot and a reboot, including ZFS import and protected service readiness.
 
+Connections between applications need `host_interface_name` of Podman and Netavark
+for a stable interface name, and connection tracking for bridges
+(`nf_conntrack_bridge`, Linux 5.3).
+
 Containers use idmapped mounts, which ZFS has since
 [OpenZFS 2.2](https://github.com/openzfs/zfs/releases/tag/zfs-2.2.0) and `tmpfs`
 since Linux 6.3. Podman passes them through the volume option `idmap`, which only

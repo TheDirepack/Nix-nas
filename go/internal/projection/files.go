@@ -132,7 +132,15 @@ func FirewalldFiles(network appmodel.Network, path, zone string) ([]rootedfs.Fil
 	if err != nil {
 		return nil, err
 	}
-	return []rootedfs.File{manifest}, nil
+	flows, err := network.Flows()
+	if err != nil {
+		return nil, err
+	}
+	connections, err := firewalld.Connections(flows)
+	if err != nil {
+		return nil, err
+	}
+	return []rootedfs.File{manifest, {Path: filepath.Join(path, "connections.nft"), Data: connections, Mode: 0o640}}, nil
 }
 
 func BindVLANParent(state map[string]any, parent string) ([]byte, error) {

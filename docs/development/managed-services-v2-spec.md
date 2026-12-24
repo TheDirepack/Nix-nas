@@ -512,7 +512,8 @@ public (GOBRA-FW-06).
 | `deny` | `false` | no | no | no |
 
 `allowedEgress` opens its destinations in every row, also inside the local
-ranges. No setting opens the NAS itself or another application. V2 networks have
+ranges. No setting here opens the NAS itself or another application; section 11.1
+describes connections between applications. V2 networks have
 no IPv6; the last column is for a workload that adds an address on its own.
 
 Podman's default network has a zone and policies of its own in the same
@@ -546,8 +547,53 @@ container.
 Direct OCI, Python, Quadlet and Compose services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
 loopback interface with control-plane listeners, so `host` must be requested
-explicitly and grants the container the same loopback reach as a root process.
+explicitly. With `sandbox.userNamespace: host` such a container has the same
+loopback reach as a root process.
 Adopted `systemd` services keep `host` as their default.
+
+### 11.1 Connections between applications
+
+```yaml
+services:
+  search:
+    interfaces:
+      api: {protocol: tcp, port: 8080}
+  assistant:
+    connections:
+      - {service: search, interface: api}
+```
+
+`interfaces` names ports of a container, and `connections` asks for one of them.
+In a Compose application both need `runtimeTarget`. Without a connection nothing
+is open. An administrator writes both sides, so the two documents are the grant;
+a connection is an object, so that a separate grant (#139) can be added to it.
+
+Both sides need a managed container runtime with the mode `isolated` and no VLAN,
+and no session (`connection-network`). The compiler also refuses a connection of an
+application to itself (`connection-self`), the same one twice
+(`connection-duplicate`), an application or interface that does not exist
+(`missing-reference`), and an enabled application that is connected to a disabled
+one (`connection-disabled`). `workloadrule.Connect` and `Flows` decide this
+(GOBRA-V2P-18).
+
+An application with interfaces gets a second Podman network, `nas-v2-ifc-ID`. It
+is internal: no default route, no published port and no NAT. The containers that offer an
+interface join it, and so do the containers that are connected to one. Podman's
+resolver answers there to `INTERFACE.ID.internal`. The network has no server for
+other names, because Podman would send it all other questions of the callers too. A new caller does not
+restart the target. The network goes away with its last container.
+
+Containers on one bridge exchange frames that firewalld does not see. The
+nftables table `bridge nas-connections` filters them, and drops what it does not
+list. It knows a container by the name of its host interface
+(`host_interface_name`), which the container cannot change, and not by its
+address. For each connection it admits ARP between the two, new packets to the
+port of the interface, and answers. `connections.nft` holds the whole table. The
+apply loads it in one step before it starts or stops a container, and so does a
+rollback. A removed connection also ends open sessions. firewalld closes the
+bridge to the host, except port 53, and to every other network.
+
+A connection is no dependency. It does not start or wake the target.
 
 ## 12. Listeners
 
@@ -633,4 +679,4 @@ Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstre
 
 Cockpit edits one application at a time. `nas-cockpit-api services-review` compiles the draft without saving it. If the draft adds access that the saved state does not have, Cockpit lists it and asks before it writes the file with the expected revision and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.
 
-The list comes from `appspec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.
+The list comes from `appspec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, connections to other applications, host users, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.

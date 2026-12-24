@@ -119,6 +119,7 @@ internal/unlockapi request GroupsIncludeAdmin adminSession authorize parseUnlock
 internal/unlockapi server Server.activate activationRoute
 internal/unlockapi throttle Throttle.Acquire backoff ceilSeconds
 internal/workloadrule capability Grants
+internal/workloadrule connect Connect Flows
 internal/workloadrule network Listener ManagedBridge Network
 internal/workloadrule order Ordered
 internal/workloadrule ports Overlap

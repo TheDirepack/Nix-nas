@@ -45,8 +45,10 @@ func AffectedUnit(relative string, quadlet bool) (string, error) {
 	if id, ok := inputrule.Generated(relative, "nas-v2-", ".container"); ok {
 		return "nas-v2-" + id + ".service", nil
 	}
-	if id, ok := inputrule.Generated(relative, "nas-v2-net-", ".network"); ok {
-		return "nas-v2-" + id + ".service", nil
+	for _, prefix := range []string{"nas-v2-net-", "nas-v2-ifc-"} {
+		if id, ok := inputrule.Generated(relative, prefix, ".network"); ok {
+			return "nas-v2-" + id + ".service", nil
+		}
 	}
 	if id, ok := inputrule.Generated(relative, "nas-v2-snet-", ".network"); ok {
 		return "nas-v2-session-" + id + ".target", nil

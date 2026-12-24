@@ -15,7 +15,7 @@ func TestUserNamespaces(t *testing.T) {
 		"names with one range":            {application("app-93", oci, "") + application("app-109", oci, "    enabled: false\n"), "user-namespace-conflict"},
 		"one of them with host users":     {application("app-93", oci, "") + application("app-109", oci, "    sandbox: {userNamespace: host}\n"), ""},
 		"systemd unit":                    {application("demo", unit, "    sandbox: {userNamespace: private}\n"), "user-namespace"},
-		"user outside its range":         {application("demo", "python, entrypoint: {module: app}, uid: 70000", ""), "runtime-identity"},
+		"user outside its range":          {application("demo", "python, entrypoint: {module: app}, uid: 70000", ""), "runtime-identity"},
 		"class without effect":            {application("demo", oci, "    sandbox: {addCapabilities: [realtime]}\n"), "capability-grant"},
 		"the same class with host users":  {application("demo", oci, "    sandbox: {userNamespace: host, addCapabilities: [realtime]}\n"), ""},
 		"class with the source's sandbox": {application("demo", oci, "    sandbox: {mode: inherit, addCapabilities: [own-files]}\n"), ""},

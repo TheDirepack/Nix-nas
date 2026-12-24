@@ -65,7 +65,7 @@ Write the values into the file: `${NAME}` is refused. `credentials` can only nam
 
 ## Before you save
 
-If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses or to ports of the NAS, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
+If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses, to ports of the NAS or to other applications, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
 
 Whoever can edit applications can give an application any of these rights, and so controls the whole NAS. Only members of `nas_admin` can do that. There is no editor with fewer rights.
 

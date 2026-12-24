@@ -71,6 +71,7 @@ services:
     runtime: {type: quadlet, source: "/var/lib/nas-control/apps/database/database.container"}
     readiness: {probes: [{type: tcp, host: 127.0.0.1, port: 5432}]}
     storage: [{resource: scratch, mountPath: /var/lib/db, access: write}]
+    interfaces: {sql: {protocol: tcp, port: 5432}}
   migrate:
     name: Migrate
     workload: {kind: job}
@@ -103,6 +104,8 @@ services:
     resources: {cpuQuotaPercent: 50, memoryMaxBytes: 3000000}
     listeners:
       stream: {protocol: tcp, exposure: {port: 9200}, runtimeTarget: server}
+    interfaces: {api: {protocol: udp, port: 8200, runtimeTarget: server}}
+    connections: [{service: database, interface: sql, runtimeTarget: server}]
   sensor:
     name: Sensor
     workload: {kind: daemon}
@@ -147,6 +150,7 @@ services:
     dependencies: [{service: database, condition: ready}]
     networkProfile: isolated-deny
     storage: [{resource: dump, mountPath: /dump, access: write}]
+    connections: [{service: database, interface: sql}, {service: media, interface: api}]
     routes:
       main:
         target: {type: http, port: 8070}
@@ -157,6 +161,7 @@ services:
     enabled: false
     workload: {kind: daemon}
     runtime: {type: oci, image: "example.invalid/retired:1"}
+    connections: [{service: database, interface: sql}]
     routes:
       main:
         target: {type: http, port: 8099}

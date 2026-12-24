@@ -1766,6 +1766,79 @@ nas-managed-services-control document | jq -e '
 ' >/dev/null || fail "OCI restore changed the desired credential reference"
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
 
+# Two callers share the network of one target. Each may use one of its two ports.
+link_network=nas-v2-ifc-vm-link-tool
+link_document() {
+  oci_revision="$(nas-managed-services-control document | jq -er .revision)"
+  nas-managed-services-control replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
+}
+link_get() {
+  podman exec "systemd-nas-v2-vm-link-$1" /bin/wget -T 3 -q -O - "$2" 2>/dev/null
+}
+link_waits() {
+  for _ in {1..20}; do
+    [[ "$(link_get "$1" "$2")" != nas-v2-oci-v2 ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+link_address() {
+  podman inspect --format "{{(index .NetworkSettings.Networks \"$link_network\").IPAddress}}" "systemd-nas-v2-vm-link-$1"
+}
+jq 'def app: {"workload": {"kind": "daemon"}, "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"}};
+  .services["vm-link-tool"] = (app + {"name": "VM link target",
+      "interfaces": {"api": {"protocol": "tcp", "port": 8080}, "admin": {"protocol": "tcp", "port": 9090}}}
+      | .runtime.command = ["/bin/sh", "-c", "/bin/httpd -p 9090 -h /www && exec /bin/httpd -f -p 8080 -h /www"])
+  | .services["vm-link-caller"] = (app + {"name": "VM link caller", "network": {"outboundDefault": "deny"},
+      "connections": [{"service": "vm-link-tool", "interface": "api"}]})
+  | .services["vm-link-other"] = (app + {"name": "VM link second caller",
+      "connections": [{"service": "vm-link-tool", "interface": "admin"}]})' \
+  /tmp/nas-v2-oci-restored.json >/tmp/nas-v2-link-create.json
+link_document /tmp/nas-v2-link-create.json || { cat /tmp/nas-v2-link-result.log >&2; fail "connected applications were refused"; }
+for link_app in tool caller other; do wait_active "nas-v2-vm-link-$link_app.service"; done
+link_waits caller http://api.vm-link-tool.internal:8080/ || fail "a declared connection does not work"
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "the connection of the second caller does not work"
+link_tool="$(link_address tool)" link_caller="$(link_address caller)"
+! link_get caller "http://$link_tool:9090/" || fail "a caller reached a port of the target that it did not ask for"
+! link_get other "http://$link_tool:8080/" || fail "a third application used the connection of another"
+! link_get other "http://$link_caller:8080/" || fail "one caller reached another over the network of the target"
+! link_get tool "http://$link_caller:8080/" || fail "the target reached its caller"
+! podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 3 -q -O /dev/null "http://$link_tool:8080/" ||
+  fail "an application without a connection reached the target"
+! runuser -u nobody -- curl --silent --max-time 5 "http://$link_tool:8080/" >/dev/null ||
+  fail "a local user reached an interface of an application"
+[[ -z "$(podman port systemd-nas-v2-vm-link-tool)" ]] || fail "an interface opened a port of the host"
+pass "a connection opens one port in one direction for one application"
+
+for link_app in tool caller; do
+  systemctl restart "nas-v2-vm-link-$link_app.service"
+  wait_active "nas-v2-vm-link-$link_app.service"
+  link_waits caller http://api.vm-link-tool.internal:8080/ || fail "the connection is lost after a restart of the $link_app"
+done
+pass "a connection survives a restart of either side"
+
+jq 'del(.services["vm-link-tool"])' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was removed without an error"
+grep -F 'does not exist: it was removed or renamed' /tmp/nas-v2-link-result.log >/dev/null || fail "the removed target is not named"
+jq '.services["vm-link-tool"].enabled = false' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was turned off without an error"
+
+jq 'del(.services["vm-link-caller"].connections)' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-revoked.json
+link_document /tmp/nas-v2-link-revoked.json || fail "a connection could not be removed"
+wait_active nas-v2-vm-link-caller.service
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "removing one connection broke another"
+! link_get caller "http://$(link_address tool):8080/" || fail "a removed connection still works"
+[[ "$(nft --json list set bridge nas-connections flows | jq '[.nftables[].set.elem? // [] | .[]] | length')" == 1 ]] ||
+  fail "a removed connection left a rule"
+
+link_document /tmp/nas-v2-oci-restored.json || fail "the connected applications could not be removed"
+wait_inactive nas-v2-vm-link-tool.service
+wait_inactive "$link_network-network.service"
+! podman network exists "$link_network" || fail "the network of a removed interface remains"
+nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the filter of the connections is gone"
+! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
+pass "a removed connection, and a removed application, leave no rule and no network"
+
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
 nas-managed-services-control replace-json-document - "$oci_revision" \

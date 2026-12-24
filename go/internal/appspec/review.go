@@ -97,6 +97,10 @@ func reviewPrivilege(service, network object, add addFact) {
 	if network["mode"] == "isolated" {
 		reviewNetwork(network, add)
 	}
+	for _, value := range items(service, "connections") {
+		connection := value.(object)
+		add("connection", "It can open connections to %s of the application %s.", connection["interface"], connection["service"])
+	}
 	if classes := stringItems(sandbox, "addCapabilities"); len(classes) != 0 {
 		add("extra-capabilities", "It gets extra rights: %s.", strings.Join(classes, ", "))
 	}

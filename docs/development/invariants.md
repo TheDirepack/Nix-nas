@@ -57,6 +57,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - The firewalld policies of an application apply through the zone of its bridge. No source binding may win over it, so Netavark must not find firewalld: it would move every container subnet to the `trusted` zone.
 - `outboundDefault` decides about public addresses and `lanAccess` about all others, by destination and never by the port of the NAS, which is the same for both (`firewallrule.Reach`). IPv6 needs both, because the devices of a home network have public IPv6 addresses.
 - Image builds and containers started by hand run on Podman's default network: the internet and Podman's resolver, nothing else. A build never uses the host network, where UID 0 passes the loopback guard.
+- An application reaches another one only through a connection that both documents declare, in that direction and on that port (GOBRA-V2P-18). The nftables table `bridge nas-connections` drops everything else on the shared networks and is loaded before their containers start.
 - No container opens a port that another container publishes. firewalld and Netavark accept redirected connections unseen, so `nas-loopback-guard` drops them.
 - `nas-v2 firewalld-reconcile` exchanges the whole firewalld configuration at once and keeps the previous one until the running rules are verified. It changes only objects in the V2 namespace.
 - An application asks for named classes of capabilities. No class may contain a capability that owns the host (GOBRA-V2P-16).

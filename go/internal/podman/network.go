@@ -83,6 +83,15 @@ func podmanNetworkUnit(id, owner, name, vrf string, service appmodel.NetworkServ
 	return unit.String()
 }
 
+// interfaceNetworkUnit has no PartOf=: callers stay on the network while the
+// target restarts, and it goes away with the last container. It names no DNS
+// server, because Podman would ask that one for the callers' other names too.
+func interfaceNetworkUnit(id string) string {
+	return fmt.Sprintf("[Unit]\nDescription=Managed Services V2 interfaces of %s\nStopWhenUnneeded=yes\n\n"+
+		"[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n",
+		id, appmodel.InterfaceNetwork(id), appmodel.InterfaceBridge(id))
+}
+
 func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit, error) {
 	networks := []NetworkUnit{}
 	for _, id := range effective.ServiceIDs() {
@@ -123,6 +132,11 @@ func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit,
 		networks = append(networks, NetworkUnit{
 			Reference: reference, Owner: owner, Source: podmanNetworkUnit(id, owner, name, vrf, service, policy),
 		})
+		if len(service.Interfaces) != 0 {
+			networks = append(networks, NetworkUnit{
+				Reference: appmodel.InterfaceNetwork(id) + ".network", Owner: owner, Source: interfaceNetworkUnit(id),
+			})
+		}
 	}
 	return networks, nil
 }
