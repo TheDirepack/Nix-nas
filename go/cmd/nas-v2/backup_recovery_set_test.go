@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -36,15 +35,22 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	plan := filepath.Join(root, "plan.json")
 	write(plan, `{"desiredRevision":"abc","schemaVersion":1}`)
 	output := filepath.Join(root, "set.json")
-	create := func() (int, string) {
-		var stderr bytes.Buffer
-		code := runBackupRecoverySet([]string{"--output", output, "--system", root, "--plan", plan, "--inventory", runtime.inventory,
-			"--state", runtime.state, "--host-name", "nas", "--host-id", "0a0b0c0d", "--version", "1.0.0",
-			"--part", "control-state=" + state, "--part", "database=" + dump, "--live", "keepass=" + database}, &stderr)
-		return code, stderr.String()
+	create := func() error {
+		set := newRecoverySet()
+		set.Host, set.System.Version = recoverySetHost{Name: "nas", ID: "0a0b0c0d"}, "1.0.0"
+		for _, part := range []struct {
+			value string
+			live  bool
+		}{{"control-state=" + state, false}, {"database=" + dump, false}, {"keepass=" + database, true}} {
+			if err := set.addPart(part.value, part.live); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return set.writeTo(output, recoverySources{System: root, Plan: plan, Inventory: runtime.inventory, State: runtime.state})
 	}
-	if code, text := create(); code != 0 {
-		t.Fatalf("exit %d: %s", code, text)
+
+	if err := create(); err != nil {
+		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(output)
 	if err != nil {
@@ -97,8 +103,8 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	if err := os.Remove(state); err != nil {
 		t.Fatal(err)
 	}
-	if code, text := create(); code != 1 || !strings.Contains(text, "control-state cannot be read") {
-		t.Fatalf("exit %d: %s", code, text)
+	if err := create(); err == nil || !strings.Contains(err.Error(), "control-state cannot be read") {
+		t.Fatal(err)
 	}
 	if _, err := verify(); err == nil || !strings.Contains(err.Error(), "control-state is missing from the recovery set") {
 		t.Fatalf("incomplete set: %v", err)

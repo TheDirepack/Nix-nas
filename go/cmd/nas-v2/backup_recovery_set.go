@@ -142,46 +142,38 @@ func (set *recoverySet) describe(inventoryPath string, state backupRuntimeState)
 	return nil
 }
 
-func runBackupRecoverySet(argv []string, stderr io.Writer) int {
-	flags := flag.NewFlagSet("backup-recovery-set", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	set := recoverySet{SchemaVersion: 1, CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		Applications: []recoveryResource{}, NotIncluded: recoverySetNotIncluded}
-	output := flags.String("output", "", "recovery set to write")
-	system := flags.String("system", "/run/current-system", "link to the running system generation")
-	plan := flags.String("plan", "/run/nas-control/plan.json", "plan of the applied desired state")
-	inventory := flags.String("inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
-	state := flags.String("state", "/var/lib/nas-backup/runtime-state.json", "what this backup run prepared")
-	flags.StringVar(&set.Host.Name, "host-name", "", "name of this host")
-	flags.StringVar(&set.Host.ID, "host-id", "", "networking.hostId of this host")
-	flags.StringVar(&set.System.Version, "version", "", "version of the appliance")
-	part := func(live bool) func(string) error {
-		return func(value string) error {
-			name, path, ok := strings.Cut(value, "=")
-			if !ok || name == "" {
-				return errors.New("expected NAME=PATH")
-			}
-			path, err := backupPath(path, "recovery set part "+name)
-			set.Parts = append(set.Parts, recoveryPart{Name: name, Path: path, Live: live})
-			return err
-		}
-	}
-	flags.Func("part", "NAME=PATH of a file or directory that this run made (repeatable)", part(false))
-	flags.Func("live", "NAME=PATH of a file that can change during the backup (repeatable)", part(true))
-	if err := flags.Parse(argv); err != nil || flags.NArg() != 0 || *output == "" || len(set.Parts) == 0 {
-		return 2
-	}
+// recoverySources are the files that describe the running appliance.
+type recoverySources struct{ System, Plan, Inventory, State string }
 
+func newRecoverySet() *recoverySet {
+	return &recoverySet{SchemaVersion: 1, CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Applications: []recoveryResource{}, NotIncluded: recoverySetNotIncluded}
+}
+
+// addPart takes NAME=PATH.
+func (set *recoverySet) addPart(value string, live bool) error {
+	name, path, ok := strings.Cut(value, "=")
+	if !ok || name == "" {
+		return errors.New("expected NAME=PATH")
+	}
+	path, err := backupPath(path, "recovery set part "+name)
+	set.Parts = append(set.Parts, recoveryPart{Name: name, Path: path, Live: live})
+	return err
+}
+
+// writeTo measures the parts and writes the set. It writes an incomplete set too
+// and returns what is missing.
+func (set *recoverySet) writeTo(output string, sources recoverySources) error {
 	var failures []error
-	generation, err := filepath.EvalSymlinks(*system)
+	generation, err := filepath.EvalSymlinks(sources.System)
 	set.System.Generation, failures = generation, append(failures, err)
-	if raw, err := os.ReadFile(*plan); err == nil { // #nosec G304 -- fixed by the unit
+	if raw, err := os.ReadFile(sources.Plan); err == nil { // #nosec G304 -- fixed by the unit
 		var applied struct{ DesiredRevision string }
 		failures = append(failures, json.Unmarshal(raw, &applied))
 		set.System.DesiredRevision = applied.DesiredRevision
 	}
-	prepared, _, err := backupRuntime{state: *state}.readState()
-	failures = append(failures, err, set.describe(*inventory, prepared))
+	prepared, _, err := backupRuntime{state: sources.State}.readState()
+	failures = append(failures, err, set.describe(sources.Inventory, prepared))
 	for i := range set.Parts {
 		// Restic also stores the target of a configured link.
 		if resolved, err := filepath.EvalSymlinks(set.Parts[i].Path); err == nil && set.Parts[i].Live {
@@ -192,9 +184,33 @@ func runBackupRecoverySet(argv []string, stderr io.Writer) int {
 	slices.SortFunc(set.Parts, func(a, b recoveryPart) int { return strings.Compare(a.Name, b.Name) })
 	raw, err := json.MarshalIndent(set, "", "  ")
 	if err == nil {
-		err = statefile.Write(*output, append(raw, '\n'), 0o600)
+		err = statefile.Write(output, append(raw, '\n'), 0o600)
 	}
-	if err := errors.Join(append(failures, err)...); err != nil {
+	return errors.Join(append(failures, err)...)
+}
+
+func runBackupRecoverySet(argv []string, stderr io.Writer) int {
+	flags := flag.NewFlagSet("backup-recovery-set", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	set := newRecoverySet()
+	var sources recoverySources
+	output := flags.String("output", "", "recovery set to write")
+	flags.StringVar(&sources.System, "system", "/run/current-system", "link to the running system generation")
+	flags.StringVar(&sources.Plan, "plan", "/run/nas-control/plan.json", "plan of the applied desired state")
+	flags.StringVar(&sources.Inventory, "inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
+	flags.StringVar(&sources.State, "state", "/var/lib/nas-backup/runtime-state.json", "what this backup run prepared")
+	flags.StringVar(&set.Host.Name, "host-name", "", "name of this host")
+	flags.StringVar(&set.Host.ID, "host-id", "", "networking.hostId of this host")
+	flags.StringVar(&set.System.Version, "version", "", "version of the appliance")
+	part := func(live bool) func(string) error {
+		return func(value string) error { return set.addPart(value, live) }
+	}
+	flags.Func("part", "NAME=PATH of a file or directory that this run made (repeatable)", part(false))
+	flags.Func("live", "NAME=PATH of a file that can change during the backup (repeatable)", part(true))
+	if err := flags.Parse(argv); err != nil || flags.NArg() != 0 || *output == "" || len(set.Parts) == 0 {
+		return 2
+	}
+	if err := set.writeTo(*output, sources); err != nil {
 		fmt.Fprintf(stderr, "nas-v2-backup-recovery-set: %v\n", err)
 		return 1
 	}

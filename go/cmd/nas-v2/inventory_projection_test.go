@@ -93,3 +93,19 @@ func TestSourceWatchesCLI(t *testing.T) {
 	projectionOutput(t, 1, strings.Replace(input, source, outside, 1), args...)
 	projectionOutput(t, 1, input, "source-watches", "--app-root", root, "--systemd-analyze", filepath.Join(root, "missing"))
 }
+
+func TestBackupRecoverySetCLI(t *testing.T) {
+	root := t.TempDir()
+	output := filepath.Join(root, "set.json")
+	args := []string{"backup-recovery-set", "--output", output, "--system", root, "--host-name", "nas",
+		"--state", filepath.Join(root, "state.json"), "--inventory", filepath.Join(root, "inventory.json")}
+	projectionOutput(t, 2, "", append(args, "--part", "relative")...)
+	missing := "lost=" + filepath.Join(root, "lost")
+	if text := projectionOutput(t, 1, "", append(args, "--part", "root="+root, "--live", missing)...); !strings.Contains(text, "lost cannot be read") {
+		t.Fatal(text)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil || !strings.Contains(string(raw), `"name": "nas"`) || !strings.Contains(string(raw), `"live": true`) {
+		t.Fatalf("incomplete set: %s (%v)", raw, err)
+	}
+}
