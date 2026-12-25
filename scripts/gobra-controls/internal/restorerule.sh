@@ -25,6 +25,6 @@ check_mutation admission 's/^\t\tPhaseFailed, PhaseFailedBeforeApply,/\t\tPhaseF
 check_mutation data '/^func SameBuild/,/^}/ s/case pinned:/case true:/' 'res == MatchSame ==> recorded != ""'
 check_mutation data '/^func SameBuild/,/^}/ s/if recordedID == currentID {/if recorded == current {/' 'res == MatchSame ==> recorded != ""'
 check_mutation data '/^func BothMatch/,/^}/ s/return MatchUnproven/return MatchSame/' 'res == MatchSame ==> a == MatchSame && b == MatchSame'
-check_mutation data 's/return match == MatchSame || accepted/return match != MatchDiffers || accepted/' 'res == (match == MatchSame || accepted)'
+check_mutation data 's/return origin == MatchSame || accepted/return origin != MatchDiffers || accepted/' 'res == (origin == MatchSame || accepted)'
 check_mutation data 's/case desired == restored \&\& complete:/case desired == restored:/' 'use == DataRestored ==> desired == restored && complete'
 check_mutation data 's/return use, settled, settled \&\& use == DataPrevious/return use, settled, use == DataPrevious/' 'drop ==> desired != restored && applied != restored && settled'

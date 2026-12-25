@@ -54,10 +54,10 @@ func BothMatch(a, b Match) (res Match) {
 // ReplaceData decides whether a restore may put the data in use. The operator
 // accepts data of another or an unknown version explicitly.
 //
-// @ ensures res == (match == MatchSame || accepted)
+// @ ensures res == (origin == MatchSame || accepted)
 // @ decreases
-func ReplaceData(match Match, accepted bool) (res bool) {
-	return match == MatchSame || accepted
+func ReplaceData(origin Match, accepted bool) (res bool) {
+	return origin == MatchSame || accepted
 }
 
 // DataUse says which data an application uses after a restore that ended or
