@@ -33,6 +33,7 @@ func referenceAppliance(t *testing.T) (apply.Apply, map[string]any) {
 	apps := filepath.Join(root, "apps")
 	platform := filepath.Join(root, "platform.json")
 	if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{"kvm":true},
+		"networks":{"vpn":{"zone":"nas-vpn","id":2,"ssh":true}},
 		"accelerators":{"AMD":{"selectors":[{"type":"device","value":"/dev/dri/renderD128"}]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -226,7 +226,7 @@ class V2NativeFirewalldTests(unittest.TestCase):
             ([{**ADMIN, "ports": ADMIN["ports"][:2]}, ZONE, POLICY], "management"),
             ([{**ADMIN, "priority": -299}, ZONE, POLICY], "management"),
             ([ADMIN, {**ADMIN, "name": "nv2m0123456789ab"}, ZONE, POLICY], "before the management policy"),
-            ([ADMIN, ZONE, {**POLICY, "ingress": "public", "egress": "HOST"}], "LAN zone"),
+            ([ADMIN, ZONE, {**POLICY, "ingress": "public", "egress": "HOST"}], "zone of a network"),
             ([{**ADMIN, "ingress": "public"}, ZONE, POLICY], "configured LAN zone"),
             ([{**ADMIN, "ingress": "nv2z0123456789ab"}, ZONE, POLICY], "configured LAN zone"),
             (

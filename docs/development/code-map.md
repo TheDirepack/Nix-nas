@@ -65,7 +65,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
-| `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
+| `firewallrule`, `routerule` | ports of the management plane, the networks beside the LAN, the addresses that count as local, and the order and guards of Caddy routes |
 | `claimrule`, `workloadrule` | paths, devices, networks, connections, host users, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
 | `applyrule` | which edit is accepted, which generation is published, kept or restored, when a change is rolled back, what that does to each unit, and that one file defines a unit |

@@ -17,6 +17,8 @@ func TestReviewNamesExposureAndPrivilegeOfEveryRuntime(t *testing.T) {
 			[]string{"upstream-route", "internet"}},
 		"listeners": {"runtime: {type: oci, image: example}\n    listeners: {open: {protocol: udp, exposure: {start: 7000, end: 7010}}, closed: {protocol: tcp, exposure: {port: 7100}, firewall: false}}",
 			[]string{"open-port", "internet"}},
+		"other networks": {"runtime: {type: oci, image: example}\n    listeners: {sync: {protocol: tcp, exposure: {port: 7000}, networks: [vpn]}}\n    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/web]}, auth: {mode: identity}, networks: [lan, vpn]}}",
+			[]string{"network", "network", "internet"}},
 		"extra rights": {"runtime: {type: oci, image: example}\n    sandbox: {addCapabilities: [own-files], noNewPrivileges: false}\n    resources: {accelerators: [{kind: gpu}]}",
 			[]string{"internet", "extra-capabilities", "new-privileges", "gpu"}},
 		"python on the host network": {"runtime: {type: python, entrypoint: {module: app}}\n    network: {mode: host}", []string{"host-network"}},

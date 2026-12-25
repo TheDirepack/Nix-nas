@@ -62,7 +62,7 @@ func CompileAvailable(document map[string]any, options Options, resolveDevices b
 			return nil, errors.New("platform capability inventory must be a schemaVersion 1 object with capabilities")
 		}
 	}
-	effective, err := schema.CompileAvailable(document, inventory.Capabilities, tolerate)
+	effective, err := schema.CompileAvailable(document, inventory, tolerate)
 	if err != nil {
 		return nil, err
 	}

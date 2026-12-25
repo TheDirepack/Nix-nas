@@ -29,6 +29,32 @@
           description = "Initial firewalld zone assigned to trusted NAS interfaces and NetworkManager connections.";
         };
       };
+      overlays = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            interface = lib.mkOption {
+              type = lib.types.strMatching "^[A-Za-z0-9_.-]{1,15}$";
+              example = "wt0";
+              description = "Interface through which the clients of this network reach the NAS.";
+            };
+            management = lib.mkOption {
+              type = lib.types.listOf (lib.types.enum [ "ssh" "console" ]);
+              default = [ ];
+              description = ''
+                Parts of the management plane that are open on this network: `ssh` for
+                port 22, and `console` for Cockpit and the monitoring pages.
+              '';
+            };
+          };
+        });
+        default = { };
+        example = { vpn = { interface = "wg0"; management = [ "console" ]; }; };
+        description = ''
+          Networks beside the LAN, such as a VPN whose interface something else on this
+          system sets up. A Managed Services V2 application is reachable there only on the
+          routes and listeners that list the name of the network under `networks`.
+        '';
+      };
     };
 
     observability = {

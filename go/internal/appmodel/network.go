@@ -31,13 +31,28 @@ type Listener struct {
 	RuntimeTarget string
 	Firewall      *bool
 	TargetPort    *int
+	Networks      []string
 	Exposure      struct {
 		Port, Start, End *int
 	}
 }
 
+// LAN names the network of nas.trustedInterfaces, on which an application is
+// published unless it lists others.
+const LAN = "lan"
+
+func publishedOn(networks []string, name string) bool {
+	return slices.Contains(networks, name) || (len(networks) == 0 && name == LAN)
+}
+
+// OpenOn reports whether the firewall admits clients of a network to the listener.
+func (listener Listener) OpenOn(network string) bool {
+	return Enabled(listener.Firewall) && publishedOn(listener.Networks, network)
+}
+
 type ContainerRoute struct {
 	RuntimeTarget string
+	Networks      []string
 	Target        struct {
 		Type, Host string
 		Port       int
@@ -66,7 +81,21 @@ type Network struct {
 	Services        map[string]NetworkService
 	Derived         struct {
 		Runtime map[string]struct{ OwnerUnit string }
+		// Networks are those beside the LAN.
+		Networks map[string]firewallrule.Network
 	}
+}
+
+// ServesWeb reports whether Caddy has something to serve on a network.
+func (effective Network) ServesWeb(name string) bool {
+	for _, service := range effective.Services {
+		for _, route := range service.Routes {
+			if Enabled(service.Enabled) && publishedOn(route.Networks, name) {
+				return true
+			}
+		}
+	}
+	return effective.Derived.Networks[name].Console
 }
 
 func (effective Network) Policy(service NetworkService) (NetworkPolicy, error) {

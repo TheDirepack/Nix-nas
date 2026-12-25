@@ -3,7 +3,23 @@
 let
   inherit (nasInternal)
     cfg
+    overlayNetworks
   ;
+  # Podman redirects published ports before firewalld looks at a zone, so the
+  # zone marks its packets for the table nas-published of the applications. It must
+  # match networkMark in go/internal/firewalld/published.go.
+  networkMark = id: ''<rule priority="-1"><mark set="0x${lib.toLower (lib.toHexString id)}0000000/0x0fffffff"/></rule>'';
+  # Everything that is open here comes from the policies of the applications.
+  overlayZones = lib.mapAttrsToList (name: network: {
+    inherit (network) zone;
+    xml = pkgs.writeText "nas-overlay-zone.xml" ''
+      <zone target="default">
+        <short>NixOS NAS network ${name}</short>
+        <interface name="${network.interface}"/>
+        ${networkMark network.id}
+      </zone>
+    '';
+  }) overlayNetworks;
   zone = cfg.networking.firewall.zone;
   firewallCmd = "${config.services.firewalld.package}/bin/firewall-cmd";
   nmcli = "${pkgs.networkmanager}/bin/nmcli";
@@ -60,6 +76,7 @@ let
       <description>Exact NixOS NAS owned rule set. Local mutable additions belong in a separate zone.</description>
       ${lib.concatMapStringsSep "\n" (service: ''<service name="${service}"/>'') ownedServices}
       ${lib.concatMapStringsSep "\n" (entry: ''<port port="${entry.port}" protocol="${entry.protocol}"/>'') ownedPorts}
+      ${networkMark 1}
     </zone>
   '';
   requiredRuleChecks = lib.concatStringsSep "\n" (
@@ -96,6 +113,8 @@ in
     networking.networkmanager = {
       enable = true;
       dns = "systemd-resolved";
+      # A connection of NetworkManager would move the interface to another zone.
+      unmanaged = lib.mapAttrsToList (_: network: "interface-name:${network.interface}") overlayNetworks;
     };
     services.resolved.enable = true;
 
@@ -131,7 +150,7 @@ in
     };
 
     systemd.services.firewalld = lib.mkIf cfg.networking.firewall.enable {
-      restartTriggers = [ firewalldSeedConfig zoneXml ];
+      restartTriggers = [ firewalldSeedConfig zoneXml ] ++ map (overlay: overlay.xml) overlayZones;
       serviceConfig = {
         # Firewalld claims this bus name after initializing its firewall state.
         Type = "dbus";
@@ -144,7 +163,10 @@ in
         ${pkgs.coreutils}/bin/install -m 0600 ${firewalldSeedConfig} ${firewalldStateRoot}/firewalld.conf
         ${pkgs.coreutils}/bin/install -m 0600 ${zoneXml} ${firewalldStateRoot}/zones/${zone}.xml
         ${pkgs.findutils}/bin/find ${firewalldStateRoot}/zones -maxdepth 1 -type f \
-          -name '${zone}.xml.old' -delete
+          \( -name '${zone}.xml.old' -o -name 'nas-net*.xml*' \) -delete
+        ${lib.concatMapStrings (overlay: ''
+          ${pkgs.coreutils}/bin/install -m 0600 ${overlay.xml} ${firewalldStateRoot}/zones/${overlay.zone}.xml
+        '') overlayZones}
       '';
     };
 

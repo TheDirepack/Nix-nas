@@ -74,6 +74,57 @@ validation reports `network-policy`.
 
 Syncthing, NUT, TFTP, and other optional listeners are opened only when their feature and firewall policy require them. Use Cockpit Networking or `firewall-cmd` to inspect the effective runtime policy.
 
+## Networks beside the LAN
+
+A VPN is a network of its own. Name it and its interface in the configuration of
+the NAS:
+
+```nix
+nas.networking.overlays.vpn = {
+  interface = "wg0";
+  management = [ ];
+};
+```
+
+The NAS does not set up the VPN itself. The interface comes from something else
+on the system, and may appear later. Nothing is open on a new network. You
+decide for each application where it can be reached:
+
+```yaml
+schemaVersion: 3
+services:
+  photos:
+    name: Photos
+    workload: {kind: daemon}
+    runtime: {type: oci, image: registry.example/photos:1}
+    routes:
+      web:
+        target: {type: http, port: 8080}
+        exposure: {type: path, paths: [/photos]}
+        auth: {mode: identity}
+        networks: [lan, vpn]
+    listeners:
+      sync: {protocol: tcp, exposure: {port: 9001}}
+```
+
+- `networks` belongs to a route or a listener. The default is `[lan]`, so `sync`
+  above is open at home only. With `[vpn]` alone it is closed at home.
+- Clients use the normal address of the NAS on every network. The VPN has to lead
+  that name to the NAS, for example with a route to its address at home. The
+  sign-in and the certificate then stay the same.
+- A network on which an application or the console is open also serves the sign-in
+  and the start page. The start page lists all applications of a user, also those
+  that are not open there.
+- `management` opens parts of the administration: `"ssh"` for port 22, and
+  `"console"` for Cockpit and the monitoring pages. ntfy, NUT and mDNS stay at
+  home, and so does everything while the NAS is locked, except SSH.
+- An application that names a network that the NAS does not have is refused with
+  `network-unknown`.
+- `nas.networking.overlays` needs the firewall of the NAS.
+
+A port that you publish with `podman run -p` is open on the LAN, and on no other
+network.
+
 ## Container network default
 
 OCI, Python, Quadlet and Compose applications run on their own isolated Podman network unless

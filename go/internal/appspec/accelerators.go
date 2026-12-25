@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 )
 
@@ -31,6 +32,8 @@ type Platform struct {
 	SchemaVersion int                      `json:"schemaVersion"`
 	Capabilities  map[string]bool          `json:"capabilities"`
 	Accelerators  map[string]*GPUInventory `json:"accelerators"`
+	// Networks are those of the appliance beside the LAN.
+	Networks map[string]firewallrule.Network `json:"networks,omitempty"`
 }
 
 // IsCDISelector reports whether a value is a fully qualified CDI device name.

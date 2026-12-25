@@ -220,6 +220,8 @@ in
       pull = { direction = "pull"; remote = "cloud:shared"; };
       mirror = { direction = "mirror"; remote = "secret:mirror"; maxDelete = 1; maxDeletePercent = 50; };
     };
+    # guest-test.sh makes the interface of this network.
+    networking.overlays.vm-net.interface = "nasnet0";
     # The encrypted guest test makes this dataset as another system would.
     existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };
     virtualization.enable = lib.mkForce false;

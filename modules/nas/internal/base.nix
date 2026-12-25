@@ -10,6 +10,21 @@ let
   # One browser-facing name: Caddy serves only this host, and every built-in
   # UI is a path under it. A port names an external forward to Caddy's 443.
   siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
+  # The networks beside the LAN. An ID selects the mark that the zone of a
+  # network sets, and the port of Caddy for it (firewallrule.Door).
+  overlayNetworks = lib.optionalAttrs (cfg.networking.enable && cfg.networking.firewall.enable)
+    (lib.listToAttrs (lib.imap0 (index: name: let
+      overlay = cfg.networking.overlays.${name};
+      id = index + 2;
+    in lib.nameValuePair name {
+      inherit id;
+      inherit (overlay) interface;
+      zone = "nas-net${toString id}";
+      door = 1000 + id;
+      ssh = lib.elem "ssh" overlay.management;
+      console = lib.elem "console" overlay.management;
+    }) (lib.attrNames cfg.networking.overlays)));
+  siteAddresses = [ siteHost ] ++ lib.mapAttrsToList (_: network: "${siteHost}:${toString network.door}") overlayNetworks;
   siteOrigin = "https://${cfg.identity.publicHost}";
   ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
   identityAdminGroup = "nas_admin";
@@ -145,7 +160,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

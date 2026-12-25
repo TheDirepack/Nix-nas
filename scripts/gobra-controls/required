@@ -31,6 +31,7 @@ internal/cockpitapi ids NewActionName NewCapability NewDevice NewDevices NewJobI
 internal/config config Parse abs newEmail
 internal/firewallrule egress LocalBlocks Reach
 internal/firewallrule firewallrule AdmitAdmin AdmitOther ClaimsManagement ClaimsSensitive Management ParsePort parseNumber
+internal/firewallrule network AdmitNetwork Door ValidNetwork knownZone
 internal/firststartrule accounts AccountOK AdministratorOK FirstLoginOpen
 internal/firststartrule admit Admit JobWrite Resume lowerHex
 internal/firststartrule completion Enter FindEvidence Settle ending

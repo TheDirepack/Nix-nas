@@ -31,6 +31,7 @@ let
       config.users.users)
     ++ lib.attrNames (lib.filterAttrs (_: group: overlapsApplications group.gid 1) config.users.groups);
   within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
+  inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
 in
 {
@@ -148,6 +149,24 @@ in
           || !(lib.elem cfg.observability.ntfy.publicPort ([ 22 80 443 ]
             ++ lib.optional cfg.syncthing.enable nasInternal.syncthingSyncPort));
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
+      }
+      {
+        assertion = overlays == { } || (cfg.networking.enable && cfg.networking.firewall.enable);
+        message = "nas.networking.overlays needs nas.networking.firewall.enable, which keeps the applications apart from these networks.";
+      }
+      {
+        assertion = lib.length (lib.attrNames overlays) <= 14
+          && lib.all (name: name != "lan" && builtins.match "[a-z][a-z0-9-]{0,63}" name != null) (lib.attrNames overlays);
+        message = "nas.networking.overlays holds at most 14 networks with names such as vpn; lan is the name of the local network.";
+      }
+      {
+        assertion = let interfaces = lib.mapAttrsToList (_: overlay: overlay.interface) overlays; in
+          interfaces == lib.unique interfaces && lib.intersectLists interfaces ([ "lo" ] ++ cfg.trustedInterfaces) == [ ];
+        message = "Each of nas.networking.overlays needs an interface of its own, which is neither lo nor one of nas.trustedInterfaces.";
+      }
+      {
+        assertion = builtins.match "nas-net[0-9]+" cfg.networking.firewall.zone == null;
+        message = "nas.networking.firewall.zone may not be nas-net and a number, which are the zones of nas.networking.overlays.";
       }
       {
         assertion = builtins.stringLength cfg.networking.firewall.zone <= 17;

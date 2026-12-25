@@ -1569,7 +1569,8 @@ jq '.document
           "target": {"type": "http", "port": 8080},
           "exposure": {"type": "path", "paths": ["/vm-oci-probe/"]},
           "proxy": {"stripPrefix": "/vm-oci-probe"},
-          "auth": {"mode": "identity", "capability": "access"}
+          "auth": {"mode": "identity", "capability": "access"},
+          "networks": ["lan", "vm-net"]
         }
       }
     }
@@ -1577,7 +1578,10 @@ jq '.document
       "name": "VM OCI application on the same container port",
       "workload": {"kind": "daemon"},
       "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
-      "listeners": {"open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080}},
+      "listeners": {
+        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net"]},
+        "home": {"protocol": "tcp", "exposure": {"port": 18998}, "targetPort": 8080}
+      },
       "routes": {
         "web": {
           "target": {"type": "http", "port": 8080},
@@ -1635,7 +1639,17 @@ ip -n nas-home-test addr add 10.250.0.2/30 dev nhome-peer
 ip -n nas-home-test addr add 9.9.9.9/32 dev lo
 ip -n nas-home-test link set nhome-peer up
 ip route add 9.9.9.9/32 via 10.250.0.2
+namespace_reaches() {
+  ip netns exec "$1" python3 -c \
+    'import socket,sys; s=socket.socket(); s.settimeout(2.0); raise SystemExit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' \
+    "$2" "$3"
+}
+! namespace_reaches nas-home-test 10.250.0.1 18999 ||
+  fail "an interface that nobody trusts reaches the published port of an application"
 firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+for port in 18998 18999; do
+  namespace_reaches nas-home-test 10.250.0.1 "$port" || fail "the local network does not reach the published port $port"
+done
 ip netns exec nas-home-test python3 -m http.server --directory /var/empty 80 >/dev/null 2>&1 &
 home_server=$!
 wait_http http://9.9.9.9
@@ -1659,6 +1673,32 @@ kill "$home_server"
 firewall-cmd --zone="$trusted_zone" --remove-interface=nhome-host >/dev/null
 ip netns del nas-home-test
 pass "applications and image builds reach the internet, but neither the local network nor published ports"
+
+# A network beside the LAN, as a VPN makes it: each application is there only
+# where it names the network, and the administration not at all.
+ip netns add nas-net-test
+ip link add nasnet0 type veth peer name nnet-peer netns nas-net-test
+ip addr add 10.251.0.1/30 dev nasnet0
+ip link set nasnet0 up
+ip -n nas-net-test link set lo up
+ip -n nas-net-test addr add 10.251.0.2/30 dev nnet-peer
+ip -n nas-net-test link set nnet-peer up
+network_location() {
+  ip netns exec nas-net-test curl --silent --show-error --insecure --max-time 20 --output /dev/null \
+    --write-out '%{redirect_url}' --resolve "$PUBLIC_HOST:443:10.251.0.1" "https://$PUBLIC_HOST$1"
+}
+namespace_reaches nas-net-test 10.251.0.1 18999 || fail "a listener is closed on a network that it names"
+for port in 22 80 1002 5353 18998; do
+  ! namespace_reaches nas-net-test 10.251.0.1 "$port" || fail "port $port is open on a network that nothing opens it for"
+done
+start_page="$(network_location /)"
+[[ "$start_page" == "https://$PUBLIC_HOST/identity/"* ]] || fail "the start page on another network leads to $start_page"
+[[ "$(network_location /vm-oci-probe/)" != "$start_page" ]] || fail "a route is missing on a network that it names"
+for path in /vm-oci-twin/ /cockpit/ /setup/api/first-start/resume; do
+  [[ "$(network_location "$path")" == "$start_page" ]] || fail "$path answers on a network that nothing opens it for"
+done
+ip netns del nas-net-test
+pass "a network beside the LAN reaches only what names it"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;

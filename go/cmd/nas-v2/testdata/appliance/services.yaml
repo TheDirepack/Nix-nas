@@ -43,7 +43,7 @@ services:
     networkProfile: isolated-deny
     authorization: {capabilities: [{id: admin, title: Administer Photos}]}
     listeners:
-      sync: {protocol: tcp, exposure: {port: 9001}}
+      sync: {protocol: tcp, exposure: {port: 9001}, networks: [lan, vpn]}
       media: {protocol: udp, exposure: {start: 9100, end: 9102}, firewall: false}
     routes:
       main:
@@ -86,11 +86,12 @@ services:
     workload: {kind: daemon}
     runtime: {type: systemd, unit: console.service}
     listeners:
-      terminal: {protocol: tcp, exposure: {port: 9300}, targetPort: 9301}
+      terminal: {protocol: tcp, exposure: {port: 9300}, targetPort: 9301, networks: [vpn]}
     routes:
       main:
         target: {type: http, port: 9090}
         exposure: {type: hostname, hostnames: ["console.nas.test"]}
+        networks: [lan, vpn]
         auth: {mode: upstream}
         portal: {visible: true, title: Console}
   media:
@@ -126,6 +127,7 @@ services:
       main:
         target: {type: http, port: 8090}
         exposure: {type: path, paths: ["/office"]}
+        networks: [vpn]
         auth: {mode: identity, capability: access}
         portal: {visible: true}
   desk:

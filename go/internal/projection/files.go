@@ -141,6 +141,11 @@ func FirewalldFiles(network appmodel.Network, path, zone string) ([]rootedfs.Fil
 	if err != nil {
 		return nil, err
 	}
+	published, err := firewalld.Published(network)
+	if err != nil {
+		return nil, err
+	}
+	connections = append(connections, published...)
 	return []rootedfs.File{manifest, {Path: filepath.Join(path, "connections.nft"), Data: connections, Mode: 0o640}}, nil
 }
 

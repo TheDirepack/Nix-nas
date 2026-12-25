@@ -106,7 +106,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
-	ports, forwards, err := firewallListeners(service, true)
+	ports, forwards, err := firewallListeners(service, appmodel.LAN, true)
 	wantPorts := [][2]string{{"30000-30002", "udp"}, {"8443", "tcp"}}
 	if err != nil || !slices.Equal(ports, wantPorts) || !slices.Equal(forwards, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listeners = %v %v (%v)", ports, forwards, err)
@@ -116,14 +116,14 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
-	ports, _, err = firewallListeners(isolated, false)
+	ports, _, err = firewallListeners(isolated, appmodel.LAN, false)
 	if err != nil || !slices.Equal(ports, [][2]string{{"22", "tcp"}, {"30000-30002", "udp"}, {"8443", "tcp"}}) {
 		t.Fatalf("isolated listeners = %v (%v)", ports, err)
 	}
 	for _, raw := range []string{`{"protocol":"sctp","exposure":{"port":8443}}`, `{"protocol":"tcp"}`} {
 		broken := decoded[appmodel.NetworkService](t, `{"listeners":{"site":`+raw+`}}`)
 		for _, host := range []bool{true, false} {
-			if _, _, err := firewallListeners(broken, host); err == nil ||
+			if _, _, err := firewallListeners(broken, appmodel.LAN, host); err == nil ||
 				err.Error() != "compiled listener exposure or protocol is invalid" {
 				t.Errorf("%s firewallListeners(%v) error = %v", raw, host, err)
 			}
@@ -137,13 +137,13 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 	} {
 		for _, host := range []bool{true, false} {
 			remap := decoded[appmodel.NetworkService](t, `{"listeners":{"remap":`+tc.raw+`}}`)
-			if _, _, err := firewallListeners(remap, host); err == nil || err.Error() != tc.want {
+			if _, _, err := firewallListeners(remap, appmodel.LAN, host); err == nil || err.Error() != tc.want {
 				t.Errorf("%s firewallListeners(%v) error = %v, want %q", tc.raw, host, err, tc.want)
 			}
 		}
 	}
 	remap := decoded[appmodel.NetworkService](t, `{"listeners":{"remap":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}}}`)
-	if _, _, err := firewallListeners(remap, true); err == nil ||
+	if _, _, err := firewallListeners(remap, appmodel.LAN, true); err == nil ||
 		err.Error() != "listener targetPort 22/tcp belongs to the appliance management plane" {
 		t.Errorf("a host listener redirected to a management port: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestFirewallApplicationProjectionModes(t *testing.T) {
 	for _, tc := range []struct{ effective, want string }{
 		{`{"services":{"app":{"network":{"mode":"none"},"listeners":{"site":{"protocol":"tcp","exposure":{"port":8443}}}}}}`,
 			`network=none service "app" cannot expose listeners`},
-		{`{"services":{"app":{"network":{"mode":"none"},"listeners":{"site":{"protocol":"sctp","exposure":{"port":8443}}}}}}`,
+		{`{"services":{"app":{"network":{"mode":"host"},"listeners":{"site":{"protocol":"sctp","exposure":{"port":8443}}}}}}`,
 			"compiled listener exposure or protocol is invalid"},
 		{`{"services":{"web":{"network":{"mode":"host"},"listeners":{"site":{"protocol":"udp"}}}}}`,
 			"compiled listener exposure or protocol is invalid"},

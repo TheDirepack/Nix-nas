@@ -391,9 +391,19 @@ func (host Host) restore(ctx context.Context, previous string) error {
 
 // admitFirewall refuses, before firewalld is touched, a manifest that would
 // leave the appliance's management ports unreachable from the LAN or let an
-// application redirect one of them.
-func admitFirewall(objects []nativeObject, lan string) error {
+// application redirect one of them. networks come from the configuration of the
+// appliance and not from the manifest.
+func admitFirewall(objects []nativeObject, lan string, networks map[string]firewallrule.Network) error {
 	admins := 0
+	zones := []string{lan}
+	own := map[string]firewallrule.Network{}
+	for name, network := range networks {
+		if !SafeZone(network.Zone) || slices.Contains(zones, network.Zone) || !firewallrule.ValidNetwork(network, lan) {
+			return fmt.Errorf("network %q has no ID or no zone of its own", name)
+		}
+		zones = append(zones, network.Zone)
+		own[networkPolicyName(name)] = network
+	}
 	for _, object := range objects {
 		if object.kind == "policy" && object.name == remoteAdminPolicy {
 			if err := firewallrule.AdmitAdmin(object.policy, lan, object.ports, object.forwards, object.richRules); err != nil {
@@ -406,16 +416,23 @@ func admitFirewall(objects []nativeObject, lan string) error {
 		return errors.New("firewalld manifest must contain exactly one management policy")
 	}
 	for _, object := range objects {
-		if object.kind == "policy" && object.name != remoteAdminPolicy {
-			if err := firewallrule.AdmitOther(lan, object.policy, object.forwards, object.toHost); err != nil {
-				return fmt.Errorf("%s: %w", object.name, err)
-			}
+		if object.kind != "policy" || object.name == remoteAdminPolicy {
+			continue
+		}
+		var err error
+		if network, found := own[object.name]; found {
+			err = firewallrule.AdmitNetwork(object.policy, network, object.ports, object.forwards, object.toHost, object.richRules)
+		} else {
+			err = firewallrule.AdmitOther(zones, object.policy, object.forwards, object.toHost)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", object.name, err)
 		}
 	}
 	return nil
 }
 
-func Reconcile(ctx context.Context, path, lan string, host Host) (map[string]any, error) {
+func Reconcile(ctx context.Context, path, lan string, networks map[string]firewallrule.Network, host Host) (map[string]any, error) {
 	objects, err := readManifest(path)
 	if err != nil {
 		return nil, err
@@ -425,7 +442,7 @@ func Reconcile(ctx context.Context, path, lan string, host Host) (map[string]any
 	for _, name := range names {
 		ordered = append(ordered, objects[name])
 	}
-	if err := admitFirewall(ordered, lan); err != nil {
+	if err := admitFirewall(ordered, lan, networks); err != nil {
 		return nil, err
 	}
 	changed, err := host.replace(ctx, ordered, names)

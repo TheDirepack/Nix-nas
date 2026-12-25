@@ -26,17 +26,25 @@ func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) 
 type Tolerate func(id string, reason error) bool
 
 // CompileAvailable compiles like Compile, but lets the caller leave out an
-// application whose capability is absent.
-func (s *Schema) CompileAvailable(document map[string]any, capabilities map[string]bool, tolerate Tolerate) (map[string]any, error) {
+// application whose capability or network is absent.
+func (s *Schema) CompileAvailable(document map[string]any, platform Platform, tolerate Tolerate) (map[string]any, error) {
 	effective, err := s.Compile(document, nil)
 	if err != nil {
 		return nil, err
 	}
 	services := effective["services"].(object)
 	for _, id := range slices.Sorted(maps.Keys(services)) {
-		if err := requireCapabilities("$.services."+id, services[id].(object), capabilities); err != nil && !tolerate(id, err) {
+		service, location := services[id].(object), "$.services."+id
+		err := requireCapabilities(location, service, platform.Capabilities)
+		if err == nil {
+			err = requireNetworks(location, service, platform)
+		}
+		if err != nil && !tolerate(id, err) {
 			return nil, err
 		}
+	}
+	if len(platform.Networks) != 0 {
+		effective["derived"].(object)["networks"] = platform.Networks
 	}
 	return effective, nil
 }
@@ -91,7 +99,7 @@ func derive(effective object) {
 				"service": serviceID, "route": routeID, "authMode": auth["mode"],
 				"requiredCapability": capability, "onDemandWake": onDemand,
 				"target": target, "exposure": cloneValue(route["exposure"]),
-				"proxy": cloneValue(route["proxy"]), "portal": cloneValue(route["portal"]),
+				"networks": cloneValue(route["networks"]), "proxy": cloneValue(route["proxy"]), "portal": cloneValue(route["portal"]),
 			})
 		}
 		if probes := publishedReadiness(service, published); probes != nil {
@@ -169,7 +177,7 @@ func Plan(effective map[string]any) map[string]any {
 			listener := listeners[name].(object)
 			networking = append(networking, object{
 				"action": "listener", "service": id, "listener": name, "protocol": listener["protocol"],
-				"exposure": cloneValue(listener["exposure"]), "firewall": listener["firewall"],
+				"exposure": cloneValue(listener["exposure"]), "firewall": listener["firewall"], "networks": cloneValue(listener["networks"]),
 			})
 		}
 	}

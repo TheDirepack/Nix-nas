@@ -15,6 +15,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -38,7 +39,10 @@ const (
 // State is the part of the compiled state that the routes need.
 type State struct {
 	Services map[string]struct{ Enabled bool }
-	Derived  struct{ Routes []appmodel.Route }
+	Derived  struct {
+		Routes   []appmodel.Route
+		Networks map[string]firewallrule.Network
+	}
 }
 
 type Policy struct {
@@ -49,6 +53,32 @@ type Policy struct {
 type routePlacement struct {
 	route          appmodel.Route
 	hostname, path string
+	// doors are the ports of Caddy on which the route answers, or nil without
+	// networks beside the LAN.
+	doors []int
+}
+
+const lanDoor = 443
+
+// doors lists the ports of Caddy that serve the networks of a route.
+func (state State) doors(route appmodel.Route) ([]int, error) {
+	if len(state.Derived.Networks) == 0 {
+		return nil, nil
+	}
+	doors := []int{}
+	for _, name := range route.Networks {
+		network, known := state.Derived.Networks[name]
+		switch {
+		case name == appmodel.LAN:
+			doors = append(doors, lanDoor)
+		case known:
+			doors = append(doors, firewallrule.Door(network.ID))
+		default:
+			return nil, fmt.Errorf("route %s of %q names the unknown network %q", route.Route, route.Service, name)
+		}
+	}
+	slices.Sort(doors)
+	return doors, nil
 }
 
 func (p routePlacement) matcher(suffix string) string {
@@ -243,11 +273,20 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 	}
 	var tokens quoteTokens
 	matcher := placement.matcher(suffix)
-	fmt.Fprintf(out, "  @%s path", matcher)
+	paths := "path"
 	for _, path := range patterns {
-		fmt.Fprintf(out, " %s", tokens.quote(path))
+		paths += " " + tokens.quote(path)
 	}
-	fmt.Fprintf(out, "\n  handle @%s {\n    route {\n", matcher)
+	if placement.doors == nil {
+		fmt.Fprintf(out, "  @%s %s\n", matcher, paths)
+	} else {
+		fmt.Fprintf(out, "  @%s {\n    %s\n    vars {http.request.local.port}", matcher, paths)
+		for _, door := range placement.doors {
+			fmt.Fprintf(out, " %d", door)
+		}
+		out.WriteString("\n  }\n")
+	}
+	fmt.Fprintf(out, "  handle @%s {\n    route {\n", matcher)
 	missingIdentity := placement.matcher("missing_identity")
 	missingCapability := placement.matcher("missing_capability")
 	for k := 0; k < routerule.Len(shape); k++ {
@@ -308,7 +347,20 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 }
 
 func (policy Policy) writeHostnameSite(out *strings.Builder, placements []routePlacement, start int) error {
-	fmt.Fprintf(out, "\nhttps://%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n  import %s\n", placements[0].hostname, siteSnippet)
+	var doors []int
+	for _, placement := range placements {
+		doors = append(doors, placement.doors...)
+	}
+	slices.Sort(doors)
+	site := "https://" + placements[0].hostname
+	addresses := []string{}
+	for _, door := range slices.Compact(doors) {
+		addresses = append(addresses, site+":"+strconv.Itoa(door))
+	}
+	if len(addresses) == 0 {
+		addresses = []string{site}
+	}
+	fmt.Fprintf(out, "\n%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n  import %s\n", strings.Join(addresses, ", "), siteSnippet)
 	for i, placement := range placements {
 		if err := policy.writeRoute(out, placement, "hostpath_"+strconv.Itoa(start+i)); err != nil {
 			return err
@@ -330,10 +382,14 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 		if !routerule.ValidID(route.Service) || !routerule.ValidID(route.Route) {
 			return nil, errors.New("invalid service or route identifier")
 		}
+		doors, err := state.doors(route)
+		if err != nil {
+			return nil, err
+		}
 		switch route.Exposure.Type {
 		case "path":
 			for _, path := range route.Exposure.Paths {
-				locations = append(locations, routePlacement{route: route, path: path})
+				locations = append(locations, routePlacement{route: route, path: path, doors: doors})
 			}
 		case "hostname":
 			// The sign-in outpost answers only on the appliance site.
@@ -347,7 +403,7 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 				if strings.EqualFold(lanHost, hostname) {
 					return nil, fmt.Errorf("route hostname %q collides with the appliance site", hostname)
 				}
-				locations = append(locations, routePlacement{route: route, hostname: hostname, path: route.Exposure.Path})
+				locations = append(locations, routePlacement{route: route, hostname: hostname, path: route.Exposure.Path, doors: doors})
 			}
 		default:
 			return nil, fmt.Errorf("unsupported route exposure type %q", route.Exposure.Type)

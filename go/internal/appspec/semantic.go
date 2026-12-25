@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
@@ -376,6 +377,24 @@ func requireCapabilities(location string, service object, platform map[string]bo
 	for _, value := range items(service, "requiresCapabilities") {
 		if capability := value.(string); !platform[capability] {
 			return documentError("platform-capability", location+".requiresCapabilities", fmt.Errorf("unavailable platform capability %q", capability))
+		}
+	}
+	return nil
+}
+
+// requireNetworks checks the networks of an enabled service against those of
+// the appliance.
+func requireNetworks(location string, service object, platform Platform) error {
+	if platform.Capabilities == nil || service["enabled"] == false {
+		return nil
+	}
+	for _, kind := range []string{"routes", "listeners"} {
+		for _, id := range slices.Sorted(maps.Keys(service[kind].(object))) {
+			for _, name := range stringItems(service[kind].(object)[id].(object), "networks") {
+				if _, known := platform.Networks[name]; !known && name != appmodel.LAN {
+					return documentError("network-unknown", location+"."+kind+"."+id+".networks", fmt.Errorf("the appliance has no network %q", name))
+				}
+			}
 		}
 	}
 	return nil
