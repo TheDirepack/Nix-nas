@@ -1818,7 +1818,10 @@ assert_oci_credential_refused() {
   nas-managed-services-control status >/tmp/nas-v2-oci-credential-status.json
   nas-cockpit-api overview >/tmp/nas-v2-oci-credential-cockpit.json
   nas-doctor --json >/tmp/nas-v2-oci-credential-doctor.json || doctor_status=$?
-  (( doctor_status <= 1 )) || fail "nas-doctor reports a critical finding for a credential that is $want"
+  (( doctor_status <= 1 )) || {
+    jq '.checks[] | select(.status == "critical")' /tmp/nas-v2-oci-credential-doctor.json >&2
+    fail "nas-doctor reports a critical finding for a credential that is $want"
+  }
   jq -e --arg want "The credential \"vm-oci-token\" is $want" '
     .services[] | select(.id == "vm-oci-probe") | .problems[0] | startswith($want)
   ' /tmp/nas-v2-oci-credential-status.json >/dev/null || fail "the status does not say that the credential is $want"
