@@ -157,6 +157,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A new user could read and upload files but not delete them until CopyParty was restarted, because its indexing can crash when a user arrives. The NAS now notices the crash and restarts CopyParty.
 - The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.
 - The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.
 - The daily snapshot check first takes the snapshots that are due, and looks at the NAS dataset only. It sent an alert after a time off, and for months after a new application volume, which has no yearly snapshot yet.

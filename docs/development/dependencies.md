@@ -89,6 +89,8 @@ The CopyParty flake is consumed as one reviewed upstream input and follows this 
 missing path and a hidden one. The VM test finds a change of either; an unknown text
 hides the folder.
 
+`nas-copyparty-watch.service` waits for the line `Exception in thread up2k-rescan` in the journal. Before each update, check whether `init_indexes` still crashes without the volume flag `dbd`. If it does not, remove the unit.
+
 ## Restic repositories
 
 Hangar owns the repositories. Do not add a second setting for a destination.
