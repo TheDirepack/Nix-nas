@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 // RecoverySet describes what one backup holds to rebuild the appliance, and
@@ -148,7 +149,7 @@ func (set *RecoverySet) describe(ctx context.Context, sources RecoverySources, s
 			entry.Path, entry.Data = "", ""
 			if name := snapshots[*resource.Dataset]; name != "" {
 				entry.Path = *resource.Dataset + "@" + name
-				entry.Data = snapshotDirectory(resource.Path, name)
+				entry.Data = storage.SnapshotPath(resource.Path, name)
 			}
 		}
 		set.Applications = append(set.Applications, entry)

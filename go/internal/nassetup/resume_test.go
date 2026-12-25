@@ -13,7 +13,6 @@ import (
 // undid and finish without asking for the disks again.
 func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 	f := newFirstStartFixture(t)
-	mustOK(t, os.MkdirAll(f.s.Cfg.SysBlockRoot, 0o755))
 	reviewedDisk(t, f.s, f.root, "/dev/vdb", 8, 16, "41", "2048")
 	mustOK(t, os.WriteFile(f.args.Config, []byte(strings.Replace(testConfig, `{"createPool":false}`,
 		`{"createPool":true,"devices":["/dev/vdb"],"topology":"single","wipeDevices":true}`, 1)), 0o600))

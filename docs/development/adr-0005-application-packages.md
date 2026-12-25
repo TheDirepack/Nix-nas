@@ -26,7 +26,7 @@ package imports only from the layers before its own:
 |---|---|---|
 | Rules | `*rule` | pure decisions with a proof; no effects |
 | Foundations | `appspec`, `desiredstate`, `compiler`, `appmodel`, `appsource`, `unittext`, `unitplan`, `generation`, `rootedfs`, `statefile`, `nativetool`, `readiness` | documents, their compiled form, files, generations, the start of native programs |
-| Adapters | `podman`, `systemd`, `libvirt`, `firewalld`, `nmstate`, `caddy`, `authentik`, `platform` | one native tool each |
+| Adapters | `podman`, `systemd`, `libvirt`, `firewalld`, `nmstate`, `caddy`, `authentik`, `platform`, `storage` | one native tool each |
 | Workflows | `appbackup`, `projection`, `reconcile`, `guard`, `history`, `editor`, `apply`, `control` | one operation each, in this order |
 
 Foundations import each other. An adapter knows no other adapter. A workflow uses

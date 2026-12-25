@@ -3,6 +3,7 @@ package nassetup
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -11,17 +12,26 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
-// reviewedDisk installs a fake sysfs block device and answers Stat for path.
-func reviewedDisk(t *testing.T, s *Setup, root, path string, major, minor uint32, diskSeq, size string) {
+// sysDisk installs a fake sysfs disk and returns its directory.
+func sysDisk(t *testing.T, s *Setup, root string, number uint64, diskSeq, size string) string {
 	t.Helper()
-	sysDisk := filepath.Join(root, "sys/devices", "disk-"+diskSeq)
-	mustOK(t, os.MkdirAll(sysDisk, 0o755))
-	number := deviceNumber(major, minor)
+	disk := filepath.Join(root, "sys/devices", "disk-"+diskSeq)
+	mustOK(t, os.MkdirAll(filepath.Join(disk, "queue"), 0o755))
+	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
 	link := filepath.Join(s.Cfg.SysBlockRoot, majorMinor(number))
 	_ = os.Remove(link)
-	mustOK(t, os.Symlink(sysDisk, link))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(diskSeq+"\n"), 0o644))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte(size+"\n"), 0o644))
+	mustOK(t, os.Symlink(disk, link))
+	for name, value := range map[string]string{"diskseq": diskSeq, "size": size, "queue/zoned": "none"} {
+		mustOK(t, os.WriteFile(filepath.Join(disk, name), []byte(value+"\n"), 0o644))
+	}
+	return disk
+}
+
+// reviewedDisk installs a fake disk and answers Stat for path.
+func reviewedDisk(t *testing.T, s *Setup, root, path string, major, minor uint32, diskSeq, size string) {
+	t.Helper()
+	number := deviceNumber(major, minor)
+	sysDisk(t, s, root, number, diskSeq, size)
 	s.Stat = func(candidate string) (FileStat, error) {
 		if candidate != path {
 			return FileStat{}, os.ErrNotExist
@@ -32,7 +42,6 @@ func reviewedDisk(t *testing.T, s *Setup, root, path string, major, minor uint32
 
 func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 	s, _, root := newTestSetup(t)
-	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
 	reviewedDisk(t, s, root, "/dev/vdb", 8, 16, "41", "2048")
 	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/vdb"],"topology":"single","ashift":12}}`)
 	mustOK(t, err)
@@ -95,4 +104,55 @@ func TestStorageNeverCapturesDisksAfterApproval(t *testing.T) {
 	_, err := s.setupStorage(setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12, WipeDevices: true},
 		keepassPassword(t, "unused password text"), false, setuprule.ApprovedDevices{})
 	mustErr(t, err, "presence changed")
+}
+
+// A combination that the backend cannot build is refused with its reason when
+// the plan is written, when the page shows it and when the run rechecks it.
+func TestUnusableDisksAreRefusedBeforeAPlanExists(t *testing.T) {
+	first, second := deviceNumber(8, 16), deviceNumber(8, 32)
+	for _, tc := range []struct{ name, zoned, size, topology, want string }{
+		{"host-managed", "host-managed", "2048", "stripe", "/dev/b cannot be used for the pool: it is a host-managed SMR disk"},
+		{"unknown zones", "future-model", "2048", "stripe", "/dev/b cannot be used for the pool: the kernel does not say"},
+		{"smaller mirror disk", "none", "2048", "mirror", "/dev/b cannot be used for the pool: its size differs"},
+		{"unreadable zones", "", "2048", "stripe", "zone model of /dev/b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, runner, path := planFixture(t)
+			root := filepath.Dir(path)
+			sysDisk(t, s, root, first, "1", "65536000")
+			disk := sysDisk(t, s, root, second, "2", tc.size)
+			zoned := filepath.Join(disk, "queue/zoned")
+			mustOK(t, os.Remove(zoned))
+			if tc.zoned != "" {
+				mustOK(t, os.WriteFile(zoned, []byte(tc.zoned+"\n"), 0o644))
+			}
+			s.Stat = func(name string) (FileStat, error) {
+				return FileStat{IsBlock: true, Rdev: map[string]uint64{"/dev/a": first, "/dev/b": second}[name]}, nil
+			}
+			runner.handler = storageHost(false, map[string]any{"blockdevices": []any{
+				map[string]any{"path": "/dev/a", "maj:min": "8:16", "type": "disk", "mountpoints": []any{nil}},
+				map[string]any{"path": "/dev/b", "maj:min": "8:32", "type": "disk", "mountpoints": []any{nil}},
+			}}, "")
+			storage := `{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"` + tc.topology + `","wipeDevices":true}`
+			code, _, stderr := createPlan(t, s, path, `{"storage":`+storage+`}`)
+			if code == 0 || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("%d %s", code, stderr)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatalf("a refused plan was written: %v", err)
+			}
+			// The same plan from the installer reaches the page with the reason.
+			mustOK(t, os.WriteFile(path, []byte(`{"schemaVersion":2,"storage":`+storage+`}`), 0o600))
+			status, err := s.firstStartStatus(path)
+			mustOK(t, err)
+			if status.Status != "configuration-invalid" || !status.PlanReplaceable || !strings.Contains(status.Message, tc.want) {
+				t.Fatalf("%+v", status)
+			}
+			options, err := s.storageDeviceInventory()
+			mustOK(t, err)
+			if options[0].Refusal != "" || (options[1].Refusal == "") != (tc.topology == "mirror") {
+				t.Fatalf("%+v", options)
+			}
+		})
+	}
 }

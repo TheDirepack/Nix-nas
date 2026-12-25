@@ -360,23 +360,16 @@ func (place Place) beside(previous Place) bool {
 		(place.Dataset == "" || inputrule.Dataset(place.Dataset) && own(place.Dataset, previous.Dataset))
 }
 
-func (restore Restore) exists(ctx context.Context, dataset string) (bool, error) {
-	_, err := runBackupCommand(ctx, restore.ZFS, "list", "-H", "-o", "name", dataset)
-	if absentDataset(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // Discard removes a copy that no state names, and the record of it.
 func (restore Restore) Discard(ctx context.Context, place Place) error {
 	ctx = context.WithoutCancel(ctx)
 	if place.Dataset != "" {
 		// Only snapshots can be below a dataset that Prepare made, for example from
-		// a snapshot schedule. -r keeps clones, unlike -R.
-		found, err := restore.exists(ctx, place.Dataset)
+		// a snapshot schedule.
+		backend := openStorage(ctx, restore.ZFS)
+		found, err := backend.VolumePresent(place.Dataset)
 		if err == nil && found {
-			_, err = runBackupCommand(ctx, restore.ZFS, "destroy", "-r", place.Dataset)
+			err = backend.DestroyVolume(place.Dataset)
 		}
 		if err != nil {
 			return err
@@ -412,14 +405,20 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 	now := time.Now().UTC()
 	suffix := restoredMark + now.Format("20060102T150405Z")
 	place.Path = original(previous.Path) + suffix
-	properties := []string{"create", "-o", "mountpoint=" + place.Path}
+	backend := openStorage(ctx, restore.ZFS)
+	var settings []string
 	if previous.Dataset != "" {
 		place.Dataset = original(previous.Dataset) + suffix
-		local, err := restore.properties(ctx, previous)
+		mountpoint, err := backend.Mountpoint(previous.Dataset)
 		if err != nil {
 			return place, err
 		}
-		properties = append(append(properties, local...), place.Dataset)
+		if mountpoint != previous.Path {
+			return place, fmt.Errorf("dataset %s is mounted at %s, not at %s", previous.Dataset, mountpoint, previous.Path)
+		}
+		if settings, err = backend.VolumeSettings(previous.Dataset); err != nil {
+			return place, err
+		}
 	} else if mounted, err := isMountpoint(previous.Path); err != nil || mounted {
 		return place, errors.Join(err, fmt.Errorf("resource %q needs its dataset in the desired state when its path is a mount point", comparison.Resource))
 	}
@@ -436,7 +435,7 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 		return place, errors.Join(err, fmt.Errorf("%s exists already", place.Path))
 	}
 	if place.Dataset != "" {
-		if found, err := restore.exists(ctx, place.Dataset); err != nil || found {
+		if found, err := backend.VolumePresent(place.Dataset); err != nil || found {
 			return place, errors.Join(err, fmt.Errorf("dataset %s exists already", place.Dataset))
 		}
 	}
@@ -449,7 +448,7 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 		}
 	}()
 	if place.Dataset != "" {
-		_, err = runBackupCommand(ctx, restore.ZFS, properties...)
+		err = backend.CreateVolume(place.Dataset, place.Path, settings)
 	} else {
 		err = os.Mkdir(place.Path, 0o700)
 	}
@@ -461,32 +460,6 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 	}
 	record.Complete = true
 	return place, restore.persist(record)
-}
-
-// properties returns what the administrator set on the dataset, so that the
-// copy behaves the same.
-func (restore Restore) properties(ctx context.Context, place Place) ([]string, error) {
-	mountpoint, err := runBackupCommand(ctx, restore.ZFS, "get", "-H", "-o", "value", "mountpoint", place.Dataset)
-	if err != nil {
-		return nil, err
-	}
-	if mountpoint != place.Path {
-		return nil, fmt.Errorf("dataset %s is mounted at %s, not at %s", place.Dataset, mountpoint, place.Path)
-	}
-	output, err := runBackupCommand(ctx, restore.ZFS, "get", "-H", "-p", "-s", "local", "-o", "property,value",
-		"recordsize,compression,atime,acltype,xattr,logbias,sync,quota,refquota", place.Dataset)
-	if err != nil {
-		return nil, err
-	}
-	var options []string
-	for line := range strings.Lines(output) {
-		property, value, found := strings.Cut(strings.TrimSpace(line), "\t")
-		if !found {
-			return nil, fmt.Errorf("unexpected property of dataset %s", place.Dataset)
-		}
-		options = append(options, "-o", property+"="+value)
-	}
-	return options, nil
 }
 
 func isMountpoint(path string) (bool, error) {

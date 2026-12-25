@@ -116,6 +116,7 @@ FLOORS = {
     "internal/setupkp": 68.0,
     "internal/statefile": 76.0,
     "internal/stateio": 73.0,
+    "internal/storage": 84.0,
     "internal/syncthing": 85.0,
     "internal/syspath": 80.0,
     "internal/systemd": 82.0,

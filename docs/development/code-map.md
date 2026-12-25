@@ -40,6 +40,8 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
+`storage` asks the storage backend about pools, datasets and snapshots, and the kernel about the zones of a disk. `nas-setup`, `nas-doctor`, `nas-update` and the backup of `nas-v2` use it instead of ZFS commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-zfs` change storage and are the ZFS backend themselves.
+
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret` and `lineio` (secret input), `hardening` (no memory dumps; the user at the other end of a socket), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`)
@@ -50,7 +52,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 |---|---|
 | `inputrule` | names, numbers, hosts and image references from outside, and the names and size of the desired-state files |
 | `identityrule` | changes in Authentik and Syncthing, who may use the root session of Cockpit, and what an outage of Authentik keeps open |
-| `setuprule`, `storageplanrule`, `firststartrule` | disks, setup steps, resume and recovery |
+| `setuprule`, `storageplanrule`, `firststartrule` | what a storage backend can do and which disks it accepts, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore; the version of restored application data and which data is in use |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |

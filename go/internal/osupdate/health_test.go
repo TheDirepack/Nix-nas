@@ -12,7 +12,7 @@ func TestUnhealthySystemIsNotUpdated(t *testing.T) {
 		"sshd port":         {"sockets", "LISTEN 0 128 *:443 *:*\n", "sshd is not listening"},
 		"caddy port":        {"sockets", "LISTEN 0 128 *:22 *:*\n", "not listening on 443"},
 		"no pool":           {"pools", "", "No ZFS pool is imported."},
-		"faulted pool":      {"pools", "tank\tFAULTED\n", "ZFS pool tank is FAULTED."},
+		"faulted pool":      {"pools", "tank\tFAULTED\t-\n", "ZFS pool tank is FAULTED."},
 		"no address":        {"address--o", "", "No trusted interface has a global address"},
 		"no route":          {"show-route", "", "has no route"},
 		"zone":              {"zone", "public", "is in public instead of nas-lan"},
@@ -50,7 +50,7 @@ func TestUnhealthySystemIsNotUpdated(t *testing.T) {
 
 func TestToleratedProblemsDoNotStopTheUpdate(t *testing.T) {
 	h := newHost(t)
-	h.write("pools", "tank\tDEGRADED\n")
+	h.write("pools", "tank\tDEGRADED\t40%\n")
 	h.write("units/app.service", "failed")
 	h.ended(h.apply(), 0, "complete", "tank is degraded", "are already down and are not checked after the update: app.service")
 }

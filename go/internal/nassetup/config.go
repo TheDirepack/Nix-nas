@@ -18,6 +18,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,6 +50,7 @@ type Config struct {
 	ControlPlaneRoot       string
 	KeepassDatabase        string
 	KeepassKeyFile         string
+	StorageBackend         storageplanrule.Backend
 	ZFSPool                PoolName
 	ZFSDataset             DatasetName
 	ZFSRoot                string
@@ -95,6 +98,10 @@ func envInt(name string, fallback, minimum, maximum int64) (int64, error) {
 
 // ConfigFromEnv reads the environment exported by the nas-setup wrapper.
 func ConfigFromEnv() (Config, error) {
+	backend := storageplanrule.Backend(envString("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS)))
+	if _, known := storageplanrule.CapabilitiesOf(backend); !known {
+		return Config{}, fmt.Errorf("NAS_STORAGE_BACKEND: unknown storage backend %q", backend)
+	}
 	pool, err := NewPoolName(envString("NAS_ZFS_POOL", "tank"))
 	if err != nil {
 		return Config{}, fmt.Errorf("NAS_ZFS_POOL: %w", err)
@@ -116,6 +123,7 @@ func ConfigFromEnv() (Config, error) {
 		ControlPlaneRoot:       envString("NAS_CONTROL_PLANE_ROOT", "/var/lib/nas-control-plane"),
 		KeepassDatabase:        envString("NAS_KEEPASS_DATABASE", "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx"),
 		KeepassKeyFile:         envString("NAS_KEEPASS_KEY_FILE", ""),
+		StorageBackend:         backend,
 		ZFSPool:                pool,
 		ZFSDataset:             dataset,
 		ZFSRoot:                zfsRoot,
@@ -134,7 +142,7 @@ func ConfigFromEnv() (Config, error) {
 		CommandTimeout:         time.Duration(timeout) * time.Second,
 		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
-		SysBlockRoot:           "/sys/dev/block",
+		SysBlockRoot:           storage.SysBlockRoot,
 		ShadowPath:             "/etc/shadow",
 		FirstLoginIssue:        "/run/issue.d/90-nas-first-login.issue",
 	}, nil
