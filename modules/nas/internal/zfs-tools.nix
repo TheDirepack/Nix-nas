@@ -30,7 +30,8 @@ let
       source_snapshot="''${!#}"
       # An update, a restore or a backup must not run on data that is rolled back.
       # Class state excludes a backup. The others take no lock.
-      for unit in ${lib.concatMapStringsSep " " (unit: "${unit}.service") rollbackBlockers}; do
+      blockers=(${lib.concatMapStringsSep " " (unit: "${unit}.service") rollbackBlockers})
+      for unit in "''${blockers[@]}"; do
         if [[ "$(systemctl show --property=ActiveState --value "$unit")" == activating ]]; then
           echo "Refusing the rollback while $unit runs." >&2
           exit 1
