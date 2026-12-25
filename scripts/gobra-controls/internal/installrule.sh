@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-check_mutation disk 's/^\tcase d.Medium:$/\tcase d.Medium \&\& d.ReadOnly:/' '(res == Usable) == (ErasableSpec(d) && !d.Member)'
-check_mutation disk 's/^\tcase d.InUse:$/\tcase false:/' '(res == Usable) == (ErasableSpec(d) && !d.Member)'
-check_mutation disk 's/^\tcase d.Zones != storageplanrule.Conventional:$/\tcase d.Zones == storageplanrule.HostManaged:/' '(res == Usable) == (ErasableSpec(d) && !d.Member)'
+check_mutation disk 's/^\tcase d.Medium:$/\tcase d.Medium \&\& d.ReadOnly:/' '(res == NeedsPoolConsent) == (ErasableSpec(d) && d.Member)'
+check_mutation disk 's/^\tcase d.InUse:$/\tcase false:/' '(res == NeedsPoolConsent) == (ErasableSpec(d) && d.Member)'
+check_mutation disk 's/^\tcase d.Zones != storageplanrule.Conventional:$/\tcase d.Zones == storageplanrule.HostManaged:/' '(res == NeedsPoolConsent) == (ErasableSpec(d) && d.Member)'
 check_mutation disk 's/^\t\treturn NeedsPoolConsent$/\t\treturn Usable/' '(res == Usable) == (ErasableSpec(d) && !d.Member)'
 check_mutation disk 's/ || path\[len(byID)\] == .\.. || / || /' 'res == StableSpec(path)'
 check_mutation disk 's/^\treturn strings.HasSuffix(signature, "_member") || signature == "btrfs"/\treturn strings.HasSuffix(signature, "_member")/' 'res == (strings.HasSuffix'

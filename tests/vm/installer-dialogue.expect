@@ -64,8 +64,8 @@ set timeout 120
 answer "the restart" {Press Enter to restart[^\r\n]*: } q
 await "the shell" {root@nas-installer[^\r\n]*#}
 # Nothing on the image may accept a connection from the network.
-send -- "ss --no-header --listening --tcp --numeric | grep -vcE '(127\\.0\\.0\\.\[0-9\]+|\\\[::1\\\])(%lo)?:'\r"
-await "the open ports" {\n0\r+\n}
+send -- "echo OPEN_PORTS=\$(ss --no-header --listening --tcp --numeric | grep -vcE '(127\\.0\\.0\\.\[0-9\]+|\\\[::1\\\])(%lo)?:')\r"
+await "no open port" {OPEN_PORTS=0\r}
 send -- "systemctl reboot\r"
 expect {
   eof { }
