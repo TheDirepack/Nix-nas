@@ -235,12 +235,11 @@ func (i *Installer) chooseDisk() (disk, error) {
 		if err != nil {
 			return disk{}, err
 		}
-		switch verdict := installrule.Judge(all[index].Disk); verdict {
-		case installrule.Usable, installrule.NeedsPoolConsent:
+		verdict := installrule.Judge(all[index].Disk)
+		if verdict == installrule.Usable || verdict == installrule.NeedsPoolConsent {
 			return all[index], nil
-		default:
-			i.say("  This disk is %s.", verdictText(verdict))
 		}
+		i.say("  This disk is %s.", verdictText(verdict))
 	}
 }
 
