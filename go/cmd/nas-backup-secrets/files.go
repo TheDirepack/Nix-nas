@@ -211,6 +211,7 @@ func (d *directory) Rename(_ context.Context, name string, parent fs.InodeEmbedd
 		d.tree.temporary++
 		d.changed = time.Now()
 		return 0
+	case backuprule.RefuseSecret, backuprule.DropSecret:
 	}
 	return syscall.EPERM
 }
@@ -255,7 +256,7 @@ func (d *directory) Unlink(_ context.Context, name string) syscall.Errno {
 		// An old version that was moved aside and never replaced stays in the
 		// database, so an interrupted change cannot lose it.
 		d.tree.temporary--
-	default:
+	case backuprule.RefuseSecret, backuprule.SaveSecret:
 		return syscall.EPERM
 	}
 	d.changed = time.Now()

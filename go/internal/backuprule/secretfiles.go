@@ -215,10 +215,10 @@ func PublishSecret(from, to SecretName, replaces bool, permanents int) (res Secr
 // @ ensures c != Permanent && c != Temporary ==> res == RefuseSecret
 // @ decreases
 func RemoveSecret(c SecretName) (res SecretStep) {
-	switch c {
-	case Permanent:
+	switch {
+	case c == Permanent:
 		return DropSecret
-	case Temporary:
+	case c == Temporary:
 		return InMemory
 	}
 	return RefuseSecret

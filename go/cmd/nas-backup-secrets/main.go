@@ -107,7 +107,7 @@ func readKey() ([]byte, error) {
 	if directory == "" {
 		return nil, errors.New("the service has no credentials directory")
 	}
-	content, err := os.ReadFile(filepath.Join(directory, credential)) // #nosec G304 -- the directory is set by systemd
+	content, err := os.ReadFile(filepath.Join(directory, credential)) // #nosec G304 G703 -- the directory is set by systemd
 	if err != nil {
 		return nil, fmt.Errorf("the key of the backup secrets is missing: %w", err)
 	}
@@ -187,7 +187,7 @@ func notifyReady() error {
 	if address == "" {
 		return nil
 	}
-	connection, err := net.Dial("unixgram", address)
+	connection, err := net.Dial("unixgram", address) // #nosec G704 -- a local socket that systemd names
 	if err != nil {
 		return err
 	}
