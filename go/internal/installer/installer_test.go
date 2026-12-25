@@ -25,7 +25,6 @@ type machine struct {
 	t      *testing.T
 	target string
 	ran    []string
-	claims map[string]bool
 	// swapped replaces the empty disk after it was listed once.
 	swapped bool
 	listed  int
