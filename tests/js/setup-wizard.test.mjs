@@ -27,16 +27,34 @@ test("wizard pins the same PatternFly generation as the cockpit plugin", async (
 });
 
 test("only the configured pool is offered and what blocks its import is named", async () => {
-  const {importablePools, importProblem, volumeLabel} = await import("../../setup/first-start-wizard/src/pools.js");
-  const options = {pool: "tank", dataset: "tank/nas", poolPresent: false, importable: [{name: "old"}, {name: "tank"}]};
+  const {importablePools, importProblem, volumeLabel} =
+    await import("../../setup/first-start-wizard/src/pools.js");
+  const options = {
+    pool: "tank",
+    dataset: "tank/nas",
+    poolPresent: false,
+    importable: [{name: "old"}, {name: "tank"}],
+  };
   assert.deepEqual(importablePools(options), {own: {name: "tank"}, others: [{name: "old"}]});
   assert.deepEqual(importablePools({...options, poolPresent: true}), {own: null, others: []});
   assert.deepEqual(importablePools(null), {own: null, others: []});
 
   assert.equal(importProblem(options, {blocking: [], volumes: [{name: "tank/media"}]}), "");
-  assert.match(importProblem(options, {blocking: ["org.example:new"], volumes: []}), /org\.example:new/);
-  assert.match(importProblem(options, {blocking: [], volumes: [{name: "tank/nas"}]}), /nas\.zfsDataset/);
+  assert.match(
+    importProblem(options, {blocking: ["org.example:new"], volumes: []}),
+    /org\.example:new/,
+  );
+  assert.match(
+    importProblem(options, {blocking: [], volumes: [{name: "tank/nas"}]}),
+    /nas\.zfsDataset/,
+  );
 
-  assert.equal(volumeLabel({name: "tank/disk", kind: "volume", used: 5_000_000}), "tank/disk — 5 MB — block device, not a folder");
-  assert.match(volumeLabel({name: "tank/private", kind: "filesystem", used: 0, key: "passphrase"}), /locked with a passphrase$/);
+  assert.equal(
+    volumeLabel({name: "tank/disk", kind: "volume", used: 5_000_000}),
+    "tank/disk — 5 MB — block device, not a folder",
+  );
+  assert.match(
+    volumeLabel({name: "tank/private", kind: "filesystem", used: 0, key: "passphrase"}),
+    /locked with a passphrase$/,
+  );
 });
