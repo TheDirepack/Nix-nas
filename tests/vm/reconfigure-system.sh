@@ -44,19 +44,10 @@ check_doctor() {
 source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
 nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 
-# The official ISO test creates a fresh pool shortly before the generation
-# drills. If the real 06:00 health timer fires before Sanoid's first hourly
-# snapshot, its valid "no snapshots" alarm also makes nixos-rebuild report an
-# unrelated failed unit. Establish a real snapshot baseline rather than
-# disabling monitoring or treating Sanoid's exit 2 as success.
-log "Initialize and verify Sanoid snapshots before NixOS generation drills"
-if ! timeout --kill-after=5s 180s nas-vm-initialize-oci-snapshots; then
-  fail "could not initialize the Sanoid policy snapshots"
-fi
-systemctl reset-failed nas-zfs-snapshot-health.service
-if ! timeout --kill-after=5s 90s systemctl start nas-zfs-snapshot-health.service; then
-  journalctl -u nas-zfs-snapshot-health.service --no-pager -n 50 >&2 || true
-  fail "freshly initialized Sanoid snapshots did not pass live-inventory health checks"
+log "Check the snapshots of a fresh pool"
+if ! timeout --kill-after=5s 180s systemctl start nas-zfs-snapshot-health.service; then
+  journalctl -u sanoid.service -u nas-zfs-snapshot-health.service --no-pager -n 50 >&2 || true
+  fail "the snapshot check fails on a fresh pool"
 fi
 
 configuration=nas-qemu

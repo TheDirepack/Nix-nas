@@ -9,7 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
@@ -214,4 +216,42 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 		return check(id, Info, "A backup run has no result yet").detail(strings.Join(waiting, "; ")).observed(MissingObservation)
 	}
 	return check(id, OK, "The last backup and replication runs succeeded and are recent")
+}
+
+// cloudSyncChecks reports the tasks of nas.cloudSync. They are not in the area
+// of the backup: a copy that follows every change is none.
+func (d *Doctor) cloudSyncChecks() []Check {
+	const id = "services.cloud-sync"
+	tasks, err := cloudsync.ReadStatus(d.cfg.CloudSync, time.Now())
+	if err != nil {
+		return []Check{check(id, Indeterminate, "The state of the cloud sync is unknown").detail(err.Error())}
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+	var problems, waiting, good []string
+	onlyOld := true
+	for _, task := range tasks {
+		text := task.Name + ": " + task.Detail
+		switch task.Current {
+		case backuprule.Yes:
+			good = append(good, text)
+		case backuprule.No:
+			problems, onlyOld = append(problems, text), onlyOld && task.Old
+		case backuprule.Unknown:
+			waiting = append(waiting, text)
+		}
+	}
+	switch {
+	case len(problems) != 0:
+		result := check(id, Critical, "A cloud sync task needs attention").detail(strings.Join(problems, "; ")).
+			remediation("Repair the cause, then start nas-cloud-sync-TASK.service")
+		if onlyOld {
+			result = result.observed(StaleObservation)
+		}
+		return []Check{result}
+	case len(waiting) != 0:
+		return []Check{check(id, Info, "A cloud sync task has no result yet").detail(strings.Join(waiting, "; ")).observed(MissingObservation)}
+	}
+	return []Check{check(id, OK, "The last run of every cloud sync task succeeded").detail(strings.Join(good, "; "))}
 }

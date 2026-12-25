@@ -76,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Cloud sync tasks: `nas.cloudSync.tasks` copies a folder of the shares to a cloud, or from one, with rclone and on a schedule. The credentials stay in KeePassXC (`nas-secrets set-cloud-sync-config`). A mirror refuses to run when the folder is empty or on the wrong dataset, or when it would delete more files than permitted. It is not a backup; the manual has a page on it (#334).
 - An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).
 - The capability class `nested-sandbox` is for programs such as Chromium that bring their own sandbox (#141).
 - Setup refuses disks that ZFS cannot use (host-managed SMR, or different sizes in a mirror or RAIDZ) before it erases anything, and says why. `nas-doctor` describes the pool: backend, capabilities, redundancy, encryption and disks (#311).
@@ -142,6 +143,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.
+- The daily snapshot check first takes the snapshots that are due, and looks at the NAS dataset only. It sent an alert after a time off, and for months after a new application volume, which has no yearly snapshot yet.
 - Cockpit refuses a disabled account at the first request, not up to one minute later.
 - A failed replacement of the secrets puts the live tree back also when its move was interrupted after the rename.
 - `nas-v2 generation prune` keeps the generations that running units use, and stops when it cannot read which ones they are.

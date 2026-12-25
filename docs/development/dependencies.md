@@ -72,6 +72,19 @@ It classifies only the location and never prints the string. When Restic adds a
 backend scheme, add it to `networkBackends` in
 `go/internal/backupstatus/classify.go` with a test.
 
+## rclone in cloud sync
+
+`nas.cloudSync` names a remote of the operator's own rclone configuration and
+adds no provider setting. `go/internal/cloudsync` relies on this behaviour of
+rclone, which the VM test exercises:
+
+- `lsjson` ends with status 3 when the directory does not exist, and `sync`
+  counts deletions as the difference of the two lists.
+- `sync --delete-after --max-delete N` stops with an error before deletion N+1.
+  0 permits none; a negative number turns the limit off.
+- Without `--copy-links`, links are reported and skipped. CopyParty therefore
+  runs with `reflink`, because its default for a duplicate is a link.
+
 ## Updater runtime tools
 
 `nas-update` declares its deployment tools in `maintenance-tools.nix` through

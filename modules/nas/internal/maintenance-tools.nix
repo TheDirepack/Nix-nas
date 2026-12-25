@@ -41,10 +41,11 @@ let
   sanoidTemplateText = lib.generators.toKeyValue {
     mkKeyValue = key: value: "${key} = ${sanoidValue value}";
   } sanoidPolicy;
+  # One recursive snapshot covers all children, so the root shows how fresh they
+  # are. A new child has no monthly or yearly snapshot until the next one is due.
   sanoidMonitorConfig = pkgs.writeTextDir "sanoid.conf" ''
     [${cfg.zfsDataset}]
     use_template = production
-    recursive = zfs
 
     [template_production]
     ${sanoidTemplateText}

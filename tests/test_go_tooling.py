@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 from tests.go_binaries import SCHEMA_DIGEST, binary
@@ -163,7 +168,7 @@ class GoToolingTests(unittest.TestCase):
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
         self.assertRegex(script, r'image="ghcr\.io/viperproject/gobra:v[0-9.]+@sha256:[a-f0-9]{64}"')
         self.assertIn("--network=none", script)
-        self.assertIn('-v "$PWD:/src:ro"', script)
+        self.assertIn('-v "$root:/src:ro"', script)
         ci = (ROOT / "scripts/ci-qualification.sh").read_text(encoding="utf-8")
         self.assertIn("./scripts/gobra-check.sh", ci)
 
@@ -450,7 +455,7 @@ class GoToolingTests(unittest.TestCase):
             ).stdout.splitlines()
         expected = {f"baseline {job}" for job in jobs} | {f"negative {name}" for name in controls}
         self.assertEqual(sorted(units), sorted(expected))
-        self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
+        self.assertIn('timeout --kill-after=30 "$run_timeout"', script)
 
     def test_ci_shard_fails_when_discovery_or_ordering_is_incomplete(self) -> None:
         script = ROOT / "scripts/gobra-check.sh"
@@ -564,14 +569,85 @@ exit "$GOBRA_TEST_EXIT"
                     self.assertEqual(len(list(cache.iterdir())), int(status == 1))
 
     def member_arguments(self, root: pathlib.Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        function = script[script.index("member_arguments() {") : script.index('fixture_root=""')]
         return subprocess.run(
-            ["bash", "-c", function + '\nmember_arguments "$@"', "test", str(root), *arguments],
+            [sys.executable, "-I", ROOT / "scripts/gobra-units.py", "member", str(root), *arguments],
             check=False,
             capture_output=True,
             text=True,
         )
+
+    def test_one_run_checks_every_mutated_function_of_a_package(self) -> None:
+        units = load_script("gobra-units")
+        source = """package p
+
+// second calls first, and itself.
+//
+// @ ensures res == n
+func second(n int) (res int) {
+\tif n == 0 {
+\t\treturn first()
+\t}
+\treturn second(n-1) + 1
+}
+
+// @ ensures res == 0
+func first() (res int) { return other.first() }
+
+// @ ghost
+// @ ensures false
+func axiom(n int)
+
+func last() int { return 1 }
+"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            (root / "internal/p").mkdir(parents=True)
+            (root / "gobra-mod.json").write_text((ROOT / "go/gobra-mod.json").read_text(encoding="utf-8"))
+            (root / "internal/p/gobra.json").write_text("{}")
+            (root / "internal/p/p.go").write_text(source)
+            (root / "internal/p.sh").write_text(
+                "check_mutation p 's/n == 0/n == 1/' 'res == n'\n"
+                "check_mutation p 's/^package p$/package q/' 'res == n'\n"
+                "check_mutation p 's/other.first() }/other.first() + 2 }/' 'res == 0' 'Assert might fail'\n"
+            )
+            plan, arguments = units.batch(root, "internal/p", root)
+            text = (root / "internal/p/p.go").read_text(encoding="utf-8")
+            lines = text.splitlines()
+            self.assertTrue(text.startswith(source), "the original functions stay")
+            # The change outside of a function needs a run of its own.
+            self.assertEqual([control["index"] for control in plan], [0, 2])
+            self.assertEqual(arguments[:2], ["--input", "@SRC@/internal/p/p.go@25,33"])
+            self.assertEqual(lines[24], "func secondMutant0(n int) (res int) {")
+            self.assertEqual(lines[25], "\tif n == 1 {")
+            self.assertEqual(lines[28], "\treturn secondMutant0(n-1) + 1")
+            self.assertEqual(
+                units.functions(["func axiom(n int)", "", "func last() int {", "}"]), [(0, 0, 0), (2, 2, 3)]
+            )
+            self.assertEqual(lines[32], "func firstMutant2() (res int) { return other.first() + 2 }")
+
+        wanted = (
+            "Error at: </src/internal/p/p.go:29:2> Postcondition might not hold. \nAssertion res == n might not hold.\n"
+        )
+        other = "Error at: </src/internal/p/p.go:33:2> Assert might fail. \nAssertion res == 0 might not hold.\n"
+        for log, expected in (
+            (wanted, [0]),
+            (wanted + other, [0, 2]),
+            (wanted + wanted, []),
+            (wanted.replace("res == n", "res == 0"), []),
+            (wanted.replace("Postcondition", "Precondition"), []),
+            (wanted.replace(":29:", ":9:"), []),
+            (wanted.replace("p.go", "o.go"), []),
+            (wanted.replace("\nAssertion", "\n06:11:09.015 [main] INFO\nAssertion"), []),
+        ):
+            with self.subTest(log=log):
+                self.assertEqual(units.settled(plan, log), expected)
+
+        # A query without an end keeps the settled controls and stops the verifier.
+        command = ["bash", "-c", 'printf "%s" "$1"; exec sleep 60', "fake", wanted]
+        started = time.monotonic()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(units.judge(plan, command, quiet=0.2), [0])
+        self.assertLess(time.monotonic() - started, 30)
 
     def test_negative_control_selects_only_the_changed_member(self) -> None:
         source = """package p
@@ -801,85 +877,131 @@ exit "$status"
             self.assertRegex(line, r"^(baseline|negative) \S+ [1-9][0-9]*$")
             self.assertIn(line.rpartition(" ")[0], units)
         self.assertEqual(weights, sorted(set(weights)))
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        self.assertNotIn("weights", script[script.index("unit_key() (") : script.index("# --shard I/N")])
+        self.assertNotIn("weights", (ROOT / "scripts/gobra-units.py").read_text(encoding="utf-8"))
 
     def test_proof_cache_key_tracks_every_verifier_input(self) -> None:
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        function = script[script.index("module_path=") : script.index("# --shard I/N")]
         with tempfile.TemporaryDirectory() as raw:
             tree = pathlib.Path(raw) / "go"
             subprocess.run(["cp", "-R", str(ROOT / "go"), str(tree)], check=True)
             controls = pathlib.Path(raw) / "controls"
             subprocess.run(["cp", "-R", str(ROOT / "scripts/gobra-controls"), str(controls)], check=True)
-            harness = (
-                f"{function}\nimage=pinned\nself={ROOT / 'scripts/gobra-check.sh'}\n"
-                f'controls={controls}\nunit_key "$1" "$2"\n'
-            )
 
-            def key(kind: str = "baseline", package: str = "cmd/nas-setup-storage") -> str:
+            def key(kind: str = "baseline", package: str = "cmd/nas-setup-storage", verifier: str = "pinned") -> str:
+                command = [sys.executable, "-I", ROOT / "scripts/gobra-units.py", "key", kind, package, controls]
                 return subprocess.run(
-                    ["bash", "-c", harness, "key", kind, package], cwd=tree, check=True, capture_output=True, text=True
+                    [*command, verifier], cwd=tree, check=True, capture_output=True, text=True
                 ).stdout.strip()
+
+            def edit(name: str, old: str, new: str) -> None:
+                path = tree / name
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(old, text)
+                path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
             original = key()
             self.assertRegex(original, r"^[0-9a-f]{64}$")
-            self.assertNotEqual(original, key("negative"))
+            self.assertNotEqual(original, key(verifier="other"))
             negative = key("negative")
+            self.assertNotEqual(original, negative)
             (controls / "internal/hardening.sh").write_text("# changed\n", encoding="utf-8")
             self.assertEqual(negative, key("negative"), "another package's controls do not invalidate the unit")
             (controls / "cmd/nas-setup-storage.sh").write_text("# changed\n", encoding="utf-8")
             self.assertNotEqual(negative, key("negative"))
             self.assertEqual(original, key(), "controls are not inputs of a baseline proof")
-            (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
-            self.assertEqual(original, key(), "tests are not verifier inputs")
-            for changed in (
-                "internal/setuprule/zz.go",
-                "internal/setuprule/zz.gobra",
-                "verification/stubs/zz.gobra",
-                "cmd/nas-setup-storage/zz.go",
-            ):
-                (tree / changed).write_text("// changed\n", encoding="utf-8")
-                updated = key()
-                self.assertNotEqual(original, updated, changed)
-                original = updated
-            (tree / "internal/appspec/zz.go").write_text("package appspec\n", encoding="utf-8")
-            self.assertEqual(original, key(), "packages outside the import closure do not invalidate the unit")
-            (tree / "cmd/nas-setup-storage/zz.go").write_text(
-                "package main\nimport _ `github.com/TheDirepack/Nix-nas/go/internal/appspec`\n",
-                encoding="utf-8",
-            )
-            original = key()
-            (tree / "internal/appspec/zz.go").write_text("package appspec\n// cached dependency\n", encoding="utf-8")
-            self.assertNotEqual(original, key(), "raw string imports enter the cache key")
-            (tree / "cmd/nas-setup-storage/zz.go").unlink()
-            (tree / "cmd/nas-setup-storage/zz.gobra").write_text(
-                'package main\nimport "github.com/TheDirepack/Nix-nas/go/internal/appspec"\n',
-                encoding="utf-8",
-            )
-            original = key()
-            (tree / "internal/appspec/zz.go").write_text(
-                "package appspec\n// local specification dependency\n", encoding="utf-8"
-            )
-            self.assertNotEqual(original, key(), "imports in local Gobra files enter the cache key")
 
-            interrupted = subprocess.run(
-                [
-                    "bash",
-                    "-c",
-                    "find() { return 29; }; export -f find\n" + harness,
-                    "key",
-                    "baseline",
-                    "cmd/nas-setup-storage",
-                ],
-                cwd=tree,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(interrupted.returncode, 0)
-            self.assertEqual(interrupted.stdout, "")
-            self.assertIn("could not discover proof dependencies", interrupted.stderr)
+            # The verifier reads neither tests, comments, unrelated packages and
+            # stubs, nor the bodies behind an imported contract.
+            function = "package setuprule\n\n// @ ensures res == 1\nfunc zz() (res int) {\n\treturn 1\n}\n"
+            imported = "internal/setuprule/zz.go"
+            (tree / imported).write_text(function, encoding="utf-8")
+            self.assertNotEqual(original, key())
+            original = key()
+            (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
+            (tree / "internal/appspec/zz.go").write_text("package appspec\n", encoding="utf-8")
+            (tree / "verification/stubs/zz").mkdir()
+            (tree / "verification/stubs/zz/zz.gobra").write_text("package zz\n", encoding="utf-8")
+            edit(imported, "package setuprule\n", "// A comment.\npackage setuprule\n")
+            edit(imported, "\treturn 1\n", "\tres = 1\n\treturn res\n")
+            self.assertEqual(original, key())
+
+            for name, old, new in (
+                (imported, "res == 1", "res == 2"),
+                (imported, "func zz() (res int)", "func zz(n int) (res int)"),
+                (imported, "// @ ensures", "// @ pure\n// @ ensures"),
+                # The body of a pure function is a part of its contract.
+                (imported, "\tres = 1\n", ""),
+                ("gobra-mod.json", '"project_root": "."', '"project_root": "./"'),
+                ("verification/stubs/errors/errors.gobra", "package errors", "package errors\nconst zz = 1"),
+                ("cmd/nas-setup-storage/devices.go", "return ", "return  "),
+            ):
+                with self.subTest(name=name, new=new):
+                    edit(name, old, new)
+                    self.assertNotEqual(original, key())
+                    original = key()
+
+            for name, text in (
+                ("zz.go", "package main\nimport _ `github.com/TheDirepack/Nix-nas/go/internal/appspec`\n"),
+                ("zz.gobra", 'package main\nimport "github.com/TheDirepack/Nix-nas/go/internal/appspec"\n'),
+                ("zz.gobra", 'package main\nimport "zz"\n'),
+            ):
+                with self.subTest(name=name, text=text):
+                    local = tree / "cmd/nas-setup-storage" / name
+                    local.write_text(text, encoding="utf-8")
+                    original = key()
+                    dependency = (
+                        "verification/stubs/zz/zz.gobra" if text.endswith('"zz"\n') else "internal/appspec/zz.go"
+                    )
+                    with (tree / dependency).open("a", encoding="utf-8") as file:
+                        file.write("const added = 1\n")
+                    self.assertNotEqual(original, key(), "an import enters the cache key")
+                    local.unlink()
+
+    def test_collected_shards_must_prove_every_unit(self) -> None:
+        script = ROOT / "scripts/gobra-check.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            fake = directory / "gobra"
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{directory}:{os.defpath}", "NAS_GOBRA_RUNTIME": "native"}
+            verifier = hashlib.sha256(fake.read_bytes()).hexdigest()
+            units = subprocess.run([script, "--list-shard", "0/1"], check=True, capture_output=True, text=True).stdout
+            rows = []
+            for kind, package in map(str.split, units.splitlines()):
+                command = [sys.executable, "-I", ROOT / "scripts/gobra-units.py", "key", kind, package]
+                key = subprocess.run(
+                    [*command, ROOT / "scripts/gobra-controls", verifier],
+                    cwd=ROOT / "go",
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                rows.append([kind, package, "proved", "7", key, "2026-01-01T00:00Z run 42"])
+            reports = directory / "reports"
+            (reports / "gobra-units-0").mkdir(parents=True)
+            report = reports / "gobra-units-0/gobra-units-0.tsv"
+            for change, status in ((None, 0), ("failed", 1), ("stale", 1), ("absent", 1)):
+                with self.subTest(change=change):
+                    changed = [list(row) for row in rows]
+                    if change == "failed":
+                        changed[0][2] = "failed"
+                    elif change == "stale":
+                        changed[0][4] = "0" * 64
+                    elif change == "absent":
+                        del changed[0]
+                    report.write_text("".join("\t".join(row) + "\n" for row in changed), encoding="utf-8")
+                    cache = directory / f"cache-{change}"
+                    result = subprocess.run(
+                        [script, "--collect", reports],
+                        env={**env, "NAS_GOBRA_CACHE_DIR": str(cache)},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual("no shard proved" in result.stderr, status != 0)
+                    self.assertEqual((cache / rows[0][4]).exists(), status == 0)
+                    self.assertTrue((cache / rows[1][4]).exists(), "the other proofs are kept")
 
 
 if __name__ == "__main__":

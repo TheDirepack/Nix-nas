@@ -72,6 +72,7 @@ FLOORS = {
     "internal/authentik": 86.0,
     "internal/backupstatus": 92.0,
     "internal/caddy": 84.0,
+    "internal/cloudsync": 85.0,
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,

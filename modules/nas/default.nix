@@ -23,6 +23,7 @@
     ./config/observability.nix
     ./config/alertmanager-ntfy.nix
     ./config/storage-monitoring.nix
+    ./config/cloud-sync.nix
     ./config/systemd-services.nix
     ./config/schedules.nix
     ./config/system.nix

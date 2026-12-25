@@ -7,6 +7,7 @@ cd "$(dirname "$self")/../go"
 # Every package with a gobra.json carries deliberate-violation controls in a
 # file of the same name, which check_negative sources.
 controls="$(dirname "$self")/gobra-controls"
+units_tool="$(dirname "$self")/gobra-units.py"
 negative_packages=()
 for file in "$controls"/*/*.sh; do
   file=${file#"$controls"/}
@@ -16,64 +17,36 @@ done
 image="ghcr.io/viperproject/gobra:v26.09@sha256:5e96431b06c2e6209aa767df9153bb4cf8b2620598598f1d7d3f3a74c09c14f9"
 
 # A diverging proof would otherwise run until the CI job is cancelled, which
-# discards the log that names it.
-proof_timeout="${NAS_GOBRA_TIMEOUT:-1500}"
+# discards the log that names it. A control for one function needs seconds.
+proof_timeout="${NAS_GOBRA_TIMEOUT:-900}"
+control_timeout=300
+run_timeout=$proof_timeout
 if [[ ! "$proof_timeout" =~ ^[1-9][0-9]*$ ]]; then
   printf 'gobra-check: NAS_GOBRA_TIMEOUT must be a positive number of seconds\n' >&2
   exit 2
 fi
+((control_timeout < proof_timeout)) || control_timeout=$proof_timeout
 
-# A negative control verifies only the mutated member and falls back to its whole
-# package when that is inconclusive. "package" always verifies the whole package.
+# One verifier run checks all mutated functions of a package together. A control
+# that it does not settle verifies its function alone, and the whole package when
+# that is inconclusive. "package" always verifies the whole package.
 mutation_scope="${NAS_GOBRA_MUTATION_SCOPE:-member}"
 if [[ "$mutation_scope" != member && "$mutation_scope" != package ]]; then
   printf 'gobra-check: NAS_GOBRA_MUTATION_SCOPE must be member or package\n' >&2
   exit 2
 fi
 
-module_path=github.com/TheDirepack/Nix-nas/go
-
-# The verifier reads only a package, the in-module packages it imports, the
-# trusted stubs and the job configuration, so a result is reusable exactly
-# when all of those, this script, the mutations of a negative unit and the
-# verifier build are unchanged.
-unit_key() (
-  set -o pipefail
-  local kind=$1 package=$2 dir import native imports
-  local -A seen=()
-  local -a queue=("$package")
-  while ((${#queue[@]})); do
-    dir=${queue[0]}
-    queue=("${queue[@]:1}")
-    [[ -z "${seen[$dir]:-}" ]] || continue
-    seen[$dir]=1
-    if ! imports=$(find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' \) \
-      -exec bash -c '
-        pattern=$1
-        shift
-        grep -ohE "$pattern" "$@" || [[ $? == 1 ]]
-      ' bash "$module_path/[[:alnum:]_./-]+" {} + | sed "s|^$module_path/||" | sort -u); then
-      printf 'gobra-check: could not discover proof dependencies in %s\n' "$dir" >&2
-      return 1
-    fi
-    while IFS= read -r import; do
-      [[ -n "$import" ]] || continue
-      [[ -d "$import" && -z "${seen[$import]:-}" ]] && queue+=("$import")
-    done <<<"$imports"
-  done
-  {
-    printf 'unit %s %s\nverifier %s %s\n' "$kind" "$package" "${NAS_GOBRA_RUNTIME:-auto}" "$image"
-    if [[ "${NAS_GOBRA_RUNTIME:-auto}" != docker ]] && native=$(command -v gobra); then
-      sha256sum -- "$native" || return
-    fi
-    for dir in "${!seen[@]}"; do
-      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' -o -name gobra.json \) -print0 || return
-    done | sort -z | xargs -0 -r sha256sum || return
-    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum || return
-    [[ "$kind" == baseline ]] || sha256sum "$controls/$package.sh" || return
-    sha256sum gobra-mod.json "$self"
-  } | sha256sum | cut -c1-64
-)
+# A proof is reusable while everything that the verifier reads is unchanged: the
+# package, the contracts of what it imports, the stubs that it uses, the job
+# configuration, the mutations of a negative unit and the verifier build.
+unit_key() {
+  local native verifier=$image
+  if [[ "${NAS_GOBRA_RUNTIME:-auto}" != docker ]] && native=$(command -v gobra); then
+    native=$(sha256sum -- "$native") || return
+    verifier=${native%% *}
+  fi
+  python3 -I "$units_tool" key "$1" "$2" "$controls" "$verifier"
+}
 
 # --shard I/N runs the units packed into shard I of N: one unit per opted-in
 # package and one per package with negative controls. Every shard computes the
@@ -83,9 +56,38 @@ unit_key() (
 # shards, so it is no input of unit_key; a unit without a weight counts as a
 # minute.
 #
+# --collect DIRECTORY gathers the reports of all shards below DIRECTORY into
+# NAS_GOBRA_CACHE_DIR. It fails when a unit has no proof of the present inputs.
+#
 # NAS_GOBRA_REPORT is the absolute path of a file that gets one line per unit:
 # kind, package, proved, cached or failed, the seconds of the proof, unit_key,
 # and when and in which CI run it was proved.
+if [[ "${1:-}" == --collect ]]; then
+  if (($# != 2)) || [[ ! -d "$2" || -z "${NAS_GOBRA_CACHE_DIR:-}" ]]; then
+    printf 'usage: NAS_GOBRA_CACHE_DIR=DIRECTORY gobra-check.sh --collect REPORTS\n' >&2
+    exit 2
+  fi
+  mkdir -p -- "$NAS_GOBRA_CACHE_DIR"
+  declare -A proved=()
+  while IFS=$'\t' read -r kind package result seconds key origin; do
+    [[ "$result" == proved || "$result" == cached ]] || continue
+    [[ "$key" =~ ^[0-9a-f]{64}$ ]] || continue
+    proved["$kind $package $key"]=1
+    printf '%s %s\n' "$seconds" "$origin" >"$NAS_GOBRA_CACHE_DIR/$key"
+  done < <(find "$2" -type f -name '*.tsv' -exec cat {} +)
+  units=$("$self" --list-shard 0/1)
+  missing=0
+  while read -r kind package; do
+    key=$(unit_key "$kind" "$package")
+    if [[ ! -v proved["$kind $package $key"] ]]; then
+      printf 'gobra-check: no shard proved %s %s (%s)\n' "$kind" "$package" "$key" >&2
+      missing=1
+    fi
+  done <<<"$units"
+  find "$NAS_GOBRA_CACHE_DIR" -type f -mtime +30 -delete
+  exit "$missing"
+fi
+
 if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   if (($# != 2)) || [[ ! "$2" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
     printf 'usage: gobra-check.sh %s INDEX/COUNT\n' "$1" >&2
@@ -293,102 +295,38 @@ if [[ "$runtime" != native ]] && ! "$runtime" image inspect "$image" >/dev/null 
   done
 fi
 
-# run_gobra ROOT LABEL ARGUMENT... replaces "@SRC@" in each argument with the
-# path at which the verifier sees ROOT.
+# verifier_command ROOT ARGUMENT... sets command to a run of the verifier.
+# "@SRC@" in an argument becomes the path at which the verifier sees ROOT.
+verifier_command() {
+  local root=$1
+  shift
+  command=(timeout --kill-after=30 "$run_timeout")
+  if [[ "$runtime" == native ]]; then
+    command+=(env JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xss128m" gobra "${@//@SRC@/$root}")
+  else
+    command+=("$runtime" run --rm --init --network=none -w /src -v "$root:/src:ro"
+      --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar "${@//@SRC@//src}")
+  fi
+}
+
+# The verifier sometimes hangs right after its start. One more run tells that
+# apart from a proof that diverges.
 run_gobra() (
   root=$1 label=$2
   shift 2
   cd -- "$root" || exit
-  rc=0
-  if [[ "$runtime" == native ]]; then
-    JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xss128m" \
-      timeout --kill-after=30 "$proof_timeout" gobra "${@//@SRC@/$PWD}" || rc=$?
-  else
-    timeout --kill-after=30 "$proof_timeout" \
-      "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
-      --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
-      "${@//@SRC@//src}" || rc=$?
-  fi
-  if ((rc == 124 || rc == 137)); then
-    printf 'gobra-check: %s did not finish within %ss\n' "$label" "$proof_timeout"
-  fi
+  verifier_command "$PWD" "$@"
+  for attempt in 1 2; do
+    rc=0
+    "${command[@]}" || rc=$?
+    ((rc == 124 || rc == 137)) || break
+    printf 'gobra-check: %s did not finish within %ss (attempt %d of 2)\n' "$label" "$run_timeout" "$attempt"
+  done
   exit "$rc"
 )
 
 verify_job() {
   run_gobra "$1" "$2" --config "@SRC@/$2"
-}
-
-# member_arguments ROOT PACKAGE ORIGINAL SOURCE prints the arguments, one per
-# line, that verify only the function of SOURCE.go that differs from ORIGINAL,
-# under the settings of the package's job. Job files cannot select members:
-# their input_files key conflicts with the module's project_root. It fails when
-# the change is not confined to one top-level Go function and its contract, or
-# when a setting has no known command-line form.
-member_arguments() {
-  python3 -I - "$@" <<'PY'
-import difflib
-import json
-import pathlib
-import re
-import sys
-
-root, package, original, source = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4]
-directory = root / package
-config = json.loads((root / "gobra-mod.json").read_text(encoding="utf-8"))["default_job_cfg"]
-job = json.loads((directory / "gobra.json").read_text(encoding="utf-8"))
-if "includes" in job:
-    sys.exit("job includes are relative to the job")
-config.update(job)
-
-before = original.read_text(encoding="utf-8").splitlines()
-after = (directory / f"{source}.go").read_text(encoding="utf-8").splitlines()
-members = []
-for start, line in enumerate(after):
-    if not line.startswith("func "):
-        continue
-    end = start
-    if not line.endswith("}"):
-        while end < len(after) and after[end] != "}":
-            end += 1
-    first = start
-    while first > 0 and after[first - 1].startswith("//"):
-        first -= 1
-    members.append((first, start, end))
-touched = set()
-for tag, _, _, low, high in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
-    if tag == "equal":
-        continue
-    # A deletion leaves no line behind, so its neighbours locate it.
-    lines = range(low, high) if high > low else (low - 1, low)
-    for changed in lines:
-        touched.add(next((start for first, start, end in members if first <= changed <= end), None))
-if len(touched) != 1 or None in touched:
-    sys.exit("the change is not confined to one function")
-line = touched.pop() + 1
-
-header_only = config.pop("only_files_with_header", False)
-arguments = ["--input"]
-for path in sorted([*directory.glob("*.go"), *directory.glob("*.gobra")]):
-    if path.name.endswith("_test.go"):
-        continue
-    if header_only and not re.search(r"(?m)^// \+gobra$", path.read_text(encoding="utf-8")):
-        continue
-    position = f"@{line}" if path.name == f"{source}.go" else ""
-    arguments.append(f"@SRC@/{package}/{path.name}{position}")
-arguments += ["--module", config.pop("module"), "--include"]
-arguments += [f"@SRC@/{include}".removesuffix("/.") for include in config.pop("includes")]
-arguments += ["--assertTimeout", str(config.pop("assert_timeout"))]
-if header_only:
-    arguments.append("--onlyFilesWithHeader")
-if config.pop("check_consistency"):
-    arguments.append("--checkConsistency")
-arguments += config.pop("other", [])
-config.pop("project_root")
-if config:
-    sys.exit(f"no command-line form for {sorted(config)}")
-print("\n".join(arguments))
-PY
 }
 
 fixture_root=""
@@ -463,9 +401,27 @@ matches_negative_diagnostic() {
 }
 
 if ((check_negative && !failed)); then
-  declare -A checked_sources=()
+  declare -A checked_sources=() settled=()
+  mutation=0
+  if [[ "$mutation_scope" == member ]]; then
+    batch_root="$fixture_root/batch"
+    cp -R "$source_root" "$batch_root"
+    if selected=$(python3 -I "$units_tool" batch "$batch_root" "$negative_job" "$controls" "$fixture_root/plan") &&
+      [[ -n "$selected" ]]; then
+      mapfile -t arguments <<<"$selected"
+      verifier_command "$batch_root" "${arguments[@]}"
+      printf '== gobra: deliberate violations in %s\n' "$negative_job"
+      python3 -I "$units_tool" judge "$fixture_root/plan" "$fixture_root/settled" -- "${command[@]}"
+      while read -r index; do
+        settled[$index]=1
+      done <"$fixture_root/settled"
+    fi
+  fi
   check_mutation() {
     local source="$1" edit="$2" assertion="$3" kind="${4:-Postcondition might not hold}"
+    checked_sources["$source"]=1
+    mutation=$((mutation + 1))
+    [[ ! -v settled[$((mutation - 1))] ]] || return 0
     local log="$fixture_root/$1.log" rc=0 selected=""
     local original="$fixture_root/baseline/$source.go" candidate="$source_root/$negative_job/$source.go"
     sed "$edit" "$original" >"$candidate"
@@ -475,21 +431,20 @@ if ((check_negative && !failed)); then
       failed=1
       return
     fi
-    local settled=0
+    local conclusive=0
     if [[ "$mutation_scope" == member ]]; then
-      if selected=$(member_arguments "$source_root" "$negative_job" "$original" "$source" 2>&1); then
-        local -a arguments
+      if selected=$(python3 -I "$units_tool" member "$source_root" "$negative_job" "$original" "$source" 2>&1); then
         mapfile -t arguments <<<"$selected"
-        run_gobra "$source_root" "$negative_job" "${arguments[@]}" >"$log" 2>&1 || rc=$?
+        run_timeout=$control_timeout run_gobra "$source_root" "$negative_job" "${arguments[@]}" >"$log" 2>&1 || rc=$?
         selected='the member result was inconclusive'
         # A verifier that did not complete stays a failure.
         if ((rc > 1)) || { ((rc == 1)) && matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; }; then
-          settled=1
+          conclusive=1
         fi
       fi
-      ((settled)) || printf 'gobra-check: verifying the whole package for %s.go: %s\n' "$source" "$selected"
+      ((conclusive)) || printf 'gobra-check: verifying the whole package for %s.go: %s\n' "$source" "$selected"
     fi
-    if ((!settled)); then
+    if ((!conclusive)); then
       rc=0
       verify_job "$source_root" "$negative_job" >"$log" 2>&1 || rc=$?
     fi
@@ -504,7 +459,6 @@ if ((check_negative && !failed)); then
       printf 'gobra-check: expected only the targeted error in %s.go\n' "$source" >&2
       failed=1
     fi
-    checked_sources["$source"]=1
     cp "$original" "$candidate"
   }
 
@@ -528,6 +482,7 @@ if ((check_negative && !failed)); then
 
   # shellcheck source=scripts/gobra-controls/internal/hardening.sh
   source "$controls/$negative_job.sh"
+  printf 'gobra-check: %d of %d controls of %s settled together\n' "${#settled[@]}" "$mutation" "$negative_job"
   finish_negative
 fi
 exit "$failed"

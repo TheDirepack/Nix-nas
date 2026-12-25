@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -145,12 +144,6 @@ def remove_declarations(expected: dict | None = None) -> None:
 
 
 def create() -> None:
-    with (BASELINE.parent / ".snapshot-health.lock").open("a") as lease:
-        fcntl.flock(lease, fcntl.LOCK_EX)
-        create_fixture()
-
-
-def create_fixture() -> None:
     require(not BASELINE.exists() and not DATA.parent.exists(), "OCI persistence fixture already exists")
     value = document()
     desired = value["document"]
@@ -186,9 +179,6 @@ def create_fixture() -> None:
         command("zfs", "snapshot", "tank/nas/vm-oci-persist@qualification")
         record()
         verify("creation")
-        # Initialization is part of fixture creation: a partial fixture must not
-        # survive it, or a retry and snapshot health both read a half-built dataset.
-        command("nas-vm-initialize-oci-snapshots")
     except Exception as error:
         if not mount_created:
             raise

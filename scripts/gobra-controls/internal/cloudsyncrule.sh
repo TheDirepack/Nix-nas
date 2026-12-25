@@ -1,0 +1,10 @@
+# shellcheck shell=bash
+check_mutation cloudsyncrule '/^func OnDataset/,/^}/ s/ \&\& source == dataset//' 'res == (found'
+check_mutation cloudsyncrule '/^func Limit/,/^}/ s/if part < maxDelete {/if part > maxDelete {/' '0 < res ==>'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/case !facts.OnDataset:/case false:/' 'facts.OnDataset'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/case !facts.SourceKnown:/case false:/' 'facts.SourceKnown'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/case facts.Source <= 0:/case false:/' '0 < facts.Source'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/case !facts.TargetKnown || /case /' 'facts.TargetKnown'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/if facts.Deletions > limit {/if facts.Deletions > limit+1 {/' 'facts.Deletions <= limit'
+check_mutation cloudsyncrule '/^func Decide/,/^}/ s/return Proceed, limit$/return Proceed, limit + 1/' 'AllowedSpec(limit'
+check_mutation cloudsyncrule '/^func Missing/,/^}/ s/; !ok {/; ok {/' 'missingSpec' 'Loop invariant might not be preserved'

@@ -596,7 +596,11 @@ in
       ];
     };
 
-    sanoid.onFailure = failureAlert;
+    sanoid = {
+      onFailure = failureAlert;
+      # The snapshot check must wait until the snapshots exist.
+      serviceConfig.Type = "oneshot";
+    };
     zfs-scrub.onFailure = failureAlert;
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
@@ -682,8 +686,10 @@ in
     };
 
     nas-zfs-snapshot-health = {
-      after = [ "zfs.target" ];
-      wants = [ "zfs.target" ];
+      # After a time off or locked, the latest snapshots are old. Take the due
+      # ones first, so that only a snapshot that cannot be taken is an alert.
+      after = [ "zfs.target" "sanoid.service" ];
+      wants = [ "zfs.target" "sanoid.service" ];
       onFailure = failureAlert;
       description = "Check ZFS snapshot freshness with Sanoid";
       serviceConfig = {
@@ -699,10 +705,11 @@ in
       description = "Check the NAS";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasDoctor}/bin/nas-doctor";
+        # The timer catches up a missed run right after the unlock starts.
+        ExecStart = "${nasDoctor}/bin/nas-doctor --wait";
         # Warnings are for the reader; only a critical finding sends an alert.
         SuccessExitStatus = 1;
-        TimeoutStartSec = "10min";
+        TimeoutStartSec = "40min";
       };
     };
 

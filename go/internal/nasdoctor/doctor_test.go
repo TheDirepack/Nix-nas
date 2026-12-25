@@ -460,3 +460,21 @@ func TestCommandLine(t *testing.T) {
 		t.Fatalf("unknown: %d %q", code, errOut.String())
 	}
 }
+
+func TestAwaitOperationLetsARunningOperationFinish(t *testing.T) {
+	d, _ := fixture(t)
+	asked := 0
+	d.operationState = func() (oplock.State, error) {
+		asked++
+		if asked < 3 {
+			return oplock.State{BusyClasses: []string{"secrets"}}, nil
+		}
+		return oplock.State{}, nil
+	}
+	d.awaitOperation(time.Minute, time.Millisecond)
+	if asked != 3 {
+		t.Errorf("asked %d times, want 3", asked)
+	}
+	d.operationState = func() (oplock.State, error) { return oplock.State{BusyClasses: []string{"update"}}, nil }
+	d.awaitOperation(5*time.Millisecond, time.Millisecond) // returns although the operation still runs
+}

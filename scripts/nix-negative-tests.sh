@@ -57,6 +57,7 @@ cases=(
   'tests/nixos/invalid/installation-ready-unencrypted.nix|ZFS encryption is disabled. Enable nas.zfsEncryption.enable or explicitly set nas.zfsEncryption.acknowledgeUnencrypted = true'
   'tests/nixos/invalid/backup-local-unacknowledged.nix|nas.backup.localRepository is local rollback storage, not an independent backup.'
   'tests/nixos/invalid/backup-rclone-config-without-repository.nix|nas.backup.rcloneConfigFile is used only for an rclone: repository named by nas.backup.repositoryFile.'
+  'tests/nixos/invalid/cloud-sync-outside-shares.nix|nas.cloudSync.tasks.outside.folder'
   'tests/nixos/invalid/update-probe-relative.nix|nas.update.externalProbeCommand must start with an absolute executable path'
   'tests/nixos/invalid/auto-update-apply-without-probe.nix|nas.autoUpdate.apply requires nas.update.externalProbeCommand'
   'tests/nixos/invalid/auto-update-apply-without-signers.nix|nas.autoUpdate.apply requires nas.update.allowedSigners'
@@ -66,6 +67,7 @@ valid_cases=(
   tests/nixos/valid/backup-repository-file.nix
   tests/nixos/valid/backup-local-rollback.nix
   tests/nixos/valid/security-boundaries.nix
+  tests/nixos/valid/cloud-sync.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

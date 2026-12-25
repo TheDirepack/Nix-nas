@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nasInternal, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   sourceTree = lib.cleanSourceWith {
@@ -28,33 +28,6 @@ let
   testOciImageV2 = testOciImage "v2" "nas-v2-oci-v2";
 
   guestTestSource = builtins.readFile ../vm/guest-test.sh;
-  ociSnapshotConfig = pkgs.writeTextDir "sanoid.conf" ''
-    [tank/nas/vm-oci-persist]
-    use_template = production
-    recursive = no
-
-    [template_production]
-    ${lib.generators.toKeyValue {
-      mkKeyValue = key: value:
-        "${key} = ${if lib.isBool value then (if value then "yes" else "no") else toString value}";
-    } config.services.sanoid.templates.production}
-  '';
-  initializeOciSnapshots = pkgs.writeShellApplication {
-    name = "nas-vm-initialize-oci-snapshots";
-    runtimeInputs = [ pkgs.sanoid ];
-    text = ''
-      # The rollback test destroys snapshots that Sanoid's cache still lists,
-      # so read the live inventory and take what the policy misses.
-      sanoid --take-snapshots --force-update --configdir ${nasInternal.sanoidMonitorConfig} \
-        --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
-      # Parent-recursive snapshots predate this late-created test dataset.
-      # Create its real policy snapshots without changing the parent policy.
-      sanoid --take-snapshots --force-update --configdir ${ociSnapshotConfig} \
-        --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
-      sanoid --monitor-snapshots --force-update --configdir ${ociSnapshotConfig} \
-        --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
-    '';
-  };
 
   guestTest = pkgs.writeShellApplication {
     name = "nas-vm-guest-test";
@@ -80,6 +53,7 @@ let
         pythonPackages.selenium
       ]))
       procps
+      rclone
       systemd
       util-linux
       zfs
@@ -124,7 +98,7 @@ let
   };
   reconfigureTest = pkgs.writeShellApplication {
     name = "nas-vm-reconfigure-test";
-    runtimeInputs = [ initializeOciSnapshots ] ++ (with pkgs; [
+    runtimeInputs = with pkgs; [
       coreutils
       gnugrep
       jq
@@ -132,7 +106,7 @@ let
       systemd
       util-linux
       zfs
-    ]);
+    ];
     text = ''
       ${builtins.readFile ../vm/timeout-budget.sh}
       ${builtins.readFile ../vm/reconfigure-system.sh}
@@ -204,16 +178,6 @@ in
   # that systemd 260 otherwise tries to bind into copyparty's private mount
   # namespace. The production service keeps its normal host accounting policy.
   systemd.services.copyparty.serviceConfig.MemoryPressureWatch = lib.mkForce "off";
-  # Health must not inspect the disposable dataset between creation and its
-  # initial policy snapshots. The timer still runs the full appliance policy.
-  # The wrapper keeps the production policy: the appliance has no /etc/sanoid,
-  # because the Sanoid module and the production unit both use generated
-  # configuration directories.
-  systemd.services.nas-zfs-snapshot-health.serviceConfig.StateDirectory = "nas-test";
-  systemd.services.nas-zfs-snapshot-health.serviceConfig.ExecStart = lib.mkForce (
-    "${pkgs.util-linux}/bin/flock /var/lib/nas-test/.snapshot-health.lock "
-    + "${pkgs.sanoid}/bin/sanoid --monitor-snapshots --force-update --configdir ${nasInternal.sanoidMonitorConfig}"
-  );
 
   users.users.admin = {
     isNormalUser = true;
@@ -247,6 +211,12 @@ in
       repositoryFile = lib.mkForce "";
       passwordFile = "/var/lib/nas-backup/restic-password";
     };
+    # tests/vm/cloud-sync.sh starts these tasks.
+    cloudSync.tasks = lib.mapAttrs (name: task: { onCalendar = "yearly"; folder = "vm-cloud/${name}"; } // task) {
+      push = { direction = "push"; remote = "cloud:shared"; };
+      pull = { direction = "pull"; remote = "cloud:shared"; };
+      mirror = { direction = "mirror"; remote = "secret:mirror"; maxDelete = 1; maxDeletePercent = 50; };
+    };
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
     alerting.enable = lib.mkForce true;
@@ -261,7 +231,6 @@ in
   };
 
   environment.systemPackages = [
-    initializeOciSnapshots
     guestTest
     secretAdversarialTest
     encryptedGuestTest

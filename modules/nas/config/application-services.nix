@@ -550,6 +550,9 @@ in
         # loopback proxy namespace, not from 127.0.0.1 itself.
         "xff-src" = "127.8.0.0/16";
         dedup = true;
+        # The default makes a link for a second copy. Cloud sync, SMB and other
+        # readers that do not follow links would not see that file.
+        reflink = true;
         e2dsa = true;
         e2ts = true;
         "re-maxage" = 300;

@@ -50,6 +50,11 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 			return err
 		}
 	}
+	if f.CloudSync {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("cloud-sync")), 0o700, accRoot); err != nil {
+			return err
+		}
+	}
 	if f.ZFSEncryption {
 		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("zfs")), 0o700, accRoot); err != nil {
 			return err

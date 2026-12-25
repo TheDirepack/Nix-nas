@@ -52,7 +52,8 @@ func ParseMountinfo(text string) []Mount {
 	return mounts
 }
 
-func containingMount(p string, mounts []Mount) *Mount {
+// ContainingMount returns the mount that holds the clean path p, or nil.
+func ContainingMount(p string, mounts []Mount) *Mount {
 	var best *Mount
 	for i := range mounts {
 		if backuprule.Under(p, mounts[i].Point) && (best == nil || len(mounts[i].Point) >= len(best.Point)) {
@@ -97,7 +98,7 @@ func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(s
 	}
 	lexical, resolved := path.Clean(candidate), path.Clean(resolve(candidate))
 	underPool := backuprule.Under(lexical, zfsRoot) || backuprule.Under(resolved, zfsRoot)
-	mount := containingMount(resolved, mounts)
+	mount := ContainingMount(resolved, mounts)
 	found = mount != nil
 	if !found {
 		mount = &Mount{}

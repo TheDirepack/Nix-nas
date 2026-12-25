@@ -123,11 +123,12 @@ func successful(record *Record, pending *Attempt) backuprule.Evidence {
 	return backuprule.Successful(record != nil, pending != nil, record != nil && record.Result == "success")
 }
 
-func current(record *Record, pending *Attempt, maxAge time.Duration) backuprule.Evidence {
+// Current says whether the last run succeeded within maxAge.
+func Current(record *Record, pending *Attempt, at time.Time, maxAge time.Duration) backuprule.Evidence {
 	known, recent := false, false
 	if record != nil {
 		finished, ok := finishedAt(record)
-		known, recent = ok && !finished.After(now()), ok && now().Sub(finished) <= maxAge
+		known, recent = ok && !finished.After(at), ok && at.Sub(finished) <= maxAge
 	}
 	return backuprule.Current(successful(record, pending), known, recent)
 }
@@ -151,17 +152,26 @@ func unrecordedAttempt(attempt *Attempt, record *Record) *Attempt {
 	return attempt
 }
 
-func runStatus(policy *Policy, name string) (*Record, *Attempt) {
-	fingerprint, haveFingerprint := destinationFingerprint(policy, name)
+// Last returns the last result for the current destination, and the attempt of
+// a later run that has no result.
+func (r Runs) Last() (*Record, *Attempt) {
 	// The writer publishes the result before removing the attempt. Read in the
 	// opposite order and use the same result for correlation and reporting.
-	attempt, _ := readAttemptFunc(policy, name)
-	record, _ := ReadRecord(policy, name)
+	attempt := readAttemptFunc(r)
+	record := r.record()
 	pending := unrecordedAttempt(attempt, record)
-	if record == nil || !haveFingerprint || record.Repository == nil || *record.Repository != fingerprint {
+	if record == nil || r.Destination == "" || record.Repository == nil || *record.Repository != r.Destination {
 		return nil, pending
 	}
 	return record, pending
+}
+
+func runStatus(policy *Policy, name string) (*Record, *Attempt) {
+	runs, err := policyRuns(policy, name)
+	if err != nil {
+		return nil, nil
+	}
+	return runs.Last()
 }
 
 func runRow(id, label string, record *Record, successText, caveat string, pending *Attempt) Row {
@@ -277,7 +287,7 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	if policy.ReplicationTarget != "" {
 		var pending *Attempt
 		status.LastReplication, pending = runStatus(policy, "replication")
-		replica = current(status.LastReplication, pending, maxReplicationAge)
+		replica = Current(status.LastReplication, pending, now(), maxReplicationAge)
 		row := runRow("replication", "ZFS replication", status.LastReplication,
 			"nas.zfsReplication copies the managed dataset to another ZFS target. The last copy completed at", "", pending)
 		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
@@ -292,7 +302,7 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	if policy.Enabled {
 		var pending *Attempt
 		status.LastBackup, pending = runStatus(policy, "backup")
-		run, recent = successful(status.LastBackup, pending), current(status.LastBackup, pending, maxBackupAge)
+		run, recent = successful(status.LastBackup, pending), Current(status.LastBackup, pending, now(), maxBackupAge)
 		status.Rows = append(status.Rows,
 			runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", pending), ageRow(recent))
 		if row := cleanupRow(policy, pending); row != nil {
