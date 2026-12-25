@@ -89,7 +89,9 @@ func (i *Installer) disks() ([]disk, error) {
 		}
 		one, err := i.inspect(node)
 		if err != nil {
-			return nil, fmt.Errorf("inspect %s: %w", node.Path, err)
+			// One broken disk or an empty floppy drive must not hide the others.
+			// Without a path the rule refuses it.
+			one.node, one.contents, one.Device.Path = node.Path, "cannot be read: "+printable(err.Error()), ""
 		}
 		if one.Sectors > 0 && !strings.HasPrefix(one.Device.SysPath, "/sys/devices/virtual/") {
 			found = append(found, one)
@@ -123,10 +125,10 @@ func (i *Installer) inspect(node lsblkNode) (disk, error) {
 	}
 	number, claimed, err := i.probe(node.Path)
 	if err != nil {
-		return disk{}, err
+		return one, err
 	}
 	if number != node.Number {
-		return disk{}, errors.New("the disk changed while it was read")
+		return one, errors.New("the disk changed while it was read")
 	}
 	if path != "" {
 		// The link may name another disk, or udev may not have made it yet.
@@ -150,7 +152,8 @@ func (i *Installer) inspect(node lsblkNode) (disk, error) {
 		}
 	}
 	visit(node)
-	return one, i.signatures(&one)
+	err = i.signatures(&one)
+	return one, err
 }
 
 // signatures looks for what the disk and its partitions hold. All signatures
@@ -223,7 +226,7 @@ func verdictText(verdict installrule.Verdict) string {
 	case installrule.IsTooSmall:
 		return fmt.Sprintf("not available: smaller than %d GiB", installrule.MinimumSectors/(1<<21))
 	case installrule.HasNoStableName:
-		return "not available: reports no unique serial number"
+		return "not available: cannot be read, or reports no unique serial number"
 	}
 	return "not available"
 }

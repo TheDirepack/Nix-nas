@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,10 +53,14 @@ func (m *machine) output(name string, args ...string) (string, error) {
 {"path":"/dev/sdc","id-link":"ata-POOL_P1","maj:min":"8:32","type":"disk","mountpoints":[null],"model":"POOL","serial":"P1","ro":false},
 {"path":"/dev/sdd","id-link":"ata-TWIN","maj:min":"8:48","type":"disk","mountpoints":[null],"model":"TWIN","serial":"T","ro":false},
 {"path":"/dev/sde","id-link":"ata-TWIN","maj:min":"8:64","type":"disk","mountpoints":[null],"model":"TWIN","serial":"T","ro":false},
+{"path":"/dev/fd0","id-link":"platform-floppy.0","maj:min":"2:0","type":"disk","mountpoints":[null],"model":null,"serial":null,"ro":false},
 {"path":"/dev/sr0","id-link":null,"maj:min":"11:0","type":"rom","mountpoints":[null],"model":"DVD","serial":null,"ro":false}]}`, nil
 	case "wipefs":
 		if args[len(args)-1] == "/dev/sdc" {
 			return `{"signatures":[{"device":"sdc","type":"zfs_member","label":"tank"},{"device":"sdc","type":"zfs_member","label":"tank"}]}`, nil
+		}
+		if args[len(args)-1] == "/dev/fd0" {
+			return "", errors.New("wipefs failed: exit status 1")
 		}
 		return "", nil
 	case "nixos-generate-config":
@@ -84,7 +89,7 @@ func newMachine(t *testing.T, uefi bool, typed ...string) (*Installer, *machine,
 	root := t.TempDir()
 	block := filepath.Join(root, "block")
 	size := fmt.Sprint(500 * 1000 * 1000 * 2)
-	for _, number := range []string{"8:0", "8:16", "8:32", "8:48", "8:64"} {
+	for _, number := range []string{"8:0", "8:16", "8:32", "8:48", "8:64", "2:0"} {
 		directory := filepath.Join(block, number)
 		must(t, os.MkdirAll(filepath.Join(directory, "queue"), 0o700))
 		must(t, os.WriteFile(filepath.Join(directory, "queue/zoned"), []byte("none\n"), 0o600))
@@ -107,8 +112,8 @@ func newMachine(t *testing.T, uefi bool, typed ...string) (*Installer, *machine,
 	must(t, os.Mkdir(filepath.Join(root, "work"), 0o700))
 	out := &bytes.Buffer{}
 	numbers := map[string]string{
-		"/dev/sda": "8:0", "/dev/sdb": "8:16", "/dev/sdc": "8:32", "/dev/sdd": "8:48", "/dev/sde": "8:64",
-		byID + "usb-Stick_U1": "8:0", system: "8:16", byID + "ata-POOL_P1": "8:32",
+		"/dev/sda": "8:0", "/dev/sdb": "8:16", "/dev/sdc": "8:32", "/dev/sdd": "8:48", "/dev/sde": "8:64", "/dev/fd0": "2:0",
+		byID + "usb-Stick_U1": "8:0", system: "8:16", byID + "ata-POOL_P1": "8:32", byID + "platform-floppy.0": "2:0",
 	}
 	return &Installer{
 		Source: source, Work: filepath.Join(root, "work"), Target: m.target,
@@ -137,8 +142,8 @@ func answers(disk string, rest ...string) []string {
 
 func TestInstallsOnTheConfirmedDiskOnly(t *testing.T) {
 	for _, uefi := range []bool{true, false} {
-		// 1 is the stick and 4 has a twin with the same name.
-		i, m, out := newMachine(t, uefi, append([]string{"1", "4"}, answers("2", "ERASE S2", "ERASE S1")...)...)
+		// 1 is the stick, 4 has a twin with the same name, and 6 is an empty floppy drive.
+		i, m, out := newMachine(t, uefi, append([]string{"1", "4", "6"}, answers("2", "ERASE S2", "ERASE S1")...)...)
 		must(t, i.dialogue())
 		if strings.Contains(out.String(), "\x1b") {
 			t.Error("the name of a disk reached the terminal unfiltered")
