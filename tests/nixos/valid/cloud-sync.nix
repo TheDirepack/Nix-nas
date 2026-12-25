@@ -16,7 +16,7 @@ in
   assertions = [
     {
       assertion = mirror.ReadWritePaths == [ ] && mirror.User != "copyparty" && mirror.ProtectSystem == "strict"
-        && lib.elem "/tank:ro" mirror.TemporaryFileSystem && mirror.BindReadOnlyPaths == [ "/tank/shares" ];
+        && mirror.TemporaryFileSystem == "/tank:ro" && mirror.BindReadOnlyPaths == [ "/tank/shares" ];
       message = "cloud sync: a task that sends files must have no writable folder and see nothing else of the pool.";
     }
     {
