@@ -82,12 +82,10 @@ journal even when a later probe succeeds.
 If reconciliation reports `history has desired revisions but no applied revision`,
 stop and inspect the history through console or SSH recovery access. Preserve
 `/var/lib/nas-control/config-history.git` and `/var/lib/nas-control/services/` before any repair.
-An interrupted bootstrap from an older installation can leave this state, but
-so can a genuine desired history that was never successfully applied. Even an
-empty bootstrap document does not prove what runtime state was applied.
+A desired history that was never applied leaves this state. Even an empty first
+document does not prove what runtime state was applied.
 
-Bootstrap refuses to invent a rollback target and cannot automatically repair
-this preexisting state. Restore verified matching history from backup or have
+Reconciliation refuses to invent a rollback target and cannot repair this state. Restore verified matching history from backup or have
 an administrator establish the actual last-applied state before repairing the
 refs. Do not delete the repository or mark the desired revision applied merely
 to bypass the error.

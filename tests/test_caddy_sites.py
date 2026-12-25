@@ -6,7 +6,7 @@ import pathlib
 import tempfile
 import time
 
-from tests.caddy_site import BOOTSTRAP_NIX, CaddyTestCase, appliance_site, free_ports, nix_string
+from tests.caddy_site import CADDY_SELECT_NIX, CaddyTestCase, appliance_site, free_ports, nix_string
 
 
 class LockedSiteTests(CaddyTestCase):
@@ -21,7 +21,7 @@ class LockedSiteTests(CaddyTestCase):
     def serve(self, *, auth_port: int | None = None) -> None:
         stub = self.start_stub()
         (port,) = free_ports(1)
-        site = nix_string(BOOTSTRAP_NIX.read_text(), 'writeText "locked-caddyfile"')
+        site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeText "locked-caddyfile"')
         site = appliance_site(site, port=port, auth_port=auth_port or stub, backend_port=stub, root=self.root)
         self.start_caddy(site, [port])
 
@@ -122,11 +122,11 @@ class LogTests(CaddyTestCase):
     def test_a_failed_request_leaves_no_credential_in_the_log(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         port, closed = free_ports(2)
-        site = nix_string(BOOTSTRAP_NIX.read_text(), 'writeShellScript "bootstrap-caddyfile-gen"')
+        site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
         site = site.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
         self.start_caddy(appliance_site(site, port=port, auth_port=closed, backend_port=closed, root=root), [port])
         response, _body = self.fetch(
-            "/setup/api/first-run?auth=synthetic-query",
+            "/setup/api/first-start/run?auth=synthetic-query",
             method="POST",
             headers=[
                 ("Cookie", "authentik_proxy_1a2b3c4d=synthetic-session"),
@@ -139,8 +139,8 @@ class LogTests(CaddyTestCase):
         # Caddy writes the entry after the response.
         for _ in range(100):
             log = (root / "access.log").read_text()
-            if "/setup/api/first-run" in log:
+            if "/setup/api/first-start/run" in log:
                 break
             time.sleep(0.02)
-        self.assertIn("/setup/api/first-run", log)
+        self.assertIn("/setup/api/first-start/run", log)
         self.assertNotIn("synthetic", log)

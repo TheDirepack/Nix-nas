@@ -14,13 +14,15 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 func fixture(t *testing.T) (*Doctor, string) {
 	t.Helper()
 	root := t.TempDir()
 	cfg := Config{
-		VersionFile: filepath.Join(root, "VERSION"), SetupState: filepath.Join(root, "setup-state.json"),
+		StorageBackend: storageplanrule.ZFS,
+		VersionFile:    filepath.Join(root, "VERSION"), SetupState: filepath.Join(root, "setup-state.json"),
 		SetupJournal: filepath.Join(root, "setup-journal.json"), FirstStart: filepath.Join(root, "first-start.json"),
 		ManagedSpec: filepath.Join(root, "services.yaml"), ManagedSchema: filepath.Join(root, "schema.json"),
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),
@@ -45,8 +47,8 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-func compiler(stdout string, code int, stderr string) func([]string, string, time.Duration) (nascommon.CommandResult, error) {
-	return func([]string, string, time.Duration) (nascommon.CommandResult, error) {
+func compiler(stdout string, code int, stderr string) func([]string, time.Duration) (nascommon.CommandResult, error) {
+	return func([]string, time.Duration) (nascommon.CommandResult, error) {
 		return nascommon.CommandResult{ReturnCode: code, Stdout: stdout, Stderr: stderr}, nil
 	}
 }
@@ -64,7 +66,7 @@ func TestManagedServicesCheckReportsReconciledAuthority(t *testing.T) {
 	effective := `{"schemaVersion":3,"generation":1,"services":{}}`
 	write(t, d.cfg.Effective, effective)
 	var arguments []string
-	d.run = func(argv []string, input string, _ time.Duration) (nascommon.CommandResult, error) {
+	d.run = func(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
 		arguments = argv
 		if raw, _ := os.ReadFile(d.cfg.ManagedSpec); !strings.HasPrefix(string(raw), "schemaVersion: 3") {
 			return nascommon.CommandResult{ReturnCode: 1, Stderr: `{"error":{"message":"unsupported schemaVersion 999"}}`}, nil
@@ -90,7 +92,7 @@ func TestManagedServicesCheckPassesPlatformWhenPresent(t *testing.T) {
 	write(t, d.cfg.ManagedSpec, "x")
 	write(t, d.cfg.Effective, `{"generation":1}`)
 	var arguments []string
-	d.run = func(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
+	d.run = func(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
 		arguments = argv
 		return nascommon.CommandResult{Stdout: `{"effective":{"generation":1}}`}, nil
 	}
@@ -126,7 +128,7 @@ func TestManagedServicesCheckReportsCompilerFailures(t *testing.T) {
 	d, _ := fixture(t)
 	write(t, d.cfg.ManagedSpec, "x")
 	for name, test := range map[string]struct {
-		run      func([]string, string, time.Duration) (nascommon.CommandResult, error)
+		run      func([]string, time.Duration) (nascommon.CommandResult, error)
 		fragment string
 	}{
 		"message":   {compiler("", 1, `{"error":{"message":"missing platform capability: podman"}}`), "missing platform capability: podman"},
@@ -159,7 +161,7 @@ func TestManagedServicesCheckReportsUnreadableAuthorityAndBadEffective(t *testin
 	if got.Status != Critical || !strings.Contains(got.Summary, "unreadable") {
 		t.Fatalf("check = %+v", got)
 	}
-	d.run = func([]string, string, time.Duration) (nascommon.CommandResult, error) {
+	d.run = func([]string, time.Duration) (nascommon.CommandResult, error) {
 		return nascommon.CommandResult{}, errors.New("spawn failed")
 	}
 	write(t, d.cfg.ManagedSpec, "x")
@@ -456,20 +458,5 @@ func TestCommandLine(t *testing.T) {
 	out.Reset()
 	if code := Run([]string{"definitely-not-a-command"}, env, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage: nas-doctor") {
 		t.Fatalf("unknown: %d %q", code, errOut.String())
-	}
-}
-
-func TestRunWithInputKeepsDiagnosticsAndEnforcesTimeout(t *testing.T) {
-	result, err := runWithInput([]string{"sh", "-c", "cat; echo diagnostic >&2; exit 3"}, "payload", 5*time.Second)
-	if err != nil || result.ReturnCode != 3 || result.Stdout != "payload" || !strings.Contains(result.Stderr, "diagnostic") {
-		t.Fatalf("result = %+v, %v", result, err)
-	}
-	started := time.Now()
-	result, err = runWithInput([]string{"sleep", "5"}, "", 50*time.Millisecond)
-	if err != nil || result.ReturnCode != 124 || time.Since(started) > 3*time.Second {
-		t.Fatalf("timeout result = %+v, %v", result, err)
-	}
-	if _, err := runWithInput([]string{"/nonexistent/compiler"}, "", time.Second); err == nil {
-		t.Fatal("missing compiler was accepted")
 	}
 }

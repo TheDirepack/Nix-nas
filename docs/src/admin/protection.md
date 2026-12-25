@@ -53,7 +53,7 @@ If this matters, encrypt the system disk with LUKS when you install, and accept 
 | Linux password of `akadmin` | Shown on the local console, in memory only | One console login, which must replace it | Each start replaces it until you chose your own. Setup deletes the account. |
 | Authentik password, API token and secret key of the first start | `/var/lib/nas-control-plane/authentik-credentials/` | Sign-in to the wizard, creation of the identities | Setup replaces the password and retires the `akadmin` identity. The first activation after setup stores a new secret key in KeePassXC and deletes the files `environment` and `api-token`. Until that activation, the key of the first start is on the system disk. |
 | Setup capability | The open wizard page; the NAS stores only a hash | Progress and the final restart | After 30 minutes without use, with a newer one, or with the restart |
-| Password verifier of the setup journal | `/var/lib/nas-setup/first-run-journal.json` | Detects other passwords when setup resumes | When setup completes. It covers the KeePassXC and the administrator password together, so it does not help to guess one alone. |
+| Password verifier of the setup journal | `/var/lib/nas-setup/first-start-journal.json` | Detects other passwords when setup resumes | When setup completes. It covers the KeePassXC and the administrator password together, so it does not help to guess one alone. |
 
 ### Credentials of the services
 

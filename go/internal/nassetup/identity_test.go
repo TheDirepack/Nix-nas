@@ -167,7 +167,7 @@ func TestSyncStartsSyncthingAndWaitsForItsAPI(t *testing.T) {
 
 func TestBootstrapRetirementScrubsTheEnvironmentBeforeRestart(t *testing.T) {
 	s, runner, root := newTestSetup(t)
-	_, err := s.retireBootstrapRuntime(root, mustUser(t, "nasadmin"), keepassPassword(t, "keepass password!"))
+	_, err := s.retireBootstrapAuthority(root, mustUser(t, "nasadmin"), keepassPassword(t, "keepass password!"))
 	mustOK(t, err)
 	lines := runner.lines()
 	retireUser, retireSecret := index(lines, "retire-bootstrap nasadmin"), index(lines, "retire-authentik-bootstrap-stdin")
@@ -311,7 +311,7 @@ func TestRegenerationTimers(t *testing.T) {
 		}
 		selector := -1
 		for i, call := range got.calls {
-			if strings.Join(call, " ") == "systemctl start nas-bootstrap-runtime-select.service" {
+			if strings.Join(call, " ") == "systemctl start nas-control-plane-prepare.service" {
 				selector = i
 			}
 		}
@@ -448,7 +448,7 @@ func TestAdministratorPasswordAndHomeAreValidated(t *testing.T) {
 	mustErr(t, err, "not ZFS-backed")
 }
 
-func TestFinalizingLocalAdministratorRemovesBootstrapAndPersistsOnlyUsername(t *testing.T) {
+func TestFinalizingLocalAdministratorRemovesTheFirstLoginAndPersistsOnlyUsername(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	result, err := s.finalizeLocalAdministrator(mustUser(t, "nasadmin"))
 	mustOK(t, err)
@@ -473,7 +473,7 @@ func TestFinalizingLocalAdministratorRemovesBootstrapAndPersistsOnlyUsername(t *
 	}
 }
 
-func TestFinalizingCleansAPartialBootstrapRetirement(t *testing.T) {
+func TestFinalizingCleansAPartialFirstLoginRetirement(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
 		if argv[0] == "id" {
@@ -606,7 +606,7 @@ func TestShareReadinessChecksOnlyEligibleDirectories(t *testing.T) {
 		t.Fatal("a symlink is never ready")
 	}
 	s.Euid = func() int { return 1000 }
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok("directory\n"), nil }
 	if !s.shareDirectoriesReady(accounts) || runner.calls[len(runner.calls)-1].line() != "sudo -n -- stat -c %F "+path {
 		t.Fatalf("%v", runner.lines())

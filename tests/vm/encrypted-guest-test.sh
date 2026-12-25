@@ -181,8 +181,39 @@ log "Run first-time setup through the encrypted-ZFS path"
 install -d -m 0700 -o admin -g users /var/lib/nas-test/setup
 printf '%s\n' 'nasadmin-vm-password' >/var/lib/nas-test/setup/nasadmin.password
 chmod 0600 /var/lib/nas-test/setup/nasadmin.password
-plan_path=/var/lib/nas-test/setup/encrypted-first-run.json
+plan_path=/var/lib/nas-test/setup/encrypted-first-start.json
 [[ ! -e "$plan_path" ]] || fail "encrypted setup unexpectedly has a prepared plan"
+
+plan_refused() {
+  local reason=$1 topology=$2 error=/tmp/nas-refused-plan.log
+  shift 2
+  if jq -cn --arg topology "$topology" '{storage:{createPool:true,devices:$ARGS.positional,topology:$topology,wipeDevices:true}}' \
+    --args "$@" | nas-setup create-first-start-plan --config "$plan_path" >/dev/null 2>"$error"; then
+    fail "setup accepted a $topology that ZFS cannot build on $*"
+  fi
+  grep -qF "$reason" "$error" || { cat "$error" >&2; fail "setup did not say why it refused $*"; }
+  [[ ! -e "$plan_path" ]] || fail "a refused plan was written"
+}
+modprobe null_blk nr_devices=1 zoned=1 gb=1 zone_size=64
+udevadm settle
+nas-setup storage-options >/tmp/nas-storage-options.json
+jq -e --arg device "$(readlink -f "$ZFS_DEVICE")" '
+  (.devices[] | select(.path == "/dev/nullb0") | .refusal | contains("host-managed SMR")) and
+  (.devices[] | select(.path == $device) | has("refusal") | not)' /tmp/nas-storage-options.json >/dev/null || {
+  cat /tmp/nas-storage-options.json >&2
+  fail "the storage options do not tell an SMR disk from a conventional one"
+}
+plan_refused "/dev/nullb0 cannot be used for the pool: it is a host-managed SMR disk" single /dev/nullb0
+modprobe -r null_blk
+truncate -s 128M /tmp/nas-small-disk
+truncate -s 192M /tmp/nas-large-disk
+small_disk="$(losetup --find --show /tmp/nas-small-disk)"
+large_disk="$(losetup --find --show /tmp/nas-large-disk)"
+plan_refused "its size differs by more than 16 MiB" mirror "$small_disk" "$large_disk"
+losetup --detach "$small_disk" "$large_disk"
+rm -f /tmp/nas-small-disk /tmp/nas-large-disk
+pass "setup refuses disks that ZFS cannot use and says why"
+
 jq -cn --arg device "$ZFS_DEVICE" \
   '{storage:{createPool:true,devices:[$device],wipeDevices:true}}' | \
   nas-setup create-first-start-plan --config "$plan_path" >/tmp/nas-encrypted-plan.json
@@ -205,7 +236,7 @@ jq -e --arg digest "$plan_digest" '.status == "ready" and .planDigest == $digest
 stale_code="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$(printf '0%.0s' {1..64})" | \
   curl --silent --show-error --max-time 60 -o /tmp/nas-api-stale-plan.json -w '%{http_code}' \
-    -H 'Content-Type: application/json' --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
+    -H 'Content-Type: application/json' --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
 [[ "$stale_code" == 400 ]] || fail "setup API accepted a stale plan digest (HTTP $stale_code)"
 jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/null || \
   fail "setup API stale plan rejection was not diagnostic"
@@ -213,7 +244,7 @@ jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/nu
 ! zpool list -H tank >/dev/null 2>&1 || fail "rejected API setup created storage"
 pass "setup API rejects a stale plan digest before mutation"
 if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
-  env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-run --config "$plan_path" \
+  env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-start --config "$plan_path" \
     --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$(printf '0%.0s' {1..64})" \
     --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage \
     >/tmp/nas-cli-stale-plan.json 2>/tmp/nas-cli-stale-plan.err; then
@@ -225,9 +256,9 @@ grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$plan_digest" | \
   curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
-    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
+    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
 job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
-job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
+job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstStart)))
 job_status=pending job_result=""
 while ((SECONDS < job_deadline)); do
   if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
@@ -255,7 +286,7 @@ pass "managed Authentik projection executes after secret activation"
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
 wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
@@ -280,7 +311,7 @@ pass "nas-setup created and activated the encrypted storage stack"
 grep -q 'already exists' /tmp/nas-zfs-create-existing.log
 pass "direct encrypted-dataset command refuses to modify an existing encryption root"
 
-log "Fault-inject every encrypted dataset bootstrap transition"
+log "Fault-inject every encrypted dataset creation step"
 # Keep the known-good encryption root out of the command's configured name while the
 # failure matrix repeatedly creates and tears down a brand-new tank/nas. Locking first
 # means the preserved dataset is unmounted and no protected consumer can write to it.
@@ -292,22 +323,22 @@ zfs rename tank/nas tank/nas-preserved
 for step in create keylocation fingerprint canmount unmount unload-key; do
   rm -f "/tmp/nas-zfs-fault-$step.out" "/tmp/nas-zfs-fault-$step.err"
   if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
-    env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_BOOTSTRAP_FAIL_AFTER="$step" \
+    env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_CREATE_FAIL_AFTER="$step" \
     nas-zfs-create-encrypted-dataset \
     >"/tmp/nas-zfs-fault-$step.out" 2>"/tmp/nas-zfs-fault-$step.err"; then
-    fail "ZFS bootstrap fault injection unexpectedly succeeded after $step"
+    fail "ZFS creation fault injection unexpectedly succeeded after $step"
   fi
-  grep -Fq "Injected ZFS bootstrap failure after $step" "/tmp/nas-zfs-fault-$step.err" || {
+  grep -Fq "Injected ZFS creation failure after $step" "/tmp/nas-zfs-fault-$step.err" || {
     cat "/tmp/nas-zfs-fault-$step.err" >&2
-    fail "ZFS bootstrap did not reach injected failure point $step"
+    fail "ZFS creation did not reach injected failure point $step"
   }
   ! zfs list -H tank/nas >/dev/null 2>&1 || {
     zfs list -r tank >&2 || true
-    fail "failed ZFS bootstrap after $step left the transient tank/nas dataset behind"
+    fail "failed ZFS creation after $step left the transient tank/nas dataset behind"
   }
   zfs list -H tank/nas-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
-  if find /run -maxdepth 1 -name 'nas-zfs-bootstrap.*' -type f -print -quit | grep . >/dev/null; then
-    fail "failed ZFS bootstrap after $step leaked a temporary root key file"
+  if find /run -maxdepth 1 -name 'nas-zfs-create.*' -type f -print -quit | grep . >/dev/null; then
+    fail "failed ZFS creation after $step leaked a temporary root key file"
   fi
   pass "failure after $step removes the newly-created encrypted dataset and temporary key"
 done
@@ -321,7 +352,7 @@ wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
 nas-zfs-mount-check
-pass "encrypted bootstrap fault matrix preserves and recovers the original dataset"
+pass "fault matrix of the encrypted dataset creation preserves and recovers the original dataset"
 
 log "Export and verify the offline recovery key"
 rm -f /tmp/nas-zfs-recovery.key

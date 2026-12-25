@@ -1,28 +1,6 @@
 { config, lib, ... }:
 
-let
-  retiredRemote = [ "nas" "backup" "remote" ];
-  remoteMigration = ''
-    Restic reads rclone and every other backend natively through
-    nas.backup.repositoryFile. Write the repository (for example
-    rclone:gdrive:nas-backup; the retired provider default was
-    rclone:<rcloneRemote>, or rclone:<provider>:nas-backup when rcloneRemote
-    was empty) to a root-owned 0600 file and set nas.backup.repositoryFile to
-    that file.
-  '';
-in
 {
-  imports = [
-    (lib.mkRemovedOptionModule (retiredRemote ++ [ "enable" ]) remoteMigration)
-    (lib.mkRemovedOptionModule (retiredRemote ++ [ "provider" ]) remoteMigration)
-    (lib.mkRemovedOptionModule (retiredRemote ++ [ "rcloneRemote" ]) remoteMigration)
-    (lib.mkRemovedOptionModule (retiredRemote ++ [ "scope" ]) ''
-      It never limited what was backed up: nas-boot-system always backs up its
-      complete profile to the configured repository. Remove the setting.
-    '')
-    (lib.mkRenamedOptionModule (retiredRemote ++ [ "rcloneConfigFile" ]) [ "nas" "backup" "rcloneConfigFile" ])
-  ];
-
   options.nas = {
     alerting.enable = lib.mkOption {
       type = lib.types.bool;

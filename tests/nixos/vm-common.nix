@@ -48,7 +48,7 @@ let
       sanoid --take-snapshots --force-update --configdir ${nasInternal.sanoidMonitorConfig} \
         --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
       # Parent-recursive snapshots predate this late-created test dataset.
-      # Bootstrap its real policy snapshots without changing the parent policy.
+      # Create its real policy snapshots without changing the parent policy.
       sanoid --take-snapshots --force-update --configdir ${ociSnapshotConfig} \
         --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
       sanoid --monitor-snapshots --force-update --configdir ${ociSnapshotConfig} \
@@ -72,10 +72,10 @@ let
       iproute2
       jq
       keepassxc
+      nftables
       nodejs_26
       openssh
       (python3.withPackages (pythonPackages: [
-        pythonPackages.jsonschema
         pythonPackages.ruamel-yaml
         pythonPackages.selenium
       ]))
@@ -308,8 +308,8 @@ in
   systemd.services.nas-vm-setup-reboot-e2e = {
     description = "Resume the VM setup reboot lifecycle";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "network-online.target" "nas-vm-test-repository.service" "nas-bootstrap-runtime-select.service" ];
-    after = [ "network-online.target" "nas-vm-test-repository.service" "nas-bootstrap-runtime-select.service" ];
+    wants = [ "network-online.target" "nas-vm-test-repository.service" "nas-control-plane-prepare.service" ];
+    after = [ "network-online.target" "nas-vm-test-repository.service" "nas-control-plane-prepare.service" ];
     path = [ config.system.path ];
     unitConfig.ConditionPathExists = "/var/lib/nas-test/setup-reboot-e2e-state.json";
     serviceConfig = {

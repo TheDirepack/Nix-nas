@@ -104,8 +104,8 @@ type Setup struct {
 
 	// ReadFile probes journal readability before any privileged escalation.
 	ReadFile func(path string) ([]byte, error)
-	// RunFirstRun is the first-run implementation the job worker invokes.
-	RunFirstRun func(args FirstRunArgs) (*setupReport, error)
+	// RunFirstStart is the first-start implementation the job worker invokes.
+	RunFirstStart func(args FirstStartArgs) (*setupReport, error)
 
 	// VerifyDatabase opens or creates the KDBX through setupkp.
 	VerifyDatabase func(db *setupkp.Database, mode setupkp.Mode, pw secret.KeePassPassword, admin *secret.Secret, dataset setupkp.DatasetEncryption) (setupkp.Result, error)
@@ -161,7 +161,7 @@ func NewSetup() (*Setup, error) {
 	}
 	s.ReadFile = os.ReadFile
 	s.FS = hostRootFS{s}
-	s.RunFirstRun = s.FirstRun
+	s.RunFirstStart = s.FirstStart
 	s.VerifyDatabase = func(db *setupkp.Database, mode setupkp.Mode, pw secret.KeePassPassword, admin *secret.Secret, dataset setupkp.DatasetEncryption) (setupkp.Result, error) {
 		runner := cmdexec.NewOS()
 		runner.NonInteractive = true
@@ -227,16 +227,16 @@ func (s *Setup) currentUsername() string { return s.Username() }
 func (s *Setup) localAdministratorUsername() string {
 	raw, err := os.ReadFile(s.Cfg.AdminStatePath)
 	if err != nil {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	var state struct {
 		Username Username `json:"username"`
 	}
 	if err := decodeStrict(raw, &state); err != nil {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	if state.Username.String() == "" {
-		return BootstrapAdminUser
+		return SetupAdministrator
 	}
 	return state.Username.String()
 }

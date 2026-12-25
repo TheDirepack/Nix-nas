@@ -16,12 +16,12 @@ systemctl --failed
 
 - [Install and set up](../src/admin/installation.md)
 - [Administrator configuration](../src/admin/configuration.md)
-- [First start](../src/admin/first-run.md)
+- [First start](../src/admin/first-start.md)
 - [Storage installation and recovery](../src/admin/storage-recovery.md)
 
 ```bash
-nas-setup validate-config /path/to/first-run.json
-nas-setup prepare-first-start --config /path/to/first-run.json
+nas-setup validate-config /path/to/first-start.json
+nas-setup prepare-first-start --config /path/to/first-start.json
 nas-setup status
 ```
 

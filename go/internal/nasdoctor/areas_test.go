@@ -33,7 +33,7 @@ func runningAppliance() *host {
 	}
 }
 
-func (h *host) run(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
+func (h *host) run(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
 	result := nascommon.CommandResult{}
 	switch {
 	case argv[0] == "zpool":
@@ -82,6 +82,11 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 			h.units[protectedTarget] = "ActiveState=inactive"
 			h.units["grafana.service"] = "ActiveState=inactive"
 		}, map[string]string{"services": "unknown", "identity": "unknown"}, "The NAS is locked"},
+		{"locked application credential", func(_ *testing.T, d *Doctor, h *host) {
+			d.cfg.Ready += ".absent"
+			h.units[protectedTarget] = "ActiveState=inactive"
+			h.applications = `{"services":[{"id":"files","problems":[],"credentials":[{"id":"token","problem":"The credential \"token\" is locked; unlock the NAS"}]}]}`
+		}, map[string]string{"services": "unknown", "identity": "unknown"}, `files: The credential "token" is locked; unlock the NAS`},
 		// The target is active, because systemd counts the skip as a success.
 		{"essential unit skipped", func(_ *testing.T, _ *Doctor, h *host) {
 			h.units["nas-zfs-mount-guard.service"] = skipped

@@ -2,7 +2,7 @@
 // The appliance zone owns a fixed management plane; a projected manifest must
 // keep it reachable from the LAN ahead of every application policy and may
 // never redirect one of its ports. Every function is pure over its inputs and
-// verified with Gobra; cmd/nas-v2 builds and applies the manifest.
+// verified with Gobra; firewalld builds and applies the manifest.
 package firewallrule
 
 import "errors"

@@ -15,8 +15,7 @@ in
     enable = lib.mkOverride 10 true; # module-consumer.nix forces it off
     passwordFile = "/run/secrets/restic-password";
     repositoryFile = "/run/secrets/restic-repository";
-    # Exercise the explicit rename from the retired remote options.
-    remote.rcloneConfigFile = "/run/secrets/rclone.conf";
+    rcloneConfigFile = "/run/secrets/rclone.conf";
   };
 
   assertions = [
@@ -39,7 +38,7 @@ in
         && (verifyUnit.environment.RCLONE_CONFIG or null) == "/run/secrets/rclone.conf"
         && lib.elem pkgs.rclone backupUnit.path
         && lib.elem pkgs.rclone verifyUnit.path;
-      message = "backup fixture: both Restic units need rclone and the renamed rcloneConfigFile.";
+      message = "backup fixture: both Restic units need rclone and rcloneConfigFile.";
     }
     {
       assertion = !(lib.elem "nas-zfs-mount-guard.service" backupUnit.requires);

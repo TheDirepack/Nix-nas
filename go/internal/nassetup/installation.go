@@ -13,7 +13,7 @@ import (
 const enrollmentFile = "installation-enrollment"
 const startedFile = "installation-started"
 
-const missingInstallationEvidence = "Fresh installation enrollment could not be verified. First start is blocked. Recover setup state or the original first-run journal from a backup through the console or SSH."
+const missingInstallationEvidence = "Fresh installation enrollment could not be verified. First start is blocked. Recover setup state or the original first-start journal from a backup through the console or SSH."
 
 func readEnrollment(path string) (string, error) {
 	info, err := os.Lstat(path)
@@ -35,7 +35,7 @@ func readEnrollment(path string) (string, error) {
 }
 
 // An empty disk and a disk with erased records are ambiguous. Only a matching
-// pair created by the offline installer admits a new production first run.
+// pair created by the offline installer admits a new production first start.
 func (s *Setup) requireFreshEnrollment() error {
 	if !s.Cfg.RequireEnrollment {
 		return nil

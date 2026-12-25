@@ -1,6 +1,7 @@
 // +gobra
 
-// Package hardening restricts process memory disclosure before secret input.
+// Package hardening asks the kernel for the protection of a process that handles
+// secrets: no memory dumps, and the true user at the other end of a socket.
 package hardening
 
 import (

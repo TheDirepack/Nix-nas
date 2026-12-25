@@ -208,7 +208,7 @@ func TestReconcileFirstStartParsesObjectAndErrors(t *testing.T) {
 		{nascommon.CommandResult{ReturnCode: 2, Stderr: "bad"}, "Operation failed"},
 	} {
 		env := newTestEnv(t)
-		env.host.on([]string{"nas-setup", "reconcile-first-run"}, test.result, nil)
+		env.host.on([]string{"nas-setup", "reconcile-first-start"}, test.result, nil)
 		note, _ := NewNote("fixed")
 		got, err := env.app.ReconcileFirstStart(note)
 		if test.wantErr != "" {
@@ -219,7 +219,7 @@ func TestReconcileFirstStartParsesObjectAndErrors(t *testing.T) {
 			t.Fatalf("%s %v", got, err)
 		}
 		argv := env.host.callsFor("nas-setup")[0].argv
-		if !reflect.DeepEqual(argv, []string{"nas-setup", "reconcile-first-run", "--note", "fixed"}) {
+		if !reflect.DeepEqual(argv, []string{"nas-setup", "reconcile-first-start", "--note", "fixed"}) {
 			t.Fatalf("argv %v", argv)
 		}
 	}

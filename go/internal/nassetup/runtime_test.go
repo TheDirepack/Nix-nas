@@ -47,7 +47,7 @@ func TestAdminCommandHandlesAdminRootAndOtherUsers(t *testing.T) {
 	s.LookupUser = func(name string) (UserInfo, error) {
 		return UserInfo{Name: name, UID: 1000, GID: 100, Home: home}, nil
 	}
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	command, err := s.adminCommand([]string{"x"})
 	mustOK(t, err)
 	if strings.Join(command, " ") != "x" {
@@ -91,19 +91,19 @@ func TestRootRunsAdministratorCommandsWithTheZFSPasswdHome(t *testing.T) {
 	_ = root
 }
 
-func TestLocalAdministratorUsernameFallsBackToBootstrap(t *testing.T) {
+func TestLocalAdministratorUsernameFallsBackToTheSetupAdministrator(t *testing.T) {
 	s, _, _ := newTestSetup(t)
-	if got := s.localAdministratorUsername(); got != BootstrapAdminUser {
+	if got := s.localAdministratorUsername(); got != SetupAdministrator {
 		t.Fatalf("missing state: %s", got)
 	}
 	for _, value := range []any{map[string]any{"username": 7}, map[string]any{"username": "../x"}, map[string]any{}} {
 		writeJSON(t, s.Cfg.AdminStatePath, value)
-		if got := s.localAdministratorUsername(); got != BootstrapAdminUser {
+		if got := s.localAdministratorUsername(); got != SetupAdministrator {
 			t.Fatalf("%v: %s", value, got)
 		}
 	}
 	mustOK(t, os.WriteFile(s.Cfg.AdminStatePath, []byte("{broken"), 0o600))
-	if got := s.localAdministratorUsername(); got != BootstrapAdminUser {
+	if got := s.localAdministratorUsername(); got != SetupAdministrator {
 		t.Fatalf("corrupt state: %s", got)
 	}
 	writeJSON(t, s.Cfg.AdminStatePath, map[string]any{"username": "nasadmin"})
@@ -159,7 +159,7 @@ func TestNoninteractiveRootRunnerDeniesNonAdminWithoutSudo(t *testing.T) {
 	if result.ReturnCode != 1 || len(runner.calls) != 0 {
 		t.Fatalf("non-administrators must be refused locally: %+v", result)
 	}
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	_, err = s.runRootNoninteractive([]string{"x"}, RunOpts{})
 	mustOK(t, err)
 	if got := runner.lines(); len(got) != 1 || got[0] != "sudo -n -- x" {
@@ -175,7 +175,7 @@ func TestInteractivePrivilegedRootModeUsesAnAccessibleSetupDirectory(t *testing.
 		t.Fatalf("%q != %q", runner.lines()[0], want)
 	}
 	s.Euid = func() int { return 1000 }
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	runner.calls = nil
 	_, err = s.runInteractivePrivileged([]string{"x"}, RunOpts{})
 	mustOK(t, err)
@@ -206,7 +206,7 @@ func TestRequireSetupOperatorBranches(t *testing.T) {
 	s.Euid = func() int { return 1000 }
 	s.Username = func() string { return "bob" }
 	mustErr(t, s.requireSetupOperator(), "Run mutating")
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	mustOK(t, s.requireSetupOperator())
 	if call := runner.calls[0]; call.line() != "sudo -v" || !call.opts.NoCapture {
 		t.Fatalf("interactive validation: %+v", call)
@@ -223,7 +223,7 @@ func TestMaintainedSudoAuthorizationRootPath(t *testing.T) {
 		t.Fatal("root needs no sudo")
 	}
 	s.Euid = func() int { return 1000 }
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	release, err = s.maintainedSudoAuthorization()
 	mustOK(t, err)
 	release()
@@ -276,16 +276,16 @@ func TestPoolAndDatasetExistenceAreCommandStatus(t *testing.T) {
 }
 
 func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {
-	for _, name := range []string{"NAS_BOOTSTRAP_RUNTIME_ROOT", "NAS_KEEPASS_DATABASE", "NAS_ZFS_ROOT", "NAS_SHARE_ROOT", "NAS_ADMIN_STATE"} {
+	for _, name := range []string{"NAS_CONTROL_PLANE_ROOT", "NAS_KEEPASS_DATABASE", "NAS_ZFS_ROOT", "NAS_SHARE_ROOT", "NAS_ADMIN_STATE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}
 	cfg, err := ConfigFromEnv()
 	mustOK(t, err)
-	if cfg.BootstrapRuntimeRoot != "/var/lib/nas-control-plane" {
-		t.Fatalf("bootstrap root %s", cfg.BootstrapRuntimeRoot)
+	if cfg.ControlPlaneRoot != "/var/lib/nas-control-plane" {
+		t.Fatalf("control-plane root %s", cfg.ControlPlaneRoot)
 	}
-	if !strings.HasPrefix(cfg.KeepassDatabase, cfg.BootstrapRuntimeRoot+"/") {
+	if !strings.HasPrefix(cfg.KeepassDatabase, cfg.ControlPlaneRoot+"/") {
 		t.Fatalf("the KeePass database must live boot-side: %s", cfg.KeepassDatabase)
 	}
 	if cfg.ShareRoot != "/tank/shares" || cfg.LocalHomeRoot() != "/tank/homes" {

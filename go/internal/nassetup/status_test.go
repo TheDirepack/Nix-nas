@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -31,7 +30,7 @@ func statusFixture(t *testing.T, journal any, withConfig bool) (firstStartStatus
 	t.Helper()
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, true)
-	config := filepath.Join(root, "first-run.json")
+	config := filepath.Join(root, "first-start.json")
 	if withConfig {
 		mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
 	}
@@ -71,7 +70,7 @@ func TestManualRecoveryJournalIsReportedBeforeSubmission(t *testing.T) {
 	if status.SetupJournal.Workflow != want.Workflow || *status.SetupJournal.Step != "identity-database-regeneration" || *status.SetupJournal.UpdatedAt != 1700000000 {
 		t.Fatalf("%+v", status.SetupJournal)
 	}
-	for _, fragment := range []string{"identity-database-regeneration", "reconcile-first-run"} {
+	for _, fragment := range []string{"identity-database-regeneration", "reconcile-first-start"} {
 		if !strings.Contains(status.Message, fragment) {
 			t.Fatalf("%s missing from %q", fragment, status.Message)
 		}
@@ -143,7 +142,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 	setupNonRoot := func(handler func([]string, RunOpts, string) (Completed, error)) (firstStartStatus, *fakeRunner) {
 		s, runner, root := newTestSetup(t)
 		s.Euid = func() int { return 1000 }
-		s.Username = func() string { return BootstrapAdminUser }
+		s.Username = func() string { return SetupAdministrator }
 		s.ReadFile = func(string) ([]byte, error) { return nil, os.ErrPermission }
 		runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 			if hasInfix(argv, "cat") {
@@ -154,7 +153,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 			}
 			return Completed{}, nil
 		}
-		config := filepath.Join(root, "first-run.json")
+		config := filepath.Join(root, "first-start.json")
 		mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
 		status, err := s.firstStartStatus(config)
 		mustOK(t, err)
@@ -180,7 +179,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 func TestSudoStartFailureReportsAnUnreadableJournal(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	s.Euid = func() int { return 1000 }
-	s.Username = func() string { return BootstrapAdminUser }
+	s.Username = func() string { return SetupAdministrator }
 	s.ReadFile = func(string) ([]byte, error) { return nil, os.ErrPermission }
 	_ = runner
 	s.Runner = failingRunner{}
@@ -213,7 +212,7 @@ func TestFailedJobDocumentReportsABlockingJournal(t *testing.T) {
 		t.Fatalf("%+v %+v", summary, recovery)
 	}
 	mustOK(t, os.WriteFile(s.Cfg.JournalPath, []byte("{"), 0o600))
-	if _, recovery = s.firstStartJobRecovery(); recovery == nil || !strings.Contains(recovery.Message, "reconcile-first-run") {
+	if _, recovery = s.firstStartJobRecovery(); recovery == nil || !strings.Contains(recovery.Message, "reconcile-first-start") {
 		t.Fatalf("%+v", recovery)
 	}
 }
@@ -236,7 +235,7 @@ func TestStorageRecoveryRequiresStoppedHelperAndRecoveredPool(t *testing.T) {
 		writeJSON(t, s.Cfg.JournalPath, journalDocument("running", "storage", func(d map[string]any) {
 			d["metadata"] = map[string]any{"storageMutation": "create"}
 		}))
-		result, err := s.reconcileFirstRun("recovered the original pool")
+		result, err := s.reconcileFirstStart("recovered the original pool")
 		if tc.want == "" {
 			mustOK(t, err)
 			if result.Status != "reconciled" {
@@ -254,7 +253,7 @@ func TestStorageRecoveryRequiresStoppedHelperAndRecoveredPool(t *testing.T) {
 func TestAcknowledgementRepublishesFirstStartStatus(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, true)
-	config := filepath.Join(root, "first-run.json")
+	config := filepath.Join(root, "first-start.json")
 	mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
 	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "identity-accounts", func(d map[string]any) {
 		d["metadata"] = map[string]any{"configPath": config}
@@ -264,7 +263,7 @@ func TestAcknowledgementRepublishesFirstStartStatus(t *testing.T) {
 	if blocked.Status != "manual-recovery-required" {
 		t.Fatalf("%+v", blocked)
 	}
-	result, err := s.reconcileFirstRun("repaired the Authentik database from the console")
+	result, err := s.reconcileFirstStart("repaired the Authentik database from the console")
 	mustOK(t, err)
 	if result.Status != "reconciled" || result.FirstStartStatus == nil || *result.FirstStartStatus != "ready" {
 		t.Fatalf("%+v", result)
@@ -278,7 +277,7 @@ func TestAcknowledgementRepublishesFirstStartStatus(t *testing.T) {
 func TestACompletedSetupStaysComplete(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, true)
-	config := filepath.Join(root, "first-run.json")
+	config := filepath.Join(root, "first-start.json")
 	mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
 	mustOK(t, os.WriteFile(s.Cfg.StatePath, []byte("{broken"), 0o600))
 	if got, _ := s.firstStartStatus(config); got.Status != "state-invalid" {
@@ -301,14 +300,8 @@ func TestACompletedSetupStaysComplete(t *testing.T) {
 func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, false)
-	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
-	for index, identity := range []struct{ major, minor uint32 }{{8, 16}, {8, 32}} {
-		sysDisk := filepath.Join(root, "sys/devices", "disk"+strconv.Itoa(index))
-		mustOK(t, os.MkdirAll(sysDisk, 0o755))
-		mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, majorMinor(deviceNumber(identity.major, identity.minor)))))
-		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(strconv.Itoa(index+1)+"\n"), 0o644))
-		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("2048\n"), 0o644))
-	}
+	sysDisk(t, s, root, deviceNumber(8, 16), "1", "2048")
+	sysDisk(t, s, root, deviceNumber(8, 32), "2", "2048")
 	s.Stat = func(path string) (FileStat, error) {
 		switch path {
 		case "/dev/a":
@@ -318,7 +311,7 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 		}
 		return FileStat{}, os.ErrNotExist
 	}
-	config := filepath.Join(root, "first-run.json")
+	config := filepath.Join(root, "first-start.json")
 	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}]}`), 0o600))
 	got, err := s.firstStartStatus(config)
 	mustOK(t, err)

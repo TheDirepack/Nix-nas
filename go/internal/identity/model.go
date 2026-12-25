@@ -284,9 +284,6 @@ func ModelStatus(model IdentityModel) (StatusReport, error) {
 func userDeviceValues(user ModelUser) ([]any, error) {
 	raw, ok := user.Attrs["nasSyncthingDevices"]
 	if !ok {
-		raw, ok = user.Attrs["nasSyncthingDevice"]
-	}
-	if !ok {
 		return nil, nil
 	}
 	var value any

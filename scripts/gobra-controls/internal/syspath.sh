@@ -16,3 +16,5 @@ check_mutation syspath 's/^\tif n > 0 {/\tif false {/' 'ParentSpec(a.String(), r
 check_mutation syspath 's/^\tres = a\.p\[n+1:\]/\tres = a.p[n:]/' 'reveal NameSpec(res)' 'Assert might fail'
 check_mutation syspath '/^func (a Abs) Base/,/^}/ { s/^\tres = a\.p\[n+1:\]/\tres = a.p[n:]/; /assert !a.IsRoot() ==> reveal NameSpec(res)/d; }' 'FinalSpec(a.String(), res)'
 check_mutation syspath 's/if !StartsComponent(s, 0) || !printable(s) /if !printable(s) /' 'res.String() == s && res.IsValid()'
+check_mutation syspath '/^func NewMember(/,/^}/ s/len(s) == 0 || strings.HasPrefix(s, "-")/len(s) == 0/' '!strings.HasPrefix(s, "-")'
+check_mutation syspath '/^func NewAccount(/,/^}/ s/if !validAccountName(s) {/if false {/' 'res.IsValid()'

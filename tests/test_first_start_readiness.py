@@ -16,7 +16,7 @@ class FirstStartReadinessTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = pathlib.Path(self.directory.name)
-        self.default = self.root / "first-run.json"
+        self.default = self.root / "first-start.json"
         self.state = self.root / "state.json"
         self.journal = self.root / "journal.json"
 
@@ -35,9 +35,9 @@ class FirstStartReadinessTests(unittest.TestCase):
         for before, after in (
             ("${pkgs.coreutils}/bin/stat", stat_command),
             ("${lib.escapeShellArg cfg.firstStart.configFile}", shlex.quote(str(path))),
-            ("/var/lib/nas-first-start/first-run.json", str(self.default)),
+            ("/var/lib/nas-first-start/first-start.json", str(self.default)),
             ("/var/lib/nas-setup/state.json", str(self.state)),
-            ("/var/lib/nas-setup/first-run-journal.json", str(self.journal)),
+            ("/var/lib/nas-setup/first-start-journal.json", str(self.journal)),
         ):
             script = script.replace(before, after)
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True)

@@ -86,25 +86,3 @@ func (s *Setup) verificationReady() bool {
 	check, err := s.runRootNoninteractive([]string{"nas-zfs-mount-check"}, RunOpts{NoCheck: true})
 	return err == nil && check.ReturnCode == 0 && s.identityCommandReady([]string{"nas-identity-sync", "status"})
 }
-
-// readState decodes the persisted completion report strictly.
-func (s *Setup) readState() (setupReport, error) {
-	raw, err := os.ReadFile(s.Cfg.StatePath)
-	if err != nil {
-		return setupReport{}, err
-	}
-	var report setupReport
-	return report, decodeStrict(raw, &report)
-}
-
-// setupStateMatches compares the persisted report with report on every
-// field except the timestamps that change on each resume attempt.
-func (s *Setup) setupStateMatches(report setupReport) bool {
-	current, err := s.readState()
-	if err != nil {
-		return false
-	}
-	left, errLeft := json.Marshal(current.stable())
-	right, errRight := json.Marshal(report.stable())
-	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
-}

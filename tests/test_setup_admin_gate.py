@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 
-from tests.caddy_site import BOOTSTRAP_NIX, appliance_site, caddy_binary, nix_string
+from tests.caddy_site import CADDY_SELECT_NIX, appliance_site, caddy_binary, nix_string
 
 
 class SetupAdministratorGateTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
         static = root / "share/nas-portal-wizard"
         static.mkdir(parents=True)
         (static / "index.html").write_text("setup wizard")
-        bootstrap = nix_string(BOOTSTRAP_NIX.read_text(), 'writeShellScript "bootstrap-caddyfile-gen"')
+        bootstrap = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
         bootstrap = bootstrap.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
         bootstrap = appliance_site(bootstrap, port=self.port, auth_port=auth_port, backend_port=backend_port, root=root)
         auth = (
@@ -143,7 +143,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
                 ("/setup/", "GET"),
                 ("/setup/api/first-start", "GET"),
                 ("/setup/api/first-start/plan", "POST"),
-                ("/setup/api/first-run", "POST"),
+                ("/setup/api/first-start/run", "POST"),
                 ("/setup/api/first-start/resume", "POST"),
             ):
                 with self.subTest(groups=groups, path=path):
@@ -194,8 +194,8 @@ class SetupAdministratorGateTests(unittest.TestCase):
 
     def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
         administrator = {"groups": "nas_admin", "method": "POST"}
-        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * 128 * 1024, **administrator), 200)
-        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
+        self.assertEqual(self.request("/setup/api/first-start/run", body=b"x" * 128 * 1024, **administrator), 200)
+        self.assertEqual(self.request("/setup/api/first-start/run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
         self.assertEqual(self.request("/setup/api/reboot", method="POST", body=b"{}"), 413)
 
 

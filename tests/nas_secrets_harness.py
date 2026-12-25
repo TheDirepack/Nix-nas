@@ -254,7 +254,7 @@ class Appliance:
                     "lockFile": str(self.root / "nas-secrets.lock"),
                     "setupState": str(self.setup_state),
                     "protectedTarget": "nas-protected-services.target",
-                    "bootstrapAuthentikDir": str(self.boot),
+                    "authentikCredentialDir": str(self.boot),
                     "authentikRuntimeEnvironmentFile": str(self.authentik_run / "environment"),
                     "authentikUnlockedEnvironmentFile": str(self.authentik_run / "unlocked-environment"),
                     "authentikRuntimeOutpostTokenFile": str(self.authentik_run / "outpost-token"),

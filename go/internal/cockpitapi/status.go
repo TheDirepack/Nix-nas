@@ -203,7 +203,7 @@ func (a *App) operationState(managed ManagedStatus) OperationsView {
 }
 
 func (a *App) firstStartStatus() (PreparedStart, error) {
-	raw, err := a.commandDocument([]string{a.setupEntry(), "prepare-first-start", "--config", a.Cfg.FirstRunConfig}, true, seconds(60), nil)
+	raw, err := a.commandDocument([]string{a.setupEntry(), "prepare-first-start", "--config", a.Cfg.FirstStartConfig}, true, seconds(60), nil)
 	if err != nil {
 		return PreparedStart{}, err
 	}

@@ -29,11 +29,11 @@ go -C go test ./...
 ### Go
 
 - `scripts/go-check.sh`: formatting, vet, Staticcheck, gosec, exhaustive switches and unit tests. `--static-only` leaves out the tests.
-- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. Raise a floor after adding tests; do not exclude branches.
+- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. The `*rule` packages have none: Gobra proves them for every input, so do not write a test only to reach a line there. The proof job and its negative controls are their check.
 - `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
   ```bash
-  go -C go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
+  go -C go test ./internal/appspec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
   ```
 
 `go/cmd/nas-v2/appliance_test.go` projects one appliance with every runtime and compares all published files with `testdata/appliance/published.golden`. Add a feature to that fixture instead of a new test, regenerate the file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files.
@@ -48,17 +48,17 @@ go -C go test ./...
 
 The script uses a native `gobra` or runs the pinned image with Podman or Docker, without network and with read-only source. `NAS_GOBRA_RUNTIME` selects `native`, `podman` or `docker`.
 
-A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
+A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. `scripts/gobra-controls/required` names the functions that may not lose their last control; add a line for a new critical contract. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
 
 One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
 
 ### Frontend
 
-`cockpit/dist` and `setup/first-run-wizard/dist` are committed. After a change of the sources or of `package.json`, build and commit them:
+Git holds only the sources and the lock files of the two bundles. Nix builds the bundles of the appliance (`mkFrontendBundle` in `modules/nas/internal/documentation-tools.nix`). For the browser tests, build them here:
 
 ```bash
 npm --prefix cockpit ci && npm --prefix cockpit run build
-npm --prefix setup/first-run-wizard ci && npm --prefix setup/first-run-wizard run build
+npm --prefix setup/first-start-wizard ci && npm --prefix setup/first-start-wizard run build
 ```
 
 The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox and WebKit, on desktop and mobile sizes. They check behaviour, inert rendering of hostile text, keyboard use, layout and accessibility with axe:
@@ -87,7 +87,9 @@ The same run checks the unit graph of each configuration with `tests/nixos/unit-
 
 A failed browser run leaves its report, traces, serial console and `guest-diagnostics.log` in `NAS_FINAL_VM_EVIDENCE_DIR`. Traces and journals can contain credentials; read them before you pass them on.
 
-The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running.
+The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running. `vm-link-caller` uses a connection to `vm-link-tool`; `vm-link-other` and the reverse direction are refused, and so is the caller after the connection is gone.
+
+The fixture `vm-oci-probe` in `guest-test.sh` covers what can go wrong with the data of an application: a container killed during WAL writes, a missing and an empty credential, a backup of the live database that another image wrote, a restore killed after its copy, and a failed update. A killed container is a crash of processes. No test cuts the power.
 
 ## Hardware
 

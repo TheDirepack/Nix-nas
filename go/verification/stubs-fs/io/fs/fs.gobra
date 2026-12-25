@@ -32,7 +32,8 @@ func (e *PathError) Error() string
 
 *PathError implements error
 
-decreases _
+pure
+decreases
 func (m FileMode) IsRegular() (r0 bool)
 
 pure
@@ -50,6 +51,8 @@ type DirEntry interface {
 
 	IsDir() (r0 bool)
 
+	pure
+	decreases
 	Name() (r0 string)
 
 	Type() (r0 FileMode)
@@ -70,10 +73,14 @@ type File interface {
 }
 
 type FileInfo interface {
+	// A FileInfo is a snapshot: IsDir and Mode never change.
+	pure
+	decreases
 	IsDir() (r0 bool)
 
 	ModTime() (r0 time.Time)
 
+	pure
 	decreases
 	Mode() (r0 FileMode)
 

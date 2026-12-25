@@ -65,7 +65,7 @@ Write the values into the file: `${NAME}` is refused. `credentials` can only nam
 
 ## Before you save
 
-If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses or to ports of the NAS, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
+If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses, to ports of the NAS or to other applications, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.
 
 Whoever can edit applications can give an application any of these rights, and so controls the whole NAS. Only members of `nas_admin` can do that. There is no editor with fewer rights.
 
@@ -79,10 +79,28 @@ An application in a container that needs more than the defaults can ask for thes
 | `own-files` | change the owner and the mode of its files |
 | `switch-user` | start its programs as another user |
 | `administer-network` | configure the network of its own container |
+| `nested-sandbox` | let a browser such as Chromium start its own sandbox |
 
-With `runtime.type: oci` the container has `bind-low-ports`, `own-files` and `switch-user` already, unless `sandbox.dropCapabilities` removes them.
+A container has none of these rights by itself, whichever runtime it uses. Many images start as `root`, prepare their files and then change to another user. They need `own-files` and `switch-user`, and `bind-low-ports` if they listen on a port below 1024. If the log of an application says `Operation not permitted` or `Permission denied`, look here first. A value that has no effect for the application is refused, with the reason.
 
-A container is no safe place for a program that you do not trust: `root` in a container is `root` of the NAS behind the limits of the container. Run such a program in a virtual machine.
+A browser needs `nested-sandbox` and a user other than `root` in the container. Never start it with `--no-sandbox`.
+
+### Users of a container
+
+Each application has users of its own on the NAS. `root` in a container is an ordinary user of the NAS that owns nothing, and no application can use the files or the processes of another. The attached storage keeps the owners that the container sees: a file that user 1000 of the container writes belongs to user 1000 on the NAS. Only the users 0 to 65535 exist in a container.
+
+A few applications cannot work this way. For these, set `sandbox.userNamespace: host`:
+
+- a device that only a group of the NAS may open. A graphics card normally works without it.
+- a port below 1024 on the network of the NAS (`network.mode: host`)
+- `lock-memory` and `realtime`
+- storage on a file system that cannot map users, such as NFS. Such an application fails to start with an error about `idmap`.
+
+`root` in the container is then `root` of the NAS, and only the other limits of the container hold it back. Cockpit asks before it accepts this. If the source is a Quadlet file with named volumes, start with a new volume after you change this value: the old one belongs to the previous users.
+
+If the NAS refuses an application because it gets the same range of host users as another one, choose another ID for it. That is rare.
+
+A container still shares the kernel with the NAS. Run a program that you do not trust in a virtual machine.
 
 ## What the appliance does with your applications
 
@@ -97,7 +115,7 @@ A container is no safe place for a program that you do not trust: `root` in a co
 
 ## Back up the data of an application
 
-A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied while it writes. Set `consistency: native-dump` for its resource, and add two things:
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: zfs-snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.
@@ -112,3 +130,10 @@ A card under **Managed services** in Cockpit answers four questions separately:
 - **Health**: *Healthy* only after a readiness check passed, or after the last run of a job succeeded. *Not checked* is no fault: the application has no readiness check, or it is idle.
 
 Below them stands one sentence for each problem, for example a unit that used up its start attempts. Such a unit does not start again by itself: repair the cause, run `sudo systemctl reset-failed UNIT`, and start the application again.
+
+An application does not start without its credentials, and not with an empty one. The sentence then names the credential, never its value, and what to do:
+
+- *is locked*: unlock the NAS.
+- *is missing*, *is empty* or *is not a file*: correct the path in the application, or run `sudo nas-secrets activate` to write the credentials again.
+
+`nas-doctor` and `nas-managed-services-control status` say the same. A running application gets a new value of a credential at its next start.

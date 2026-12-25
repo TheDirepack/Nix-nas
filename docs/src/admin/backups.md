@@ -27,7 +27,7 @@ CopyParty SQLite databases are staged with online backups instead of copying the
 
 The databases of Authentik and Vaultwarden are dumped the same way before Restic runs, and the dumps are removed after the run.
 
-Each backup also holds a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of itself (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, and what it does not contain. The restore verification compares the restored parts with these digests. If the bundle or the description cannot be made, the rest is still stored, but the unit fails and names the missing part. The backup waits up to 30 minutes for another operation of the NAS before it gives up on the bundle.
+Each backup also holds a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of itself (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, the image that wrote the data of each application, and what it does not contain. The restore verification compares the restored parts with these digests. If the bundle or the description cannot be made, the rest is still stored, but the unit fails and names the missing part. The backup waits up to 30 minutes for another operation of the NAS before it gives up on the bundle.
 
 The [Recovery runbook](../reference/project-RECOVERY.md#the-recovery-set) lists what you need after which failure and how much can be lost.
 
@@ -64,14 +64,6 @@ The first backup creates the repository. The [Recovery runbook](../reference/pro
 Do not keep these files in `/run`: it is empty after every boot. A backup whose password or repository file is missing fails and raises an alert. Keep a copy of the password away from the appliance, because the backup cannot be opened without it.
 
 The job always backs up its complete profile. There is no partial or "config-only" mode.
-
-**Migrating from `nas.backup.remote.*`.** These options are retired, and evaluation stops until you remove them:
-
-- `remote.enable`, `remote.provider` and `remote.rcloneRemote`: write the repository to the file above. The old default was `rclone:<rcloneRemote>`, or `rclone:<provider>:nas-backup` when `rcloneRemote` was empty.
-- `remote.scope`: delete it. It never limited what was backed up.
-- `remote.rcloneConfigFile`: still accepted, with a warning, as `nas.backup.rcloneConfigFile`. It is valid only with `repositoryFile`.
-
-Remove any top-level `backup` block from the desired-state files. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
 
 ### Append-only repository
 
@@ -115,19 +107,22 @@ Each new run has a unique identifier linking its start and result, so a rapid
 retry or a clock correction cannot make an earlier success stand in for it.
 A completed result remains usable if interruption leaves its matching start
 record behind. Older results remain visible for their repository when no start
-record is outstanding. An outstanding legacy start record without a run
+record is outstanding. An outstanding start record without a run
 identifier cannot be matched safely and reports *Not recorded*, even if an older
 success exists. Inspect the unit status and journal, then run the backup or
 verification again through **Operations** to obtain a newly correlated result.
 
-## Durable OCI application state
+## State, cache and scratch data of an application
 
-Keep the V2 service ID stable when replacing an image. Store the application's
-logical identity, database, tasks and workspaces in an explicit authoritative
-storage attachment, not its container writable layer. Separate rebuildable
-cache from that state and put temporary sockets, display locks and scratch
-files on tmpfs. For example, adapt this desired-state pattern to an approved
-image and configure that application's native state/cache paths:
+Sort what an application writes into three kinds, and give each its own place:
+
+| Kind | Example | Where | Backup |
+| --- | --- | --- | --- |
+| State: lost if deleted | database, uploads, identity, keys | a storage resource with `stateClass: authoritative`, on its own dataset | `enabled: true` |
+| Cache: can be made again | thumbnails, search index, downloaded models | a storage resource with `stateClass: cache` | cannot be enabled |
+| Scratch: belongs to one run | sockets, locks, temporary files | `sandbox.tmpfs` | none; empty after each start |
+
+Whatever the application writes elsewhere in its container is lost when the container is made again, and that happens at each start. Set the paths of the application so that nothing important lands there. Keep the ID of the service and of the resource when you change the image.
 
 ```yaml
 schemaVersion: 3
@@ -159,90 +154,81 @@ services:
       tmpfs: [{path: /tmp, sizeBytes: 67108864}]
 ```
 
-This is a configuration pattern, not a runnable image recommendation. Provision
-the datasets/directories and set ownership for the **actual** runtime UID/GID
-before activation. Declaring a resource does not create its dataset or prove
-rootless/user-namespace isolation. Keep credential values in KeePass-managed
-runtime secrets; the YAML records references only. Backup metadata selects the
-existing backup machinery; it does not make an arbitrary live database safe.
+This is a pattern, not a recommendation of an image. Create the dataset and set the owner of its files yourself, for the user that the application runs as. The IDs on disk are those that the container sees, also in a backup and after a restore. `credentials` name files; the values come from KeePassXC.
 
-For a recovery drill:
+### What a backup of a live database promises
 
-1. Unlock the NAS manually and confirm the exact dataset, mounts, service ID,
-   image version and credential references. Preserve the current desired-state
-   document using the normal configuration backup.
-2. Use the application's native online backup for a live SQLite/WAL database,
-   or stop **every** writer before taking a ZFS snapshot of its dedicated data
-   dataset. Do not copy a live `.db` file alone or omit its WAL. A filesystem
-   consistency check is not proof of logical application consistency.
-3. Preserve the current data and a safety snapshot. Prefer restoring/cloning
-   the selected recovery point to a separate dataset first. With writers still
-   stopped, verify ownership/modes and use the existing revision-checked V2
-   editor to point the **same** resource/service at the restored data. Keep the
-   credential attachment intact; do not restore obsolete tokens over a revoked
-   credential.
-4. Start the app with a schema-compatible image and run its integrity and
-   application-level checks. Compare identity, task/workspace records and the
-   mounted credential source. If migration or startup fails, keep both datasets,
-   inspect the unit journal, and return the resource to the retained dataset
-   with its compatible image. An image rollback does not undo a database migration.
-5. Remove/archive only the V2 definition when retaining data. Inspect retained
-   datasets and independent backups separately; do not repurpose another
-   application's data or destroy it as part of definition cleanup.
+`backup.consistency` decides what the backup holds:
+
+| Value | The backup holds | Use it for |
+| --- | --- | --- |
+| `zfs-snapshot` | All files of the dataset at one instant, as after a crash of the application | A database that recovers from a crash, such as SQLite with its write-ahead log or PostgreSQL, with **all** its files on this one dataset |
+| `native-dump` | What the dump job of the application wrote | Any database; the only choice when its files are on more than one dataset |
+| `filesystem` | Each file as it was when Restic read it, not all at the same time | Files that do not change during the backup. **Not** a database that runs |
+
+A snapshot does **not** promise:
+
+- that a write is in it which the application had not committed. The application may still have held it in memory;
+- that the data makes sense to the application, for example a database that refers to a file which was not written yet;
+- that another version of the application can read it.
+
+The VM test of the project kills a container during writes to an SQLite database in WAL mode, and restores a snapshot backup of that database. It fails if the database is damaged or lacks a write that SQLite had confirmed. This covers a crash of the processes. It does not cover a power failure, where the disks must also keep what they confirmed.
+
+### Restore the data of an application
+
+The NAS copies the data of the backup to a new place beside the present data, and then changes the desired state to name the new place. The present data is not touched.
+
+1. Unlock the NAS. Restore the backup to an empty directory. Include the description of the backup, which names the version of the application:
+
+   ```console
+   sudo restic-nas-boot-system restore latest --target /tank/restore \
+     --include /tank/apps/example/state \
+     --include /var/lib/nas-backup/staging/recovery-set.json
+   ```
+
+2. Compare it with the application. This changes nothing:
+
+   ```console
+   sudo nas-managed-services-control review-data app-state /tank/restore
+   ```
+
+   `message` names the image that wrote the backup, the image that runs now, and the two revisions of the desired state when they differ.
+
+3. Put the data in use:
+
+   ```console
+   sudo nas-managed-services-control restore-data app-state /tank/restore
+   ```
+
+   If the image differs or is not known, the command stops before it copies anything. Then either set the application to the image of the backup first, or add `--accept-mismatch` when you know that the present version can read the older data. The NAS does not convert a database; that is the task of the application. The name of an image such as `app:latest` proves nothing, so the NAS compares the build too. For a service of `systemd` or a virtual machine it cannot know the version.
+
+4. Check the application. The answer of the command names the place of the previous data. Remove that dataset or directory yourself when you no longer need it. For a dataset look with `zfs list` first, then use `sudo zfs destroy -r DATASET`.
+
+Instead of a restored backup you can name a directory with the data itself, such as `/tank/apps/example/state/.zfs/snapshot/NAME`. Its version is not known, so `--accept-mismatch` is needed.
+
+If the application does not start with the restored data, the NAS returns to the previous place by itself.
+
+**After an interruption**, for example a power failure, the application has either the previous data or the complete restored data, never a mixture. This command says which:
+
+```console
+sudo nas-managed-services-control review-data
+```
+
+The next `restore-data` says it too, and first removes a copy that nothing uses. If the message says that the state is not applied yet, run `sudo nas-managed-services-control reconcile`.
+
+These cases need work by hand:
+
+- A resource with `consistency: native-dump`: import the dump with the tools of the application.
+- A resource with one directory for each user, or one whose directory another resource also uses: copy the files yourself while the application is off.
+- A path that is a mount point of its own: add its `dataset` to the resource first.
+
+If you remove an application, its data and its credentials stay.
 
 `nas-state` migrates control configuration, not these application databases. A
 bundle restores only on a NAS with the same host name, the same application
 settings registry, the same major and minor version, and the key that made it. For a new or renamed NAS, restore the Restic backup instead.
 Use Restic, ZFS replication or application-native recovery for bulk state; a
-same-pool snapshot is not independent disaster recovery. GUI display sockets,
-viewer streams, input state and temporary session tokens are recreated, not
-restored as durable application identity. Creator-scoped delegated lifecycle
-and cross-creator data restrictions are not implemented by this pattern.
-
-## Migrating pre-tag Restic snapshots
-
-The managed `nas-boot-system` profile selects its Restic parent by `host,tags` and applies retention only to snapshots carrying the `nas-boot-system` tag. Snapshots written before that tag existed are untagged, so `forget` skips them and `prune` cannot reclaim their data. Account for them before deploying the tag-filtered profile; a fresh installation has nothing to migrate.
-
-Run these commands with the configured `nas.backup.passwordFile` and repository: `--repository-file` when `nas.backup.repositoryFile` is set, otherwise `--repo` with `nas.backup.localRepository`, which defaults to `<nas.zfsRoot>/backups/restic-system`. The examples use the local repository and the current `keep-*` policy.
-
-List the untagged snapshots belonging to this job. Every `nas-boot-system` snapshot includes `/boot`, so the path filter scopes these commands to this profile:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system snapshots --path /boot --json \
-  | jq -r '.[] | select((.tags // []) | index("nas-boot-system") | not) | "\(.short_id // .id) \(.hostname) \(.time)"'
-```
-
-Validate the future retention selection with the profile's grouping, tag, and `keep-*` values:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system forget --dry-run \
-    --group-by host,tags --tag nas-boot-system \
-    --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --keep-yearly 3
-```
-
-The dry run must list only `nas-boot-system` snapshots. Untagged snapshots stay outside that selection until they are retagged.
-
-Adopt them into the profile group:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system tag \
-    --path /boot --tag '' --add nas-boot-system
-```
-
-`restic tag` rewrites snapshot metadata only; it moves no data and needs no prune. Confirm no untagged snapshots remain, then rerun the dry run above to see the migrated snapshots inside the retention selection:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system snapshots --path /boot --json \
-  | jq '[.[] | select((.tags // []) | index("nas-boot-system") | not)] | length'
-```
-
-The count must be `0`. If the repository is shared with other Restic jobs that also back up `/boot`, do not use the path filter above; pass the exact snapshot IDs from the first listing to `restic tag` and verify each one.
-
-To discard the legacy snapshots instead of adopting them, pass their IDs to `restic forget`; the next successful profile run prunes the unreferenced data because the profile sets `prune = true`. Pruning takes the repository lock and cannot be undone, so keep it outside the backup window.
+same-pool snapshot is not independent disaster recovery.
 
 ## Manual checks
 

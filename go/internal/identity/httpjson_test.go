@@ -29,6 +29,12 @@ var (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+// isAmbiguous reports whether err marks an uncertain mutation outcome.
+func isAmbiguous(err error) bool {
+	var target *SyncError
+	return errors.As(err, &target) && target.Ambiguous
+}
+
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func doerWith(transport http.RoundTripper) *httpDoer {
@@ -152,8 +158,8 @@ func TestHTTPJSONRetriesTransientReadsButNotWrites(t *testing.T) {
 	denied := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { attempts++; return reply(503, "{}"), nil }))
 	_, err = denied.JSON(testEndpoint, "/api", "POST", map[string]int{"x": 1}, testAuth)
 	wantError(t, err, "HTTP 503")
-	if attempts != 1 || !IsAmbiguous(err) {
-		t.Fatalf("attempts=%d ambiguous=%v", attempts, IsAmbiguous(err))
+	if attempts != 1 || !isAmbiguous(err) {
+		t.Fatalf("attempts=%d ambiguous=%v", attempts, isAmbiguous(err))
 	}
 }
 
@@ -163,8 +169,8 @@ func TestHTTPJSONClassifiesStatusesForMutations(t *testing.T) {
 		doer := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return reply(status, "{}"), nil }))
 		_, err := doer.JSON(testEndpoint, "/api", "PATCH", struct{}{}, testAuth)
 		wantError(t, err, fmt.Sprintf("HTTP %d", status))
-		if IsAmbiguous(err) != ambiguous {
-			t.Errorf("status %d ambiguous=%v", status, IsAmbiguous(err))
+		if isAmbiguous(err) != ambiguous {
+			t.Errorf("status %d ambiguous=%v", status, isAmbiguous(err))
 		}
 		if !IsSyncError(err) {
 			t.Errorf("status %d not a SyncError", status)
@@ -191,7 +197,7 @@ func TestAbortedMutationIsAmbiguousWithoutADuplicateRetry(t *testing.T) {
 		return nil, &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNABORTED)}
 	}))
 	_, err := doer.JSON(testEndpoint, "/api", "POST", map[string]string{"action": "create"}, testAuth)
-	if !IsAmbiguous(err) || attempts != 1 {
+	if !isAmbiguous(err) || attempts != 1 {
 		t.Fatalf("err=%v attempts=%d", err, attempts)
 	}
 }
@@ -205,7 +211,7 @@ func TestAbortedReadRetriesWithoutBecomingAnAmbiguousMutation(t *testing.T) {
 	}))
 	_, err := doer.JSON(testEndpoint, "/api", "GET", nil, testAuth)
 	wantError(t, err, "Upstream request failed")
-	if IsAmbiguous(err) || attempts != 3 {
+	if isAmbiguous(err) || attempts != 3 {
 		t.Fatalf("err=%v attempts=%d", err, attempts)
 	}
 }
@@ -213,21 +219,21 @@ func TestAbortedReadRetriesWithoutBecomingAnAmbiguousMutation(t *testing.T) {
 func TestTransportTimeoutsAreAmbiguousButRefusalsAreDefinitive(t *testing.T) {
 	timeout := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, contextDeadline{} }))
 	_, err := timeout.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
-	if !IsAmbiguous(err) {
+	if !isAmbiguous(err) {
 		t.Fatalf("timeout not ambiguous: %v", err)
 	}
 	refused := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	}))
 	_, err = refused.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
-	if err == nil || IsAmbiguous(err) || !IsSyncError(err) {
+	if err == nil || isAmbiguous(err) || !IsSyncError(err) {
 		t.Fatalf("refusal = %v", err)
 	}
 	dns := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "authentik.invalid"}}
 	}))
 	_, err = dns.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
-	if err == nil || IsAmbiguous(err) {
+	if err == nil || isAmbiguous(err) {
 		t.Fatalf("name resolution failure = %v", err)
 	}
 }

@@ -37,9 +37,9 @@ func envProgram(name, fallback string) cmdexec.Program {
 	return cmdexec.Program(fallback)
 }
 
-// @ trusted
+// @ requires acc(fs) && fs.Usage != nil && fs.Usage implements flag.UsageSpec
 // @ decreases _
-func usage(fs *flag.FlagSet) { fs.Usage() }
+func usage(fs *flag.FlagSet) { fs.Usage() /*@ as flag.UsageSpec @*/ }
 
 // @ trusted
 // @ decreases _
@@ -60,9 +60,12 @@ func main() {
 	os.Exit(run(processArgs()))
 }
 
-// @ trusted
-// @ decreases _
-func processArgs() []string { return os.Args[1:] }
+func processArgs() []string {
+	if len(os.Args) == 0 {
+		return nil
+	}
+	return os.Args[1:]
+}
 
 func run(args []string) int {
 	fs := flag.NewFlagSet("nas-unlock-api", flag.ContinueOnError)

@@ -77,10 +77,11 @@ Syncthing, NUT, TFTP, and other optional listeners are opened only when their fe
 ## Container network default
 
 OCI, Python, Quadlet and Compose applications run on their own isolated Podman network unless
-the service sets `network: {mode: host}`. A host-network container runs as
-root on the host's loopback interface and can reach every local management
-listener, so request host networking only for images you would trust as a
-local root process.
+the service sets `network: {mode: host}`. A host-network container shares the
+loopback interface of the NAS and can reach local management listeners. With
+`sandbox.userNamespace: host` it also reaches those that only root may use. So
+request host networking only for images you would trust as a program of the NAS
+itself.
 
 ### What an isolated application can reach
 
@@ -105,14 +106,56 @@ network:
 
 - The NAS itself is not part of the local network here. `allowedHostPorts` lists
   the ports of the NAS that the application may open.
-- Applications never reach each other, not even through a listener that is open
-  to the local network. Put programs that belong together into one Compose
-  application.
+- Applications do not reach each other, not even through a listener that is open
+  to the local network. A [connection](#connect-two-applications) is the only
+  exception.
 - The address decides, not the cable. A device at home with a public IPv4
   address counts as the internet, and so does the public address of your router.
 - Application networks carry only IPv4. An application that sets up IPv6 itself
   gets through only with `outboundDefault: allow` and `lanAccess: true`, because
   devices at home have public IPv6 addresses.
+
+### Connect two applications
+
+One application can offer a port to others, and another one can ask for it. Both
+have to be written down, each in its own application:
+
+```yaml
+schemaVersion: 3
+services:
+  search:
+    name: Search
+    workload: {kind: daemon}
+    runtime: {type: oci, image: registry.example/search:1}
+    interfaces:
+      api: {protocol: tcp, port: 8080}
+  assistant:
+    name: Assistant
+    workload: {kind: daemon}
+    runtime: {type: oci, image: registry.example/assistant:1}
+    connections:
+      - {service: search, interface: api}
+```
+
+`port` is the port on which the program listens inside its container. The
+assistant now reaches it at `http://api.search.internal:8080`; the name is
+always `<interface>.<application>.internal`. In a Compose application, add
+`runtimeTarget` with the name of the container, on either side.
+
+- Only `assistant` can use the connection, only this port, and only in this
+  direction. The search application cannot open a connection back, unless it has
+  one of its own.
+- Nothing is opened on the NAS, the local network or the internet. There is also
+  no sign-in: a program that needs one must do that itself.
+- Cockpit asks before it saves a new connection.
+- You cannot remove, rename or turn off an application while an enabled one is
+  connected to it. The error names the connection. Remove the connection first.
+- A restart of either side does not end the arrangement. If the search
+  application is stopped, the assistant gets a normal connection error. A
+  connection does not start the other application; add it to `dependencies` if it
+  has to run first.
+- Both need a network of their own (`network.mode: isolated`, the default) without
+  a VLAN. System services, virtual machines and sessions cannot take part.
 
 ### Image builds and containers started by hand
 

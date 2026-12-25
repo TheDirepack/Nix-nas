@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** every container application runs with its own host users and without capabilities. Set `sandbox.userNamespace: host` for one that cannot; the review then says that root in its container is the root user of the NAS (#141).
 - Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
 - **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
@@ -42,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** a route with a `hostname` exposure cannot use `mode: identity`. Authentik signs users in only on the name of the NAS, so such a route never worked.
 - Container images and storage are on the data pool with or without `nas.virtualization.enable`, and unused images are removed in both cases.
 - `nas-setup` accepts `root`. After the loss of the system disk, the administrator that it asked for no longer exists.
-- CI has one job matrix for the source checks, one build of both web pages with a comparison of the committed bundles, six proof shards, and two VM jobs that no longer repeat the same suite. It tests what this repository owns; the scans of Authentik and Cockpit pages are gone (#349). Every proof job checks the consistency of its encoding, except five that the pinned verifier cannot encode (#413).
+- CI has one job matrix for the source checks, one build of both web pages, six proof shards, and two VM jobs that no longer repeat the same suite. It tests what this repository owns; the scans of Authentik and Cockpit pages are gone (#349). Every proof job checks the consistency of its encoding, except five that the pinned verifier cannot encode (#413).
 - `run-unit-tests.py --group` is gone; the runner starts one process for each test file.
 - The development documents describe the current state only. Finished plans and audits are removed.
 - A change of a bundle, a restore or an application configuration that took effect but could not finish its clean-up is reported as such and no longer rolled back.
@@ -58,6 +59,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A failed firewall or VLAN change returns to the previous state (#369).
 - The services page makes every change through one checked command and says when the outcome of a change is unknown (#357).
 - The operation journal refuses illegal state changes (#385).
+- **Breaking:** the setup of a new NAS is called first start everywhere: `nas-setup first-start`, `reconcile-first-start` and `abandon-first-start`, the journal, the schema and the example file (#378).
+- The code of the application control plane is split into packages with one subject each, in layers that a check enforces (#378, #386). Small packages are merged: the decisions of an apply share one package.
+- Nix alone builds the web pages; Git holds no bundles. The Sass compiler, two icon and style packages that nothing used and the Unicode library are no longer direct dependencies, which halves the npm packages of both pages.
+- An attribute of a Syncthing device has one form; `nasSyncthingDevice` and the key `id` are gone.
+- `nas-setup account apply` refuses roles for a disabled account instead of dropping them.
 - Failed confirmations in Cockpit stay open with their error, and the setup wizard checks for a running setup when a submission gets no answer (#388).
 - A failed first-start preparation no longer stops Cockpit, and Cockpit no longer says "Setup is not finished" when the NAS is only locked (#383).
 - Applications with a GPU no longer show "Status unavailable".
@@ -70,6 +76,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).
+- The capability class `nested-sandbox` is for programs such as Chromium that bring their own sandbox (#141).
+- Setup refuses disks that ZFS cannot use (host-managed SMR, or different sizes in a mirror or RAIDZ) before it erases anything, and says why. `nas-doctor` describes the pool: backend, capabilities, redundancy, encryption and disks (#311).
+- The option `nas.storageBackend` names what stores the data; `zfs` is the only value for now (#311).
+- An application does not start with a missing or empty credential. The status, Cockpit and `nas-doctor` name the credential and the next step, never the value (#143).
+- `nas-managed-services-control restore-data` puts the data of a backup in use beside the present data, and `review-data` compares it with the running version first. Each backup records which image wrote the data; data of another or an unknown version needs `--accept-mismatch`. After an interruption the NAS says which data the application uses (#143).
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
 - `nas-update` records each step. After a power cut or a failed rollback it says what runs and what to do; `nas-update --acknowledge-recovery` closes such an update (#382).
 - Releases have a software bill of materials (SBOM) and signed attestations (#366).
@@ -130,6 +142,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Cockpit refuses a disabled account at the first request, not up to one minute later.
+- A failed replacement of the secrets puts the live tree back also when its move was interrupted after the rename.
+- `nas-v2 generation prune` keeps the generations that running units use, and stops when it cannot read which ones they are.
+- Two applications whose generated units have the same name are refused. Before, one of them never started.
+- An application cannot get write access to a directory that contains the control plane, such as `/var/lib`.
+- A backup set reports a plan that it cannot read instead of looking complete without it.
 - The scheduled restore verification of the backup works. restic stopped because it had no cache directory.
 - An application that is off no longer blocks a local port of another application.
 - Vaultwarden reaches Authentik when `nas.identity.publicHost` names a port.

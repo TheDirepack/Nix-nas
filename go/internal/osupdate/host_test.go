@@ -59,7 +59,7 @@ func (l layout) adjust(cfg *config) {
 	cfg.v2Pending = at("pending")
 	cfg.copypartySocket = at("copyparty.sock")
 	cfg.cockpitSocket = at("cockpit.sock")
-	cfg.settle = 300 * time.Millisecond
+	cfg.settle = 2 * time.Second
 	cfg.poll = 10 * time.Millisecond
 }
 
@@ -98,7 +98,12 @@ echo "$state"; [ "$state" = active ]`,
 
 func newHost(t *testing.T) *host {
 	t.Helper()
-	root := t.TempDir()
+	// The name of a test makes the path of t.TempDir too long for a socket.
+	root, err := os.MkdirTemp("", "nas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	h := &host{t: t, layout: layout{Root: root}, old: filepath.Join(root, "store/old"), new: filepath.Join(root, "store/new")}
 	for name, body := range tools {
 		h.tool("bin/"+name, body)
@@ -111,7 +116,7 @@ func newHost(t *testing.T) *host {
 	h.link("store/old", "current")
 	h.link("../store/old", "profiles/system-7-link")
 	h.link("system-7-link", "profiles/system")
-	h.write("pools", "tank\tONLINE\n")
+	h.write("pools", "tank\tONLINE\t40%\n")
 	h.write("zone", "nas-lan\n")
 	h.write("sockets", "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 *:443 *:*\n")
 	h.write("v2.json", `{"schemaVersion":1,"startUnits":["app.service","app-ready.service","copyparty.service"],"readinessUnits":["app-ready.service"]}`)

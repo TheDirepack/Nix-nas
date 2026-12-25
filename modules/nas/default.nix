@@ -19,7 +19,7 @@
     ./config/application-services.nix
     ./config/first-start-worker.nix
     ./config/reverse-proxy.nix
-    ./config/caddy-bootstrap.nix
+    ./config/caddy-select.nix
     ./config/observability.nix
     ./config/alertmanager-ntfy.nix
     ./config/storage-monitoring.nix

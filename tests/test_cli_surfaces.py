@@ -17,7 +17,7 @@ class CliSurfaceTests(unittest.TestCase):
         helped = subprocess.run([setup, "--help"], capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(helped.returncode, 0, helped.stderr)
         self.assertIn("usage: nas-setup", helped.stdout)
-        for arguments in (["definitely-not-a-command"], [], ["first-run", "--no-such-flag"], ["account", "apply"]):
+        for arguments in (["definitely-not-a-command"], [], ["first-start", "--no-such-flag"], ["account", "apply"]):
             with self.subTest(arguments=arguments):
                 result = subprocess.run([setup, *arguments], capture_output=True, text=True, timeout=10, check=False)
                 self.assertEqual(result.returncode, 2, result.stderr)

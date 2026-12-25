@@ -1,4 +1,4 @@
-// Package nassetup is the first-run and account provisioning orchestrator of
+// Package nassetup is the first-start and account provisioning orchestrator of
 // the NAS appliance (nas-setup). It sequences other authorities and owns none
 // of them:
 //
@@ -15,24 +15,27 @@ package nassetup
 import (
 	"errors"
 	"fmt"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const (
 	// SetupApplicationSlug is the Authentik application that serves the wizard.
 	SetupApplicationSlug = "nas-setup"
-	// BootstrapAdminUser is the disposable first-boot administrator.
-	BootstrapAdminUser = "akadmin"
+	// SetupAdministrator names both disposable accounts: the one of Linux and
+	// the one of Authentik.
+	SetupAdministrator = identityrule.BootstrapUser
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
 	StorageMutationUnit = "nas-storage-host-first-start.service"
-	// Workflow names the first-run journal.
-	Workflow = "first-run-v2"
+	// Workflow names the first-start journal.
+	Workflow = "first-start"
 	// StatusStorageProbeSeconds bounds each probe of the status path: three
 	// probes plus status work must finish inside Cockpit's 60 s call.
 	StatusStorageProbeSeconds = 12
@@ -44,9 +47,10 @@ var OperationClasses = []string{"appliance", "first-start", "identity", "runtime
 // Config holds every path and policy value the wrapper exports.
 type Config struct {
 	AdminStatePath         string
-	BootstrapRuntimeRoot   string
+	ControlPlaneRoot       string
 	KeepassDatabase        string
 	KeepassKeyFile         string
+	StorageBackend         storageplanrule.Backend
 	ZFSPool                PoolName
 	ZFSDataset             DatasetName
 	ZFSRoot                string
@@ -94,6 +98,10 @@ func envInt(name string, fallback, minimum, maximum int64) (int64, error) {
 
 // ConfigFromEnv reads the environment exported by the nas-setup wrapper.
 func ConfigFromEnv() (Config, error) {
+	backend := storageplanrule.Backend(envString("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS)))
+	if _, known := storageplanrule.CapabilitiesOf(backend); !known {
+		return Config{}, fmt.Errorf("NAS_STORAGE_BACKEND: unknown storage backend %q", backend)
+	}
 	pool, err := NewPoolName(envString("NAS_ZFS_POOL", "tank"))
 	if err != nil {
 		return Config{}, fmt.Errorf("NAS_ZFS_POOL: %w", err)
@@ -112,9 +120,10 @@ func ConfigFromEnv() (Config, error) {
 	}
 	return Config{
 		AdminStatePath:         envString("NAS_ADMIN_STATE", "/var/lib/nas-setup/local-administrator.json"),
-		BootstrapRuntimeRoot:   envString("NAS_BOOTSTRAP_RUNTIME_ROOT", "/var/lib/nas-control-plane"),
+		ControlPlaneRoot:       envString("NAS_CONTROL_PLANE_ROOT", "/var/lib/nas-control-plane"),
 		KeepassDatabase:        envString("NAS_KEEPASS_DATABASE", "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx"),
 		KeepassKeyFile:         envString("NAS_KEEPASS_KEY_FILE", ""),
+		StorageBackend:         backend,
 		ZFSPool:                pool,
 		ZFSDataset:             dataset,
 		ZFSRoot:                zfsRoot,
@@ -122,18 +131,18 @@ func ConfigFromEnv() (Config, error) {
 		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(zfsRoot, "shares")),
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
-		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
+		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
 		InstallationEvidence:   [2]string{"/etc/nas-setup", "/var/lib/nas-setup"},
 		RequireEnrollment:      os.Getenv("NAS_REQUIRE_INSTALLATION_ENROLLMENT") == "1",
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
-		ManagedServicesDesired: envString("NAS_V2_DESIRED", v2request.DefaultAuthority),
+		ManagedServicesDesired: envString("NAS_V2_DESIRED", inputrule.DefaultAuthority),
 		JobRetainCount:         int(retainCount),
 		JobRetainSeconds:       retainSeconds,
 		CommandTimeout:         time.Duration(timeout) * time.Second,
 		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
-		SysBlockRoot:           "/sys/dev/block",
+		SysBlockRoot:           storage.SysBlockRoot,
 		ShadowPath:             "/etc/shadow",
 		FirstLoginIssue:        "/run/issue.d/90-nas-first-login.issue",
 	}, nil
@@ -144,7 +153,7 @@ func (c Config) LocalHomeRoot() string { return filepath.Join(c.ZFSRoot, "homes"
 
 // AuthentikCredentials is the root-only boot-side credential directory.
 func (c Config) AuthentikCredentials() string {
-	return filepath.Join(c.BootstrapRuntimeRoot, "authentik-credentials")
+	return filepath.Join(c.ControlPlaneRoot, "authentik-credentials")
 }
 
 // AuthentikEnvironment is the one-time Authentik environment file.

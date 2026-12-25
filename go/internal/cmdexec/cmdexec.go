@@ -541,6 +541,7 @@ func closeQuietly(f *os.File) { _ = f.Close() }
 // @ requires collector != nil ==> collector.Mem() && cmd.Stdout === collector
 // @ ensures acc(cmd)
 // @ ensures collector != nil ==> collector.Mem()
+// @ ensures started ==> acc(cmd.Process) && cmd.Process.Pid > 1
 // @ decreases _
 func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File /*@, ghost collector *secret.Collector @*/) (started bool, err error) {
 	// SIGTERM lets nas-secrets roll back; SIGKILL follows only after Grace.
@@ -568,10 +569,20 @@ func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, 
 	return true, werr
 }
 
-// killGroup kills a terminated coordinator's remaining process group.
+// asExit is errors.As for *exec.ExitError.
 //
 // @ trusted
+// @ ensures ok ==> exit != nil
 // @ decreases _
+func asExit(err error) (exit *exec.ExitError, ok bool) {
+	ok = errors.As(err, &exit)
+	return exit, ok
+}
+
+// killGroup kills a terminated coordinator's remaining process group. A pid of
+// 1 or less would signal more than that group.
+//
+// @ requires acc(cmd, _) && acc(cmd.Process, _) && cmd.Process.Pid > 1
 func killGroup(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
 // @ requires len(argv) >= 1 && low(len(argv))
@@ -652,11 +663,7 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 	if !secretOut {
 		res.Stdout = outBuf.Bytes()
 	}
-	var exitErr /*@@@*/ *exec.ExitError
-	isExit := false
-	if werr != nil {
-		isExit = errors.As(werr, &exitErr)
-	}
+	exitErr, isExit := asExit(werr)
 	leftOpen := errors.Is(werr, exec.ErrWaitDelay)
 	// @ declassify(werr == nil)
 	// @ declassify(isExit)

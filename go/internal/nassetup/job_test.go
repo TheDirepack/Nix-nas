@@ -27,7 +27,7 @@ type jobFixture struct {
 	root     string
 	request  string
 	password string
-	ran      *FirstRunArgs
+	ran      *FirstStartArgs
 }
 
 func newJobFixture(t *testing.T, request map[string]any, secrets string) *jobFixture {
@@ -39,7 +39,7 @@ func newJobFixture(t *testing.T, request map[string]any, secrets string) *jobFix
 	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
 	mustOK(t, os.WriteFile(f.password, []byte(secrets), 0o600))
 	s.Cfg.StatePath = filepath.Join(root, "state.json")
-	s.RunFirstRun = func(args FirstRunArgs) (*setupReport, error) {
+	s.RunFirstStart = func(args FirstStartArgs) (*setupReport, error) {
 		f.ran = &args
 		report := completedReport("c")
 		return &report, nil
@@ -86,8 +86,8 @@ func TestJobRunsFirstStartAndRecordsABoundedResult(t *testing.T) {
 
 func TestJobRecordsFailureOfTheRunWithoutSecrets(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
-	f.s.RunFirstRun = func(FirstRunArgs) (*setupReport, error) {
-		return nil, setupErrorf("Another privileged operation conflicts with first-start-v2")
+	f.s.RunFirstStart = func(FirstStartArgs) (*setupReport, error) {
+		return nil, setupErrorf("Another privileged operation conflicts with first-start")
 	}
 	_, err := f.s.RunFirstStartJob(f.request, f.password)
 	mustErr(t, err, "conflicts")

@@ -6,11 +6,11 @@ Three locks coordinate changes of the appliance. Each has one purpose, and they 
 |---|---|---|---|
 | 1 | operation: `/run/nas-operations/operation.lock` | one privileged change of the appliance at a time | `oplock.Acquire`; `nas-operation-run` for shell and Nix callers |
 | 2 | secrets: `/run/lock/nas-secrets.lock` | the tree `/run/nas-secrets` and its `ready` marker | `nas-secrets`; the units that queue a V2 reconcile |
-| 3 | desired state: `/var/lib/nas-control/.services.lock` | the V2 desired state and what is compiled from it | `v2store.Lock` in `nas-v2`; the Caddy selector |
+| 3 | desired state: `/var/lib/nas-control/.services.lock` | the V2 desired state and what is compiled from it | `desiredstate.Lock` in `nas-v2`; the Caddy selector |
 
 All are kernel `flock` locks. They end with the process that holds them, so a crash leaves none behind.
 
-Other locks guard one file inside one command (`/run/nas-control/caddy-bootstrap.lock`, the guard file of an apply, the state of the backup runtime, the alert queue, the setup capabilities and submissions). Take one only as the innermost lock, with one exception: the Caddy selector holds its own lock while it takes the lock of the desired state, and nothing takes them the other way round.
+Other locks guard one file inside one command (`/run/nas-control/caddy-select.lock`, the guard file of an apply, the state of the backup runtime, the alert queue, the setup capabilities and submissions). Take one only as the innermost lock, with one exception: the Caddy selector holds its own lock while it takes the lock of the desired state, and nothing takes them the other way round.
 
 ## Rules
 
@@ -38,6 +38,6 @@ Never put the token in an argument, a file or a log: every local user can read t
 | `nas-managed-services-reconcile.service` and its rollback | The command that changed the desired state holds the lock and waits for them. They also start by themselves after an edit of a file. The lock of the desired state serializes them. |
 | Restic backup, replication, scrub and snapshot jobs | They can run for hours and only read or add. The `zfs rollback` wrapper refuses while a backup or a replication runs. |
 | Cloud sync tasks | They can run for hours, and change only a remote or add files to one folder. The `zfs rollback` wrapper refuses while one runs. |
-| Read-only commands (`status`, `document`, `validate`, `diff`) | They read files that are replaced by a rename. `v2store.Read` notices a directory that was exchanged while it read, and reads again. |
+| Read-only commands (`status`, `document`, `validate`, `diff`) | They read files that are replaced by a rename. `desiredstate.Read` notices a directory that was exchanged while it read, and reads again. |
 
 A state restore replaces the desired state by exchanging the directory. It holds the operation lock with class `appliance`, and every command that edits the desired state needs that lock too. Someone who edits a file with an editor takes no lock: `Snapshot.Replace` compares the files again before it writes, and refuses when they changed.

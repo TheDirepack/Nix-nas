@@ -1,0 +1,43 @@
+package storage
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// VolumeSettings returns what the administrator set on the volume itself, as
+// property=value, so that a new volume can behave the same.
+func (b Backend) VolumeSettings(volume string) ([]string, error) {
+	out, err := b.answer("zfs", "get", "-H", "-p", "-s", "local", "-o", "property,value",
+		"recordsize,compression,atime,acltype,xattr,logbias,sync,quota,refquota", volume)
+	if err != nil {
+		return nil, err
+	}
+	var settings []string
+	for line := range strings.Lines(out) {
+		property, value, found := strings.Cut(strings.TrimSpace(line), "\t")
+		if !found {
+			return nil, fmt.Errorf("%w: %q", ErrAnswer, line)
+		}
+		settings = append(settings, property+"="+value)
+	}
+	return settings, nil
+}
+
+// CreateVolume makes a volume that is mounted at the path.
+func (b Backend) CreateVolume(volume, mountpoint string, settings []string) error {
+	command := []string{"zfs", "create"}
+	for _, setting := range slices.Concat([]string{"mountpoint=" + mountpoint}, settings) {
+		command = append(command, "-o", setting)
+	}
+	_, err := b.answer(append(command, volume)...)
+	return err
+}
+
+// DestroyVolume removes a volume with its snapshots. One with a clone is
+// refused.
+func (b Backend) DestroyVolume(volume string) error {
+	_, err := b.answer("zfs", "destroy", "-r", volume)
+	return err
+}

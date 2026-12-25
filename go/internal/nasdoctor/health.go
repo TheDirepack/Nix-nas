@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 	firstBackupDeadline = 8 * 24 * time.Hour
 )
 
-// setupAge is the time since the first-run setup finished; zero before that.
+// setupAge is the time since the first-start setup finished; zero before that.
 func (d *Doctor) setupAge() time.Duration {
 	info, err := os.Stat(d.cfg.SetupState)
 	if err != nil {
@@ -45,7 +45,7 @@ func (d *Doctor) storageChecks() []Check {
 
 // output runs a fixed command and returns its trimmed standard output.
 func (d *Doctor) output(argv ...string) (string, error) {
-	result, err := d.run(argv, "", 30*time.Second)
+	result, err := d.run(argv, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
@@ -57,31 +57,24 @@ func (d *Doctor) output(argv ...string) (string, error) {
 
 func (d *Doctor) poolCheck() Check {
 	const id = "storage.pools"
-	out, err := d.output("zpool", "list", "-H", "-o", "name,health,capacity")
+	pools, err := d.storage().Pools()
 	if err != nil {
 		return check(id, Indeterminate, "ZFS pools cannot be inspected").detail(err.Error())
 	}
-	status, problems, pools, found := OK, []string{}, 0, false
-	for line := range strings.Lines(out) {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			continue
+	status, problems, found := OK, []string{}, false
+	for _, pool := range pools {
+		found = found || pool.Name == d.cfg.Pool
+		if pool.Condition != storage.Online {
+			level := Critical
+			if pool.Condition == storage.Degraded {
+				level = Warning
+			}
+			status = worse(status, level)
+			problems = append(problems, pool.Name+" is "+pool.State)
 		}
-		pools++
-		name, health := fields[0], fields[1]
-		found = found || name == d.cfg.Pool
-		switch health {
-		case "ONLINE":
-		case "DEGRADED":
+		if pool.UsedPercent >= poolFullPercent {
 			status = worse(status, Warning)
-			problems = append(problems, name+" is "+health)
-		default:
-			status = worse(status, Critical)
-			problems = append(problems, name+" is "+health)
-		}
-		if used, err := strconv.Atoi(strings.TrimSuffix(fields[2], "%")); err == nil && used >= poolFullPercent {
-			status = worse(status, Warning)
-			problems = append(problems, fmt.Sprintf("%s is %d%% full", name, used))
+			problems = append(problems, fmt.Sprintf("%s is %d%% full", pool.Name, pool.UsedPercent))
 		}
 	}
 	if d.cfg.Pool != "" && !found && d.setupAge() > 0 {
@@ -92,40 +85,39 @@ func (d *Doctor) poolCheck() Check {
 		return check(id, status, "A ZFS pool needs attention").detail(strings.Join(problems, "; ")).
 			remediation("Run zpool status -x and replace failing disks or free space")
 	}
-	if pools == 0 {
+	if len(pools) == 0 {
 		return check(id, Info, "No ZFS pool is imported")
 	}
-	return check(id, OK, fmt.Sprintf("%d ZFS pool(s) are online with free space", pools))
+	return check(id, OK, fmt.Sprintf("%d ZFS pool(s) are online with free space", len(pools)))
 }
 
 // encryptionCheck says what a stolen disk gives away. The system disk holds the
 // KeePass database, the identities and the logs, and ZFS never encrypts it.
 func (d *Doctor) encryptionCheck() Check {
 	const id = "storage.encryption"
-	out, err := d.output("zfs", "get", "-H", "-o", "value", "encryption", d.cfg.Dataset)
+	cipher, err := d.storage().VolumeEncryption(d.cfg.Dataset)
 	switch {
 	case err != nil:
 		return check(id, Indeterminate, "The encryption of the NAS dataset is unknown").detail(err.Error())
-	case out == "off":
+	case cipher == "":
 		return check(id, Info, "The NAS dataset is not encrypted: anyone who takes a data disk can read it")
 	}
-	return check(id, OK, "The NAS dataset is encrypted ("+out+"); this does not cover the system disk")
+	return check(id, OK, "The NAS dataset is encrypted ("+cipher+"); this does not cover the system disk")
 }
 
 // datasetCheck separates a locked dataset, which is normal after a boot, from
 // one that is missing or not mounted.
 func (d *Doctor) datasetCheck() Check {
 	const id = "storage.dataset"
-	out, err := d.output("zfs", "get", "-H", "-o", "value", "mounted,keystatus", d.cfg.Dataset)
-	values := strings.Fields(out)
+	state, err := d.storage().VolumeState(d.cfg.Dataset)
 	switch {
+	case errors.Is(err, storage.ErrAnswer):
+		return check(id, Indeterminate, "The state of the NAS dataset is unknown").detail(err.Error())
 	case err != nil:
 		return check(id, Critical, "The NAS dataset cannot be read").detail(err.Error())
-	case len(values) != 2:
-		return check(id, Indeterminate, "The state of the NAS dataset is unknown").detail(out)
-	case values[1] == "unavailable":
+	case state.Locked:
 		return check(id, Info, "The NAS dataset is locked").remediation("Unlock the NAS at /unlock/")
-	case values[0] != "yes":
+	case !state.Mounted:
 		return check(id, Critical, "The NAS dataset is not mounted").detail(d.cfg.Dataset).
 			remediation("Run nas-secrets activate")
 	}
@@ -159,25 +151,6 @@ func worse(a, b Status) Status {
 	return a
 }
 
-func (d *Doctor) unitCheck() Check {
-	const id = "runtime.failed-units"
-	out, err := d.output("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--full")
-	if err != nil {
-		return check(id, Indeterminate, "systemd units cannot be inspected").detail(err.Error())
-	}
-	var failed []string
-	for line := range strings.Lines(out) {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			failed = append(failed, fields[0])
-		}
-	}
-	if len(failed) != 0 {
-		return check(id, Warning, fmt.Sprintf("%d systemd unit(s) failed", len(failed))).detail(strings.Join(failed, ", ")).
-			remediation("Read journalctl -u UNIT, then restart the unit")
-	}
-	return check(id, OK, "No systemd unit is in the failed state")
-}
-
 func (d *Doctor) spaceCheck(path string) Check {
 	id := "storage.system-disk"
 	if path != "/" {
@@ -203,7 +176,7 @@ func freePercent(path string) (uint64, error) {
 }
 
 // backupCheck reports every part of the backup that needs attention. A missing
-// first run is information only while the appliance is new.
+// first start is information only while the appliance is new.
 func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	const id = "backup.runs"
 	if status.Error != "" {

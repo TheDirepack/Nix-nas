@@ -88,14 +88,6 @@ type ActiveOperation struct {
 	CoordinationToken string
 }
 
-// AsJSON mirrors ActiveOperation.as_json.
-func (a ActiveOperation) AsJSON() map[string]any {
-	return map[string]any{
-		"action": a.Action, "classes": append([]string{}, a.Classes...), "pid": a.PID,
-		"startedAt": a.StartedAt, "bootId": a.BootID, "processStart": a.ProcessStart,
-	}
-}
-
 // NormalizeClasses validates, deduplicates and sorts operation classes.
 func NormalizeClasses(classes []string) ([]string, error) {
 	normalized, status, at := oplockrule.Normalize(classes)

@@ -65,7 +65,7 @@ def inspect_fixture(
 
 
 class OciIsolationProfileTests(unittest.TestCase):
-    def run_profile(self, *, inspect=None, rootless="false", probes="uid\nseccomp\nok 0 2"):
+    def run_profile(self, *, inspect=None, rootless="false", probes="uid\nseccomp\nok 0 2", host_ids="889192448"):
         function = isolation_function()
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -78,6 +78,7 @@ oci_credential=/run/nas-secrets/vm-oci-probe/token
 fail() {{ echo "$*" >&2; exit 1; }}
 oci_inspect() {{ cat '{root}/inspect.json'; }}
 oci_rootless() {{ printf '%s\\n' '{rootless}'; }}
+oci_host_ids() {{ [ -n '{host_ids}' ] && printf '%s\\n' '{host_ids}'; }}
 oci_probe() {{ printf '%s\\n' '{probes}'; }}
 pass() {{ printf 'PASS: %s\\n' "$*"; }}
 """
@@ -86,10 +87,10 @@ pass() {{ printf 'PASS: %s\\n' "$*"; }}
             )
             return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10, check=False)
 
-    def test_qualified_rootful_profile_is_accepted(self):
+    def test_qualified_profile_is_accepted(self):
         result = self.run_profile()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rootful", result.stdout)
+        self.assertIn("unprivileged host user", result.stdout)
 
     def test_profile_rejects_privilege_or_mount_escalation(self):
         extra_bind = inspect_fixture()
@@ -129,6 +130,7 @@ pass() {{ printf 'PASS: %s\\n' "$*"; }}
     def test_profile_rejects_unexpected_rootless_or_container_state(self):
         for label, kwargs in {
             "rootless": {"rootless": "true"},
+            "host-users": {"host_ids": ""},
             "nonroot-uid": {"probes": "ok 1000 2"},
             "seccomp-disabled": {"probes": "ok 0 0"},
             "malformed-probes": {"probes": "ok 0"},

@@ -75,7 +75,7 @@ VM ready for interactive testing:
   Authentik      : https://nas-test.local:${HTTPS_PORT}/identity/
   Cockpit console: https://nas-test.local:${HTTPS_PORT}/cockpit/
 
-Pre-setup bootstrap sign-in (retired after first-run setup completes):
+Pre-setup bootstrap sign-in (retired after first-start setup completes):
   akadmin, with the password from:
   scripts/vm-run.sh "sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment"
 

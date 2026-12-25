@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -215,14 +216,6 @@ func TestValidateRefusesUnsafeDevices(t *testing.T) {
 	}
 }
 
-func TestTopologyMinimums(t *testing.T) {
-	for topology, minimum := range map[string]int{"single": 1, "stripe": 2, "mirror": 2, "raidz1": 3, "raidz2": 4, "raidz3": 5, "draid": 0} {
-		if got := minimumDevices(topology); got != minimum {
-			t.Errorf("%s needs %d devices, want %d", topology, got, minimum)
-		}
-	}
-}
-
 func TestLinkedNodeStaysInDev(t *testing.T) {
 	for _, tc := range []struct{ dir, target, want string }{
 		{"/dev/disk/by-id", "../../sda", "/dev/sda"}, {"/dev", "sda", "/dev/sda"}, {"/dev/mapper", "../dm-0", "/dev/dm-0"},
@@ -266,7 +259,7 @@ func TestObserveReadsTheKernelIdentity(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		got, _, err := observe("/dev/x", unix.Mkdev(major, minor))
+		got, _, zones, err := observe("/dev/x", unix.Mkdev(major, minor))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,6 +267,9 @@ func TestObserveReadsTheKernelIdentity(t *testing.T) {
 		if got.Path != "/dev/x" || got.MajorMinor != entry.Name() || got.SysPath != dir || got.DiskSeq == "" || got.Size == "" ||
 			(got.Start != "") != (statErr == nil) {
 			t.Errorf("identity of %s: %+v", entry.Name(), got)
+		}
+		if zones == storageplanrule.ZonesUnknown {
+			t.Errorf("the zone model of %s is unknown", entry.Name())
 		}
 	}
 }

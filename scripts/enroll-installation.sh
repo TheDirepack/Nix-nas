@@ -18,7 +18,7 @@ for path in etc etc/nas-setup var var/lib var/lib/nas-setup; do
   fi
 done
 
-for path in etc/nas-setup/installation-{enrollment,started} var/lib/nas-setup/{installation-enrollment,installation-started,state.json,first-run-journal.json,local-administrator.json}; do
+for path in etc/nas-setup/installation-{enrollment,started} var/lib/nas-setup/{installation-enrollment,installation-started,state.json,first-start-journal.json,local-administrator.json}; do
   if [[ -e "$root/$path" || -L "$root/$path" ]]; then
     echo "Installation evidence already exists at $root/$path. Use recovery for an existing appliance." >&2
     exit 1

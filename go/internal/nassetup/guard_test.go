@@ -13,7 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 )
 
-func TestCompletedFirstRunGuard(t *testing.T) {
+func TestCompletedFirstStartGuard(t *testing.T) {
 	complete := func(extra ...func(map[string]any)) map[string]any {
 		return journalDocument("complete", "", extra...)
 	}
@@ -57,13 +57,13 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 			if tc.journal != nil {
 				writeJSON(t, s.Cfg.JournalPath, tc.journal)
 			}
-			err := s.rejectCompletedFirstRun()
+			err := s.rejectCompletedFirstStart()
 			if tc.block != (err != nil) {
 				t.Fatalf("block=%v err=%v", tc.block, err)
 			}
 			// The locked entry point must fail before any storage, credential or identity work.
 			if tc.block {
-				_, err = s.firstRunLocked(FirstRunArgs{})
+				_, err = s.firstStartLocked(FirstStartArgs{})
 				if err == nil {
 					t.Fatal("the locked flow must refuse")
 				}
@@ -75,7 +75,7 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdmissionCommandReadsWithoutMutating(t *testing.T) {
+func TestFirstStartAdmissionReadsWithoutMutating(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		journal any
@@ -95,7 +95,7 @@ func TestBootstrapAdmissionCommandReadsWithoutMutating(t *testing.T) {
 			if tc.corrupt {
 				mustOK(t, os.WriteFile(s.Cfg.JournalPath, []byte("{"), 0o600))
 			}
-			code, _, _ := runCLI(t, s, "", "check-bootstrap-admission")
+			code, _, _ := runCLI(t, s, "", "check-first-start-admission")
 			if code != tc.want || len(runner.calls) != 0 {
 				t.Fatalf("code=%d calls=%v", code, runner.lines())
 			}
@@ -129,7 +129,7 @@ func mustUserPanic(name string) Username {
 func TestCrashBetweenStateWriteAndFinalStateRecordStillRecovers(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	report := completedReport("a")
-	_, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", nil)
+	_, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": report.PlanDigest.String()})
 	mustOK(t, err)
 	mustOK(t, s.finishInterruptedSetupJournal(&report))
 	finished := readJSON(t, s.Cfg.JournalPath)
@@ -223,7 +223,7 @@ func TestCorruptOrUnreadableStateFailsClosedWithoutRestartingSetup(t *testing.T)
 			locked := false
 			s.Acquire = func(string, []string, bool, func() error) error { locked = true; return nil }
 			prepare(s.Cfg.StatePath)
-			_, err := s.FirstRun(FirstRunArgs{})
+			_, err := s.FirstStart(FirstStartArgs{})
 			mustErr(t, err, map[string]string{"corrupt": "corrupt", "unreadable": "unreadable"}[name])
 			if locked || len(runner.calls) != 0 {
 				t.Fatal("neither the lock nor any command may run")
@@ -232,27 +232,28 @@ func TestCorruptOrUnreadableStateFailsClosedWithoutRestartingSetup(t *testing.T)
 	}
 }
 
-func TestAbsentStatePermitsTheFirstRun(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestAbsentStatePermitsTheFirstStart(t *testing.T) {
+	f := newFirstStartFixture(t)
 	if recorded, err := f.s.completedSetupReport(); err != nil || recorded != nil {
 		t.Fatalf("%v %v", recorded, err)
 	}
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 }
 
 func TestCompletedStateWithInterruptedJournalFinishesTheJournal(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	report := completedReport(strings.Repeat("a", 1))
 	report.PlanDigest = f.args.ConfirmPlanDigest
 	encoded, _ := json.Marshal(report)
 	mustOK(t, os.WriteFile(f.s.Cfg.StatePath, encoded, 0o600))
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("running", "final-state", func(d map[string]any) {
+		d["metadata"] = map[string]any{"planDigest": report.PlanDigest.String()}
 		d["steps"] = map[string]any{"final-state": map[string]any{"status": "complete", "result": map[string]any{}}}
 	}))
 	locked := 0
 	f.s.Acquire = func(_ string, _ []string, _ bool, fn func() error) error { locked++; return fn() }
-	got, err := f.s.FirstRun(f.args)
+	got, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if got.Status != "complete" || locked != 1 {
 		t.Fatalf("%+v", got)
@@ -269,22 +270,22 @@ func TestCompletedStateWithInterruptedJournalFinishesTheJournal(t *testing.T) {
 }
 
 func TestCompletedStateRequiresAcknowledgementAndMatchingPlan(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	report := completedReport("a")
 	report.PlanDigest = f.args.ConfirmPlanDigest
 	encoded, _ := json.Marshal(report)
 	mustOK(t, os.WriteFile(f.s.Cfg.StatePath, encoded, 0o600))
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage"))
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "acknowledge manual recovery")
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("running", ""))
 	mustOK(t, os.WriteFile(f.args.Config, []byte(strings.Replace(testConfig, `"createPool":false`, `"createPool":false,"ashift":13`, 1)), 0o600))
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustErr(t, err, "different plan")
 }
 
 func TestCompletedStateIsRecheckedInsideTheLock(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	report := completedReport("a")
 	report.PlanDigest = f.args.ConfirmPlanDigest
 	encoded, _ := json.Marshal(report)
@@ -293,19 +294,19 @@ func TestCompletedStateIsRecheckedInsideTheLock(t *testing.T) {
 		mustOK(t, os.WriteFile(f.s.Cfg.StatePath, encoded, 0o600))
 		return fn()
 	}
-	got, err := f.s.FirstRun(f.args)
+	got, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if got.Status != "complete" || f.runner.findLine("nas-secrets init") != nil {
 		t.Fatalf("the locked recheck must reuse the recorded report: %+v", got)
 	}
 }
 
-func TestBusyLockFailsFirstRun(t *testing.T) {
+func TestBusyLockFailsFirstStart(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	s.Acquire = func(string, []string, bool, func() error) error {
-		return &oplock.OperationBusyError{Message: "Another privileged operation conflicts with first-start-v2"}
+		return &oplock.OperationBusyError{Message: "Another privileged operation conflicts with first-start"}
 	}
-	_, err := s.FirstRun(FirstRunArgs{})
+	_, err := s.FirstStart(FirstStartArgs{})
 	if err == nil {
 		t.Fatal("a busy lock must fail")
 	}

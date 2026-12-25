@@ -203,7 +203,7 @@ esac
         )
         return result, password_sent, captured
 
-    def test_bootstrap_streams_key_without_an_operator_tempfile(self):
+    def test_create_streams_key_without_an_operator_tempfile(self):
         result = self.run_key_path(export=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -211,7 +211,7 @@ esac
         result = self.run_key_path(export=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_bootstrap_interactive_tty_exercises_reader_prompt(self):
+    def test_create_interactive_tty_exercises_reader_prompt(self):
         result = self.run_key_path(export=False, tty=True)
         self.assertEqual(result.returncode, 0, result.stdout)
 

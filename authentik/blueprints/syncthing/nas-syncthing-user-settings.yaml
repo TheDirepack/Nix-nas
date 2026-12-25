@@ -103,7 +103,7 @@ entries:
                 ak_message("Every Syncthing device must be a JSON object.")
                 return False
 
-            identifier = device.get("deviceID", device.get("id"))
+            identifier = device.get("deviceID")
             if not isinstance(identifier, str):
                 ak_message("Every device needs a valid Syncthing deviceID.")
                 return False
