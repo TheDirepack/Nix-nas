@@ -124,19 +124,19 @@ func observe(path string, number uint64) (res device, writable bool, zones stora
 	id := strconv.Itoa(int(unix.Major(number))) + ":" + strconv.Itoa(int(unix.Minor(number)))
 	link, err := os.Readlink("/sys/dev/block/" + id)
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	dir, err := syspath.NewAbs("/sys/" + strings.TrimPrefix(link, "../../"))
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	readOnly, err := attribute(dir, syspath.MustName("ro"))
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	size, err := attribute(dir, syspath.MustName("size"))
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	// Only a partition has a start, and its sequence number is the disk's.
 	whole := dir
@@ -144,15 +144,15 @@ func observe(path string, number uint64) (res device, writable bool, zones stora
 	if err == nil {
 		whole = dir.Dir()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	sequence, err := attribute(whole, syspath.MustName("diskseq"))
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	zoned, err := attribute(whole.Join(syspath.MustName("queue")), syspath.MustName("zoned"))
 	if err != nil {
-		return device{}, false, "", err
+		return device{}, false, storageplanrule.ZonesUnknown, err
 	}
 	return device{Path: path, MajorMinor: id, SysPath: dir.String(), DiskSeq: sequence, Start: start, Size: size}, readOnly == "0", storageplanrule.ParseZones(zoned), nil
 }

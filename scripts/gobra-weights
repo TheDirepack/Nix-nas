@@ -32,14 +32,14 @@ baseline internal/setuprule 141
 baseline internal/statefile 24
 baseline internal/stateio 29
 baseline internal/staterule 16
-baseline internal/storageplanrule 64
+baseline internal/storageplanrule 125
 baseline internal/syspath 14
 baseline internal/txn 59
 baseline internal/unlockapi 73
 baseline internal/workloadrule 19
 negative cmd/nas-cockpit-api 355
 negative cmd/nas-secrets 182
-negative cmd/nas-setup-storage 168
+negative cmd/nas-setup-storage 185
 negative cmd/nas-unlock-api 52
 negative cmd/nas-zfs 300
 negative internal/applyrule 303
@@ -72,7 +72,7 @@ negative internal/setuprule 511
 negative internal/statefile 93
 negative internal/stateio 114
 negative internal/staterule 93
-negative internal/storageplanrule 266
+negative internal/storageplanrule 480
 negative internal/syspath 217
 negative internal/txn 278
 negative internal/unlockapi 301

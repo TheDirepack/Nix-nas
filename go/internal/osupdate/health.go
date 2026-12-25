@@ -276,7 +276,7 @@ func (u *updater) checkPools() error {
 		case storage.Online:
 		case storage.Degraded:
 			u.warn("WARNING: ZFS pool %s is degraded; replace the failed disk.", pool.Name)
-		default:
+		case storage.Unusable:
 			unusable = append(unusable, fmt.Sprintf("ZFS pool %s is %s.", pool.Name, pool.State))
 		}
 	}

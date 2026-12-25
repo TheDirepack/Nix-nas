@@ -66,14 +66,14 @@ func (d *Doctor) poolRecord() (*PoolRecord, []Check) {
 			continue // a failed or removed disk, which poolCheck reports
 		}
 		verdict := storageplanrule.AllowDisk(d.cfg.StorageBackend, zones)
-		switch verdict {
-		case storageplanrule.PoolAllowed:
+		if verdict == storageplanrule.PoolAllowed {
 			continue
-		case storageplanrule.DiskZonesUnknown:
-			status = worse(status, Warning)
-		default:
-			status = Critical
 		}
+		level := Critical
+		if verdict == storageplanrule.DiskZonesUnknown {
+			level = Warning
+		}
+		status = worse(status, level)
 		problems = append(problems, path+": "+storage.Explain(verdict))
 	}
 	switch {
