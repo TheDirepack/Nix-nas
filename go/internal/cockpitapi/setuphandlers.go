@@ -24,8 +24,8 @@ func (a *App) startFirstStartHTTP(request FirstStartRequest) (StartOutcome, erro
 	return a.StartFirstStart(request)
 }
 
-// poolImportTimeout allows for a pool with many disks or a log to replay.
-var poolImportTimeout = seconds(300)
+// poolImportSeconds allows for a pool with many disks or a log to replay.
+const poolImportSeconds = 300
 
 // decodeImportBody returns whether another system may have used the pool last.
 func decodeImportBody(body []byte) (bool, error) {
@@ -57,7 +57,7 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		if err := emptyBody(body); err != nil {
 			return 0, nil, err
 		}
-		found, err := a.commandDocument([]string{a.setupEntry(), "inspect-pool"}, false, poolImportTimeout, nil)
+		found, err := a.commandDocument([]string{a.setupEntry(), "inspect-pool"}, false, seconds(poolImportSeconds), nil)
 		return 200, found, err
 	case routeImport:
 		usedElsewhere, err := decodeImportBody(body)
@@ -68,7 +68,7 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		if usedElsewhere {
 			command = append(command, "--used-elsewhere")
 		}
-		options, err := a.commandDocument(command, false, poolImportTimeout, nil)
+		options, err := a.commandDocument(command, false, seconds(poolImportSeconds), nil)
 		return 200, options, err
 	case routeRun:
 		request, err := DecodeFirstStartBody(body)
