@@ -77,6 +77,8 @@ its rootful mode has. Its default seccomp filter allows `chroot` only with
 
 The CopyParty flake is consumed as one reviewed upstream input and follows this repository's nixpkgs input. Nested lock nodes are not edited independently. A CopyParty update must include flake evaluation, closure builds, and the QEMU matrix.
 
+`nas-copyparty-watch.service` waits for the line `Exception in thread up2k-rescan` in the journal. Before each update, check whether `init_indexes` still crashes without the volume flag `dbd`. If it does not, remove the unit.
+
 ## Restic repositories
 
 Hangar owns the repositories. Do not add a second setting for a destination.
