@@ -638,6 +638,43 @@ in
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.WorkingDirectory = lib.mkForce copypartyDataDir;
     };
+    # The indexing of CopyParty can crash while a new user arrives. The server
+    # runs on, but knows no new user for deletions until it is restarted.
+    systemd.services.nas-copyparty-watch = {
+      description = "Restart CopyParty after a crash of its indexing";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      before = [ "copyparty.service" ];
+      # The job mode leaves a stop that is on its way alone.
+      script = ''
+        set -o pipefail
+        ${config.systemd.package}/bin/journalctl --follow --lines=0 --output=cat \
+          --unit=copyparty.service --grep='^Exception in thread up2k-rescan' |
+          while read -r _; do
+            echo "The indexing of CopyParty crashed. Restarting CopyParty."
+            ${config.systemd.package}/bin/systemctl --no-block --job-mode=fail try-restart copyparty.service || true
+          done
+      '';
+      serviceConfig = {
+        Restart = "always";
+        RestartSec = "5s";
+        CapabilityBoundingSet = "";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictNamespaces = true;
+        RestrictSUIDSGID = true;
+        SystemCallArchitectures = "native";
+      };
+    };
     # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
     # the public name.
     networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ siteHost ]; };
