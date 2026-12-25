@@ -66,7 +66,7 @@
           (import ./modules/installer/image.nix {
             inherit self;
             inputs = [ nixpkgs copyparty ];
-            inherit (self.nixosConfigurations.nas.config._module.args) nasInternal;
+            inherit (self.nixosConfigurations.nas._module.args) nasInternal;
             version = nixpkgs.lib.fileContents ./VERSION;
           })
         ];
