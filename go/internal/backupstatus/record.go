@@ -19,7 +19,7 @@ import (
 var (
 	// Replaced by tests to interrupt Finish and the status read ordering.
 	removeFile      = os.Remove
-	readAttemptFunc = Runs.attempt
+	readAttemptFunc = readAttempt
 )
 
 // Attempt is the start marker of a run (ExecStartPre).
@@ -77,7 +77,7 @@ func (r Runs) record() *Record {
 	return &record
 }
 
-func (r Runs) attempt() *Attempt {
+func readAttempt(r Runs) *Attempt {
 	var attempt Attempt
 	if !readRecordFile(r.attemptPath(), &attempt) || attempt.StartedAt == "" {
 		return nil
