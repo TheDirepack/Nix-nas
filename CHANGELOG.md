@@ -80,6 +80,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `nas.networking.overlays` names networks beside the LAN, such as a VPN. An application is reachable there only on the routes and listeners that list the network under `networks`, and SSH and Cockpit only if `management` opens them (#327).
 - Setup can use a ZFS pool that TrueNAS or another system made. The wizard shows what the pool holds without writing to it and imports it without an upgrade. `nas.existingDatasets` shows its datasets in the share tree. The guide is `docs/src/admin/existing-pool.md` (#332).
 - Each release has an installer image for a USB stick. It asks a few questions and installs the NAS without editing Nix files, with UEFI or legacy BIOS. It erases only the disk whose serial number you type, refuses its own stick, disks in use and unsuitable disks, and asks a second time for a disk that belongs to a storage pool. The manual installation is still described (#322).
 - Cloud sync tasks: `nas.cloudSync.tasks` copies a folder of the shares to a cloud, or from one, with rclone and on a schedule. The credentials stay in KeePassXC (`nas-secrets set-cloud-sync-config`). A mirror refuses to run when the folder is empty or on the wrong dataset, or when it would delete more files than permitted. It is not a backup; the manual has a page on it (#334).
@@ -112,6 +113,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Published ports of applications are closed on interfaces outside the LAN zone, and a listener with `firewall: false` is closed everywhere. firewalld accepted both, because Podman redirects such connections before a zone sees them (#327).
 - Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a session open for longer (#407).
 - Signing out, disabling an account or removing it from `nas_admin` ends open Cockpit connections within one minute, or eleven while Authentik is down (#407).
 - Firewall rules of applications apply from the moment a container starts.

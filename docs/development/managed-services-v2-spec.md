@@ -625,13 +625,36 @@ listeners:
 The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
-network, where remapping becomes a firewalld forward to a host port. TCP port
-1000 is reserved for publications (section 13). In an
+network, where remapping becomes a firewalld forward to a host port. TCP ports
+1000 to 1015 are reserved for publications (section 13) and for the networks
+beside the LAN (section 12.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
 Listeners use TCP or UDP. An exposed port is in 1–65535. A range has
 inclusive, ordered bounds. Only a single-port exposure can remap to a target
 port.
+
+### 12.1 Networks
+
+`networks` of a listener or a route lists the networks on which clients reach it.
+The default is `[lan]`. The other names come from `nas.networking.overlays`; the
+platform inventory hands them to the compiler, which puts them into
+`derived.networks`. An unknown name is refused with `network-unknown`, and after a
+boot such an application is left out like one that lacks a capability.
+
+Each network has an ID: 1 for the LAN, 2 to 15 for the others. It selects
+
+- the mark that the firewalld zone of the network sets on its packets
+  (`ID << 28`). The nftables table `inet nas-published` admits a connection that
+  Podman redirected only with the mark of a network that the listener names.
+  Without a mark, so from an interface in no zone of the appliance, it drops it.
+  The LAN reaches every port that no listener withholds from it;
+- the port of Caddy, 1000 + ID (`firewallrule.Door`). The firewall leads port 443
+  of the network there. A route matches only the ports of its networks, so the
+  interface decides and no address of a client.
+
+`firewall: false` closes a listener on every network. The schema version stays 3:
+the field is optional, and its default is what version 3 did before.
 
 ## 13. Routes
 

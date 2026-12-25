@@ -59,6 +59,8 @@ let
     "/var/lib/nas-firewall/firewalld"
     "--lan-zone"
     cfg.networking.firewall.zone
+    "--platform"
+    "/etc/nas-control/platform-capabilities.json"
   ];
   systemdReconcileArgs = [
     "${nasInternal.nasV2}/bin/nas-v2"

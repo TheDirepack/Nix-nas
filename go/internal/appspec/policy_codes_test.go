@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 )
 
 const policyHead = `
@@ -264,6 +266,34 @@ func TestPlatformCapabilitiesAreRequired(t *testing.T) {
 		}
 		if _, err := loadTestSchema(t).Compile(parsed, platform); (err == nil) != (platform == nil || platform["kvm"]) {
 			t.Errorf("platform %v: error = %v", platform, err)
+		}
+	}
+}
+
+func TestNetworksMustExistOnTheAppliance(t *testing.T) {
+	const listener = "    listeners: {sync: {protocol: tcp, exposure: {port: 7000}, networks: [lan, vpn]}}\n"
+	vpn := map[string]firewallrule.Network{"vpn": {Zone: "nas-net2", ID: 2}}
+	for _, tc := range []struct {
+		body     string
+		platform Platform
+		code     string
+	}{
+		{listener, Platform{}, ""},
+		{listener, Platform{Capabilities: map[string]bool{}, Networks: vpn}, ""},
+		{listener, Platform{Capabilities: map[string]bool{}}, "network-unknown"},
+		{listener + "    enabled: false\n", Platform{Capabilities: map[string]bool{}}, ""},
+	} {
+		parsed, err := Parse([]byte(policyHead + service(tc.body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var left error
+		if _, err := loadTestSchema(t).CompileAvailable(parsed, tc.platform, func(_ string, reason error) bool { left = reason; return true }); err != nil {
+			t.Fatal(err)
+		}
+		var documentErr *DocumentError
+		if (errors.As(left, &documentErr) && documentErr.Code != tc.code) || (left == nil) != (tc.code == "") {
+			t.Errorf("%+v: %v", tc.platform, left)
 		}
 	}
 }

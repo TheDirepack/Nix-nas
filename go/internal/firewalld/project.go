@@ -211,11 +211,11 @@ func uniquePorts(ports []int) []int {
 	return unique[:n]
 }
 
-func firewallListeners(service appmodel.NetworkService, host bool) ([][2]string, [][3]string, error) {
+func firewallListeners(service appmodel.NetworkService, network string, host bool) ([][2]string, [][3]string, error) {
 	ports := [][2]string{}
 	forwards := [][3]string{}
 	for _, listener := range service.Listeners {
-		if !appmodel.Enabled(listener.Firewall) {
+		if !listener.OpenOn(network) {
 			continue
 		}
 		port, err := listener.Port()
@@ -270,7 +270,10 @@ func (projection *Projection) serveIsolated(id, lanZone string, service appmodel
 	if !workloadrule.ManagedBridge(true, service.Runtime.Type) {
 		return fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 	}
-	listeners, _, err := firewallListeners(service, false)
+	// Podman redirects a listener before a policy sees its clients, so this
+	// admits only those that open the port of the container itself. Published
+	// decides about the rest, for every network.
+	listeners, _, err := firewallListeners(service, appmodel.LAN, false)
 	if err != nil {
 		return err
 	}
@@ -318,11 +321,34 @@ func (projection *Projection) serveIsolated(id, lanZone string, service appmodel
 	return nil
 }
 
+func networkPolicyName(name string) string { return objectName("m", ":network:"+name) }
+
+// addNetwork opens the part of the management plane that the administrator
+// allowed on a network, and the door of Caddy if something is served there.
+func (projection *Projection) addNetwork(name string, network firewallrule.Network, web bool) error {
+	policy := projectedPolicy(networkPolicyName(name), firewallrule.AdminTarget, firewallrule.AdminPriority, network.Zone, firewallrule.HostZone)
+	if network.SSH {
+		policy.Ports = [][2]string{{"22", "tcp"}}
+	}
+	if web {
+		policy.ForwardPorts = [][3]string{{"443", "tcp", strconv.Itoa(firewallrule.Door(network.ID))}}
+	}
+	return projection.addPolicy("_network-"+name, policy)
+}
+
 func (projection *Projection) AddApplications(effective appmodel.Network, lanZone string) error {
-	// CONTINUE leaves the other ports to the zone, which rejects what it does
-	// not list. DROP would close ports that only the zone opens, such as NUT.
-	host := projectedPolicy(objectName("i", ":host-listeners"), "CONTINUE", -50, lanZone, "HOST")
-	var owners []string
+	if err := projection.addHostListeners(effective, appmodel.LAN, objectName("i", ":host-listeners"), lanZone); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(effective.Derived.Networks)) {
+		network := effective.Derived.Networks[name]
+		if err := projection.addNetwork(name, network, effective.ServesWeb(name)); err != nil {
+			return err
+		}
+		if err := projection.addHostListeners(effective, name, objectName("i", ":host-listeners:"+name), network.Zone); err != nil {
+			return err
+		}
+	}
 	for _, id := range effective.ServiceIDs() {
 		service := effective.Services[id]
 		if !appmodel.Enabled(service.Enabled) {
@@ -343,25 +369,43 @@ func (projection *Projection) AddApplications(effective appmodel.Network, lanZon
 				}
 			}
 		case "host":
-			ports, forwards, err := firewallListeners(service, true)
-			if err != nil {
-				return err
-			}
-			if len(ports)+len(forwards) != 0 {
-				host.Ports = append(host.Ports, ports...)
-				host.ForwardPorts = append(host.ForwardPorts, forwards...)
-				owners = append(owners, id)
-			}
 		case "none":
-			ports, _, err := firewallListeners(service, false)
-			if err != nil {
-				return err
-			}
-			if len(ports) != 0 {
+			if slices.ContainsFunc(slices.Collect(maps.Values(service.Listeners)), func(listener appmodel.Listener) bool {
+				return appmodel.Enabled(listener.Firewall)
+			}) {
 				return fmt.Errorf("network=none service %q cannot expose listeners", id)
 			}
 		default:
 			return fmt.Errorf("unsupported network mode %q", policy.EffectiveMode())
+		}
+	}
+	return nil
+}
+
+// addHostListeners opens the ports of applications on the network of the host to
+// the clients of one network.
+func (projection *Projection) addHostListeners(effective appmodel.Network, network, name, zone string) error {
+	// CONTINUE leaves the other ports to the zone, which rejects what it does
+	// not list. DROP would close ports that only the zone opens, such as NUT.
+	host := projectedPolicy(name, "CONTINUE", -50, zone, firewallrule.HostZone)
+	var owners []string
+	for _, id := range effective.ServiceIDs() {
+		service := effective.Services[id]
+		policy, err := effective.Policy(service)
+		if err != nil {
+			return err
+		}
+		if !appmodel.Enabled(service.Enabled) || policy.EffectiveMode() != "host" {
+			continue
+		}
+		ports, forwards, err := firewallListeners(service, network, true)
+		if err != nil {
+			return err
+		}
+		if len(ports)+len(forwards) != 0 {
+			host.Ports = append(host.Ports, ports...)
+			host.ForwardPorts = append(host.ForwardPorts, forwards...)
+			owners = append(owners, id)
 		}
 	}
 	if len(owners) == 0 {

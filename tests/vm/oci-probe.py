@@ -28,6 +28,7 @@ PROJECTIONS = (
     pathlib.Path("/run/systemd/generator/nas-v2-vm-oci-persist.service"),
 )
 RECONCILED = pathlib.Path("/run/nas-control/systemd-reconciled.json")
+PLATFORM = pathlib.Path("/etc/nas-control/platform-capabilities.json")
 BASELINE = pathlib.Path("/var/lib/nas-test/oci-probe-baseline.json")
 
 
@@ -255,7 +256,8 @@ def compiled(baseline: dict) -> dict:
         "services": {SERVICE: baseline["service"]},
         "storageResources": {RESOURCE: baseline["resource"]},
     }
-    return json.loads(v2_command("compile-snapshot", "--no-platform", input_text=json.dumps(desired)))["effective"]
+    snapshot = v2_command("compile-snapshot", "--platform", str(PLATFORM), input_text=json.dumps(desired))
+    return json.loads(snapshot)["effective"]
 
 
 def publication(baseline: dict) -> str:
@@ -288,15 +290,16 @@ def expected_route(baseline: dict) -> list[str]:
     return lines[first:-1]
 
 
+def serves_fixture(line: str) -> bool:
+    tokens = shlex.split(line, comments=True)
+    return tokens[:1] == ["path"] and any(path.rstrip("/*") == f"/{SERVICE}" for path in tokens[1:])
+
+
 def verify_route(baseline: dict, stage: str) -> None:
     expected = expected_route(baseline)
-    matcher, patterns = expected[0].split(" path ", 1)
     actual = CADDY.read_text().splitlines()
-    matches = []
-    for index, line in enumerate(actual):
-        candidate, separator, paths = line.partition(" path ")
-        if separator and any(path.rstrip("/*") == "/vm-oci-persist" for path in shlex.split(paths)):
-            matches.append((index, candidate, paths))
+    # The line before the paths opens the matcher.
+    matches = [index - 1 for index, line in enumerate(actual) if serves_fixture(line)]
     require(len(matches) == 1, f"OCI route missing or duplicated after {stage}")
     backend = publication(baseline)
     backend_routes = [
@@ -305,11 +308,11 @@ def verify_route(baseline: dict, stage: str) -> None:
         if line.strip().startswith("reverse_proxy ") and backend in shlex.split(line, comments=True)[1:]
     ]
     require(len(backend_routes) == 1, f"OCI backend has an alternate route after {stage}")
-    index, candidate, paths = matches[0]
+    index = matches[0]
     # The renderer assigns path indexes across all applications.
-    block = "\n".join(expected).replace(matcher.strip(), candidate.strip())
+    block = "\n".join(expected).replace(expected[0].split()[0], actual[index].split()[0])
     require(
-        paths == patterns and "\n".join(actual[index : index + len(expected)]) == block,
+        "\n".join(actual[index : index + len(expected)]) == block,
         f"OCI route target, authentication or proxy changed after {stage}",
     )
 
@@ -392,12 +395,7 @@ def remove() -> None:
     for line in CADDY.read_text().splitlines():
         tokens = shlex.split(line, comments=True)
         require(
-            not (
-                len(tokens) > 2
-                and tokens[1] == "path"
-                and any(path.rstrip("/*") == "/vm-oci-persist" for path in tokens[2:])
-            )
-            and not (tokens[:1] == ["reverse_proxy"] and backend in tokens[1:]),
+            not serves_fixture(line) and not (tokens[:1] == ["reverse_proxy"] and backend in tokens[1:]),
             "removed OCI route remains",
         )
     manifest = MANIFEST

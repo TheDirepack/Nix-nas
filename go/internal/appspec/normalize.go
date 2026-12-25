@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
@@ -200,7 +201,7 @@ func normalizeService(id string, service object) {
 		normalizeRoute(route.(object))
 	}
 	for _, listener := range child(service, "listeners") {
-		setDefaults(listener.(object), object{"firewall": true})
+		setDefaults(listener.(object), object{"firewall": true, "networks": []any{appmodel.LAN}})
 	}
 }
 
@@ -239,6 +240,7 @@ func normalizeRuntime(id string, runtime object, kind string) {
 }
 
 func normalizeRoute(route object) {
+	setDefaults(route, object{"networks": []any{appmodel.LAN}})
 	setDefaults(child(route, "proxy"), object{
 		"requestHeaders": object{}, "removeRequestHeaders": []any{}, "responseHeaders": object{},
 		"trustedIdentityHeaders": []any{}, "requireHeaders": object{},

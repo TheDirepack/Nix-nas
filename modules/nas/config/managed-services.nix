@@ -35,6 +35,7 @@ let
       "gpu-nvidia" = nasInternal.hasNvidiaGpu;
       "gpu-nvidia-cdi" = nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit;
     };
+    networks = lib.mapAttrs (_: network: { inherit (network) zone id ssh console; }) nasInternal.overlayNetworks;
   };
 
   platformProbeArgs = [
@@ -83,9 +84,11 @@ in
     services.caddy.extraConfig = lib.mkAfter ''
       import ${caddyManagedPath}
     '';
-    services.caddy.virtualHosts.${nasInternal.siteHost}.extraConfig = lib.mkBefore ''
-      import nas_v2_managed_paths
-    '';
+    services.caddy.virtualHosts = lib.genAttrs nasInternal.siteAddresses (_: {
+      extraConfig = lib.mkBefore ''
+        import nas_v2_managed_paths
+      '';
+    });
 
     systemd.services.nas-managed-services-seed = {
       description = "Seed Managed Services V2 desired state once";

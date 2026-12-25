@@ -3,6 +3,7 @@ package appmodel
 type Route struct {
 	Service, Route, AuthMode, RequiredCapability string
 	OnDemandWake                                 bool
+	Networks                                     []string
 	Exposure                                     Exposure
 	Target                                       struct {
 		Type, Host, Socket string

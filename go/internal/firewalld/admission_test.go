@@ -40,7 +40,7 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 	caddy.Ports = [][2]string{{"443", "tcp"}, {"443", "udp"}, {"8080", "tcp"}}
 	caddy.ForwardPorts = [][3]string{{"8443", "tcp", "443"}}
 	caddy.RichRules = []map[string]string{{"action": "drop", "family": "ipv4", "destination": "10.0.0.0/8"}}
-	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), caddy), "nas-lan"); err != nil {
+	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), caddy), "nas-lan", nil); err != nil {
 		t.Fatalf("an isolated workload reaching Caddy was refused: %v", err)
 	}
 
@@ -56,22 +56,48 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 	mdnsRule.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.1", "port": "5353", "protocol": "udp"}}
 	lanHTTP := projectedPolicy(objectName("i", ":host-listeners"), "DROP", -50, "nas-lan", firewallrule.HostZone)
 	lanHTTP.Ports = [][2]string{{"80", "tcp"}}
+	vpn := map[string]firewallrule.Network{"vpn": {Zone: "nas-vpn", ID: 2}}
+	vpnPolicy := func(ports [][2]string, forwards [][3]string) policyObject {
+		policy := projectedPolicy(networkPolicyName("vpn"), firewallrule.AdminTarget, firewallrule.AdminPriority, "nas-vpn", firewallrule.HostZone)
+		policy.Ports, policy.ForwardPorts = append(policy.Ports, ports...), append(policy.ForwardPorts, forwards...)
+		return policy
+	}
+	sshPorts, door := [][2]string{{"22", "tcp"}}, [][3]string{{"443", "tcp", "1002"}}
+	vpnListener := projectedPolicy(objectName("i", ":host-listeners:vpn"), "CONTINUE", -50, "nas-vpn", firewallrule.HostZone)
+	vpnListener.Ports = [][2]string{{"8200", "tcp"}}
+	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), vpnPolicy(nil, door), vpnListener), "nas-lan", vpn); err != nil {
+		t.Fatalf("a network without management was refused: %v", err)
+	}
+	managed := map[string]firewallrule.Network{"vpn": {Zone: "nas-vpn", ID: 2, SSH: true}}
+	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), vpnPolicy(sshPorts, door)), "nas-lan", managed); err != nil {
+		t.Fatalf("SSH on a network that allows it was refused: %v", err)
+	}
+	vpnHTTPS := vpnListener
+	vpnHTTPS.Ports = [][2]string{{"443", "tcp"}}
 	for name, tc := range map[string]struct {
 		lan      string
 		policies []policyObject
 		want     string
+		networks map[string]firewallrule.Network
 	}{
-		"management from public":      {"nas-lan", []policyObject{managementPolicy("public")}, "configured LAN zone"},
-		"management from a V2 zone":   {"nas-lan", []policyObject{managementPolicy(isolatedZone)}, "configured LAN zone"},
-		"management with a rich rule": {"nas-lan", []policyObject{richAdmin}, "rich rules"},
-		"isolated workload opens ssh": {"nas-lan", []policyObject{managementPolicy("nas-lan"), ssh}, "ssh or mDNS"},
-		"forward target is host ssh":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), forwardToSSH}, "ssh or mDNS"},
-		"portless rich rule to host":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), everyPort}, "ssh or mDNS"},
-		"rich rule to host mdns":      {"nas-lan", []policyObject{managementPolicy("nas-lan"), mdnsRule}, "ssh or mDNS"},
-		"LAN listener shadows http":   {"nas-lan", []policyObject{managementPolicy("nas-lan"), lanHTTP}, "management port"},
-		"manifest for another LAN":    {"office", []policyObject{managementPolicy("nas-lan")}, "configured LAN zone"},
+		"SSH that the network forbids":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(sshPorts, nil)}, "do not allow", vpn},
+		"door of another network":       {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, [][3]string{{"443", "tcp", "1003"}})}, "the door", vpn},
+		"network the appliance lacks":   {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, door)}, "management policy", nil},
+		"listener of an absent network": {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnListener}, "zone of a network", nil},
+		"listener on 443 of a network":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnHTTPS}, "management port", vpn},
+		"network in the zone of the LAN": {"nas-lan", []policyObject{managementPolicy("nas-lan")}, "zone of its own",
+			map[string]firewallrule.Network{"vpn": {Zone: "nas-lan", ID: 2}}},
+		"management from public":      {"nas-lan", []policyObject{managementPolicy("public")}, "configured LAN zone", nil},
+		"management from a V2 zone":   {"nas-lan", []policyObject{managementPolicy(isolatedZone)}, "configured LAN zone", nil},
+		"management with a rich rule": {"nas-lan", []policyObject{richAdmin}, "rich rules", nil},
+		"isolated workload opens ssh": {"nas-lan", []policyObject{managementPolicy("nas-lan"), ssh}, "ssh or mDNS", nil},
+		"forward target is host ssh":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), forwardToSSH}, "ssh or mDNS", nil},
+		"portless rich rule to host":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), everyPort}, "ssh or mDNS", nil},
+		"rich rule to host mdns":      {"nas-lan", []policyObject{managementPolicy("nas-lan"), mdnsRule}, "ssh or mDNS", nil},
+		"LAN listener shadows http":   {"nas-lan", []policyObject{managementPolicy("nas-lan"), lanHTTP}, "management port", nil},
+		"manifest for another LAN":    {"office", []policyObject{managementPolicy("nas-lan")}, "configured LAN zone", nil},
 	} {
-		err := admitFirewall(admissionObjects(t, tc.policies...), tc.lan)
+		err := admitFirewall(admissionObjects(t, tc.policies...), tc.lan, tc.networks)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}

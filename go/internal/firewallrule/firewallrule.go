@@ -243,24 +243,24 @@ func AdmitAdmin(p Policy, lan string, ports []Port, forwards []Port, richRules i
 
 // AdmitOther checks every policy but the management one: it must be
 // evaluated after the management policy and must not redirect an appliance
-// port. A policy into the host must come from the protected LAN zone unless
-// its ingress is a V2 zone. What it opens toward the host (ordinary ports,
+// port. A policy into the host must come from the zone of a network of the
+// appliance unless its ingress is a V2 zone. What it opens toward the host (ordinary ports,
 // forward targets, rich-rule ports) must be hostSafe: an isolated workload
 // may reach Caddy for single sign-on, never ssh or mDNS.
 //
-// @ requires acc(forwards, 1/2) && acc(toHost, 1/2)
-// @ ensures acc(forwards, 1/2) && acc(toHost, 1/2)
+// @ requires acc(zones, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
+// @ ensures acc(zones, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
 // @ ensures err == nil ==> p.Priority > AdminPriority
 // @ ensures err == nil ==> forall k int :: { forwards[k] } 0 <= k && k < len(forwards) ==> !claimsPort(forwards[k])
-// @ ensures err == nil && p.Egress == HostZone && !V2ZoneSpec(p.Ingress) ==> p.Ingress == lan
+// @ ensures err == nil && p.Egress == HostZone && !V2ZoneSpec(p.Ingress) ==> exists k int :: { zones[k] } 0 <= k && k < len(zones) && zones[k] == p.Ingress
 // @ ensures err == nil && p.Egress == HostZone ==> forall k int :: { toHost[k] } 0 <= k && k < len(toHost) ==> hostSafe(p.Ingress, toHost[k])
 // @ decreases
-func AdmitOther(lan string, p Policy, forwards []Port, toHost []Port) (err error) {
+func AdmitOther(zones []string, p Policy, forwards []Port, toHost []Port) (err error) {
 	if p.Priority <= AdminPriority {
 		return errors.New("policy would be evaluated before the management policy")
 	}
-	if p.Egress == HostZone && !V2Zone(p.Ingress) && p.Ingress != lan {
-		return errors.New("host policy ingress differs from the protected LAN zone")
+	if p.Egress == HostZone && !V2Zone(p.Ingress) && !knownZone(zones, p.Ingress) {
+		return errors.New("host policy ingress is not the zone of a network of the appliance")
 	}
 	// @ invariant 0 <= k && k <= len(forwards)
 	// @ invariant acc(forwards, 1/2)

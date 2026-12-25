@@ -46,6 +46,8 @@ cases=(
   'tests/nixos/invalid/trusted-loopback.nix|nas.trustedInterfaces must contain real non-loopback interface names.'
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
   'tests/nixos/invalid/account-in-application-ids.nix|User and group IDs from 889192448 to 1879048191 belong to the containers of applications.'
+  'tests/nixos/invalid/overlay-on-trusted-interface.nix|Each of nas.networking.overlays needs an interface of its own'
+  'tests/nixos/invalid/overlay-without-firewall.nix|nas.networking.overlays needs nas.networking.firewall.enable'
   'tests/nixos/invalid/zfs-dataset-root.nix|nas.zfsDataset must be a child dataset of nas.zfsPool'
   'tests/nixos/invalid/existing-dataset-managed.nix|nas.existingDatasets takes datasets of nas.zfsPool outside nas.zfsDataset.'
   'tests/nixos/invalid/existing-dataset-overlap.nix|A dataset in nas.existingDatasets is listed twice or lies below another one'
@@ -69,6 +71,7 @@ valid_cases=(
   tests/nixos/valid/security-boundaries.nix
   tests/nixos/valid/cloud-sync.nix
   tests/nixos/valid/existing-datasets.nix
+  tests/nixos/valid/overlays.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

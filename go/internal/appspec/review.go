@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
@@ -36,6 +37,7 @@ func reviewExposure(service object, add addFact) {
 	routes := service["routes"].(object)
 	for _, name := range slices.Sorted(maps.Keys(routes)) {
 		route := routes[name].(object)
+		reviewNetworks(route, exposureText(route["exposure"].(object)), add)
 		switch route["auth"].(object)["mode"] {
 		case "public":
 			add("public-route", "Everyone who can reach the NAS can open %s without signing in.", exposureText(route["exposure"].(object)))
@@ -54,7 +56,19 @@ func reviewExposure(service object, add addFact) {
 		if exposure["port"] == nil {
 			port = fmt.Sprintf("%v-%v", exposure["start"], exposure["end"])
 		}
-		add("open-port", "Port %s/%s is open to the local network without the sign-in of the NAS.", port, listener["protocol"])
+		reviewNetworks(listener, fmt.Sprintf("Port %s/%s", port, listener["protocol"]), add)
+		if slices.Contains(stringItems(listener, "networks"), appmodel.LAN) {
+			add("open-port", "Port %s/%s is open to the local network without the sign-in of the NAS.", port, listener["protocol"])
+		}
+	}
+}
+
+// reviewNetworks names what is published beyond the local network.
+func reviewNetworks(published object, what string, add addFact) {
+	for _, network := range stringItems(published, "networks") {
+		if network != appmodel.LAN {
+			add("network", "%s can be reached from the network %s.", what, network)
+		}
 	}
 }
 

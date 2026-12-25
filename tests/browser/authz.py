@@ -706,6 +706,19 @@ def fetch_request(
     )
 
 
+def delete_own_file(driver: webdriver.Chrome, path: str) -> dict[str, Any]:
+    # CopyParty can lose the reload that a new user causes. It then serves the
+    # volume of that user but refuses to delete there until its next scan
+    # (re-maxage, 300 seconds). Nine refusals in two minutes ban the address.
+    deadline = time.monotonic() + 330
+    while True:
+        deleted = fetch_request(driver, path, "DELETE")
+        if int(deleted.get("status", 0)) != 403 or time.monotonic() >= deadline:
+            return deleted
+        print("CopyParty does not know the volume of the user for deletions yet", flush=True)
+        time.sleep(30)
+
+
 def verify_personal_file_operations(driver: webdriver.Chrome, username: str) -> None:
     path = f"/shares/users/{urllib.parse.quote(username, safe='')}/browser-e2e.html"
     content = f"<p>browser-e2e-{username}</p>"
@@ -717,7 +730,7 @@ def verify_personal_file_operations(driver: webdriver.Chrome, username: str) -> 
         raise RuntimeError(f"personal file download failed: {downloaded!r}")
     if (downloaded.get("contentType") or "").partition(";")[0].lower() != "text/plain":
         raise RuntimeError(f"personal HTML must be served as plain text: {downloaded!r}")
-    deleted = fetch_request(driver, path, "DELETE")
+    deleted = delete_own_file(driver, path)
     if int(deleted.get("status", 0)) not in {200, 202, 204}:
         raise RuntimeError(f"personal file deletion failed: {deleted!r}")
 
@@ -874,7 +887,7 @@ def verify_copy_party_user_isolation(
             downloaded = fetch_request(driver, path, "GET")
             if int(downloaded.get("status", 0)) != 200 or downloaded.get("body") != contents[username]:
                 raise RuntimeError(f"personal isolation sentinel changed for {username}: {downloaded!r}")
-            deleted = fetch_request(driver, path, "DELETE")
+            deleted = delete_own_file(driver, path)
             if int(deleted.get("status", 0)) not in {200, 202, 204}:
                 raise RuntimeError(f"personal isolation sentinel deletion failed for {username}: {deleted!r}")
         finally:

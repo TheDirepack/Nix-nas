@@ -111,20 +111,20 @@ func TestAdmitAdmin(t *testing.T) {
 
 func TestAdmitOther(t *testing.T) {
 	listener := Policy{Name: "nv2i0", Target: "DROP", Priority: -50, Ingress: "nas-lan", Egress: HostZone}
-	if err := AdmitOther("nas-lan", listener, []Port{{8080, 8080, "tcp"}}, []Port{{8081, 8081, "tcp"}}); err != nil {
+	if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, listener, []Port{{8080, 8080, "tcp"}}, []Port{{8081, 8081, "tcp"}}); err != nil {
 		t.Fatal(err)
 	}
 	isolated := Policy{Name: "nv2h0", Target: "DROP", Priority: -50, Ingress: "nv2z0123456789ab", Egress: HostZone}
-	if err := AdmitOther("nas-lan", isolated, nil, []Port{{8080, 8080, "tcp"}, {8080, 8080, "udp"}}); err != nil {
+	if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, isolated, nil, []Port{{8080, 8080, "tcp"}, {8080, 8080, "udp"}}); err != nil {
 		t.Fatal(err)
 	}
 	// An isolated workload may reach Caddy for single sign-on.
-	if err := AdmitOther("nas-lan", isolated, []Port{{8443, 8443, "tcp"}}, []Port{{80, 80, "tcp"}, {443, 443, "tcp"}, {443, 443, "udp"}}); err != nil {
+	if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, isolated, []Port{{8443, 8443, "tcp"}}, []Port{{80, 80, "tcp"}, {443, 443, "tcp"}, {443, 443, "udp"}}); err != nil {
 		t.Fatal(err)
 	}
 	// Ports inside a workload zone are the workload's own, not the appliance's.
 	route := Policy{Name: "nv2r0", Target: "DROP", Priority: -50, Ingress: HostZone, Egress: "nv2z0123456789ab"}
-	if err := AdmitOther("nas-lan", route, nil, []Port{{443, 443, "tcp"}, {1, 65535, "tcp"}}); err != nil {
+	if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, route, nil, []Port{{443, 443, "tcp"}, {1, 65535, "tcp"}}); err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
@@ -146,7 +146,7 @@ func TestAdmitOther(t *testing.T) {
 		"listener opens host http":        {listener, nil, []Port{{80, 80, "tcp"}}},
 		"host quic":                       {listener, nil, []Port{{443, 443, "udp"}}},
 	} {
-		if err := AdmitOther("nas-lan", tc.p, tc.forwards, tc.toHost); err == nil {
+		if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, tc.p, tc.forwards, tc.toHost); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

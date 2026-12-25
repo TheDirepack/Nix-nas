@@ -112,6 +112,7 @@ func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	flags.StringVar(&host.Offline, "firewall-offline-cmd", "firewall-offline-cmd", "firewall-offline-cmd executable")
 	flags.StringVar(&host.Config, "config-root", "", "firewalld's system configuration directory")
 	lan := flags.String("lan-zone", "", "firewalld zone of the trusted LAN that the management policy admits")
+	inventory := flags.String("platform", "", "platform inventory of the appliance, which names its networks beside the LAN")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -120,10 +121,18 @@ func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	}
 	host.Config = filepath.Clean(host.Config)
 	if *path == "" || host.Client == "" || host.Offline == "" || !filepath.IsAbs(host.Config) || *lan == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE --lan-zone ZONE --config-root DIRECTORY [--firewall-cmd FILE] [--firewall-offline-cmd FILE]")
+		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE --lan-zone ZONE --config-root DIRECTORY [--platform FILE] [--firewall-cmd FILE] [--firewall-offline-cmd FILE]")
 		return 2
 	}
-	result, err := firewalld.Reconcile(ctx, *path, *lan, host)
+	var base platform.Inventory
+	var err error
+	if *inventory != "" {
+		base, err = platform.LoadBase(*inventory)
+	}
+	var result map[string]any
+	if err == nil {
+		result, err = firewalld.Reconcile(ctx, *path, *lan, base.Networks, host)
+	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}
