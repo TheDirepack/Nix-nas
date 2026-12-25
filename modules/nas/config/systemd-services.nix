@@ -596,7 +596,11 @@ in
       ];
     };
 
-    sanoid.onFailure = failureAlert;
+    sanoid = {
+      onFailure = failureAlert;
+      # The snapshot check must wait until the snapshots exist.
+      serviceConfig.Type = "oneshot";
+    };
     zfs-scrub.onFailure = failureAlert;
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
