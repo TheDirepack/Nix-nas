@@ -41,6 +41,8 @@ let
       RestartSec = "10s";
       RestartSteps = 6;
       RestartMaxDelaySec = "10min";
+      # The lock stops an attempt that still runs. That is no failure.
+      SuccessExitStatus = "SIGTERM";
     };
   };
 
@@ -86,8 +88,9 @@ in
           serviceConfig.CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_NET_RAW" ];
         }
       ];
-      # A retry must not outlive the unlocked state.
+      # Neither an attempt nor a waiting start may outlive the unlocked state.
       systemd.services.tailscaled-autoconnect = lib.mkMerge [ enrolment { partOf = [ "tailscaled.service" ]; } ];
+      systemd.services.tailscaled-set = lib.mkMerge [ enrolment { partOf = [ "tailscaled.service" ]; } ];
     })
 
     (lib.mkIf netbird.enable {
