@@ -412,6 +412,8 @@ services:
 
 `stateClass` is `authoritative`, `derived`, `cache` or `ephemeral`. The last two are not backed up. `backup.consistency` is `filesystem`, `zfs-snapshot`, `native-dump` or `none`; Restic reads the compiled list. CopyParty can show a resource, and keeps its own access rules.
 
+The compiled list names for each resource the containers that write it (`writers`) with their images. The recovery set adds the build of each image. `nas-v2 control restore-data` compares both with the applied state (`restorerule`, `appbackup.Restore`) and moves `path` and `dataset` of the resource to a new place.
+
 Paths of the appliance and of the system, such as `/etc`, `/nix`, `/run` and the control plane, cannot be attached.
 
 ## 10. Credentials
@@ -425,7 +427,7 @@ credentials:
     required: true
 ```
 
-A service gets a credential as a file or as an environment file.
+A service gets a credential as a file or as an environment file. Its unit has an `AssertFileNotEmpty=` for each required one, so it does not start with a missing or empty file. The unit is skipped, not failed, while the NAS is locked. `nas-v2 control status` names the credential in `problems` and never reads its content; `nas-doctor` and Cockpit show that text.
 
 `files` holds small configuration files without secrets, with their content in the document. V2 writes them into the generation and mounts them read-only.
 

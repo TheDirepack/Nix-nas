@@ -89,6 +89,8 @@ A failed browser run leaves its report, traces, serial console and `guest-diagno
 
 The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running.
 
+The fixture `vm-oci-probe` in `guest-test.sh` covers what can go wrong with the data of an application: a container killed during WAL writes, a missing and an empty credential, a backup of the live database that another image wrote, a restore killed after its copy, and a failed update. A killed container is a crash of processes. No test cuts the power.
+
 ## Hardware
 
 [External validation](external-validation.md) has the drills that need real disks, a second machine or a real backup target.

@@ -51,7 +51,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `inputrule` | names, numbers, hosts and image references from outside, and the names and size of the desired-state files |
 | `identityrule` | changes in Authentik and Syncthing, who may use the root session of Cockpit, and what an outage of Authentik keeps open |
 | `setuprule`, `storageplanrule`, `firststartrule` | disks, setup steps, resume and recovery |
-| `staterule`, `restorerule` | members of a state bundle and its restore |
+| `staterule`, `restorerule` | members of a state bundle and its restore; the version of restored application data and which data is in use |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
@@ -86,13 +86,13 @@ These packages take facts and return a decision. They do no I/O. Another package
 
 | Workflow | Purpose |
 |---|---|
-| `appbackup` | Backup list, preparation, clean-up, recovery set and check |
+| `appbackup` | Backup list, preparation, clean-up, recovery set, check, and the copy of a data restore |
 | `projection` | All files of one generation, and their check by the native tools |
 | `reconcile` | Moves systemd from one generation to the next, and back |
 | `guard` | Rollback of a change that is not confirmed in time |
 | `history`, `editor` | Git history of the desired state; edits with a revision |
 | `apply` | Compiles and publishes a generation |
-| `control` | Status and control of the applications |
+| `control` | Status and control of the applications, and the restore of their data |
 
 An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 
