@@ -154,6 +154,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.
 - The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.
 - The daily snapshot check first takes the snapshots that are due, and looks at the NAS dataset only. It sent an alert after a time off, and for months after a new application volume, which has no yearly snapshot yet.
 - Cockpit refuses a disabled account at the first request, not up to one minute later.

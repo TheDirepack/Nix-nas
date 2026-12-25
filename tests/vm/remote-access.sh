@@ -149,12 +149,14 @@ YAML
 
   # The other device of each VPN.
   install -d -m 0700 "$work/peer-tailscale" "$work/peer-netbird"
-  serve peer-tailscale --setenv=TS_DISABLE_PORTMAPPER=true "$(command -v tailscaled)" --tun=vmtailscale \
-    --statedir="$work/peer-tailscale" --socket="$work/peer-tailscale.sock" --port=41642
-  serve peer-netbird --setenv=NB_STATE_DIR="$work/peer-netbird" --setenv=NB_CONFIG="$work/peer-netbird/config.json" \
+  serve peer-tailscale --setenv=TS_DISABLE_PORTMAPPER=true --setenv=TS_NO_LOGS_NO_SUPPORT=true \
+    "$(command -v tailscaled)" --tun=vmtailscale --statedir="$work/peer-tailscale" --socket="$work/peer-tailscale.sock" --port=41642
+  # The program sets the socket of the NAS unless the environment has another.
+  serve peer-netbird --setenv=NB_DAEMON_ADDR="unix://$work/peer-netbird.sock" \
+    --setenv=NB_STATE_DIR="$work/peer-netbird" --setenv=NB_CONFIG="$work/peer-netbird/config.json" \
     --setenv=NB_INTERFACE_NAME=vmnetbird --setenv=NB_WIREGUARD_PORT=51821 --setenv=NB_LOG_FILE=console \
     --setenv=NB_WG_KERNEL_DISABLED=true --setenv=NB_DISABLE_NAT_MAPPER=true \
-    "$(command -v netbird)" service run --daemon-addr "unix://$work/peer-netbird.sock"
+    "$(command -v netbird)" service run
   wait_until "the second Tailscale device does not start" test -S "$work/peer-tailscale.sock"
   wait_until "the second NetBird device does not start" test -S "$work/peer-netbird.sock"
   timeout 60 ip netns exec "$space" tailscale --socket="$work/peer-tailscale.sock" up --hostname=vm-peer \
