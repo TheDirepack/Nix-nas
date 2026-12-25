@@ -16,6 +16,7 @@ baseline internal/healthrule 9
 baseline internal/hostfs 20
 baseline internal/identityplan 32
 baseline internal/identityrule 32
+baseline internal/installrule 45
 baseline internal/keepass 202
 baseline internal/lineio 24
 baseline internal/nassecrets 209
@@ -56,6 +57,7 @@ negative internal/hostfs 90
 negative internal/identityplan 643
 negative internal/identityrule 408
 negative internal/inputrule 313
+negative internal/installrule 330
 negative internal/keepass 152
 negative internal/lineio 64
 negative internal/nassecrets 479
