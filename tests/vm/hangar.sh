@@ -40,13 +40,16 @@ page_writes() {
 }
 repository() { restic --no-cache -r "$1" --password-file "$repos/$2.key" "${@:3}"; }
 serve_offsite() {
-  systemctl is-active --quiet vm-offsite.service || systemd-run --quiet --collect --unit=vm-offsite \
-    "$(command -v rclone)" serve webdav --addr 127.0.0.1:18081 --user vm --pass "$(cat "$work/offsite-pass")" /tank/vm-hangar/offsite
+  # systemd logs the command line of a transient unit, so no password there.
+  systemctl is-active --quiet vm-offsite.service || RCLONE_PASS=$(cat "$work/offsite-pass") systemd-run --quiet --collect \
+    --unit=vm-offsite --setenv=RCLONE_PASS "$(command -v rclone)" serve webdav --addr 127.0.0.1:18081 --user vm /tank/vm-hangar/offsite
   wait_until "the second place does not answer" curl --silent --output /dev/null http://127.0.0.1:18081/
 }
 # No output of a job may hold a password.
 no_secret_leaked() {
-  ! journalctl -b --no-pager | grep -F -f "$work/passwords" >/dev/null || fail "a password is in the journal"
+  local writers
+  writers=$(journalctl -b --no-pager -o short | grep -F -f "$work/passwords" | awk '{ print $5 }' | sort -u || true)
+  [[ -z "$writers" ]] || fail "a password is in the journal, written by $writers"
   ! grep -rqF -f "$work/passwords" /etc/hangar/jobs "$units" /var/lib/hangar /run/nas-control 2>/dev/null ||
     fail "a password is in a plain file"
 }
