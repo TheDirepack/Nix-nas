@@ -3,6 +3,7 @@ package appbackup
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"os/exec"
@@ -29,7 +30,11 @@ func inMountNamespace(t *testing.T) bool {
 		}
 		return true
 	}
-	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v") // #nosec G204 G702 -- the test itself
+	arguments := []string{"-test.run=^" + t.Name() + "$", "-test.v"}
+	if directory := flag.Lookup("test.gocoverdir").Value.String(); directory != "" {
+		arguments = append(arguments, "-test.gocoverdir="+directory)
+	}
+	command := exec.CommandContext(t.Context(), os.Args[0], arguments...) // #nosec G204 G702 -- the test itself
 	command.Env = append(os.Environ(), treeTestChild+"=1")
 	command.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}},
