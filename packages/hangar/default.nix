@@ -1,5 +1,5 @@
-# Hangar, a Cockpit page and a runner for Restic. This is a modified version:
-# each change is a patch in ./patches. See docs/development/adr-0007-hangar.md.
+# Hangar, a Cockpit page and a runner for Restic. This builds our fork.
+# See docs/development/adr-0007-hangar.md.
 { lib
 , stdenvNoCC
 , fetchFromGitHub
@@ -14,25 +14,21 @@
 
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
-  version = "1.0.10";
+  version = "1.0.10-nas.1";
 
   src = fetchFromGitHub {
-    owner = "ismetozalp";
+    owner = "TheDirepack";
     repo = "hangar";
     tag = "v${final.version}";
-    hash = "sha256-/KUx5babcM+PxmU+T9d3whymoBh4xHCpjnJAiuDXvKU=";
+    hash = "sha256-lDekmwKpc8mDfZlPiprYMIiWuccmIaTnT/syBgQkUso=";
   };
-
-  # All of them, in the order of their numbers.
-  patches = map (name: ./patches + "/${name}")
-    (lib.filter (lib.hasSuffix ".patch") (lib.attrNames (builtins.readDir ./patches)));
 
   # The runner has the shebang of the store.
   buildInputs = [ python3 ];
   nativeCheckInputs = [ git nodejs python3 util-linux ];
   dontBuild = true;
 
-  # The tests of upstream and of the patches. Those that need a network, Podman,
+  # The tests of upstream and of the fork. Those that need a network, Podman,
   # libvirt or a repository are not among them.
   doCheck = true;
   checkPhase = ''
@@ -58,8 +54,8 @@ stdenvNoCC.mkDerivation (final: {
     install -Dm 0555 libexec/hangar-run $out/libexec/hangar-run
     install -m 0444 LICENSE README.md $out/share/doc/hangar/
     cat > $out/share/doc/hangar/MODIFICATIONS <<EOF
-    This is Hangar ${final.version} with changes of the Nix-nas project:
-    $(sed -n 's/^Subject: \[PATCH\] /- /p' $patches)
+    This is a modified version of Hangar 1.0.10, https://github.com/ismetozalp/hangar
+    The changes: https://github.com/TheDirepack/hangar/compare/v1.0.10...v${final.version}
     EOF
     runHook postInstall
   '';
@@ -69,7 +65,7 @@ stdenvNoCC.mkDerivation (final: {
 
   meta = {
     description = "Cockpit page for Restic backups, modified for Nix-nas";
-    homepage = "https://github.com/ismetozalp/hangar";
+    homepage = "https://github.com/TheDirepack/hangar";
     license = lib.licenses.asl20;
     platforms = lib.platforms.linux;
   };

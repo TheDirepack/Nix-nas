@@ -18,10 +18,12 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.0.10 from `packages/hangar`, with the patches in
-`packages/hangar/patches`. Each patch stands alone, so that it can be offered
-upstream or become a commit of a fork. The build runs the unit and integration
-tests of upstream and of the patches. This is an exception to the rule that
+ship version 1.0.10 from the branch `nix-nas` of our fork,
+[TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
+`packages/hangar`. Each change is one commit. Corrections of general use are offered
+upstream: [#5](https://github.com/ismetozalp/hangar/pull/5) and
+[#6](https://github.com/ismetozalp/hangar/pull/6). The build runs the unit and
+integration tests of upstream and of the fork. This is an exception to the rule that
 [upstream packages stay unmodified](dependencies.md#upstream-packages-stay-unmodified).
 
 **The NAS owns what surrounds a run**, in `modules/nas/config/backup.nix`:
@@ -40,7 +42,7 @@ ZFS snapshots and replication stay separate. They answer other failures.
 
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
-directory, and a patch changes one constant of Hangar. Making the system directory
+directory, and the fork changes one constant of Hangar. Making the system directory
 writable was the alternative. It would let any program replace a unit of Nix, and
 each system switch would compare and stop units that it does not know. With the
 directory of its own, a switch leaves the jobs alone, and a unit there is started
@@ -61,7 +63,7 @@ the main vault or its password. While the NAS is locked, an empty read-only tmpf
 lies there. What the service admits is the proved rule `backuprule` (GOBRA-BKP-07).
 
 **Installation, update and recovery of Hangar are off.** Nix installs the tools.
-Patches remove the entry points and keep the code, so that merges from upstream stay
+Commits of the fork remove the entry points and keep the code, so that merges from upstream stay
 easy.
 
 Rescue images with ReaR are disabled for now. If they are taken up later, start from
@@ -73,7 +75,7 @@ imported and left out of the layout.
 
 - An administrator adds a backup in the browser, to any place that Restic or rclone
   can reach.
-- We maintain the patches. A new version of Hangar needs a rebase, its tests, and a
+- We maintain the fork. A new version of Hangar needs a rebase, its tests, and a
   look at the unit text and the state file, which `backup.nix` and `backupstatus`
   read.
 - The hooks of a job are commands of `root`, and the page needs `unsafe-eval` in its
