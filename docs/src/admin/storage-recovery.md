@@ -21,6 +21,8 @@ For an existing pool, follow [Use an existing ZFS pool](existing-pool.md) rather
 
 ## Recovery
 
+To replace a failed disk or add one, see [Replace, add, and test disks](disks.md).
+
 For pool import, encrypted-storage recovery, boot-device replacement, KeePass restore, Authentik restore, Syncoid replicas, Restic recovery, and post-restore verification, follow the [Recovery runbook](../reference/project-RECOVERY.md).
 
 ## Recover missing setup evidence

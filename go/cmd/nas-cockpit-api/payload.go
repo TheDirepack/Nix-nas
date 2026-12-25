@@ -207,11 +207,15 @@ type replacePayload struct {
 }
 type removePayload struct{ revision, application string }
 type splitPayload struct{ revision string }
+type disksPayload struct{ request string }
+type diskPayload struct{ path string }
 
 func (modePayload) isPayload()    {}
 func (replacePayload) isPayload() {}
 func (removePayload) isPayload()  {}
 func (splitPayload) isPayload()   {}
+func (disksPayload) isPayload()   {}
+func (diskPayload) isPayload()    {}
 
 // @ ensures err == nil ==> typeOf(res) == type[modePayload]
 func parseServicesMode(input io.Reader) (res payload, err error) {
@@ -284,13 +288,36 @@ func parseServicesSplit(input io.Reader) (res payload, err error) {
 	return splitPayload{revision}, err
 }
 
+// @ ensures err == nil ==> typeOf(res) == type[disksPayload]
+func parseDisks(input io.Reader) (res payload, err error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	request, ok := o.field("request")
+	if !ok || request[0] != '{' {
+		return nil, errors.New("request must be an object")
+	}
+	return disksPayload{string(request)}, nil
+}
+
+// @ ensures err == nil ==> typeOf(res) == type[diskPayload]
+func parseDisk(input io.Reader) (res payload, err error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	path, err := o.requiredString("disk", 1024)
+	return diskPayload{path}, err
+}
+
 /*@
 // admits ties each action to the one payload that its handler takes.
 ghost
 pure
 decreases
 func admits(name string, request payload) bool {
-	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document") ? typeOf(request) == type[emptyPayload] :
+	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks") ? typeOf(request) == type[emptyPayload] :
 		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
@@ -299,6 +326,8 @@ func admits(name string, request payload) bool {
 		(name == "services-replace" || name == "services-review") ? typeOf(request) == type[replacePayload] :
 		name == "services-remove" ? typeOf(request) == type[removePayload] :
 		name == "services-split" ? typeOf(request) == type[splitPayload] :
+		(name == "disks-review" || name == "disks-change") ? typeOf(request) == type[disksPayload] :
+		name == "disks-stop-test" ? typeOf(request) == type[diskPayload] :
 		name == "serve" && typeOf(request) == type[socketPayload]
 }
 @*/
@@ -329,6 +358,10 @@ func parseRequest(name string, args []string, stdin io.Reader) (res payload, err
 		return parseServicesRemove(stdin)
 	case "services-split":
 		return parseServicesSplit(stdin)
+	case "disks-review", "disks-change":
+		return parseDisks(stdin)
+	case "disks-stop-test":
+		return parseDisk(stdin)
 	}
 	return emptyPayload{}, nil
 }

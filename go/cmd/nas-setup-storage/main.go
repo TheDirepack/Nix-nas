@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
+	"github.com/TheDirepack/Nix-nas/go/internal/diskcheck"
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -59,20 +60,20 @@ type host interface {
 	run(stdin *secret.Payload, name string, args ...string) (output []byte, err error)
 
 	// @ preserves Mem()
-	// @ requires acc(Readable(disks), _)
-	// @ ensures acc(Readable(disks), _)
+	// @ requires acc(diskcheck.Readable(disks), _)
+	// @ ensures acc(diskcheck.Readable(disks), _)
 	// @ ensures err == nil ==> Checked(disks)
 	verify(disks []device) (err error)
 
 	// @ preserves Mem()
 	// @ requires 0 <= index && index < len(disks)
-	// @ requires acc(Readable(disks), _)
+	// @ requires acc(diskcheck.Readable(disks), _)
 	// @ requires Checked(disks)
 	wipe(disks []device, index int) error
 
 	// @ preserves Mem()
 	// @ requires len(disks) > 0
-	// @ requires acc(Readable(disks), _)
+	// @ requires acc(diskcheck.Readable(disks), _)
 	// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 	// @ requires Checked(disks)
 	create(options []string, disks []device) error
@@ -84,19 +85,14 @@ type osHost struct{}
 pred (h osHost) Mem() { true }
 
 pred (h osHost) Checked(disks []device) {
-	checkedUpTo(disks, len(disks))
-}
-
-// Readable is shared, read-only access to a device list.
-pred Readable(disks []device) {
-	forall i int :: { &disks[i] } 0 <= i && i < len(disks) ==> acc(&disks[i], _)
+	diskcheck.CheckedUpTo(disks, len(disks))
 }
 
 ghost
-requires acc(Readable(disks), _) && 0 <= i && i < len(disks)
+requires acc(diskcheck.Readable(disks), _) && 0 <= i && i < len(disks)
 decreases
 pure func pathAt(disks []device, i int) string {
-	return unfolding acc(Readable(disks), _) in disks[i].Path
+	return unfolding acc(diskcheck.Readable(disks), _) in disks[i].Path
 }
 
 osHost implements host
@@ -112,11 +108,11 @@ func (h osHost) run(stdin *secret.Payload, name string, args ...string) (output 
 }
 
 // @ preserves h.Mem()
-// @ requires acc(Readable(disks), _)
-// @ ensures acc(Readable(disks), _)
+// @ requires acc(diskcheck.Readable(disks), _)
+// @ ensures acc(diskcheck.Readable(disks), _)
 // @ ensures err == nil ==> h.Checked(disks)
 func (h osHost) verify(disks []device) (err error) {
-	err = verifyDevices(disks)
+	err = diskcheck.Verify(disks)
 	// @ ghost if err == nil {
 	// @     fold h.Checked(disks)
 	// @ }
@@ -125,17 +121,17 @@ func (h osHost) verify(disks []device) (err error) {
 
 // @ preserves h.Mem()
 // @ requires 0 <= index && index < len(disks)
-// @ requires acc(Readable(disks), _)
+// @ requires acc(diskcheck.Readable(disks), _)
 // @ requires h.Checked(disks)
 func (h osHost) wipe(disks []device, index int) error {
-	// @ unfold acc(Readable(disks), _)
+	// @ unfold acc(diskcheck.Readable(disks), _)
 	_, err := command(nil, "wipefs", []string{"--all", "--", disks[index].Path})
 	return err
 }
 
 // @ preserves h.Mem()
 // @ requires len(disks) > 0
-// @ requires acc(Readable(disks), _)
+// @ requires acc(diskcheck.Readable(disks), _)
 // @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 // @ requires h.Checked(disks)
 func (h osHost) create(options []string, disks []device) error {
@@ -146,9 +142,9 @@ func (h osHost) create(options []string, disks []device) error {
 // createArgs is "create", the options, then exactly the paths of disks.
 //
 // @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
-// @ requires acc(Readable(disks), _)
+// @ requires acc(diskcheck.Readable(disks), _)
 // @ ensures forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
-// @ ensures acc(Readable(disks), _)
+// @ ensures acc(diskcheck.Readable(disks), _)
 // @ ensures forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i])
 // @ ensures len(args) == 1+len(options)+len(disks) && args[0] == "create"
 // @ ensures forall i int :: { &args[i] } 1+len(options) <= i && i < len(args) ==> args[i] == pathAt(disks, i-1-len(options))
@@ -167,7 +163,7 @@ func createArgs(options []string, disks []device) (args []string) {
 		args[1+oi] = options[oi]
 	}
 	// @ invariant forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
-	// @ invariant acc(Readable(disks), _)
+	// @ invariant acc(diskcheck.Readable(disks), _)
 	// @ invariant len(args) == first+len(disks) && first == 1+len(options)
 	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i])
 	// @ invariant args[0] == "create"
@@ -176,7 +172,7 @@ func createArgs(options []string, disks []device) (args []string) {
 	// @ decreases len(disks) - di
 	for di := 0; di < len(disks); di++ {
 		// @ ghost path := pathAt(disks, di)
-		// @ unfold acc(Readable(disks), _)
+		// @ unfold acc(diskcheck.Readable(disks), _)
 		args[first+di] = disks[di].Path
 		// @ assert args[first+di] == path
 	}
@@ -225,7 +221,7 @@ func cleanUnder(path, prefix string) (res bool) {
 // @ ensures err == nil && len(p.Devices) == 0 ==> !p.WipeDevices && p.Topology == "" && p.Ashift == 0
 // @ ensures err == nil && len(p.Devices) > 0 ==> 9 <= p.Ashift && p.Ashift <= 16
 // @ ensures err == nil && len(p.Devices) > 0 ==> (p.Topology == "single" ==> len(p.Devices) == 1)
-// @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !virtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+// @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !diskcheck.VirtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
 // @ ensures err == nil ==> forall i, j int :: { &p.Devices[i], &p.Devices[j] } 0 <= j && j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 func (p plan) validate() (err error) {
 	if len(p.Devices) == 0 {
@@ -240,12 +236,12 @@ func (p plan) validate() (err error) {
 	}
 	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
 	// @ invariant 0 <= di && di <= len(p.Devices)
-	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < di ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !virtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < di ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !diskcheck.VirtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
 	// @ invariant forall i, j int :: { &p.Devices[i], &p.Devices[j] } 0 <= j && j < i && i < di ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 	// @ decreases len(p.Devices) - di
 	for di := 0; di < len(p.Devices); di++ {
 		disk := p.Devices[di]
-		if !cleanUnder(disk.Path, "/dev/") || !cleanUnder(disk.SysPath, "/sys/devices/") || virtualDisk(disk) ||
+		if !cleanUnder(disk.Path, "/dev/") || !cleanUnder(disk.SysPath, "/sys/devices/") || diskcheck.VirtualDisk(disk) ||
 			disk.MajorMinor == "" || disk.DiskSeq == "" || disk.Size == "" {
 			return fmt.Errorf("invalid device identity for %q", disk.Path)
 		}
@@ -311,7 +307,7 @@ func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (out
 		return outcome, errors.New("managed pool presence changed after validation")
 	}
 	if len(p.Devices) != 0 {
-		// @ fold acc(Readable(p.Devices), _)
+		// @ fold acc(diskcheck.Readable(p.Devices), _)
 		if err := createPool(p, cfg.Pool, target); err != nil {
 			return outcome, err
 		}
@@ -369,12 +365,12 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 //
 // @ requires target != nil && target.Mem()
 // @ requires len(p.Devices) > 0
-// @ requires acc(Readable(p.Devices), _)
+// @ requires acc(diskcheck.Readable(p.Devices), _)
 // @ ensures target.Mem()
 func createPool(p plan, pool string, target host) error {
 	if p.WipeDevices {
 		// @ invariant target.Mem()
-		// @ invariant acc(Readable(p.Devices), _)
+		// @ invariant acc(diskcheck.Readable(p.Devices), _)
 		// @ invariant 0 <= di && di <= len(p.Devices)
 		// @ decreases len(p.Devices) - di
 		for di := 0; di < len(p.Devices); di++ {

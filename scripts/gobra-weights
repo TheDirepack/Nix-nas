@@ -10,6 +10,7 @@ internal/cloudsyncrule 15
 internal/cmdexec 438
 internal/cockpitapi 33
 internal/config 83
+internal/diskcheck 60
 internal/firewallrule 16
 internal/firststartrule 33
 internal/hardening 10

@@ -26,6 +26,7 @@
 - [CopyParty](admin/copyparty.md)
 - [Syncthing](admin/syncthing.md)
 - [Use an existing ZFS pool](admin/existing-pool.md)
+- [Replace, add, and test disks](admin/disks.md)
 - [Storage installation and recovery](admin/storage-recovery.md)
 - [Snapshots, replication, and backups](admin/backups.md)
 - [Cloud sync](admin/cloud-sync.md)

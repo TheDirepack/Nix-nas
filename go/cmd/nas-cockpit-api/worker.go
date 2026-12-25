@@ -58,6 +58,8 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 			return app.FirstStartStatus()
 		case "services-document":
 			return app.Services(cockpitapi.ServicesDocument())
+		case "disks":
+			return app.DisksOverview()
 		}
 	case jobPayload:
 		id, err := cockpitapi.NewJobID(p.id)
@@ -106,6 +108,17 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 	case splitPayload:
 		change, err := cockpitapi.ServicesSplit(p.revision)
 		return runServices(app, change, err)
+	case disksPayload:
+		change, err := cockpitapi.NewDisksRequest(p.request)
+		if err != nil {
+			return nil, err
+		}
+		if name == "disks-review" {
+			return app.DisksReview(change)
+		}
+		return app.DisksChange(change)
+	case diskPayload:
+		return app.DisksStopTest(p.path)
 	}
 	// @ assert false
 	return nil, errors.New("Unsupported worker action")

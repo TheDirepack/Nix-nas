@@ -52,6 +52,7 @@ let
       iproute2
       jq
       keepassxc
+      kmod
       nftables
       nodejs_26
       openssh

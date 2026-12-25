@@ -1,4 +1,6 @@
-package main
+// Package diskcheck proves that a disk is still the one that an administrator
+// confirmed, and that nothing uses it, right before its contents are destroyed.
+package diskcheck
 
 import (
 	"errors"
@@ -9,11 +11,19 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
+type device = setuprule.DeviceIdentity
+
 /*@
+// Readable is shared, read-only access to a device list.
+pred Readable(disks []device) {
+	forall i int :: { &disks[i] } 0 <= i && i < len(disks) ==> acc(&disks[i], _)
+}
+
 // diskChecked is evidence that disk was unclaimed, writable, conventional and
 // unchanged.
 pred diskChecked(disk device)
@@ -41,23 +51,23 @@ pure func diskAt(disks []device, i int) device {
 	return unfolding acc(Readable(disks), _) in disks[i]
 }
 
-// checkedUpTo holds the evidence for the first n disks.
-pred checkedUpTo(disks []device, n int) {
+// CheckedUpTo holds the evidence for the first n disks.
+pred CheckedUpTo(disks []device, n int) {
 	acc(Readable(disks), _) && 0 <= n && n <= len(disks) &&
-	(0 < n ==> checkedUpTo(disks, n-1) && diskChecked(diskAt(disks, n-1)))
+	(0 < n ==> CheckedUpTo(disks, n-1) && diskChecked(diskAt(disks, n-1)))
 }
 @*/
 
-// verifyDevices rechecks every device against its reviewed identity.
+// Verify rechecks every device against its reviewed identity.
 //
 // @ requires acc(Readable(disks), _)
 // @ ensures acc(Readable(disks), _)
-// @ ensures err == nil ==> checkedUpTo(disks, len(disks))
-func verifyDevices(disks []device) (err error) {
-	// @ fold checkedUpTo(disks, 0)
+// @ ensures err == nil ==> CheckedUpTo(disks, len(disks))
+func Verify(disks []device) (err error) {
+	// @ fold CheckedUpTo(disks, 0)
 	// @ invariant acc(Readable(disks), _)
 	// @ invariant 0 <= i && i <= len(disks)
-	// @ invariant checkedUpTo(disks, i)
+	// @ invariant CheckedUpTo(disks, i)
 	// @ decreases len(disks) - i
 	for i := 0; i < len(disks); i++ {
 		// @ ghost expected := diskAt(disks, i)
@@ -67,7 +77,7 @@ func verifyDevices(disks []device) (err error) {
 		if err := verifyDisk(disk); err != nil {
 			return fmt.Errorf("recheck storage device %s: %w", disk.Path, err)
 		}
-		// @ fold checkedUpTo(disks, i+1)
+		// @ fold CheckedUpTo(disks, i+1)
 	}
 	return nil
 }
@@ -263,12 +273,12 @@ func linkedNode(dir syspath.Abs, target string) (res syspath.Abs, err error) {
 	return dir.Join(name), nil
 }
 
-// virtualDisk reports a device whose contents live on another device, or an
+// VirtualDisk reports a device whose contents live on another device, or an
 // optical drive. Pools belong on the device below. Loop devices back tests.
 //
 // @ pure
 // @ decreases
-func virtualDisk(disk device) bool {
+func VirtualDisk(disk device) bool {
 	return strings.HasPrefix(disk.MajorMinor, "11:") ||
 		strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/") &&
 			!strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/loop")

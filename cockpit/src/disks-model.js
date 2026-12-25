@@ -1,0 +1,90 @@
+// Pure text and choices of the disks page.
+
+export function diskSize(bytes) {
+  if (!bytes) return "unknown size";
+  return bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
+export function diskName(disk) {
+  return disk.serial || disk.path.split("/").pop();
+}
+
+export function diskLabel(disk) {
+  return [diskName(disk), diskSize(disk.size), disk.model].filter(Boolean).join(", ");
+}
+
+const LAYOUTS = {
+  single: "Single disk",
+  mirror: "Mirror",
+  raidz1: "RAIDZ1",
+  raidz2: "RAIDZ2",
+  raidz3: "RAIDZ3",
+};
+const ROLES = {special: "metadata", dedup: "deduplication", logs: "write log"};
+
+export function groupTitle(group) {
+  const layout = LAYOUTS[group.layout] || group.name;
+  return ROLES[group.role] ? `${layout} for ${ROLES[group.role]}` : layout;
+}
+
+export function groupSafety(group) {
+  if (group.role === "logs") return "";
+  if (group.losses === 0) return "The pool is lost if one more disk fails.";
+  return group.losses === 1 ? "One more disk may fail." : `${group.losses} more disks may fail.`;
+}
+
+// The level and text of a member of a pool.
+export function memberState(member) {
+  if (member.leaving) return ["warning", "Being replaced"];
+  if (member.state !== "ONLINE") return ["failed", member.disk ? "Failed" : "Missing"];
+  if (member.disk?.health === "failing") return ["failed", "About to fail"];
+  if (member.errors > 0) return ["warning", `${member.errors} errors`];
+  return ["ok", "Works"];
+}
+
+export function testState(test) {
+  switch (test?.state) {
+    case "running":
+      return ["warning", `Testing: ${test.step || "starting"} ${test.percent}%`];
+    case "passed":
+      return ["ok", "Passed its test"];
+    case "failed":
+      return ["failed", `Failed its test: ${(test.notes || []).at(-1) || "no reason"}`];
+    case "stopped":
+      return ["neutral", "Test did not finish"];
+    default:
+      return ["neutral", "Not tested"];
+  }
+}
+
+export function taskText(pool) {
+  if (pool.task === "resilver") return `Copying data to a new disk: ${pool.percent}%`;
+  if (pool.task === "expansion") return `Moving data for a larger group: ${pool.percent}%`;
+  return "";
+}
+
+// A disk under test or in use cannot be chosen.
+export function usableDisks(overview) {
+  return (overview?.unused || []).filter((disk) => !disk.refusal && disk.test?.state !== "running");
+}
+
+// How many disks a new group needs at least.
+export const NEW_GROUPS = [
+  ["mirror", "Mirror", 2],
+  ["raidz1", "RAIDZ1", 3],
+  ["raidz2", "RAIDZ2", 4],
+  ["raidz3", "RAIDZ3", 5],
+  ["single", "Single disk", 1],
+];
+
+export function choiceComplete(action, layout, disks) {
+  if (action === "add") {
+    const least = NEW_GROUPS.find(([id]) => id === layout)?.[2] ?? Infinity;
+    return layout === "single" ? disks.length === 1 : disks.length >= least;
+  }
+  return disks.length === 1;
+}
+
+export function confirmed(plan, typed) {
+  return plan.erases.every((disk, index) => (typed[index] || "").trim() === disk.name);
+}

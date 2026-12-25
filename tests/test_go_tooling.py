@@ -298,8 +298,8 @@ class GoToolingTests(unittest.TestCase):
         self.assertEqual(
             disabled,
             {
-                "cmd/nas-setup-storage",
                 "cmd/nas-zfs",
+                "internal/diskcheck",
                 "internal/hostfs",
                 "internal/secret",
                 "internal/stateio",
@@ -536,7 +536,7 @@ class GoToolingTests(unittest.TestCase):
                 (imported, "\tres = 1\n", ""),
                 ("gobra-mod.json", '"project_root": "."', '"project_root": "./"'),
                 ("verification/stubs/errors/errors.gobra", "package errors", "package errors\nconst zz = 1"),
-                ("cmd/nas-setup-storage/devices.go", "return ", "return  "),
+                ("cmd/nas-setup-storage/main.go", "return ", "return  "),
             ):
                 with self.subTest(name=name, new=new):
                     edit(name, old, new)

@@ -114,7 +114,7 @@ func TestLayoutIsAsRedundantAsItsWeakestGroup(t *testing.T) {
 	const (
 		disk   = `"a":{"name":"a","vdev_type":"disk","path":"/dev/a"}`
 		mirror = `"mirror-0":{"vdev_type":"mirror","vdevs":{"b":{"vdev_type":"disk","path":"/dev/b"},"c":{"vdev_type":"disk","path":"/dev/c"}}}`
-		raidz  = `"raidz1-0":{"vdev_type":"raidz","vdevs":{"d":{"vdev_type":"disk","path":"/dev/d"},
+		raidz  = `"raidz1-0":{"name":"raidz1-0","vdev_type":"raidz","vdevs":{"d":{"vdev_type":"disk","path":"/dev/d"},
 			"spare-1":{"vdev_type":"spare","vdevs":{"e":{"vdev_type":"disk","path":"/dev/e"},"f":{"vdev_type":"disk","path":"/dev/f"}}}}}`
 	)
 	for _, test := range []struct {
@@ -124,13 +124,14 @@ func TestLayoutIsAsRedundantAsItsWeakestGroup(t *testing.T) {
 		{disk, "", Layout{storageplanrule.NoRedundancy, []string{"/dev/a"}}},
 		{mirror, "", Layout{storageplanrule.Mirror, []string{"/dev/b", "/dev/c"}}},
 		{raidz, "", Layout{storageplanrule.Parity, []string{"/dev/d", "/dev/e", "/dev/f"}}},
+		{`"draid1:1d:3c:0s-0":{"name":"draid1:1d:3c:0s-0","vdev_type":"draid","vdevs":{` + disk + `}}`, "", Layout{storageplanrule.Parity, []string{"/dev/a"}}},
 		{mirror + "," + disk, "", Layout{storageplanrule.NoRedundancy, []string{"/dev/a", "/dev/b", "/dev/c"}}},
 		{mirror, `,"special":{` + disk + `}`, Layout{storageplanrule.NoRedundancy, []string{"/dev/a", "/dev/b", "/dev/c"}}},
 		{mirror + `,"hole-1":{"vdev_type":"hole"}`, `,"logs":{` + disk + `}`, Layout{storageplanrule.Mirror, []string{"/dev/b", "/dev/c"}}},
 	} {
 		backend, asked := answering(Result{Stdout: status(test.groups, test.classes)}, nil)
 		got, err := backend.Layout("tank")
-		if err != nil || !reflect.DeepEqual(got, test.want) || (*asked)[0] != "zpool status -j tank" {
+		if err != nil || !reflect.DeepEqual(got, test.want) || (*asked)[0] != "zpool status -j --json-int tank" {
 			t.Errorf("%s: %+v, %v", test.groups, got, err)
 		}
 	}

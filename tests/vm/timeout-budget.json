@@ -56,7 +56,7 @@
       "id": "rollback",
       "label": "Cockpit ZFS rollback wrapper",
       "ordinaryWaits": 0,
-      "fixedSeconds": 60,
+      "fixedSeconds": 420,
       "timeoutKeys": []
     },
     {

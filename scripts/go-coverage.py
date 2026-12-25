@@ -81,6 +81,8 @@ FLOORS = {
     "internal/config": 67.0,
     "internal/control": 85.0,
     "internal/desiredstate": 77.0,
+    "internal/diskcheck": 60.0,
+    "internal/disks": 78.0,
     "internal/editor": 80.0,
     "internal/firewalld": 88.0,
     "internal/generation": 74.0,

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,10 +72,10 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 
 // storageOptions is what the storage page of the wizard offers.
 type storageOptions struct {
-	Devices     []blockDevice `json:"devices"`
-	Pool        PoolName      `json:"pool"`
-	Dataset     DatasetName   `json:"dataset"`
-	PoolPresent bool          `json:"poolPresent"`
+	Devices     []storage.Device `json:"devices"`
+	Pool        PoolName         `json:"pool"`
+	Dataset     DatasetName      `json:"dataset"`
+	PoolPresent bool             `json:"poolPresent"`
 	// Importable are the pools on the disks that are not imported. Only the one
 	// with the configured name can become the pool of the appliance.
 	Importable []storage.Importable `json:"importable"`
@@ -284,150 +283,10 @@ func (s *Setup) requireUsableDisks(topology string, devices []setuprule.DeviceId
 	return setupErrorf("The pool cannot be created: %s", storage.Explain(verdict))
 }
 
-type lsblkNode struct {
-	Path        string      `json:"path"`
-	IDLink      *string     `json:"id-link"`
-	MajMin      string      `json:"maj:min"`
-	Type        string      `json:"type"`
-	Mountpoints []*string   `json:"mountpoints"`
-	Size        *uint64     `json:"size"`
-	Model       *string     `json:"model"`
-	Serial      *string     `json:"serial"`
-	RO          bool        `json:"ro"`
-	Children    []lsblkNode `json:"children"`
-}
-
-type blockDevice struct {
-	Path string `json:"path"`
-	// StablePath names the disk by model and serial and survives a reboot; it
-	// is Path for a disk without such a name.
-	StablePath string  `json:"stablePath"`
-	Identity   string  `json:"identity"`
-	Type       string  `json:"type"`
-	Size       *uint64 `json:"size"`
-	Model      string  `json:"model"`
-	Serial     string  `json:"serial"`
-	Available  bool    `json:"available"`
-	// Refusal says why the storage backend cannot use the disk at all.
-	Refusal string `json:"refusal,omitempty"`
-}
-
-// storageDeviceInventory lists block devices and marks those that are in use:
-// mounted, swap, read-only, a live mapper/RAID holder, or the ancestor of
-// any of those.
-func (s *Setup) storageDeviceInventory() ([]blockDevice, error) {
-	rows, err := s.inventory()
+func (s *Setup) storageDeviceInventory() ([]storage.Device, error) {
+	rows, err := s.storage(true, s.Cfg.CommandTimeout).Devices(s.Cfg.SysBlockRoot)
 	if err != nil {
 		return nil, setupErrorf("Unable to validate storage device inventory: %v", err)
-	}
-	return rows, nil
-}
-
-func isMajorMinor(value string) bool {
-	colon := strings.IndexByte(value, ':')
-	if colon <= 0 || colon == len(value)-1 {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		if i != colon && (value[i] < '0' || value[i] > '9') {
-			return false
-		}
-	}
-	return true
-}
-
-func (s *Setup) inventory() ([]blockDevice, error) {
-	lsblk, err := s.runStorageHost([]string{"lsblk", "--json", "--bytes", "--paths", "--tree", "--output", "PATH,ID-LINK,MAJ:MIN,TYPE,MOUNTPOINTS,SIZE,MODEL,SERIAL,RO"}, RunOpts{}, "")
-	if err != nil {
-		return nil, err
-	}
-	var document struct {
-		BlockDevices []lsblkNode `json:"blockdevices"`
-	}
-	if err := decodeLenient([]byte(lsblk.Stdout), &document); err != nil {
-		return nil, err
-	}
-	if len(document.BlockDevices) == 0 {
-		return nil, errors.New("missing blockdevices")
-	}
-	swapOutput, err := s.runStorageHost([]string{"cat", "/proc/swaps"}, RunOpts{}, "")
-	if err != nil {
-		return nil, err
-	}
-	swapLines := strings.Split(swapOutput.Stdout, "\n")
-	if !strings.HasPrefix(swapLines[0], "Filename") {
-		return nil, errors.New("missing swap header")
-	}
-	swaps := map[string]bool{}
-	swapDevices := map[string]bool{}
-	for _, line := range swapLines[1:] {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			swaps[fields[0]] = true
-		}
-	}
-	for path := range swaps {
-		info, err := s.Stat(path)
-		// A deleted swap file, or a name that the kernel escaped, is not a device.
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if info.IsBlock {
-			swapDevices[storage.FormatNumber(info.Rdev)] = true
-		}
-	}
-	unsafe := map[string]bool{}
-	var rows []blockDevice
-	var visit func(node lsblkNode, parents []string, ancestorInUse bool) error
-	visit = func(node lsblkNode, parents []string, ancestorInUse bool) error {
-		if !isMajorMinor(node.MajMin) {
-			return errors.New("invalid device identity")
-		}
-		if node.Path == "" || node.Type == "" || node.Mountpoints == nil {
-			return errors.New("invalid device mount information")
-		}
-		chain := append(append([]string(nil), parents...), node.MajMin)
-		row := blockDevice{Path: node.Path, StablePath: node.Path, Identity: node.MajMin, Type: node.Type, Size: node.Size}
-		if node.IDLink != nil && *node.IDLink != "" {
-			row.StablePath = "/dev/disk/by-id/" + *node.IDLink
-		}
-		if node.Model != nil {
-			row.Model = *node.Model
-		}
-		if node.Serial != nil {
-			row.Serial = *node.Serial
-		}
-		rows = append(rows, row)
-		mounted := false
-		for _, mount := range node.Mountpoints {
-			mounted = mounted || (mount != nil && *mount != "")
-		}
-		inUse := ancestorInUse || mounted || swaps[node.Path] || swapDevices[node.MajMin] || node.RO ||
-			(node.Type != "disk" && node.Type != "part" && node.Type != "loop")
-		if inUse {
-			for _, item := range chain {
-				unsafe[item] = true
-			}
-		}
-		for _, child := range node.Children {
-			if err := visit(child, chain, inUse); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, root := range document.BlockDevices {
-		if err := visit(root, nil, false); err != nil {
-			return nil, err
-		}
-	}
-	for i := range rows {
-		rows[i].Available = !unsafe[rows[i].Identity]
-		// A disk whose zone model cannot be read is refused as unknown.
-		zones, _ := storage.ReadZones(s.Cfg.SysBlockRoot, rows[i].Identity)
-		rows[i].Refusal = storage.Explain(storageplanrule.AllowDisk(s.Cfg.StorageBackend, zones))
 	}
 	return rows, nil
 }
@@ -437,7 +296,7 @@ func (s *Setup) validateUnusedDevices(devices map[uint64]string, order []uint64)
 	if err != nil {
 		return err
 	}
-	inventory := map[string]blockDevice{}
+	inventory := map[string]storage.Device{}
 	for _, row := range rows {
 		inventory[row.Identity] = row
 	}
