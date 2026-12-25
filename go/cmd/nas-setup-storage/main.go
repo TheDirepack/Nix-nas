@@ -213,27 +213,6 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	return outcome.Stdout, nil
 }
 
-// minimumDevices is zero for an unknown topology.
-//
-// @ ensures 0 <= res && res <= 5
-// @ ensures res > 0 ==> topology == "single" || topology == "stripe" || topology == "mirror" || topology == "raidz1" || topology == "raidz2" || topology == "raidz3"
-// @ decreases
-func minimumDevices(topology string) (res int) {
-	switch topology {
-	case "single":
-		return 1
-	case "stripe", "mirror":
-		return 2
-	case "raidz1":
-		return 3
-	case "raidz2":
-		return 4
-	case "raidz3":
-		return 5
-	}
-	return 0
-}
-
 // @ ensures res ==> syspath.CleanSpec(path) && strings.HasPrefix(path, prefix)
 // @ decreases
 func cleanUnder(path, prefix string) (res bool) {
@@ -255,7 +234,7 @@ func (p plan) validate() (err error) {
 		}
 		return nil
 	}
-	minimum := minimumDevices(p.Topology)
+	minimum := setuprule.MinimumDevices(p.Topology)
 	if minimum == 0 || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
 		return errors.New("invalid pool topology, device count, or ashift")
 	}
@@ -565,10 +544,17 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 
 const usage = "usage: nas-setup-storage POOL DATASET MOUNTPOINT (reads the validated setup plan on stdin)"
 
-// @ trusted
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
-// @ decreases _
-func processArgs() (res []string) { return os.Args[1:] }
+func processArgs() (res []string) {
+	args := os.Args
+	// @ os.ArgsMem()
+	if len(args) == 0 {
+		return nil
+	}
+	res = args[1:]
+	// @ assert forall j int :: { &res[j] } 0 <= j && j < len(res) ==> &res[j] == &args[j+1]
+	return res
+}
 
 // @ ensures err == nil ==> syspath.CleanSpec(res.Root)
 // @ decreases

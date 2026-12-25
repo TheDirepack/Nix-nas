@@ -141,7 +141,7 @@ decreases
 pure func ValidSettings(s *config.Settings) bool {
 	return s.Database.IsClean() && s.SecretRoot.IsClean() && s.RuntimeRoot.IsClean() &&
 		s.LockFile.IsClean() && s.SetupState.IsClean() &&
-		s.BootstrapAuthentikDir.IsClean() && s.AuthentikRuntimeEnvironmentFile.IsClean() &&
+		s.AuthentikCredentialDir.IsClean() && s.AuthentikRuntimeEnvironmentFile.IsClean() &&
 		s.AuthentikUnlockedEnvironmentFile.IsClean() && s.AuthentikRuntimeOutpostTokenFile.IsClean() &&
 		s.AuthentikAPITokenFile.IsClean() && s.AuthentikRuntimeAPITokenFile.IsClean() &&
 		s.OperationRunner.IsClean()

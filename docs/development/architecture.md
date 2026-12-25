@@ -46,7 +46,7 @@ probes remain unavailable rather than becoming empty successful results.
 
 `nas-doctor` is the only interpreter of the state of the appliance. It writes nothing. It reads what the owners report (`systemctl`, `nas-v2 control status`, `nas-backup-status`, `nas-update`, the setup state and the journals) and gives one answer for each of eight areas: access, secrets, storage, services, configuration, identity, backup and recovery. Cockpit shows `areas` of `nas-doctor --json` and derives nothing itself. A new source of facts becomes a check of the doctor with an area.
 
-An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or `unknown` (nothing answered, for example because the NAS is locked). The worst check decides; `unknown` never becomes `ok`. The verified package `healthrule` holds this rule and the judgement of a unit; `unitstate` translates the properties of systemd for it.
+An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or `unknown` (nothing answered, for example because the NAS is locked). The worst check decides; `unknown` never becomes `ok`. The verified package `healthrule` holds this rule and the judgement of a unit from the properties that systemd reports.
 
 ### How far a change of an application got
 
@@ -84,7 +84,7 @@ A failed `Condition…=` leaves a unit inactive with the result `success`, and a
 
 | Unit | Defined in (`modules/nas/config/`) | Extended by |
 |---|---|---|
-| `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-bootstrap.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
+| `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-select.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
 | `postgresql`, `authentik-migrate`, `authentik-worker`, `authentik` | `application-services.nix` | `systemd-services.nix`: target, assertions, alert; `managed-services-authentik-blueprint.nix`: blueprints |
 | `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply; `managed-services-network-platform.nix`: network access |
 | `nas-managed-services-authentik-reconcile` | `managed-services.nix` | `managed-services-lifecycle.nix`: requirements; `managed-services-generations.nix`: path; `managed-services-authentik-blueprint.nix`: command |
@@ -129,7 +129,7 @@ The machine can boot before KeePassXC is unlocked. Local console, SSH with a pro
 
 After setup, a locked boot runs Authentik in two stages:
 
-1. **Locked.** `nas-bootstrap-runtime-select` writes a fresh `AUTHENTIK_SECRET_KEY` to `/run/nas-authentik/environment`. The proxy outpost starts from the boot-side outpost token. Caddy serves only Authentik sign-in plus `/unlock/` (a static page) and `/unlock/api/*` (`nas-unlock-api`), and both require forward-auth and `nas_admin`.
+1. **Locked.** `nas-control-plane-prepare` writes a fresh `AUTHENTIK_SECRET_KEY` to `/run/nas-authentik/environment`. The proxy outpost starts from the boot-side outpost token. Caddy serves only Authentik sign-in plus `/unlock/` (a static page) and `/unlock/api/*` (`nas-unlock-api`), and both require forward-auth and `nas_admin`.
 2. **Unlocked.** `nas-unlock-api` passes the password to `nas-secrets activate-stdin`. Activation stages the KeePass tree, links `/run/nas-authentik/unlocked-environment` to its Authentik environment (read after the boot file), then `try-restart`s Authentik so that the KeePass key takes effect. The link is created only after setup; during first start the regenerated boot environment stays authoritative. It starts the protected target. The Caddy selector then loads the managed configuration. Pre-unlock sessions stop validating when the key changes.
 
 A rolled-back activation stops the protected target, and with it Authentik. `nas-unlock-api` then restarts the locked identity units so that browser unlock stays available.

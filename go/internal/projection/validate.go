@@ -1,0 +1,139 @@
+package projection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
+)
+
+type ValidationTools struct {
+	Analyzer, Quadlet, Libvirt string
+}
+
+func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		name := filepath.Base(path)
+		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("generated unit conflicts with Quadlet output or another staged file: %s", name)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = file.Write(files[path])
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateQuadletSources(ctx context.Context, binary string, sources map[string][]byte, output string) (err error) {
+	if len(sources) == 0 {
+		return nil
+	}
+	if binary == "" {
+		return errors.New("Quadlet projection requires a Podman system generator binary")
+	}
+	dir, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
+	if err != nil {
+		return err
+	}
+	defer statefile.RemoveTreeInto(&err, dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer statefile.CloseInto(&err, root)
+	if err := stageValidatorFiles(root, sources); err != nil {
+		return err
+	}
+	args := []string{"--dryrun"}
+	if output != "" {
+		args = []string{output, output, output}
+	}
+	return nativetool.Validate(ctx, binary, "Podman Quadlet generator rejected projection", dir, []string{"QUADLET_UNIT_DIRS=" + dir}, args...)
+}
+
+func verifyStagedUnits(ctx context.Context, tools ValidationTools, units, quadlets map[string][]byte) (err error) {
+	if len(units) == 0 && len(quadlets) == 0 {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
+	if err != nil {
+		return err
+	}
+	defer statefile.RemoveTreeInto(&err, dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer statefile.CloseInto(&err, root)
+
+	// Verify readiness and activation against the units emitted by the real generator.
+	if err := validateQuadletSources(ctx, tools.Quadlet, quadlets, dir); err != nil {
+		return err
+	}
+	if err := stageValidatorFiles(root, units); err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	args := []string{"verify"}
+	for _, entry := range entries {
+		if !unitplan.IsUnit(entry.Name()) {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("generated unit is not a regular file: %s", entry.Name())
+		}
+		args = append(args, filepath.Join(dir, entry.Name()))
+	}
+	if len(args) == 1 {
+		return errors.New("Podman Quadlet generator returned no units")
+	}
+	return nativetool.Validate(ctx, tools.Analyzer, "systemd-analyze rejected generated units", dir, nil, args...)
+}
+
+func VerifySystemd(ctx context.Context, tools ValidationTools, files map[string][]byte, quadletOnly bool) error {
+	units, quadlets := map[string][]byte{}, map[string][]byte{}
+	var domains []string
+	for path, content := range files {
+		switch {
+		case unitplan.IsUnit(path):
+			units[path] = content
+		case unitplan.IsQuadlet(path):
+			quadlets[path] = content
+		case filepath.Base(filepath.Dir(path)) == "vm" && filepath.Ext(path) == ".xml":
+			domains = append(domains, path)
+		}
+	}
+	if quadletOnly {
+		return validateQuadletSources(ctx, tools.Quadlet, quadlets, "")
+	}
+	if err := verifyStagedUnits(ctx, tools, units, quadlets); err != nil {
+		return err
+	}
+	slices.Sort(domains)
+	for _, path := range domains {
+		if tools.Libvirt == "" {
+			return errors.New("VM projection requires a virt-xml-validate binary")
+		}
+		if err := libvirt.Validate(ctx, tools.Libvirt, files[path]); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+	}
+	return nil
+}

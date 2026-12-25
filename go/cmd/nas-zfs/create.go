@@ -72,23 +72,23 @@ func (a *app) create(ctx context.Context) (err error) {
 	// Observe mktemp and create to completion before deciding what we own.
 	rollback := context.WithoutCancel(ctx)
 	result, err = a.runRoot(rollback, cmdexec.Root(a.cfg().Mktemp,
-		cmdexec.Word("/run/nas-zfs-bootstrap.XXXXXX")).WithTerminationGroup().Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+		cmdexec.Word("/run/nas-zfs-create.XXXXXX")).WithTerminationGroup().Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err := commandError(err, result); err != nil {
 		return err
 	}
 	tmp := strings.TrimSuffix(string(result.Stdout), "\n")
-	created, err := a.bootstrap(ctx, rollback, tmp, key)
+	created, err := a.createFrom(ctx, rollback, tmp, key)
 	return a.cleanupCreate(err, rollback, tmp, created)
 }
 
-// bootstrap stages the key at tmp and creates the dataset from it. created
+// createFrom stages the key at tmp and creates the dataset from it. created
 // reports a dataset this run owns, including when a later step failed.
 //
 // @ requires ctx != nil && rollback != nil
 // @ preserves acc(a.RunnerMem(), _)
 // @ preserves key.Inner().Mem()
 // @ ensures err == nil ==> created
-func (a *app) bootstrap(ctx, rollback context.Context, tmp string, key secret.HexKey) (created bool, err error) {
+func (a *app) createFrom(ctx, rollback context.Context, tmp string, key secret.HexKey) (created bool, err error) {
 	// @ unfold acc(a.RunnerMem(), _)
 	result, err := a.runner.InstallSecret(ctx, a.cfg().Install, cmdexec.Word(tmp), key)
 	// @ fold acc(a.RunnerMem(), _)
@@ -98,7 +98,7 @@ func (a *app) bootstrap(ctx, rollback context.Context, tmp string, key secret.He
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if err := a.bootstrapCommand(rollback, a.cfg().ZFS, "create", "-p",
+	if err := a.creationCommand(rollback, a.cfg().ZFS, "create", "-p",
 		"-o", "encryption="+a.cfg().Algorithm, "-o", "keyformat=hex",
 		"-o", "keylocation=file://"+tmp, "-o", "canmount=off",
 		"-o", "mountpoint="+a.cfg().Mountpoint, a.cfg().Dataset); err != nil {
@@ -118,12 +118,12 @@ func (a *app) cleanupCreate(cause error, rollback context.Context, tmp string, c
 	var cleanup error
 	if cause != nil && created {
 		// A concurrent upstream ZFS writer may own descendants of this dataset.
-		if destroyErr := a.bootstrapCommand(rollback, a.cfg().ZFS, "destroy", a.cfg().Dataset); destroyErr != nil {
-			cleanup = fmt.Errorf("could not destroy %s after encrypted bootstrap failed. Recover or destroy it before retrying setup: %w", a.cfg().Dataset, destroyErr)
+		if destroyErr := a.creationCommand(rollback, a.cfg().ZFS, "destroy", a.cfg().Dataset); destroyErr != nil {
+			cleanup = fmt.Errorf("could not destroy %s after its encrypted creation failed. Recover or destroy it before retrying setup: %w", a.cfg().Dataset, destroyErr)
 		}
 	}
-	if rmErr := a.bootstrapCommand(rollback, a.cfg().Remove, "-f", "--", tmp); rmErr != nil {
-		cleanup = errors.Join(cleanup, fmt.Errorf("could not remove bootstrap key at %s: %w", tmp, rmErr))
+	if rmErr := a.creationCommand(rollback, a.cfg().Remove, "-f", "--", tmp); rmErr != nil {
+		cleanup = errors.Join(cleanup, fmt.Errorf("could not remove the staged key at %s: %w", tmp, rmErr))
 	}
 	if cleanup != nil {
 		return errors.Join(exitError(125), cause, cleanup)
@@ -134,7 +134,7 @@ func (a *app) cleanupCreate(cause error, rollback context.Context, tmp string, c
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) finishCreate(ctx context.Context, fingerprint string) error {
-	if err := bootstrapFault("create"); err != nil {
+	if err := creationFault("create"); err != nil {
 		return err
 	}
 	if err := a.setProperty(ctx, "keylocation", "file://"+a.cfg().KeyFile, "keylocation"); err != nil {
@@ -155,13 +155,13 @@ func (a *app) finishCreate(ctx context.Context, fingerprint string) error {
 			return err
 		}
 	}
-	if err := bootstrapFault("unmount"); err != nil {
+	if err := creationFault("unmount"); err != nil {
 		return err
 	}
 	if err := a.root(ctx, a.cfg().ZFS, "unload-key", a.cfg().Dataset); err != nil {
 		return err
 	}
-	return bootstrapFault("unload-key")
+	return creationFault("unload-key")
 }
 
 // setProperty sets one dataset property; label names the step to fault injection.
@@ -172,12 +172,12 @@ func (a *app) setProperty(ctx context.Context, property, value, label string) er
 	if err := a.root(ctx, a.cfg().ZFS, "set", property+"="+value, a.cfg().Dataset); err != nil {
 		return err
 	}
-	return bootstrapFault(label)
+	return creationFault(label)
 }
 
-func bootstrapFault(step string) error {
-	if os.Getenv("NAS_TEST_FAULT_INJECTION") == "1" && os.Getenv("NAS_TEST_ZFS_BOOTSTRAP_FAIL_AFTER") == step {
-		return fmt.Errorf("Injected ZFS bootstrap failure after %s: %w", step, exitError(97))
+func creationFault(step string) error {
+	if os.Getenv("NAS_TEST_FAULT_INJECTION") == "1" && os.Getenv("NAS_TEST_ZFS_CREATE_FAIL_AFTER") == step {
+		return fmt.Errorf("Injected ZFS creation failure after %s: %w", step, exitError(97))
 	}
 	return nil
 }
@@ -185,7 +185,7 @@ func bootstrapFault(step string) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
-func (a *app) bootstrapCommand(ctx context.Context, program cmdexec.Program, args ...string) error {
+func (a *app) creationCommand(ctx context.Context, program cmdexec.Program, args ...string) error {
 	result, err := a.runRoot(ctx, cmdexec.Root(program, words([]string(args))...).WithTerminationGroup().Stderr(cmdexec.Inherit))
 	return commandError(err, result)
 }

@@ -82,6 +82,7 @@ let
       export NAS_SETUP_STORAGE_BIN=${nasSetupStorage}
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
@@ -90,7 +91,7 @@ let
       export NAS_SYNCTHING_ENABLE=${if cfg.syncthing.enable then "1" else "0"}
       export NAS_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
-      export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-run-journal.json
+      export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-start-journal.json
       export NAS_REQUIRE_INSTALLATION_ENROLLMENT=${if cfg.installationReady && !args.nasInstallationReadyTestFixture then "1" else "0"}
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
       exec ${nasSetupScript} "$@"
@@ -190,10 +191,11 @@ let
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
-      export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-run-journal.json
+      export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-start-journal.json
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
       export NAS_STATE_REGISTRY_FILE=${stateRegistryFile}
       export NAS_VERSION_FILE=${../../../VERSION}
@@ -288,7 +290,7 @@ let
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_IDENTITY_URL=${lib.escapeShellArg cfg.identity.authentikPath}
-      export NAS_FIRST_RUN_CONFIG=${lib.escapeShellArg cfg.firstStart.configFile}
+      export NAS_FIRST_START_CONFIG=${lib.escapeShellArg cfg.firstStart.configFile}
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
       export NAS_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
       export NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-authentik/api-token

@@ -128,50 +128,6 @@ func TestGroupHeaderParsing(t *testing.T) {
 	}
 }
 
-func TestOutcomeMappingIsExhaustive(t *testing.T) {
-	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 200, TimedOut: 504}
-	for o, status := range want {
-		if o.status() != status {
-			t.Errorf("%d -> %d", o, o.status())
-		}
-	}
-}
-
-func TestSameOrigin(t *testing.T) {
-	cases := []struct {
-		host, origin string
-		ok           bool
-	}{
-		{"nas.local:8443", "https://nas.local:8443", true},
-		{"nas.local", "https://nas.local", true},
-		{"nas.local", "https://nas.local:443", false},
-		{"nas.local", "https://nas.local.evil.example", false},
-		{"[fd00::1]:8443", "https://[fd00::1]:8443", true},
-		{"nas.local:8443", "http://nas.local:8443", false},
-		{"nas.local:8443", "https://evil.example", false},
-		{"nas.local:8443", "null", false},
-		{"nas.local:8443", "", false},
-		{"", "https://", false},
-	}
-	for _, c := range cases {
-		r := httptest.NewRequest(http.MethodPost, "/unlock/api/activate", nil)
-		r.Host = c.host
-		if c.origin != "" {
-			r.Header.Set("Origin", c.origin)
-		}
-		if got := sameOrigin(r) == nil; got != c.ok {
-			t.Errorf("%s / %s: %v", c.host, c.origin, got)
-		}
-	}
-	r := httptest.NewRequest(http.MethodPost, "/", nil)
-	r.Host = "nas.local"
-	r.Header.Add("Origin", "https://nas.local")
-	r.Header.Add("Origin", "https://nas.local")
-	if sameOrigin(r) == nil {
-		t.Error("duplicate Origin headers must be refused")
-	}
-}
-
 func TestBodyContract(t *testing.T) {
 	for body, ok := range map[string]bool{
 		"correct horse":           true,

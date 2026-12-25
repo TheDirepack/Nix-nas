@@ -7,7 +7,7 @@ let
     authentikRuntimeEnvironmentFile
     authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
-    bootstrapAuthentikCredentialDir
+    authentikCredentialDir
     cfg
     lib
     pkgs
@@ -21,7 +21,7 @@ let
   buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
-    vendorHash = "sha256-kNgoVo0QtKAa3R3cSr8ISOgOr+v2eIk29RavclN/rj8=";
+    vendorHash = "sha256-f1Of/YLIarQzWd6irEcdsSER2oyPWQJSJ4+npybzOvY=";
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
     # The compile-fail probes resolve the module via the local Go module cache.
@@ -49,10 +49,19 @@ let
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
       export NAS_V2_TEST_EXAMPLES=${../../../spec/managed-services/examples}
     '';
+    # buildGoModule tests only the command, not the packages that it consists of.
+    # The build sandbox refuses the setgid bit that the tests of oplock need.
+    postCheck = ''
+      mkdir -p ../schemas ../spec/managed-services
+      ln -s "$NAS_V2_TEST_SCHEMA" ../schemas/managed-services-v3.schema.json
+      ln -s "$NAS_V2_TEST_EXAMPLES" ../spec/managed-services/examples
+      go list -deps ./cmd/nas-v2 | grep '^github.com/TheDirepack/Nix-nas/go/internal/' | grep -v '/oplock$' |
+        xargs go test -short
+    '';
     ldflags = [
       "-s"
       "-w"
-      "-X main.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
+      "-X github.com/TheDirepack/Nix-nas/go/internal/compiler.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
     ];
     meta.mainProgram = "nas-v2";
   };
@@ -61,6 +70,10 @@ let
     text = ''
       export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
       export NAS_V2_JOURNALCTL=${pkgs.systemd}/bin/journalctl
+      export NAS_V2_ZFS=${pkgs.zfs}/bin/zfs
+      export NAS_V2_PODMAN=${pkgs.podman}/bin/podman
+      export NAS_V2_CP=${pkgs.coreutils}/bin/cp
+      export NAS_V2_RECOVERY_SET=${lib.escapeShellArg "${cfg.backup.stagingPath}/recovery-set.json"}
       exec ${nasV2}/bin/nas-v2 control "$@"
     '';
   };
@@ -82,7 +95,7 @@ let
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
     protectedTarget = "nas-protected-services.target";
-    bootstrapAuthentikDir = bootstrapAuthentikCredentialDir;
+    authentikCredentialDir = authentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;
     authentikApiTokenFile = authentikApiTokenFile;
     authentikRuntimeApiTokenFile = authentikRuntimeApiTokenFile;

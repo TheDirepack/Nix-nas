@@ -299,7 +299,7 @@ func TestCapabilityRequestsAreDecidedFromTheirHead(t *testing.T) {
 		"foreign origin":       {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n" + valid + "\r\n", "403"},
 		"method":               {public, "PUT /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 9\r\n\r\n", "405"},
 		"guarded submission":   {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "409"},
-		"route of the other":   {public, "POST /setup/api/first-run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
+		"route of the other":   {public, "POST /setup/api/first-start/run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
 		"reboot on the other":  {socket, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
 		"polling on the other": {socket, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
 	} {
@@ -533,7 +533,7 @@ func TestPlanCreationUsesTheFixedCommandAndStdin(t *testing.T) {
 	}
 	call := env.host.callsFor("nas-setup", "create-first-start-plan")[0]
 	if !call.opts.HasInput || call.opts.Input != request || call.opts.Timeout != 60*time.Second ||
-		strings.Join(call.argv, " ") != "nas-setup create-first-start-plan --config "+env.app.Cfg.FirstRunConfig {
+		strings.Join(call.argv, " ") != "nas-setup create-first-start-plan --config "+env.app.Cfg.FirstStartConfig {
 		t.Fatalf("call %+v", call)
 	}
 	got = exchange(t, socket, "GET", "/setup/api/storage-options", nil, "", "")
@@ -579,7 +579,7 @@ func TestJobPollingRequiresAHeaderCapability(t *testing.T) {
 	}
 }
 
-func TestFirstRunRejectsLooseSubmissionsBeforeAnyState(t *testing.T) {
+func TestFirstStartRejectsLooseSubmissionsBeforeAnyState(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.storageHostActiveFn = func() (bool, error) { t.Fatal("state consulted"); return false, nil }
 	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { t.Fatal("submitted"); return StartOutcome{}, nil }
@@ -588,19 +588,19 @@ func TestFirstRunRejectsLooseSubmissionsBeforeAnyState(t *testing.T) {
 		"empty object": "{}", "empty": "", "extra field": strings.Replace(submissionBody(t), "{", `{"extra":1,`, 1),
 		"string flag": strings.Replace(submissionBody(t), `"encryptStorage":true`, `"encryptStorage":"true"`, 1),
 	} {
-		if got := exchange(t, socket, "POST", "/setup/api/first-run", nil, body, ""); got.status != 400 {
+		if got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, body, ""); got.status != 400 {
 			t.Errorf("%s: %d %v", name, got.status, got.body)
 		}
 	}
 }
 
-func TestFirstRunRouteRejectsStaleDigestBeforeTheLockProbe(t *testing.T) {
+func TestFirstStartRouteRejectsStaleDigestBeforeTheLockProbe(t *testing.T) {
 	env := newTestEnv(t)
 	env.idleHost()
 	env.prepare(map[string]any{"status": "ready", "planDigest": repeat("c", 64)})
 	env.app.OperationFree = nil
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 400 || !strings.Contains(got.body["error"].(string), "plan is stale") {
 		t.Fatalf("%+v", got)
 	}
@@ -621,9 +621,9 @@ func TestTerminalJobCanBeSupersededWithAFreshCapability(t *testing.T) {
 	env.submits(job, &calls)
 	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return true, nil }
 	env.writeJob(t, job.String(), "running")
-	first := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	first := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	env.writeJob(t, job.String(), "failed")
-	second := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	second := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	env.writeJob(t, job.String(), "running")
 	if calls != 2 {
 		t.Fatalf("submissions %d", calls)
@@ -653,7 +653,7 @@ func TestSubmissionIsHermeticWithoutASystemdHost(t *testing.T) {
 	env.idleHost()
 	env.submits(jobID("a"), &calls)
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 200 || got.body["jobId"] != repeat("a", 24) || calls != 1 {
 		t.Fatalf("%+v", got)
 	}
@@ -672,7 +672,7 @@ func TestSlowSubmissionReturnsJobAndCapabilityAfterTheReadDeadline(t *testing.T)
 		return StartOutcome{submitted: &job}, nil
 	}
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 200 || got.body["jobId"] != job.String() {
 		t.Fatalf("%+v", got)
 	}
@@ -706,13 +706,15 @@ func TestConcurrentSubmissionDoesNotReplaceRunningJobTracking(t *testing.T) {
 	env.writeJob(t, repeat("a", 24), "running")
 	_, socket := liveServer(t, env)
 	firstDone := make(chan response, 1)
-	go func() { firstDone <- exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "") }()
+	go func() {
+		firstDone <- exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
+	}()
 	select {
 	case <-entered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("first submission never started")
 	}
-	second := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	second := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	close(release)
 	first := <-firstDone
 	if second.status != 409 || first.status != 200 {
@@ -738,7 +740,7 @@ func TestRunningOrPendingJobRejectsNewSubmissionWithoutRevokingCapability(t *tes
 			submitted := 0
 			env.submits(jobID("b"), &submitted)
 			_, socket := liveServer(t, env)
-			got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+			got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 			if got.status != 409 || len(asked) != 1 || asked[0] != job || submitted != 0 {
 				t.Fatalf("%+v asked %v submitted %d", got, asked, submitted)
 			}
@@ -763,7 +765,7 @@ func TestStaleRunningJobCanBeResubmittedAfterTheWorkerExits(t *testing.T) {
 			env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
 			env.submits(jobID("b"), nil)
 			_, socket := liveServer(t, env)
-			got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+			got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 			if got.status != 200 || got.body["jobId"] != repeat("b", 24) {
 				t.Fatalf("%+v", got)
 			}
@@ -782,7 +784,7 @@ func TestStaleRunningJobCanBeResubmittedAfterTheWorkerExits(t *testing.T) {
 	}
 }
 
-func TestFirstRunBlocksWhenStorageHostIsActiveOrUnknown(t *testing.T) {
+func TestFirstStartBlocksWhenStorageHostIsActiveOrUnknown(t *testing.T) {
 	for name, test := range map[string]struct {
 		active bool
 		err    error
@@ -798,7 +800,7 @@ func TestFirstRunBlocksWhenStorageHostIsActiveOrUnknown(t *testing.T) {
 			env.app.storageHostActiveFn = func() (bool, error) { return test.active, test.err }
 			env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { t.Fatal("submitted"); return StartOutcome{}, nil }
 			_, socket := liveServer(t, env)
-			got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+			got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 			if got.status != test.status {
 				t.Fatalf("%+v", got)
 			}
@@ -821,7 +823,7 @@ func TestUnavailableWorkerStateNeverOverwritesTrackedJob(t *testing.T) {
 	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, statusError(503, "systemd unavailable") }
 	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { t.Fatal("submitted"); return StartOutcome{}, nil }
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 503 || !strings.Contains(got.body["error"].(string), "systemd unavailable") {
 		t.Fatalf("%+v", got)
 	}
@@ -849,7 +851,7 @@ func TestSubmissionObeysTheProcessSharedClaimLock(t *testing.T) {
 		t.Fatalf("claim not released: %v", err)
 	}
 	holder := release2
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	holder()
 	if got.status != 409 {
 		t.Fatalf("%+v", got)
@@ -866,7 +868,7 @@ func TestFailedLaunchDoesNotReplacePreviousTerminalJob(t *testing.T) {
 	env.writeJob(t, job.String(), "failed")
 	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { return StartOutcome{}, errors.New("launch failed") }
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 400 {
 		t.Fatalf("%+v", got)
 	}
@@ -895,7 +897,7 @@ func TestCompletedSubmissionReturnsARebootOnlyCapability(t *testing.T) {
 	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
 	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { return StartOutcome{complete: &complete}, nil }
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	token, _ := got.body["capability"].(string)
 	if got.status != 200 || !regexp.MustCompile(`^[0-9a-f]{48}$`).MatchString(token) || got.body["status"] != "complete" {
 		t.Fatalf("%+v", got)
@@ -1122,7 +1124,7 @@ func TestCapabilityBytesNeverReachLogs(t *testing.T) {
 	env.writeJob(t, repeat("a", 24), "running")
 	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	token := got.body["capability"].(string)
 	exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
 	exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: token}, "", "")
@@ -1147,7 +1149,7 @@ func TestManualRecoveryIsVisibleAndBlocksSubmissionUntilAcknowledged(t *testing.
 	if got.status != 200 || got.body["status"] != "manual-recovery-required" || got.body["planDigest"] != nil {
 		t.Fatalf("%+v", got)
 	}
-	got = exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
+	got = exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
 	if got.status != 400 || !strings.Contains(got.body["error"].(string), "needs manual recovery") {
 		t.Fatalf("%+v", got)
 	}

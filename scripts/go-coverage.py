@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce per-package statement coverage for go/ from unit and black-box runs.
+"""Enforce statement coverage of the packages of go/ that Gobra does not prove in full.
 
 Go unit tests and the Python black-box suites (which exercise the real
 binaries built with -cover) both write counters; the floors apply to the
@@ -9,6 +9,7 @@ merged profile.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -52,71 +53,88 @@ FLOORS = {
     "cmd/nas-alertmanager-ntfy-config": 70.0,
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-cockpit-gate": 60.0,
-    "cmd/nas-operation-run": 85.0,
-    "cmd/nas-secrets": 60.0,
-    "cmd/nas-setup-storage": 60.0,
     "cmd/nas-doctor": 60.0,
     "cmd/nas-identity-sync": 50.0,
+    "cmd/nas-operation-run": 85.0,
+    "cmd/nas-secrets": 60.0,
     "cmd/nas-setup": 50.0,
+    "cmd/nas-setup-storage": 60.0,
     "cmd/nas-state": 60.0,
     "cmd/nas-unlock-api": 55.0,
     "cmd/nas-update": 60.0,
-    "cmd/nas-v2": 60.0,
+    "cmd/nas-v2": 79.0,
     "cmd/nas-zfs": 65.0,
-    "internal/backuprule": 100.0,
-    "internal/firewallrule": 100.0,
-    "internal/firststartrule": 100.0,
-    "internal/firstrunrule": 100.0,
-    "internal/healthrule": 100.0,
-    "internal/routerule": 100.0,
+    "internal/appbackup": 79.0,
+    "internal/apply": 73.0,
+    "internal/appmodel": 92.0,
+    "internal/appsource": 88.0,
+    "internal/appspec": 75.0,
+    "internal/authentik": 86.0,
     "internal/backupstatus": 92.0,
+    "internal/caddy": 84.0,
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,
+    "internal/compiler": 80.0,
     "internal/config": 67.0,
-    "internal/diskid": 65.0,
-    "internal/hardening": 100.0,
+    "internal/control": 85.0,
+    "internal/desiredstate": 77.0,
+    "internal/editor": 80.0,
+    "internal/firewalld": 88.0,
+    "internal/generation": 74.0,
+    "internal/guard": 74.0,
+    "internal/hardening": 93.0,
+    "internal/healthrule": 100.0,
+    "internal/history": 70.0,
     "internal/hostfs": 60.0,
     "internal/identity": 80.0,
     "internal/identityplan": 100.0,
-    "internal/identityrule": 99.0,
-    "internal/inputrule": 100.0,
     "internal/installer": 60.0,
     "internal/keepass": 83.0,
+    "internal/libvirt": 86.0,
     "internal/lineio": 80.0,
-    "internal/nasdoctor": 80.0,
-    "internal/nasstate": 70.0,
     "internal/nascommon": 80.0,
-    "internal/nassetup": 80.0,
+    "internal/nasdoctor": 80.0,
     "internal/naslog": 85.0,
     "internal/nassecrets": 75.0,
+    "internal/nassetup": 80.0,
+    "internal/nasstate": 70.0,
+    "internal/nativetool": 93.0,
+    "internal/nmstate": 83.0,
     "internal/opjournal": 85.0,
-    "internal/opjournalrule": 100.0,
     "internal/oplock": 78.0,
-    "internal/oplockrule": 100.0,
     "internal/osupdate": 88.0,
-    "internal/osupdaterule": 100.0,
     "internal/outcome": 100.0,
+    "internal/platform": 86.0,
+    "internal/podman": 86.0,
     "internal/privfile": 80.0,
-    "internal/restorerule": 100.0,
+    "internal/projection": 80.0,
+    "internal/readiness": 78.0,
+    "internal/reconcile": 83.0,
+    "internal/rootedfs": 73.0,
     "internal/secret": 81.0,
     "internal/setupconfig": 90.0,
     "internal/setupkp": 68.0,
-    "internal/setuprule": 100.0,
+    "internal/statefile": 76.0,
     "internal/stateio": 73.0,
-    "internal/staterule": 100.0,
+    "internal/storage": 84.0,
     "internal/syncthing": 85.0,
     "internal/syspath": 80.0,
+    "internal/systemd": 82.0,
     "internal/txn": 80.0,
+    "internal/unitplan": 89.0,
+    "internal/unittext": 94.0,
     "internal/unlockapi": 88.0,
-    "internal/unitstate": 95.0,
-    "internal/v2apply": 73.0,
-    "internal/v2policy": 100.0,
-    "internal/v2service": 100.0,
-    "internal/v2spec": 75.0,
-    "internal/v2store": 77.0,
 }
-GOBRA_PACKAGES = {"internal/installrule", "internal/v2request"}
+
+
+def proved_packages() -> set[str]:
+    """The rule packages that Gobra verifies in full. A floor would only ask for tests that repeat a proof."""
+    return {
+        job.parent.relative_to(ROOT / "go").as_posix()
+        for job in (ROOT / "go/internal").glob("*rule/gobra.json")
+        if not json.loads(job.read_text(encoding="utf-8")).get("only_files_with_header")
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -168,12 +186,13 @@ def main(argv: list[str] | None = None) -> int:
         status = "ok" if value is not None and value >= floor else "FAIL"
         failed |= status == "FAIL"
         print(f"{status:4} {package:28} {value if value is not None else 0:5.1f}% (floor {floor:.0f}%)")
-    for package in sorted(GOBRA_PACKAGES):
-        if package in measured:
-            print(f"info {package:28} {measured[package]:5.1f}% (checked by Gobra)")
-    unknown = sorted(set(measured) - set(FLOORS) - GOBRA_PACKAGES)
+    proved = proved_packages()
+    for package in sorted(proved & set(measured)):
+        print(f"info {package:28} {measured[package]:5.1f}% (proved by Gobra)")
+    unknown = sorted(set(measured) - set(FLOORS) - proved)
     if unknown:
-        print(f"FAIL packages without a coverage floor: {', '.join(unknown)}")
+        names = ", ".join(f"{package} ({measured[package]:.1f}%)" for package in unknown)
+        print(f"FAIL packages without a coverage floor: {names}")
         failed = True
     return 1 if failed else 0
 

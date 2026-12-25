@@ -5,50 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
-
-// restoreDrift reports whether any authority differs from the bundle. A
-// restore of identical state would otherwise capture a rollback, quiesce
-// services for no change.
-func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, error) {
-	registry, err := m.registryByName()
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range manifest.Entries {
-		authority, err := registry.lookup(entry.Name)
-		if err != nil {
-			return false, err
-		}
-		switch {
-		case entry.Status == StatusCaptured:
-			exists, err := pathExists(authority.Source())
-			if err != nil || !exists {
-				return true, err
-			}
-			payload, err := payloadPath(staging, entry)
-			if err != nil {
-				return false, err
-			}
-			// Restore keeps the destination's local ownership and mode policy,
-			// so only content counts as drift.
-			matches, err := m.fn.contentMatches(authority.Source(), payload)
-			if err != nil || !matches {
-				return true, err
-			}
-		case entry.Status == StatusAbsent && authority.Kind() == KindPath:
-			exists, err := pathExists(authority.Source())
-			if err != nil || exists {
-				return true, err
-			}
-		}
-	}
-	return false, nil
-}
 
 // RestoreResult reports a finished restore.
 type RestoreResult struct {
@@ -98,7 +61,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		return RestoreResult{}, err
 	}
 	started := m.now().Unix()
-	if err := m.journal("preparing", func(r *journalRecord) {
+	if err := m.journal(restorerule.PhasePreparing, func(r *journalRecord) {
 		r.RestoreID, r.Bundle, r.StartedAt, r.ExpandedBytes, r.Errors = &restoreID, &bundle, &started, &expanded, []string{}
 	}); err != nil {
 		return RestoreResult{}, err
@@ -127,16 +90,18 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		if err != nil {
 			return err
 		}
-		if options.ConfirmHost != host || manifest.HostName != host {
+		sensitive := slices.ContainsFunc(manifest.Entries, func(entry Entry) bool {
+			return entry.Sensitive && entry.Status == StatusCaptured
+		})
+		switch restorerule.Admit(host, options.ConfirmHost, manifest.HostName, manifest.Complete, options.AllowPartial, sensitive, options.IncludeSensitive) {
+		case restorerule.Restore:
+			// The code after the switch prepares the restore.
+		case restorerule.WrongHost:
 			return stateErrorf("Restore confirmation and bundle hostname must match this host")
-		}
-		if !manifest.Complete && !options.AllowPartial {
+		case restorerule.Incomplete:
 			return stateErrorf("Partial bundles require --allow-partial")
-		}
-		for _, entry := range manifest.Entries {
-			if entry.Sensitive && entry.Status == StatusCaptured && !options.IncludeSensitive {
-				return stateErrorf("Sensitive bundle restore requires --include-sensitive")
-			}
+		case restorerule.SensitiveUnconfirmed:
+			return stateErrorf("Sensitive bundle restore requires --include-sensitive")
 		}
 		if networkChange, err = m.fn.networkAck(staging, manifest, options.AllowNetworkDisconnect); err != nil {
 			return err
@@ -166,7 +131,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	// The pre-check is advisory: any failure means drift cannot be ruled out.
 	if drift, err := m.restoreDrift(staging, applyManifest); err == nil && !drift {
 		completed := m.now().Unix()
-		if err := m.journal("skipped-unchanged", func(r *journalRecord) { r.CompletedAt = &completed }); err == nil {
+		if err := m.journal(restorerule.PhaseSkipped, func(r *journalRecord) { r.CompletedAt = &completed }); err == nil {
 			return RestoreResult{OK: true, RestoreID: restoreID, Skipped: true, Reason: "no drift",
 				Outcome: outcome.Result{Rollback: outcome.None, CleanupComplete: true}}, nil
 		}
@@ -176,7 +141,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	final := outcome.Result{Committed: true, Rollback: outcome.None, CleanupComplete: true}
 	var warnings []string
 	original := func() error {
-		if err := m.journal("capturing-rollback", func(r *journalRecord) {
+		if err := m.journal(restorerule.PhaseCapturingRollback, func(r *journalRecord) {
 			r.RollbackBundle, r.UnitSnapshot = &rollback, snapshot.AsMap()
 		}); err != nil {
 			return err
@@ -185,7 +150,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		if _, err := m.fn.exportBundle(rollback, true, &capture); err != nil {
 			return err
 		}
-		if err := m.journal("rollback-captured", func(r *journalRecord) { r.RollbackBundle = &rollback }); err != nil {
+		if err := m.journal(restorerule.PhaseRollbackCaptured, func(r *journalRecord) { r.RollbackBundle = &rollback }); err != nil {
 			return err
 		}
 		// Reject absence conflicts while the runtime is untouched: stopping a
@@ -193,13 +158,13 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		if err := m.preflightRestoreAbsence(applyManifest, options.RestoreAbsence); err != nil {
 			return err
 		}
-		if err := m.journal("quiescing", nil); err != nil {
+		if err := m.journal(restorerule.PhaseQuiescing, nil); err != nil {
 			return err
 		}
 		if err := m.fn.stopUnits(snapshot); err != nil {
 			return err
 		}
-		if err := m.journal("quiesced", func(r *journalRecord) { r.UnitSnapshot = snapshot.AsMap() }); err != nil {
+		if err := m.journal(restorerule.PhaseQuiesced, func(r *journalRecord) { r.UnitSnapshot = snapshot.AsMap() }); err != nil {
 			return err
 		}
 		stateMutated = true
@@ -208,7 +173,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		} else if err != nil {
 			return err
 		}
-		if err := m.journal("state-applied", func(r *journalRecord) { r.Errors = warnings }); err != nil {
+		if err := m.journal(restorerule.PhaseStateApplied, func(r *journalRecord) { r.Errors = warnings }); err != nil {
 			return err
 		}
 		// Verification runs before runtime consumers restart: a writer that
@@ -220,7 +185,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return err
 		}
 		completed := m.now().Unix()
-		return m.journal("committed", func(r *journalRecord) { r.CompletedAt, r.Outcome = &completed, &final })
+		return m.journal(restorerule.PhaseCommitted, func(r *journalRecord) { r.CompletedAt, r.Outcome = &completed, &final })
 	}()
 	if original != nil {
 		return RestoreResult{}, m.compensate(original, stateMutated, rollback, snapshot, networkChange)
@@ -236,7 +201,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 
 func (m *Manager) failEarly(cause error) error {
 	text, completed := cause.Error(), m.now().Unix()
-	if err := m.journal("failed", func(r *journalRecord) { r.PrimaryError, r.CompletedAt = &text, &completed }); err != nil {
+	if err := m.journal(restorerule.PhaseFailed, func(r *journalRecord) { r.PrimaryError, r.CompletedAt = &text, &completed }); err != nil {
 		return err
 	}
 	return cause
@@ -249,7 +214,7 @@ func (m *Manager) compensate(original error, stateMutated bool, rollback string,
 	if !stateMutated {
 		if unitErr := m.fn.restoreUnits(snapshot); unitErr != nil {
 			detail, completed := "rollback capture failed before state apply; unit recovery failed: "+unitErr.Error(), m.now().Unix()
-			if err := m.journal("manual-recovery-required", func(r *journalRecord) {
+			if err := m.journal(restorerule.PhaseManual, func(r *journalRecord) {
 				r.PrimaryError, r.RollbackError, r.CompletedAt = &primary, &detail, &completed
 				r.Outcome = &outcome.Result{Rollback: outcome.None, RecoveryRequired: true}
 			}); err != nil {
@@ -258,7 +223,7 @@ func (m *Manager) compensate(original error, stateMutated bool, rollback string,
 			return causedErrorf(original, "Restore preparation failed: %s; service recovery also failed: %s", original, unitErr)
 		}
 		completed := m.now().Unix()
-		if err := m.journal("failed-before-apply", func(r *journalRecord) {
+		if err := m.journal(restorerule.PhaseFailedBeforeApply, func(r *journalRecord) {
 			r.PrimaryError, r.CompletedAt = &primary, &completed
 			r.Outcome = &outcome.Result{Rollback: outcome.None, CleanupComplete: true}
 		}); err != nil {
@@ -268,12 +233,12 @@ func (m *Manager) compensate(original error, stateMutated bool, rollback string,
 	}
 	// The journal already says that the restore is in progress. A failure to
 	// record the next phase must not keep the half-restored state live.
-	journalErr := m.journal("rolling-back", func(r *journalRecord) { r.PrimaryError = &primary })
+	journalErr := m.journal(restorerule.PhaseRollingBack, func(r *journalRecord) { r.PrimaryError = &primary })
 	residue, rollbackErr := m.applyRollback(rollback, snapshot, networkChange)
 	completed := m.now().Unix()
 	if rollbackErr != nil {
 		detail := rollbackErr.Error()
-		if err := m.journal("manual-recovery-required", func(r *journalRecord) {
+		if err := m.journal(restorerule.PhaseManual, func(r *journalRecord) {
 			r.RollbackError, r.CompletedAt = &detail, &completed
 			r.Outcome = &outcome.Result{Rollback: outcome.Attempted, RecoveryRequired: true}
 		}); err != nil {
@@ -281,7 +246,7 @@ func (m *Manager) compensate(original error, stateMutated bool, rollback string,
 		}
 		return causedErrorf(original, "Restore failed: %s; automatic rollback also failed; recover from %s: %s", original, rollback, rollbackErr)
 	}
-	if err := m.journal("failed-rolled-back", func(r *journalRecord) {
+	if err := m.journal(restorerule.PhaseRolledBack, func(r *journalRecord) {
 		r.CompletedAt = &completed
 		r.Outcome = &outcome.Result{Rollback: outcome.Confirmed, CleanupComplete: residue == nil}
 		if residue != nil {

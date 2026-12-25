@@ -22,6 +22,8 @@ from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / "go"
+# The linker ignores an unknown name, so the Nix package must use this one.
+SCHEMA_DIGEST = "github.com/TheDirepack/Nix-nas/go/internal/compiler.managedSchemaSHA256"
 _lock = threading.Lock()
 _built: dict[str, pathlib.Path] = {}
 _workdir: pathlib.Path | None = None
@@ -59,7 +61,7 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
         if name == "nas-v2":
             schema = ROOT / "schemas" / "managed-services-v3.schema.json"
             digest = hashlib.sha256(schema.read_bytes()).hexdigest()
-            command += ["-ldflags", f"-X main.managedSchemaSHA256={digest}"]
+            command += ["-ldflags", f"-X {SCHEMA_DIGEST}={digest}"]
         if blackbox:
             command += ["-tags", "nasblackbox"]
         if os.environ.get("GOCOVERDIR"):

@@ -46,7 +46,7 @@ func TestInstallationAdmissionRequiresPositiveEvidence(t *testing.T) {
 			if tc.admin {
 				writeJSON(t, s.Cfg.AdminStatePath, map[string]any{"username": "nasadmin"})
 			}
-			if err := s.rejectCompletedFirstRun(); (err == nil) != tc.allowed {
+			if err := s.rejectCompletedFirstStart(); (err == nil) != tc.allowed {
 				t.Fatalf("admission error = %v, want admitted=%v", err, tc.allowed)
 			}
 			status, err := s.firstStartStatus(filepath.Join(root, "nonexistent-plan"))
@@ -58,8 +58,8 @@ func TestInstallationAdmissionRequiresPositiveEvidence(t *testing.T) {
 	}
 }
 
-func TestFirstRunConsumesEnrollmentBeforeProvisioning(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestFirstStartConsumesEnrollmentBeforeProvisioning(t *testing.T) {
+	f := newFirstStartFixture(t)
 	configureEnrollment(t, f.s, f.root)
 	for _, directory := range f.s.Cfg.InstallationEvidence {
 		mustOK(t, os.WriteFile(filepath.Join(directory, enrollmentFile), []byte(fixtureInstallationID), 0o644))
@@ -75,8 +75,8 @@ func TestFirstRunConsumesEnrollmentBeforeProvisioning(t *testing.T) {
 		}
 		return fixture(argv, opts, input)
 	}
-	if _, err := f.s.FirstRun(f.args); !errors.Is(err, interrupted) {
-		t.Fatalf("first run = %v, want injected interruption", err)
+	if _, err := f.s.FirstStart(f.args); !errors.Is(err, interrupted) {
+		t.Fatalf("first start = %v, want injected interruption", err)
 	}
 	if f.runner.findLine("nas-secrets init") != nil {
 		t.Fatal("provisioning started with an unconsumed enrollment")
@@ -84,12 +84,12 @@ func TestFirstRunConsumesEnrollmentBeforeProvisioning(t *testing.T) {
 	journal, err := os.ReadFile(f.s.Cfg.JournalPath)
 	mustOK(t, err)
 	mustOK(t, os.Remove(f.s.Cfg.JournalPath))
-	mustErr(t, f.s.rejectCompletedFirstRun(), "Fresh installation enrollment could not be verified")
+	mustErr(t, f.s.rejectCompletedFirstStart(), "Fresh installation enrollment could not be verified")
 	mustOK(t, os.WriteFile(f.s.Cfg.JournalPath, journal, 0o600))
-	mustOK(t, f.s.rejectCompletedFirstRun()) // The durable unfinished journal permits a retry.
+	mustOK(t, f.s.rejectCompletedFirstStart()) // The durable unfinished journal permits a retry.
 	interrupted = nil
 	f.refreshSecrets(t)
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustOK(t, err)
 	for _, directory := range f.s.Cfg.InstallationEvidence {
 		if _, err := os.Stat(filepath.Join(directory, enrollmentFile)); !errors.Is(err, os.ErrNotExist) {
@@ -101,5 +101,5 @@ func TestFirstRunConsumesEnrollmentBeforeProvisioning(t *testing.T) {
 	}
 	mustOK(t, os.Remove(f.s.Cfg.StatePath))
 	mustOK(t, os.Remove(f.s.Cfg.JournalPath))
-	mustErr(t, f.s.rejectCompletedFirstRun(), "Fresh installation enrollment could not be verified")
+	mustErr(t, f.s.rejectCompletedFirstStart(), "Fresh installation enrollment could not be verified")
 }

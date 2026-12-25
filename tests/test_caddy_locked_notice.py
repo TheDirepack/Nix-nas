@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.caddy_site import BOOTSTRAP_NIX, nix_string
+from tests.caddy_site import CADDY_SELECT_NIX, nix_string
 from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -67,7 +67,7 @@ class SelectorHarness:
             "${desiredPath}": str(root / "services"),
             "${authorityLockPath}": str(root / ".services.lock"),
             "${historyRepoPath}": str(root / "history.git"),
-            "${bootstrapCaddyfile}": "BOOTSTRAP",
+            "${setupCaddyfile}": "SETUP",
             "${lockedCaddyfile}": "LOCKED",
             "${nasInternal.nasV2}/bin/nas-v2": str(binary("nas-v2")),
             "${lib.escapeShellArg fullCaddyImport}": "'import FULL'",
@@ -79,7 +79,7 @@ class SelectorHarness:
             "${config.services.caddy.group}": "caddy",
             "/var/lib/nas-setup/state.json": str(self.state),
         }
-        script = nix_string(BOOTSTRAP_NIX.read_text(encoding="utf-8"), 'writeShellScript "nas-caddy-bootstrap-select"')
+        script = nix_string(CADDY_SELECT_NIX.read_text(encoding="utf-8"), 'writeShellScript "nas-caddy-select"')
         script = re.sub(r"\$\{pkgs\.[a-z-]+\}/bin/", "", script)
         for nix, value in substitutions.items():
             script = script.replace(nix, value)
@@ -137,16 +137,16 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import LOCKED\n")
         calls = harness.calls()
         self.assertIn("caddy reload --config active --force active=import LOCKED", calls)
-        self.assertFalse(any("BOOTSTRAP" in call for call in calls), "bootstrap routes must never load while locked")
+        self.assertFalse(any("SETUP" in call for call in calls), "setup routes must never load while locked")
         self.assertFalse(any("start" in call.split()[:2] for call in calls), "locked boot must not reconcile")
 
-    def test_first_start_keeps_the_bootstrap_routes(self) -> None:
+    def test_first_start_keeps_the_setup_routes(self) -> None:
         harness = self.harness()
         for unlocked in (False, True):
             with self.subTest(unlocked=unlocked):
                 completed = harness.run(setup_complete=False, unlocked=unlocked)
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
+                self.assertEqual(harness.active.read_text(encoding="utf-8"), "import SETUP\n")
                 self.assertFalse(any("LOCKED" in call for call in harness.calls()))
 
     def test_unlocked_appliance_selects_the_full_configuration(self) -> None:
@@ -160,20 +160,20 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertIn("caddy reload --config active --force active=import FULL", calls)
         self.assertFalse(any("LOCKED" in call for call in calls))
 
-    def test_unlocked_appliance_without_a_current_revision_falls_back_to_bootstrap(self) -> None:
+    def test_unlocked_appliance_without_a_current_revision_falls_back_to_setup(self) -> None:
         harness = self.harness(reconcile_status=1)
         completed = harness.run(setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import SETUP\n")
         self.assertFalse(any("LOCKED" in call for call in harness.calls()))
 
-    def test_edited_authority_falls_back_to_bootstrap(self) -> None:
+    def test_edited_authority_falls_back_to_setup(self) -> None:
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
         (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
         completed = harness.run(setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import SETUP\n")
         self.assertFalse(any("import FULL" in call for call in harness.calls()))
 
     def test_a_failed_reconcile_keeps_the_routes_in_use(self) -> None:

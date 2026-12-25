@@ -253,7 +253,7 @@ run_as_admin() {
   runuser -u "$administrator" -- env -C / HOME="$home" PATH="$PATH" "$@"
 }
 
-# After first run completes, the wizard-created administrator (nasadmin) is
+# After first start completes, the wizard-created administrator (nasadmin) is
 # the configured local administrator and the only account allowed to run
 # mutating nas-setup commands.
 run_as_nasadmin() {
@@ -341,7 +341,7 @@ require_commands \
   nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
   nas-zfs-mount-check nas-zfs-unlock python3 readlink ss systemctl zfs zpool
 
-# The desired-state authority lives on the ZFS data root. Until first-run
+# The desired-state authority lives on the ZFS data root. Until first-start
 # storage preparation creates and mounts that pool, the seed unit is
 # condition-skipped so nothing is written beneath the unmounted mountpoint.
 # The read-only CLI must fail closed instead of reporting a phantom authority;
@@ -414,27 +414,27 @@ wait_http http://127.0.0.1:1021/identity/-/health/ready/
 # evaluate the regex against PAM's capitalised prompts.
 first_login_issue=/run/issue.d/90-nas-first-login.issue
 [[ "$(stat -c '%a %U' "$first_login_issue")" == "600 root" ]] || fail "the first-login password is readable by others"
-bootstrap_linux_password="$(sed -n 's/^    //p' "$first_login_issue")"
-[[ "$bootstrap_linux_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
+first_login_password="$(sed -n 's/^    //p' "$first_login_issue")"
+[[ "$first_login_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
 script -qec "agetty --show-issue" /dev/null </dev/null | \
-  grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null || \
+  grep -F -f <(printf '%s\n' "$first_login_password") >/dev/null || \
   fail "the console login does not print the first-login password"
-if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null; then
+if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$first_login_password") >/dev/null; then
   fail "the journal holds the first-login password"
 fi
 rotated_linux_password='Rotated-VM-Password-2026'
-bootstrap_login_log=/tmp/nas-bootstrap-login.log
-rm -f -- "$bootstrap_login_log"
-bootstrap_login_status=0
-NAS_BOOTSTRAP_LOG="$bootstrap_login_log" \
-  NAS_BOOTSTRAP_PASSWORD="$bootstrap_linux_password" \
+first_login_log=/tmp/nas-first-login-test.log
+rm -f -- "$first_login_log"
+first_login_status=0
+NAS_FIRST_LOGIN_LOG="$first_login_log" \
+  NAS_FIRST_LOGIN_PASSWORD="$first_login_password" \
   NAS_ROTATED_PASSWORD="$rotated_linux_password" \
-  expect <<'EXPECT_LINUX_BOOTSTRAP' || bootstrap_login_status=$?
+  expect <<'EXPECT_FIRST_LOGIN' || first_login_status=$?
 set timeout 60
 log_user 0
-log_file -a $env(NAS_BOOTSTRAP_LOG)
+log_file -a $env(NAS_FIRST_LOGIN_LOG)
 proc end_login {message} {
-  puts stderr "bootstrap login: $message"
+  puts stderr "first login: $message"
   catch {exec kill -KILL [exp_pid]}
   catch {wait}
   exit 99
@@ -460,7 +460,7 @@ expect {
   -re {.*[Cc]urrent [Pp]assword:} {
     incr prompts
     if {$prompts > 12} { end_login "password change repeated prompts" }
-    send "$env(NAS_BOOTSTRAP_PASSWORD)\r"
+    send "$env(NAS_FIRST_LOGIN_PASSWORD)\r"
     exp_continue
   }
   -re {.*[Pp]assword:} {
@@ -469,7 +469,7 @@ expect {
     if {$rotated} {
       send "$env(NAS_ROTATED_PASSWORD)\r"
     } else {
-      send "$env(NAS_BOOTSTRAP_PASSWORD)\r"
+      send "$env(NAS_FIRST_LOGIN_PASSWORD)\r"
     }
     exp_continue
   }
@@ -477,19 +477,19 @@ expect {
   timeout { end_login "timed out after $prompts prompt(s)" }
 }
 exit [lindex [wait] 3]
-EXPECT_LINUX_BOOTSTRAP
-if ((bootstrap_login_status != 0)); then
-  tail -n 40 -- "$bootstrap_login_log" >&2 || true
-  fail "the bootstrap Linux credential did not complete its forced first-login password change (status $bootstrap_login_status)"
+EXPECT_FIRST_LOGIN
+if ((first_login_status != 0)); then
+  tail -n 40 -- "$first_login_log" >&2 || true
+  fail "the first-login password did not complete its forced change (status $first_login_status)"
 fi
-bootstrap_last_change="$(getent shadow akadmin | cut -d: -f3)"
-[[ "$bootstrap_last_change" =~ ^[0-9]+$ && "$bootstrap_last_change" != 0 ]] || \
+first_login_change="$(getent shadow akadmin | cut -d: -f3)"
+[[ "$first_login_change" =~ ^[0-9]+$ && "$first_login_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
 # A restart of the unit would also restart Authentik, which depends on it.
-nas-setup prepare-bootstrap-login
-[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$bootstrap_last_change" ]] || \
+nas-setup prepare-first-login
+[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$first_login_change" ]] || \
   fail "a later start replaced the password that the owner of akadmin chose"
-pass "the bootstrap Linux credential authenticates and its forced first-login password change succeeds"
+pass "the first-login password works once and its forced change succeeds"
 AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
 # This credential is created at runtime, never stored in a fixed development
 # or release artifact. Read only the password and never expose the other
@@ -544,7 +544,7 @@ done
 [[ -b "$ZFS_DEVICE" ]] || fail "ZFS test disk did not appear: $ZFS_DEVICE"
 keepass_database='/var/lib/nas-control-plane/nas-secrets/NAS.kdbx'
 [[ ! -e "$keepass_database" ]] || fail "fresh setup unexpectedly has a KeePass database"
-[[ ! -e /var/lib/nas-first-start/first-run.json ]] || fail "fresh setup unexpectedly has a prepared plan"
+[[ ! -e /var/lib/nas-first-start/first-start.json ]] || fail "fresh setup unexpectedly has a prepared plan"
 install -d -m 0700 -o akadmin -g users /var/lib/nas-test/setup
 printf '%s\n' 'alice-vm-password' >/var/lib/nas-test/setup/alice.password
 printf '%s\n' 'operator-vm-password' >/var/lib/nas-test/setup/operator.password
@@ -580,10 +580,10 @@ fi
   --unix-socket "$setup_sock" "$setup_api/first-start/job/aaaaaaaaaaaaaaaaaaaaaaaa")" == 404 ]] || \
   fail "legacy job-id URL did not fail closed"
 pass "setup API rejects local unprivileged peers and legacy job-id URLs"
-first_run_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
+first_start_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "${first_run_phase_budget#*$'\t'}" \
-  python3 /var/lib/nas-test/repo/tests/browser/first-run-wizard.py \
+  "${first_start_phase_budget#*$'\t'}" \
+  python3 /var/lib/nas-test/repo/tests/browser/first-start-wizard.py \
   --origin "https://$AUTHENTIK_PUBLIC_HOST" \
   --bootstrap-password-file "$wizard_secret_dir/akadmin" \
   --keepass-password-file "$wizard_secret_dir/keepass" \
@@ -594,10 +594,10 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   --no-encrypt-storage \
   --create-plan \
   --device "$ZFS_DEVICE" \
-  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)"
+  --job-timeout-seconds "$(nas_vm_timeout_value firstStart)"
 cleanup_wizard_secrets
 wizard_secret_dir=""
-first_run_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
+first_start_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
 if ! jq -e '
   .status == "complete" and
   .result.storage.createdPool == true and
@@ -606,9 +606,9 @@ if ! jq -e '
   (.result.accounts.created | sort) == ["nasadmin"] and
   (.result.identity.administrators | index("nasadmin")) != null and
   .result.localAdministrator.username == "nasadmin"
-' "$first_run_job" >/dev/null; then
-  printf '%s\n' '--- first-run job report ---' >&2
-  jq . "$first_run_job" >&2 || cat -- "$first_run_job" >&2
+' "$first_start_job" >/dev/null; then
+  printf '%s\n' '--- first-start job report ---' >&2
+  jq . "$first_start_job" >&2 || cat -- "$first_start_job" >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
 
@@ -617,7 +617,7 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection was skipped after secret activation"
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
 # Capability bytes must never reach backend or proxy logs.
 if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
   fail "setup capability bytes reached the backend log"
@@ -651,12 +651,12 @@ findmnt -n -o FSTYPE -T /tank/homes/nasadmin | grep -x zfs >/dev/null || \
 administrator_login_log=/tmp/nas-administrator-login.log
 rm -f -- "$administrator_login_log"
 administrator_login_status=0
-NAS_BOOTSTRAP_LOG="$administrator_login_log" \
+NAS_FIRST_LOGIN_LOG="$administrator_login_log" \
   NAS_ADMINISTRATOR_PASSWORD="nasadmin-vm-password" \
   expect <<'EXPECT_LINUX_ADMINISTRATOR' || administrator_login_status=$?
 set timeout 60
 log_user 0
-log_file -a $env(NAS_BOOTSTRAP_LOG)
+log_file -a $env(NAS_FIRST_LOGIN_LOG)
 proc end_login {message} {
   puts stderr "administrator login: $message"
   catch {exec kill -KILL [exp_pid]}
@@ -704,9 +704,9 @@ for account in operator alice baseline; do
 done
 run_as_admin nas-setup account apply --username guest --group nas_guests >/dev/null
 chown -R nasadmin:users /var/lib/nas-test/setup
-nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json \
+nas-setup prepare-first-start --config /var/lib/nas-first-start/first-start.json \
   >/tmp/nas-first-start-status.json
-if ! jq -e '.status == "complete" and .configPath == "/var/lib/nas-first-start/first-run.json"' \
+if ! jq -e '.status == "complete" and .configPath == "/var/lib/nas-first-start/first-start.json"' \
   /tmp/nas-first-start-status.json >/dev/null; then
   printf '%s\n' '--- first-start status ---' >&2
   jq . /tmp/nas-first-start-status.json >&2 || cat /tmp/nas-first-start-status.json >&2
@@ -723,7 +723,7 @@ if ! nas-setup status | jq -e '
 fi
 if [[ ! -d /tank/shares/users/alice || ! -d /tank/shares/users/operator ]]; then
   find /tank/shares/users -maxdepth 1 -mindepth 1 -printf '%M %u:%g %p\n' >&2 || true
-  fail "first-run did not create both expected personal share directories"
+  fail "first-start did not create both expected personal share directories"
 fi
 if [[ "$(stat -c '%a:%U:%G' /tank/shares/users/alice)" != "2770:copyparty:copyparty" ]]; then
   stat -c '%a:%U:%G %n' /tank/shares/users/alice >&2 || true
@@ -796,8 +796,8 @@ grep -q 'already exists' /tmp/nas-zfs-create-disabled.log || {
 grep -q 'Enable nas.power.ups' /tmp/nas-ups-disabled.log
 pass "the wizard's unencrypted choice is honored and cannot be changed destructively afterward"
 
-log "Verify first-run protected services and account population"
-[[ -f /run/nas-secrets/ready ]] || fail "first-run setup did not commit runtime secrets"
+log "Verify first-start protected services and account population"
+[[ -f /run/nas-secrets/ready ]] || fail "first-start setup did not commit runtime secrets"
 for unit in \
   nas-protected-services.target postgresql.service authentik-worker.service \
   authentik.service copyparty.service \
@@ -867,8 +867,7 @@ for account in post-a post-b; do
     .active == true and
     .groups == ["nas_users"] and
     .attributes.nasManagedBySetup == true and
-    (.attributes | has("nasSyncthingDevices") | not) and
-    (.attributes | has("nasSyncthingDevice") | not)
+    (.attributes | has("nasSyncthingDevices") | not)
   ' >/dev/null
   [[ -d "/tank/shares/users/$account" ]] || fail "personal directory was not created for $account"
 done
@@ -1279,6 +1278,11 @@ doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
 (( doctor_status <= 1 )) || { cat /tmp/nas-doctor.json >&2; fail "nas-doctor reports a critical finding"; }
 jq -e '.schemaVersion >= 1 and (.checks | type == "array")' /tmp/nas-doctor.json >/dev/null
+jq -e '.pool | .backend == "zfs" and .capabilities.snapshots == "zfs-snapshot" and .redundancy == "none" and
+  (.disks | length == 1 and .[0].zones == "conventional")' /tmp/nas-doctor.json >/dev/null || {
+  jq .pool /tmp/nas-doctor.json >&2
+  fail "nas-doctor does not describe the pool"
+}
 nas-state authorities >/tmp/nas-state-authorities.json
 jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-authorities.json >/dev/null
 rm -f /tmp/nas-qemu-state.tar.gz
@@ -1309,13 +1313,13 @@ pass "all custom command surfaces succeeded"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state
-oci_restore_dataset=tank/nas/vm-oci-restored
 oci_state=/tank/vm-oci-state
 oci_retained_db=/tank/vm-oci-state/app.db
 oci_container=systemd-nas-v2-vm-oci-probe
 oci_credential=/run/nas-secrets/vm-oci-probe/token
-if zfs list "$oci_dataset" >/dev/null 2>&1 || zfs list "$oci_restore_dataset" >/dev/null 2>&1 ||
-  [[ -e "$oci_state" || -e /tank/vm-oci-restored || -e /run/nas-secrets/vm-oci-probe ]]; then
+oci_backup_tree=/var/lib/nas-backup/vm-oci-restore
+if zfs list -H -o name | grep "^$oci_dataset" >/dev/null ||
+  [[ -e "$oci_state" || -e "$oci_backup_tree" || -e /run/nas-secrets/vm-oci-probe ]]; then
   fail "OCI durability fixture paths already exist; preserve and inspect the previous run"
 fi
 zfs create -o mountpoint="$oci_state" "$oci_dataset"
@@ -1356,9 +1360,20 @@ oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
 
-# Record the effective isolation of a V2 OCI app (#141). This fixture uses
-# system-level Quadlet, so it is rootful with UID 0 in the container. The
-# assertions pin that qualified baseline; they are not a rootless claim.
+# The first host ID of the range that a running container uses for its users
+# and its groups. Podman itself is rootful; root in the container is not root here.
+oci_host_ids() {
+  local pid map
+  pid="$(podman inspect --format '{{.State.Pid}}' "$1")" || return
+  map="$(awk '{print $1, $2, $3}' "/proc/$pid/uid_map")"
+  [[ "$map" == "$(awk '{print $1, $2, $3}' "/proc/$pid/gid_map")" ]] || return
+  [[ "$map" =~ ^0\ ([0-9]+)\ 65536$ ]] || return
+  ((BASH_REMATCH[1] >= 889192448 && BASH_REMATCH[1] + 65535 <= 1879048191)) || return
+  [[ "$(stat -c %u "/proc/$pid")" == "${BASH_REMATCH[1]}" ]] || return
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Record the effective isolation of a V2 OCI app (#141).
 assert_oci_isolation_profile() {
   local profile
   profile="$(oci_inspect | jq -c --arg state "$oci_state" --arg credential "$oci_credential" '
@@ -1396,9 +1411,10 @@ assert_oci_isolation_profile() {
       )}
   ')" || fail "OCI inspection failed"
   [[ "$(jq -r '.ok' <<<"$profile")" == true ]] ||
-    fail "OCI isolation profile drifted from the qualified rootful baseline: $(jq -c 'del(.ok)' <<<"$profile")"
+    fail "OCI isolation profile drifted from the qualified baseline: $(jq -c 'del(.ok)' <<<"$profile")"
   [[ "$(oci_rootless)" == false ]] ||
     fail "OCI app is unexpectedly rootless; re-qualify the #141 isolation evidence before accepting it"
+  oci_host_ids "$oci_container" >/dev/null || fail "OCI app has no range of host users of its own"
   local probes
   # The probe is expanded by the container's shell, not the guest's. Each step
   # prints a marker first so a failed probe names the check it stopped on.
@@ -1414,9 +1430,8 @@ seccomp="$(awk "/^Seccomp:/ {print \$2}" /proc/1/status)"
 [ "$seccomp" != 0 ]
 printf "capabilities\n"
 cap_eff="$(awk "/^CapEff:/ {print \$2}" /proc/1/status)"
-[ "$cap_eff" = "$(awk "/^CapPrm:/ {print \$2}" /proc/1/status)" ]
-[ "$cap_eff" != 000001ffffffffff ]
-[ "$cap_eff" != ffffffffffffffff ]
+[ "$cap_eff" = 0000000000000000 ]
+[ "$(awk "/^CapBnd:/ {print \$2}" /proc/1/status)" = 0000000000000000 ]
 printf "podman-socket\n"
 [ ! -e /run/podman/podman.sock ]
 printf "read-only-root\n"
@@ -1435,7 +1450,7 @@ printf "ok %s %s\n" "$(id -u)" "$seccomp"
   probes="${probes##*$'\n'}"
   [[ "$probes" =~ ^ok\ 0\ [1-9][0-9]*$ ]] ||
     fail "OCI container identity or seccomp state is unexpected: $probes"
-  pass "OCI app isolation recorded: rootful system Quadlet, container uid 0, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
+  pass "OCI app isolation recorded: container uid 0 is an unprivileged host user, no capabilities, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
 }
 
 assert_oci_durable_state() {
@@ -1609,9 +1624,48 @@ CREATE TABLE tasks(task TEXT PRIMARY KEY);
 INSERT INTO tasks VALUES ('task-1');
 OCI_DATABASE
 oci_db_metadata="$(stat -c '%u:%g:%a' "$oci_state/app.db")"
-[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI rootful fixture database has unexpected ownership or mode"
+[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI fixture database has unexpected ownership or mode"
 assert_oci_durable_state "task-1"
 assert_oci_isolation_profile
+
+oci_ids="$(oci_host_ids "$oci_container")" || fail "the OCI application has no range of host users"
+oci_twin_ids="$(oci_host_ids systemd-nas-v2-vm-oci-twin)" || fail "the second OCI application has no range of host users"
+[[ "$oci_ids" != "$oci_twin_ids" ]] || fail "two applications share a range of host users"
+oci_pid="$(podman inspect --format '{{.State.Pid}}' "$oci_container")"
+as_oci_twin() {
+  setpriv --reuid "$oci_twin_ids" --regid "$oci_twin_ids" --clear-groups --no-new-privs "$@"
+}
+as_oci_twin test -r /etc/passwd || fail "the user of the second application cannot run the probes"
+for oci_private in "$oci_state/app.db" "$oci_credential" "/proc/$oci_pid/root/state/app.db" "/proc/$oci_pid/environ"; do
+  ! as_oci_twin cat "$oci_private" >/dev/null 2>&1 || fail "the user of one application reads $oci_private of another"
+done
+! as_oci_twin bash -c 'kill -0 "$1"' _ "$oci_pid" 2>/dev/null || fail "the user of one application can signal another"
+! as_oci_twin curl --silent --max-time 5 --unix-socket /run/podman/podman.sock http://d/_ping >/dev/null 2>&1 ||
+  fail "the user of an application reaches the Podman socket"
+podman exec systemd-nas-v2-vm-oci-twin /bin/sh -c '
+  [ ! -e /state ] && [ ! -e /run/secrets/token ] && [ "$(wc -l </proc/net/unix)" -le 1 ]' ||
+  fail "one application sees files or sockets of another"
+pass "two applications have separate host users, and neither reaches the files, credentials, processes or sockets of the other"
+
+# A browser builds its own sandbox from a user namespace and chroot. The flags
+# are those of an application with addCapabilities: [nested-sandbox].
+podman exec --user 1000 systemd-nas-v2-vm-oci-twin /bin/unshare -U -r /bin/true ||
+  fail "an application cannot create a nested user namespace"
+run_browser() {
+  timeout 90 podman run --rm --pull=never --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+    --env "FONTCONFIG_FILE=$(readlink -f /etc/fonts/fonts.conf)" \
+    --cap-drop all "$@" --security-opt no-new-privileges \
+    --uidmap "0:$oci_twin_ids:65536" --gidmap "0:$oci_twin_ids:65536" --user 1000 \
+    --volume /nix/store:/nix/store:ro localhost/nas-v2-vm-probe:v2 \
+    "$(readlink -f "$(command -v chromium)")" --headless --disable-gpu --user-data-dir=/tmp/profile \
+    --dump-dom 'data:text/html,<p>nas-browser-sandbox' 2>/tmp/nas-v2-browser.log
+}
+run_browser --cap-add CAP_SYS_CHROOT | grep -F '<p>nas-browser-sandbox</p>' >/dev/null || {
+  tail -n 40 /tmp/nas-v2-browser.log >&2
+  fail "Chromium does not start its own sandbox in an application with nested-sandbox"
+}
+! run_browser >/dev/null || fail "Chromium started without nested-sandbox, so it ran without its own sandbox"
+pass "Chromium keeps its own sandbox inside a container application"
 oci_first_container="$(podman inspect --format '{{.Id}}' "$oci_container")"
 systemctl restart nas-v2-vm-oci-probe.service
 wait_active nas-v2-vm-oci-probe.service
@@ -1619,6 +1673,98 @@ wait_active nas-v2-vm-oci-probe.service
   fail "OCI restart did not exercise container recreation"
 assert_oci_durable_state "task-1"
 pass "OCI container recreation retained identity, SQLite state, ownership, and credential binding"
+
+# Kill the container while a client writes to the live database. The client
+# reports each commit after SQLite confirmed it, so the last line on the host is
+# a write that may not be lost. This is a crash of the processes, not of the host.
+oci_sql 'CREATE TABLE writes(n INTEGER PRIMARY KEY, data BLOB);'
+oci_acknowledged=/tmp/nas-v2-oci-acknowledged
+: >"$oci_acknowledged"
+(
+  # The crash ends both sides of the pipe with an error.
+  trap - ERR
+  set +e
+  {
+    printf 'PRAGMA synchronous=FULL;\n'
+    oci_write=0
+    while oci_write=$((oci_write + 1)); echo "INSERT INTO writes VALUES($oci_write, randomblob(512)); SELECT $oci_write;"; do :; done
+  } 2>/dev/null | podman exec -i "$oci_container" /bin/sqlite3 -batch -bail /state/app.db
+) >"$oci_acknowledged" 2>/tmp/nas-v2-oci-writer.log &
+oci_writer=$!
+deadline=$((SECONDS + 60))
+until (( $(wc -l <"$oci_acknowledged") >= 100 )); do
+  ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-writer.log >&2; fail "the OCI database writer acknowledged no writes"; }
+  sleep 0.2
+done
+oci_first_container="$(podman inspect --format '{{.Id}}' "$oci_container")"
+podman kill --signal KILL "$oci_container" >/dev/null
+wait "$oci_writer" || true
+[[ -s "$oci_state/app.db-wal" ]] || fail "the crash left no write-ahead log, so it did not interrupt a live database"
+oci_last_write="$(tail -n 1 "$oci_acknowledged")"
+[[ "$oci_last_write" =~ ^[0-9]+$ ]] || fail "the OCI database writer reported an unexpected line: $oci_last_write"
+deadline=$((SECONDS + 120))
+until oci_next_container="$(podman inspect --format '{{.Id}}' "$oci_container" 2>/dev/null)" &&
+  [[ "$oci_next_container" != "$oci_first_container" ]] && systemctl is-active --quiet nas-v2-vm-oci-probe.service; do
+  ((SECONDS < deadline)) || fail "the killed OCI container did not start again"
+  sleep 1
+done
+assert_oci_durable_state "task-1"
+[[ "$(oci_sql "SELECT min(n) = 1 AND max(n) = count(*) AND max(n) >= $oci_last_write FROM writes;")" == 1 ]] ||
+  fail "the database lost an acknowledged write or holds a gap after the crash (last acknowledged: $oci_last_write)"
+pass "a container killed during live WAL writes came back with an intact database and all $oci_last_write acknowledged writes"
+
+# An application may not start with an empty or old credential, and each place
+# that reports its state names the credential, never the value.
+assert_oci_credential_refused() {
+  local want=$1 doctor_status=0
+  ! systemctl restart nas-v2-vm-oci-probe.service 2>/tmp/nas-v2-oci-credential.log ||
+    fail "the OCI application started although its credential is $want"
+  ! podman container exists "$oci_container" || fail "an OCI container runs although its credential is $want"
+  nas-managed-services-control status >/tmp/nas-v2-oci-credential-status.json
+  nas-cockpit-api overview >/tmp/nas-v2-oci-credential-cockpit.json
+  nas-doctor --json >/tmp/nas-v2-oci-credential-doctor.json || doctor_status=$?
+  (( doctor_status <= 1 )) || fail "nas-doctor reports a critical finding for a credential that is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .services[] | select(.id == "vm-oci-probe") | .problems[0] | startswith($want)
+  ' /tmp/nas-v2-oci-credential-status.json >/dev/null || fail "the status does not say that the credential is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .managedServices.services[] | select(.id == "vm-oci-probe") | .problems[0] | startswith($want)
+  ' /tmp/nas-v2-oci-credential-cockpit.json >/dev/null || fail "Cockpit does not say that the credential is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .checks[] | select(.id == "services.applications") | .detail | contains($want)
+  ' /tmp/nas-v2-oci-credential-doctor.json >/dev/null || fail "nas-doctor does not say that the credential is $want"
+}
+mv "$oci_credential" "$oci_credential.saved"
+assert_oci_credential_refused missing
+install -m 0600 /dev/null "$oci_credential"
+assert_oci_credential_refused empty
+printf '%s\n' 'vm-oci-rotated-credential' >"$oci_credential"
+systemctl start nas-v2-vm-oci-probe.service
+wait_active nas-v2-vm-oci-probe.service
+[[ "$(podman exec "$oci_container" cat /run/secrets/token)" == vm-oci-rotated-credential ]] ||
+  fail "the OCI application did not get the new value of its credential"
+nas-managed-services-control status >/tmp/nas-v2-oci-credential-status.json
+jq -e '.services[] | select(.id == "vm-oci-probe") | (.problems // []) | all(contains("vm-oci-token") | not)' \
+  /tmp/nas-v2-oci-credential-status.json >/dev/null || fail "the status still reports the repaired credential"
+! grep -rF 'vm-oci-rotated-credential' /tmp/nas-v2-oci-credential-status.json /run/nas-control >/dev/null ||
+  fail "the value of a credential is in the managed state"
+mv "$oci_credential.saved" "$oci_credential"
+systemctl restart nas-v2-vm-oci-probe.service
+wait_active nas-v2-vm-oci-probe.service
+pass "an OCI application without a usable credential stays stopped, and the status, Cockpit and nas-doctor name it"
+
+# The later restore needs data that another version of the application wrote.
+systemctl start restic-backups-nas-boot-system.service || {
+  journalctl --no-pager -b -u restic-backups-nas-boot-system.service >&2 || true
+  fail "the backup with a live OCI database failed"
+}
+install -d -m 0700 "$oci_backup_tree"
+restic-nas-boot-system restore latest --target "$oci_backup_tree" \
+  --include "$oci_state" --include /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-v2-oci-restic-restore.log
+jq -e '.applications[] | select(.id == "vm-oci-state") | .writers
+  | length == 1 and .[0].application == "vm-oci-probe" and .[0].image == "localhost/nas-v2-vm-probe:v1" and (.[0].imageId | length == 64)
+' "$oci_backup_tree/var/lib/nas-backup/staging/recovery-set.json" >/dev/null ||
+  fail "the backup does not record which image wrote the OCI data"
 
 # All database connections below are finite execs; stop the app as well before
 # capturing its dedicated dataset. Never copy a live SQLite/WAL tree as backup.
@@ -1697,17 +1843,69 @@ cleanup_authz_secrets
 authz_secret_dir=""
 pass "dynamic OCI route enforces administrator access, capability grants, unrelated denial and fresh-login revocation"
 
-systemctl stop nas-v2-vm-oci-probe.service
-! podman container exists "$oci_container" || fail "OCI writer container survived stop before restore"
-zfs snapshot "$oci_dataset@before-restore"
-zfs clone -o mountpoint=/tank/vm-oci-restored "$oci_dataset@consistent" "$oci_restore_dataset"
-oci_revision="$(nas-managed-services-control document | jq -er .revision)"
-jq '.storageResources["vm-oci-state"].path = "/tank/vm-oci-restored"
-  | .storageResources["vm-oci-state"].dataset = "tank/nas/vm-oci-restored"' \
-  /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-restored.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
-  </tmp/nas-v2-oci-restored.json >/tmp/nas-v2-oci-restored-result.json
-oci_state=/tank/vm-oci-restored
+oci_restored_datasets() {
+  zfs list -H -o name | grep "^$oci_dataset\.restored-" || true
+}
+! nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
+  fail "data of another application version was restored without a warning"
+for oci_text in nas-v2-vm-probe:v1 nas-v2-vm-probe:v2 'belongs to another version' 'Nothing was replaced'; do
+  grep -F "$oci_text" /tmp/nas-v2-oci-mismatch.log >/dev/null ||
+    { cat /tmp/nas-v2-oci-mismatch.log >&2; fail "the refused restore does not say: $oci_text"; }
+done
+[[ -z "$(oci_restored_datasets)" ]] || fail "a refused restore made a dataset"
+assert_oci_durable_state "task-1,task-2"
+pass "a restore names the image of the backup and of the application before it replaces data"
+
+# Kill a restore after it copied the files and before it finished.
+cat >/run/nas-v2-slow-cp <<'OCI_SLOW_COPY'
+#!/bin/sh
+cp "$@"
+exec sleep 600
+OCI_SLOW_COPY
+chmod 0700 /run/nas-v2-slow-cp
+sed 's|^export NAS_V2_CP=.*|export NAS_V2_CP=/run/nas-v2-slow-cp|' \
+  "$(readlink -f "$(command -v nas-managed-services-control)")" >/run/nas-v2-slow-control
+grep -Fx 'export NAS_V2_CP=/run/nas-v2-slow-cp' /run/nas-v2-slow-control >/dev/null || fail "the restore has no slow copy"
+bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+  >/tmp/nas-v2-oci-interrupted.log 2>&1 &
+oci_restore=$!
+deadline=$((SECONDS + 120))
+until compgen -G '/tank/vm-oci-state.restored-*/app.db' >/dev/null; do
+  ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-interrupted.log >&2; fail "the restore copied nothing"; }
+  sleep 0.5
+done
+kill -KILL "$oci_restore"
+wait "$oci_restore" || true
+rm -f /run/nas-v2-slow-cp /run/nas-v2-slow-control
+assert_oci_durable_state "task-1,task-2"
+nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
+  .last | .inUse == "previous" and .applied and .previous.path == $path and (.message | contains("did not take effect"))
+' >/dev/null || fail "the NAS does not say which data is in use after an interrupted restore"
+pass "an interrupted restore left the previous data in use, and the NAS says so"
+
+nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+  >/tmp/nas-v2-oci-restored-result.json || fail "the accepted restore failed"
+jq -e '.earlier.inUse == "previous" and (.earlier.message | contains("unused copy was removed"))' \
+  /tmp/nas-v2-oci-restored-result.json >/dev/null || fail "the restore does not report the interrupted one"
+[[ "$(oci_restored_datasets | wc -l)" == 1 ]] || fail "the copy of the interrupted restore remains"
+oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-restored-result.json)"
+wait_active nas-v2-vm-oci-probe.service
+assert_oci_durable_state "task-1"
+[[ "$(oci_sql "SELECT max(n) >= $oci_last_write FROM writes;")" == 1 ]] ||
+  fail "the backup of a live database lacks writes that were acknowledged before it"
+nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
+  .last | .inUse == "restored" and .applied and .restored.path == $path
+' >/dev/null || fail "the NAS does not say that the restored data is in use"
+pass "a snapshot backup of a live WAL database was restored beside the present data"
+
+# A directory that is no backup says nothing about its origin.
+oci_quiesced=/tank/vm-oci-state/.zfs/snapshot/consistent
+! nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
+  fail "data of an unknown origin was restored without a warning"
+grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null || fail "the refused restore does not say that the origin is unknown"
+nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
+  >/tmp/nas-v2-oci-quiesced-result.json || fail "the restore of the quiesced snapshot failed"
+oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-quiesced-result.json)"
 wait_active nas-v2-vm-oci-probe.service
 assert_oci_durable_state "task-1"
 nas-managed-services-control document | jq -e '
@@ -1716,6 +1914,80 @@ nas-managed-services-control document | jq -e '
   ]
 ' >/dev/null || fail "OCI restore changed the desired credential reference"
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
+
+# Two callers share the network of one target. Each may use one of its two ports.
+link_network=nas-v2-ifc-vm-link-tool
+link_document() {
+  oci_revision="$(nas-managed-services-control document | jq -er .revision)"
+  nas-managed-services-control replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
+}
+link_get() {
+  podman exec "systemd-nas-v2-vm-link-$1" /bin/wget -T 3 -q -O - "$2" 2>/dev/null
+}
+link_waits() {
+  for _ in {1..20}; do
+    [[ "$(link_get "$1" "$2")" != nas-v2-oci-v2 ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+link_address() {
+  podman inspect --format "{{(index .NetworkSettings.Networks \"$link_network\").IPAddress}}" "systemd-nas-v2-vm-link-$1"
+}
+nas-managed-services-control document | jq -e .document >/tmp/nas-v2-link-before.json
+jq 'def app: {"workload": {"kind": "daemon"}, "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"}};
+  .services["vm-link-tool"] = (app + {"name": "VM link target",
+      "interfaces": {"api": {"protocol": "tcp", "port": 8080}, "admin": {"protocol": "tcp", "port": 9090}}}
+      | .runtime.command = ["/bin/sh", "-c", "/bin/httpd -p 9090 -h /www && exec /bin/httpd -f -p 8080 -h /www"])
+  | .services["vm-link-caller"] = (app + {"name": "VM link caller", "network": {"outboundDefault": "deny"},
+      "connections": [{"service": "vm-link-tool", "interface": "api"}]})
+  | .services["vm-link-other"] = (app + {"name": "VM link second caller",
+      "connections": [{"service": "vm-link-tool", "interface": "admin"}]})' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-link-create.json
+link_document /tmp/nas-v2-link-create.json || { cat /tmp/nas-v2-link-result.log >&2; fail "connected applications were refused"; }
+for link_app in tool caller other; do wait_active "nas-v2-vm-link-$link_app.service"; done
+link_waits caller http://api.vm-link-tool.internal:8080/ || fail "a declared connection does not work"
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "the connection of the second caller does not work"
+link_tool="$(link_address tool)" link_caller="$(link_address caller)"
+! link_get caller "http://$link_tool:9090/" || fail "a caller reached a port of the target that it did not ask for"
+! link_get other "http://$link_tool:8080/" || fail "a third application used the connection of another"
+! link_get other "http://$link_caller:8080/" || fail "one caller reached another over the network of the target"
+! link_get tool "http://$link_caller:8080/" || fail "the target reached its caller"
+! podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 3 -q -O /dev/null "http://$link_tool:8080/" ||
+  fail "an application without a connection reached the target"
+! runuser -u nobody -- curl --silent --max-time 5 "http://$link_tool:8080/" >/dev/null ||
+  fail "a local user reached an interface of an application"
+[[ -z "$(podman port systemd-nas-v2-vm-link-tool)" ]] || fail "an interface opened a port of the host"
+pass "a connection opens one port in one direction for one application"
+
+for link_app in tool caller; do
+  systemctl restart "nas-v2-vm-link-$link_app.service"
+  wait_active "nas-v2-vm-link-$link_app.service"
+  link_waits caller http://api.vm-link-tool.internal:8080/ || fail "the connection is lost after a restart of the $link_app"
+done
+pass "a connection survives a restart of either side"
+
+jq 'del(.services["vm-link-tool"])' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was removed without an error"
+grep -F 'does not exist: it was removed or renamed' /tmp/nas-v2-link-result.log >/dev/null || fail "the removed target is not named"
+jq '.services["vm-link-tool"].enabled = false' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was turned off without an error"
+
+jq 'del(.services["vm-link-caller"].connections)' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-revoked.json
+link_document /tmp/nas-v2-link-revoked.json || fail "a connection could not be removed"
+wait_active nas-v2-vm-link-caller.service
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "removing one connection broke another"
+! link_get caller "http://$(link_address tool):8080/" || fail "a removed connection still works"
+[[ "$(nft --json list set bridge nas-connections flows | jq '[.nftables[].set.elem? // [] | .[]] | length')" == 1 ]] ||
+  fail "a removed connection left a rule"
+
+link_document /tmp/nas-v2-link-before.json || fail "the connected applications could not be removed"
+wait_inactive nas-v2-vm-link-tool.service
+wait_inactive "$link_network-network.service"
+! podman network exists "$link_network" || fail "the network of a removed interface remains"
+nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the filter of the connections is gone"
+! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
+pass "a removed connection, and a removed application, leave no rule and no network"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
@@ -1749,9 +2021,11 @@ assert_oci_retained_state
 pass "OCI definition removal retained authoritative data and credential source"
 # Sanoid may snapshot either fixture during the drill. Exercise that case even
 # when no timer fires; -r stays within these test-owned datasets, unlike -R.
-zfs snapshot "$oci_restore_dataset@cleanup-probe" "$oci_dataset@cleanup-probe"
-zfs destroy -r "$oci_restore_dataset"
-zfs destroy -r "$oci_dataset"
+while read -r oci_owned; do
+  zfs snapshot "$oci_owned@cleanup-probe"
+  zfs destroy -r "$oci_owned"
+done < <(oci_restored_datasets; echo "$oci_dataset")
+rm -rf -- "$oci_backup_tree" /var/lib/nas-backup/data-restore.json
 rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 

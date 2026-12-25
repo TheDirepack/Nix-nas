@@ -34,7 +34,7 @@ let
   # carries it, so that a new NAS needs no compiler.
   prebuiltPackages = with with_documentation; [
     cockpitBundle
-    firstRunWizardStatic
+    firstStartWizardStatic
     nasCockpitDispatch
     nasCockpitGate
     nasControl

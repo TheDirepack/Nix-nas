@@ -287,7 +287,7 @@ func TestUnconfirmedCandidateMustPassTheChecks(t *testing.T) {
 }
 
 func TestUnreadableJournalStopsTheUpdate(t *testing.T) {
-	for _, content := range []string{"{", `{"schemaVersion":1,"workflow":"first-run","status":"running"}`} {
+	for _, content := range []string{"{", `{"schemaVersion":1,"workflow":"first-start","status":"running"}`} {
 		h := newHost(t)
 		h.write("state/journal.json", content)
 		if got := h.blockers(); got != "update-recovery-required" {

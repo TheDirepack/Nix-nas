@@ -109,7 +109,6 @@
               bandit
               django
               django-csp
-              jsonschema
               ruamel-yaml
             ]))
             pkgs.actionlint
@@ -120,7 +119,6 @@
             pkgs.go-tools
             pkgs.gosec
             pkgs.nodejs_26
-            pkgs.pkg-config
             pkgs.prettier
             pkgs.pyright
             pkgs.ruff

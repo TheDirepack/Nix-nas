@@ -86,7 +86,8 @@ func newMachine(t *testing.T, uefi bool, typed ...string) (*Installer, *machine,
 	size := fmt.Sprint(500 * 1000 * 1000 * 2)
 	for _, number := range []string{"8:0", "8:16", "8:32", "8:48", "8:64"} {
 		directory := filepath.Join(block, number)
-		must(t, os.MkdirAll(directory, 0o700))
+		must(t, os.MkdirAll(filepath.Join(directory, "queue"), 0o700))
+		must(t, os.WriteFile(filepath.Join(directory, "queue/zoned"), []byte("none\n"), 0o600))
 		must(t, os.WriteFile(filepath.Join(directory, "size"), []byte(size+"\n"), 0o600))
 		must(t, os.WriteFile(filepath.Join(directory, "diskseq"), []byte("7\n"), 0o600))
 	}

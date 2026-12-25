@@ -2,7 +2,7 @@
 
 An operator publishes a release with **Actions → Publish release → Run workflow** on `main`. Nothing else starts one.
 
-1. Raise `VERSION` and the metadata that `scripts/check-version.py` compares, rebuild both frontends, name the version in `CHANGELOG.md`, and merge that change.
+1. Raise `VERSION` and the metadata that `scripts/check-version.py` compares, name the version in `CHANGELOG.md`, and merge that change.
 2. Wait for the CI run of the merge on `main`. The workflow refuses a commit without a successful run.
 3. Run the workflow. It packages the commit with `scripts/package-release.sh` and creates the tag `v<VERSION>` on the same commit, so the release holds exactly what CI tested.
 

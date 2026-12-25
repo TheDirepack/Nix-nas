@@ -27,14 +27,14 @@ let
   authentikOutpostTokenFile = "${authentikSecretDir}/outpost-token";
   # This deliberately lives on the boot filesystem. Authentik, PostgreSQL,
   # and KeePass must be available before the ZFS data pool can be unlocked.
-  bootstrapRuntimeRoot = "/var/lib/nas-control-plane";
-  bootstrapUsername = "akadmin";
-  bootstrapAuthentikDataDir = "${bootstrapRuntimeRoot}/authentik";
+  controlPlaneRoot = "/var/lib/nas-control-plane";
+  setupAdministrator = "akadmin";
+  controlPlaneAuthentikDir = "${controlPlaneRoot}/authentik";
   # Root consumes these boot-side credentials. They must not live in the
   # authentik-owned data directory, where that user could swap in symlinks.
-  bootstrapAuthentikCredentialDir = "${bootstrapRuntimeRoot}/authentik-credentials";
-  bootstrapPostgresqlDataDir = "${bootstrapRuntimeRoot}/postgresql";
-  bootstrapSecretsDir = "${bootstrapRuntimeRoot}/nas-secrets";
+  authentikCredentialDir = "${controlPlaneRoot}/authentik-credentials";
+  controlPlanePostgresqlDir = "${controlPlaneRoot}/postgresql";
+  controlPlaneSecretsDir = "${controlPlaneRoot}/nas-secrets";
   # Stable compatibility paths always resolve to the boot-side control plane.
   authentikDataDir = "/var/lib/authentik";
   copypartyDataDir = "${cfg.zfsRoot}/copyparty";
@@ -150,8 +150,8 @@ in
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
     authentikPort cockpitPort syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort
     authentikOutpostPort authentikOutpostPath caddyLoopbackAddress
-    bootstrapRuntimeRoot bootstrapAuthentikDataDir bootstrapAuthentikCredentialDir bootstrapPostgresqlDataDir bootstrapSecretsDir
-    bootstrapUsername
+    controlPlaneRoot controlPlaneAuthentikDir authentikCredentialDir controlPlanePostgresqlDir controlPlaneSecretsDir
+    setupAdministrator
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
     zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress

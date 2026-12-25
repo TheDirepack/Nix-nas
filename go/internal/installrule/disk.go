@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 const byID = "/dev/disk/by-id/"
@@ -22,7 +23,9 @@ type Disk struct {
 	Device setuprule.DeviceIdentity
 	Serial string
 	// Sectors is the size in units of 512 bytes.
-	Sectors  int64
+	Sectors int64
+	// Zones is how the disk accepts writes. ext4 and FAT write at random.
+	Zones    storageplanrule.Zones
 	ReadOnly bool
 	// Medium marks a disk that holds an installer image.
 	Medium bool
@@ -42,6 +45,7 @@ const (
 	IsMedium
 	IsInUse
 	IsReadOnly
+	IsZoned
 	IsTooSmall
 	HasNoStableName
 )
@@ -62,11 +66,12 @@ pure func StableSpec(path string) bool {
 		forall i int :: { path[i] } len(byID) <= i && i < len(path) ==> nameByte(path[i])
 }
 
-// ErasableSpec holds for a disk that nothing uses and that is not the medium.
+// ErasableSpec holds for a disk that can hold the system, that nothing uses and
+// that is not the medium.
 ghost
 decreases
 pure func ErasableSpec(d Disk) bool {
-	return !d.Medium && !d.InUse && !d.ReadOnly && d.Sectors >= MinimumSectors && StableSpec(d.Device.Path)
+	return !d.Medium && !d.InUse && !d.ReadOnly && d.Zones == storageplanrule.Conventional && d.Sectors >= MinimumSectors && StableSpec(d.Device.Path)
 }
 @*/
 
@@ -107,6 +112,8 @@ func Judge(d Disk) (res Verdict) {
 		return IsInUse
 	case d.ReadOnly:
 		return IsReadOnly
+	case d.Zones != storageplanrule.Conventional:
+		return IsZoned
 	case d.Sectors < MinimumSectors:
 		return IsTooSmall
 	case !stable(d.Device.Path):

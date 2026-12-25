@@ -48,7 +48,7 @@ func setPrivateUmask() {
 // @ requires acc(umaskSet(), _)
 // @ requires known && argc <= 2
 // @ ensures err == nil ==> res != nil && acc(res, _) && (res.KeyFile != nil ==> acc(res.KeyFile, _))
-// @ ensures err == nil ==> res.Database.IsClean() && res.SecretRoot.IsClean() && res.RuntimeRoot.IsClean() && res.LockFile.IsClean() && res.SetupState.IsClean() && res.BootstrapAuthentikDir.IsClean() && res.AuthentikRuntimeEnvironmentFile.IsClean() && res.AuthentikUnlockedEnvironmentFile.IsClean() && res.AuthentikRuntimeOutpostTokenFile.IsClean() && res.AuthentikAPITokenFile.IsClean() && res.AuthentikRuntimeAPITokenFile.IsClean() && res.OperationRunner.IsClean()
+// @ ensures err == nil ==> res.Database.IsClean() && res.SecretRoot.IsClean() && res.RuntimeRoot.IsClean() && res.LockFile.IsClean() && res.SetupState.IsClean() && res.AuthentikCredentialDir.IsClean() && res.AuthentikRuntimeEnvironmentFile.IsClean() && res.AuthentikUnlockedEnvironmentFile.IsClean() && res.AuthentikRuntimeOutpostTokenFile.IsClean() && res.AuthentikAPITokenFile.IsClean() && res.AuthentikRuntimeAPITokenFile.IsClean() && res.OperationRunner.IsClean()
 func loadSettings( /*@ ghost known bool, ghost argc int @*/ ) (res *config.Settings, err error) {
 	return config.Load(os.Getenv(configEnv))
 }
@@ -113,9 +113,11 @@ func run() txn.Exit {
 	return app.Run(ctx, cmd)
 }
 
-// @ trusted
-// @ decreases _
-func stopContext(cancel context.CancelCauseFunc) { cancel(nil) }
+// @ requires cancel != nil && cancel implements context.CancelCauseSpec
+func stopContext(cancel context.CancelCauseFunc) {
+	var cause error
+	cancel(cause) /*@ as context.CancelCauseSpec @*/
+}
 
 // forwardSignals cancels ctx with a *SignalExit cause on HUP, INT or TERM.
 //

@@ -172,3 +172,19 @@ func TestDeviceOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedReconciliation(t *testing.T) {
+	for _, c := range []struct {
+		phase                      Phase
+		generation, previous, next bool
+		want                       Interrupted
+	}{
+		{Committed, true, false, false, AdoptCommitted}, {Committed, false, false, true, RefuseGeneration},
+		{Prepared, true, true, false, ResumeInterrupted}, {Prepared, true, false, true, RefuseState},
+		{Mutated, true, false, true, DropFinished}, {Mutated, true, false, false, RefuseState},
+	} {
+		if got := DecideInterrupted(c.phase, c.generation, c.previous, c.next); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}

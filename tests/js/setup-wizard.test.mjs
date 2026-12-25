@@ -3,22 +3,13 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 
 const wizard = async (name) =>
-  readFile(new URL(`../../setup/first-run-wizard/${name}`, import.meta.url), "utf8");
+  readFile(new URL(`../../setup/first-start-wizard/${name}`, import.meta.url), "utf8");
 
 test("wizard shell references only relative, locally served assets", async () => {
   const html = await wizard("index.html");
-  assert.match(html, /src="\.\/first-run-wizard\.js"/);
-  assert.match(html, /href="\.\/first-run-wizard\.css"/);
+  assert.match(html, /src="\.\/first-start-wizard\.js"/);
+  assert.match(html, /href="\.\/first-start-wizard\.css"/);
   assert.doesNotMatch(html, /https?:\/\//, "wizard shell must not depend on CDN assets");
-});
-
-test("dist index.html matches the reviewed source shell", async () => {
-  const [source, dist] = await Promise.all([wizard("index.html"), wizard("dist/index.html")]);
-  assert.equal(
-    dist,
-    source,
-    "dist/index.html is stale; run node build.js in setup/first-run-wizard/",
-  );
 });
 
 test("wizard pins the same PatternFly generation as the cockpit plugin", async () => {

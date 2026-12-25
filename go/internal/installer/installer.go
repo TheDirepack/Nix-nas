@@ -25,10 +25,10 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
-	"github.com/TheDirepack/Nix-nas/go/internal/diskid"
 	"github.com/TheDirepack/Nix-nas/go/internal/installrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 const (
@@ -81,7 +81,7 @@ func Main(source string) error {
 	terminal, _ := os.Readlink("/proc/self/fd/0")
 	i := &Installer{
 		Source: source, Work: "/run/nas-installer", Target: "/mnt",
-		in: in, out: os.Stdout, probe: probeDevice, sysBlock: diskid.SysBlock,
+		in: in, out: os.Stdout, probe: probeDevice, sysBlock: storage.SysBlockRoot,
 		uefi: isUEFI(), serial: terminal == "/dev/ttyS0", networks: networks,
 	}
 	i.say("\nNixOS NAS installer\n")

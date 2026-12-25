@@ -65,20 +65,23 @@ func (e *apiError) Error() string { return e.msg }
 // @ decreases
 func reject(status int, msg string) (res *apiError) { return &apiError{status: status, msg: msg} }
 
-// sameOrigin requires the browser's Origin to name exactly this host. Browsers
-// lowercase both values and omit the default port from both.
-//
-// @ requires acc(r, _)
-// @ ensures acc(r, _)
-// @ ensures res != nil ==> acc(res) && res.status == http.StatusForbidden
-// @ ensures res == nil ==> nOrigins == 1 && r.Host != "" && origin == "https://"+r.Host
-func sameOrigin(r *http.Request) (res *apiError /*@, ghost nOrigins int, ghost origin string @*/) {
-	origins := r.Header.Values("Origin")
-	if len(origins) != 1 || r.Host == "" || origins[0] != "https://"+r.Host {
-		return reject(http.StatusForbidden, "Unlock requests must come from the unlock page.") /*@, len(origins), "" @*/
-	}
-	return nil /*@, len(origins), origins[0] @*/
+/*@
+// OriginSpec holds for one Origin that names exactly this host.
+ghost
+decreases
+pure func OriginSpec(host string, origins seq[string]) bool {
+	return len(origins) == 1 && host != "" && origins[0] == "https://"+host
 }
+
+// SessionSpec holds for one nonempty user and one list of groups that has the
+// admin group as an item.
+ghost
+decreases
+pure func SessionSpec(users, groups seq[string]) bool {
+	return len(users) == 1 && users[0] != "" && len(groups) == 1 &&
+		isMember(strings.SplitSpec(groups[0], "|"), len(strings.SplitSpec(groups[0], "|")))
+}
+@*/
 
 /*@
 // isMember holds when one of the first n items is exactly the admin group.
@@ -112,23 +115,46 @@ func GroupsIncludeAdmin(header string) (res bool) {
 	return false
 }
 
-// @ requires acc(r, _)
+// sameOrigin requires the browser's Origin to name exactly this host. Browsers
+// lowercase both values and omit the default port from both.
+//
+// @ preserves forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
+// @ ensures res == OriginSpec(host, seq(origins))
+// @ decreases
+func sameOrigin(host string, origins []string) (res bool) {
+	return len(origins) == 1 && host != "" && origins[0] == "https://"+host
+}
+
+// adminSession accepts the user and groups that forward-auth reports once each.
+//
+// @ preserves forall j int :: { &users[j] } 0 <= j && j < len(users) ==> acc(&users[j], _)
+// @ preserves forall j int :: { &groups[j] } 0 <= j && j < len(groups) ==> acc(&groups[j], _)
+// @ ensures ok == SessionSpec(seq(users), seq(groups))
+// @ ensures ok ==> res.user.name == users[0]
+// @ decreases
+func adminSession(users, groups []string) (res AdminSession, ok bool) {
+	if len(users) != 1 || users[0] == "" || len(groups) != 1 || !GroupsIncludeAdmin(groups[0]) {
+		return AdminSession{}, false
+	}
+	return AdminSession{user: AuthentikUser{name: users[0]}}, true
+}
+
+// @ preserves acc(r, _)
 // @ ensures err != nil ==> acc(err) && err.status == http.StatusForbidden
-// @ ensures err == nil ==> sameOriginOK && nUsers == 1 && nGroups == 1 && groupsOK && res.user.name != ""
-func authorize(r *http.Request) (res AdminSession, err *apiError /*@, ghost sameOriginOK bool, ghost nUsers int, ghost nGroups int, ghost groupsOK bool @*/) {
-	if err /*@, n0, o0 @*/ := sameOrigin(r); err != nil {
-		return AdminSession{}, err /*@, false, 0, 0, false @*/
+// @ ensures err == nil ==> OriginSpec(r.Host, origins) && SessionSpec(users, groups) && res.user.name == users[0]
+func authorize(r *http.Request) (res AdminSession, err *apiError /*@, ghost origins, users, groups seq[string] @*/) {
+	origin := r.Header.Values("Origin")
+	user := r.Header.Values("Remote-User")
+	group := r.Header.Values("Remote-Groups")
+	// @ origins, users, groups = seq(origin), seq(user), seq(group)
+	if !sameOrigin(r.Host, origin) {
+		return AdminSession{}, reject(http.StatusForbidden, "Unlock requests must come from the unlock page.") /*@, origins, users, groups @*/
 	}
-	users := r.Header.Values("Remote-User")
-	groups := r.Header.Values("Remote-Groups")
-	admin := len(users) == 1 && users[0] != "" && len(groups) == 1
-	if admin {
-		admin = GroupsIncludeAdmin(groups[0])
+	session, ok := adminSession(user, group)
+	if !ok {
+		return AdminSession{}, reject(http.StatusForbidden, "Unlocking requires an Authentik nas_admin session.") /*@, origins, users, groups @*/
 	}
-	if !admin {
-		return AdminSession{}, reject(http.StatusForbidden, "Unlocking requires an Authentik nas_admin session.") /*@, true, len(users), len(groups), admin @*/
-	}
-	return AdminSession{user: AuthentikUser{name: users[0]}}, nil /*@, true, len(users), len(groups), true @*/
+	return session, nil /*@, origins, users, groups @*/
 }
 
 // @ requires forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j])

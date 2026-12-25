@@ -101,7 +101,7 @@ let
         respond @page_${name}_denied 403
         ${directives}
         reverse_proxy ${upstream} {
-          # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
+          # Must match identityStreamLimit in go/internal/caddy/caddy.go.
           stream_timeout 8h
           ${proxy}
         }

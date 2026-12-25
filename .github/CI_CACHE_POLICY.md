@@ -6,7 +6,7 @@
 |---|---|---|
 | `checks` | `scripts/ci-qualification.sh` with the sections `source`, `code`, `nix` and `unit`. | |
 | `gobra` | All proofs and their negative controls, in six shards. | |
-| `frontend` | Builds both frontends, compares them with the committed bundles, audits the npm packages, and runs the browser tests against a mocked backend. | |
+| `frontend` | Builds both frontends, audits the npm packages, and runs the browser tests against a mocked backend. | |
 | `prepare` | Builds the VM systems and the installer image, hands them to the VM jobs, and packages the source release as a test. | `checks` |
 | `integration` | The NixOS VM test `nas-vm`, with ZFS encryption. | `prepare` |
 | `installer` | Installs from the installer image in legacy BIOS mode, reboots, updates, rolls back, and runs the browser tests against the installed system. | `prepare` |
@@ -27,7 +27,7 @@ A new commit cancels the running checks of its pull request, and so does closing
 
 A cache supplies downloads and build products. It never replaces a check, with one exception.
 
-- **Gobra verdicts.** `gobra-check.sh --shard` names a marker after a hash of everything the verdict depends on: the package and what it imports, the stubs, the job configuration, the script, the controls and the pinned verifier image. The marker is written only after the unit passed, so the same name means the same proof. The nightly run ignores the markers and proves everything again.
+- **Gobra verdicts.** `gobra-check.sh --shard` names a marker after a hash of everything the verdict depends on: the package and what it imports, the stubs, the job configuration, the script, the controls and the pinned verifier image. The marker is written only after the unit passed, so the same name means the same proof. The weights in `scripts/gobra-weights` are no input: a new weight can only move a unit to another shard, which proves it once more. The marker says when, in which run and in how many seconds the unit was proved. The job summary and the artifact `gobra-units-N` list for each unit whether this run proved it or took it from the cache. The nightly run ignores the markers and proves everything again.
 - **The last build of `main`** (`scripts/nix-handoff.sh`). `prepare` builds only what changed. Pull requests read this cache and never write it. The export holds only what the repository builds; every runner fetches the other paths from the signed cache of NixOS.
 - **npm downloads, browser engines and their Ubuntu packages.** `npm ci` and `apt` check them again. Without the last one, a slow mirror turned one minute into 46.
 

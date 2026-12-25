@@ -28,9 +28,6 @@ let
       retention = {
         # Match backup's stable identity, not ephemeral ZFS snapshot paths.
         "group-by" = "host,tags";
-        # Tag-filtered retention never expires untagged snapshots; migrate
-        # existing snapshots before enabling this filter:
-        # docs/src/admin/backups.md#migrating-pre-tag-restic-snapshots
         tag = true;
         # A repository that refuses deletion is pruned by another machine.
         "after-backup" = cfg.backup.prune;

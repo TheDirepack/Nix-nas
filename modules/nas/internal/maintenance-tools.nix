@@ -177,6 +177,7 @@ CURL_CONFIG
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_AUTHENTIK_PORT=${toString authentikPort}
       export NAS_AUTHENTIK_PATH=${lib.escapeShellArg cfg.identity.authentikPath}
       export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyInternalCaPath}

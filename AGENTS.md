@@ -43,4 +43,4 @@ Do not use comments to narrate code, preserve review history, list rejected alte
 
 ## Releases
 
-`VERSION` is the only source of the version. Every published change of code, Nix, scripts, UI, tests or release tooling needs a new one; documentation does not. After a change of a frontend source or of the version, rebuild and commit both `dist` directories. See [`docs/development/releases.md`](docs/development/releases.md).
+`VERSION` is the only source of the version. Every published change of code, Nix, scripts, UI, tests or release tooling needs a new one; documentation does not. See [`docs/development/releases.md`](docs/development/releases.md).

@@ -31,6 +31,8 @@ func (n *Node) ShortTag() string
 
 type Decoder struct {}
 func NewDecoder(r io.Reader) *Decoder
+// The stub cannot describe the write to v.
+requires false
 func (d *Decoder) Decode(v any) error
 
 type Encoder struct {}
@@ -39,5 +41,7 @@ func (e *Encoder) SetIndent(n int)
 func (e *Encoder) Encode(v any) error
 func (e *Encoder) Close() error
 
+// The stub cannot describe the write to n.
+requires false
 decreases _
 func (n *Node) Encode(v any) error

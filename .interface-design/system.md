@@ -10,7 +10,7 @@ Depth: Stock PatternFly card borders and shadows only
   tokens of its own; all colors, spacing, radii, and typography come from
   PatternFly global CSS variables (`--pf-t--global--*`).
 - Cockpit shell integration follows the upstream starter kit's
-  model, on newer releases: React 19 + PF 6 + esbuild/esbuild-sass-plugin.
+  model, on newer releases: React 19 + PF 6 + esbuild.
 - `src/index.jsx` imports `patternfly.css` and `patternfly-addons.css`;
   `cockpit-dark-theme.js` follows the dark mode of the Cockpit shell.
 - Navigation is a single-page app with the stock PatternFly `<Nav>`.
@@ -46,4 +46,4 @@ PatternFly global CSS vars only. No bespoke hex or px values.
 ## Build/deps constraints
 - Exact-pinned dependencies with reviewed lockfile; no new runtime deps
   (@patternfly/react-templates is beta — do not adopt).
-- dist/ is generated output only; never hand-edit.
+- dist/ is generated output only, and Git ignores it.

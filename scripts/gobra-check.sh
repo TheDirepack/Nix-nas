@@ -75,98 +75,27 @@ unit_key() (
   } | sha256sum | cut -c1-64
 )
 
-# Measured CI seconds per unit (run 51089553991). Shards are packed longest
-# first from these, so a stale figure can only unbalance shards, never drop a
-# unit; an unlisted unit counts as a minute.
-declare -A unit_seconds=(
-  ["baseline cmd/nas-cockpit-api"]=73
-  ["baseline cmd/nas-secrets"]=182
-  ["baseline cmd/nas-setup-storage"]=78
-  ["baseline cmd/nas-unlock-api"]=44
-  ["baseline cmd/nas-v2"]=24
-  ["baseline cmd/nas-zfs"]=96
-  ["baseline internal/backuprule"]=9
-  ["baseline internal/firewallrule"]=17
-  ["baseline internal/firstrunrule"]=58
-  ["baseline internal/firststartrule"]=64
-  ["baseline internal/healthrule"]=9
-  ["baseline internal/routerule"]=12
-  ["baseline internal/cmdexec"]=390
-  ["baseline internal/cockpitapi"]=12
-  ["baseline internal/config"]=52
-  ["baseline internal/hardening"]=8
-  ["baseline internal/hostfs"]=20
-  ["baseline internal/identityplan"]=32
-  ["baseline internal/identityrule"]=24
-  ["baseline internal/keepass"]=202
-  ["baseline internal/lineio"]=24
-  ["baseline internal/nassecrets"]=209
-  ["baseline internal/opjournalrule"]=8
-  ["baseline internal/oplockrule"]=39
-  ["baseline internal/osupdaterule"]=13
-  ["baseline internal/restorerule"]=19
-  ["baseline internal/secret"]=123
-  ["baseline internal/setupkp"]=31
-  ["baseline internal/setuprule"]=141
-  ["baseline internal/stateio"]=29
-  ["baseline internal/staterule"]=16
-  ["baseline internal/syspath"]=14
-  ["baseline internal/txn"]=59
-  ["baseline internal/unlockapi"]=73
-  ["baseline internal/v2apply"]=39
-  ["baseline internal/v2policy"]=23
-  ["baseline internal/v2service"]=19
-  ["baseline internal/v2request"]=12
-  ["negative cmd/nas-cockpit-api"]=355
-  ["negative cmd/nas-setup-storage"]=168
-  ["negative cmd/nas-secrets"]=182
-  ["negative cmd/nas-unlock-api"]=52
-  ["negative cmd/nas-v2"]=93
-  ["negative cmd/nas-zfs"]=300
-  ["negative internal/backuprule"]=110
-  ["negative internal/firewallrule"]=211
-  ["negative internal/firstrunrule"]=369
-  ["negative internal/firststartrule"]=266
-  ["negative internal/healthrule"]=45
-  ["negative internal/routerule"]=222
-  ["negative internal/cmdexec"]=120
-  ["negative internal/cockpitapi"]=45
-  ["negative internal/config"]=121
-  ["negative internal/hardening"]=12
-  ["negative internal/hostfs"]=90
-  ["negative internal/identityplan"]=643
-  ["negative internal/identityrule"]=318
-  ["negative internal/keepass"]=152
-  ["negative internal/lineio"]=64
-  ["negative internal/nassecrets"]=479
-  ["negative internal/opjournalrule"]=41
-  ["negative internal/oplockrule"]=295
-  ["negative internal/osupdaterule"]=70
-  ["negative internal/restorerule"]=342
-  ["negative internal/secret"]=918
-  ["negative internal/setupkp"]=82
-  ["negative internal/setuprule"]=511
-  ["negative internal/stateio"]=114
-  ["negative internal/staterule"]=93
-  ["negative internal/syspath"]=217
-  ["negative internal/txn"]=278
-  ["negative internal/unlockapi"]=301
-  ["negative internal/v2apply"]=327
-  ["negative internal/v2policy"]=298
-  ["negative internal/v2service"]=995
-  ["negative internal/inputrule"]=313
-  ["negative internal/v2request"]=163
-)
-
 # --shard I/N runs the units packed into shard I of N: one unit per opted-in
 # package and one per package with negative controls. Every shard computes the
 # same packing. --list-shard only prints a shard's units.
+#
+# scripts/gobra-weights holds the CI seconds of each unit. It only balances the
+# shards, so it is no input of unit_key; a unit without a weight counts as a
+# minute.
+#
+# NAS_GOBRA_REPORT is the absolute path of a file that gets one line per unit:
+# kind, package, proved, cached or failed, the seconds of the proof, unit_key,
+# and when and in which CI run it was proved.
 if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   if (($# != 2)) || [[ ! "$2" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
     printf 'usage: gobra-check.sh %s INDEX/COUNT\n' "$1" >&2
     exit 2
   fi
   index=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
+  declare -A unit_seconds=()
+  while read -r kind package seconds; do
+    unit_seconds["$kind $package"]=$seconds
+  done <"$(dirname "$self")/gobra-weights"
   units=()
   for package in "${negative_packages[@]}"; do
     if [[ ! -f "$package/gobra.json" ]]; then
@@ -224,41 +153,45 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
     exit 2
   fi
   units=("${assigned[@]}")
+  if [[ "$1" == --list-shard ]]; then
+    ((${#units[@]} == 0)) || printf '%s\n' "${units[@]}"
+    exit
+  fi
   cache_dir="${NAS_GOBRA_CACHE_DIR:-}"
   if [[ -n "$cache_dir" ]]; then
     mkdir -p -- "$cache_dir"
   fi
+  report="${NAS_GOBRA_REPORT:-/dev/null}"
+  : >"$report"
   shard_failed=0
-  for ((unit = 0; unit < ${#units[@]}; unit++)); do
-    read -r kind package <<<"${units[unit]}"
-    if [[ "$1" == --list-shard ]]; then
-      printf '%s %s\n' "$kind" "$package"
+  for unit in "${units[@]}"; do
+    read -r kind package <<<"$unit"
+    key=$(unit_key "$kind" "$package")
+    # A marker may come from member scope, which cannot stand in for a
+    # requested whole-package control run.
+    if [[ -n "$cache_dir" && -s "$cache_dir/$key" && ("$kind" == baseline || "$mutation_scope" == member) ]]; then
+      touch -- "$cache_dir/$key"
+      read -r seconds origin <"$cache_dir/$key"
+      printf 'gobra-check: %s cached: proved %s in %ss from identical inputs (%s)\n' "$unit" "$origin" "$seconds" "$key"
+      printf '%s\t%s\tcached\t%s\t%s\t%s\n' "$kind" "$package" "$seconds" "$key" "$origin" >>"$report"
       continue
-    fi
-    key=""
-    if [[ -n "$cache_dir" ]]; then
-      key=$(unit_key "$kind" "$package")
-      # A marker may come from member scope, which cannot stand in for a
-      # requested whole-package control run.
-      if [[ -e "$cache_dir/$key" && ("$kind" == baseline || "$mutation_scope" == member) ]]; then
-        touch -- "$cache_dir/$key"
-        printf 'gobra-check: %s %s verified earlier with identical inputs (%s)\n' "$kind" "$package" "$key"
-        continue
-      fi
     fi
     started=$SECONDS
     arguments=("$package")
     if [[ "$kind" == negative ]]; then
       arguments=(--check-negative --skip-baseline "$package")
     fi
-    rc=0
+    rc=0 result=proved
     "$self" "${arguments[@]}" || rc=$?
-    printf 'gobra-check: %s %s exited %d after %ds\n' "$kind" "$package" "$rc" "$((SECONDS - started))"
+    seconds=$((SECONDS - started))
+    origin="$(date -u +%Y-%m-%dT%H:%MZ) run ${GITHUB_RUN_ID:-local}"
     if ((rc != 0)); then
-      shard_failed=1
-    elif [[ -n "$key" ]]; then
-      : >"$cache_dir/$key"
+      shard_failed=1 result=failed
+    elif [[ -n "$cache_dir" ]]; then
+      printf '%s %s\n' "$seconds" "$origin" >"$cache_dir/$key"
     fi
+    printf 'gobra-check: %s %s: status %d after %ds (%s)\n' "$unit" "$result" "$rc" "$seconds" "$key"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$package" "$result" "$seconds" "$key" "$origin" >>"$report"
   done
   exit "$shard_failed"
 fi
@@ -321,7 +254,7 @@ if ((check_negative)); then
     printf 'gobra-check: --check-negative takes at most one job\n' >&2
     exit 2
   fi
-  negative_job="${1:-internal/v2request}"
+  negative_job="${1:-internal/nativerule}"
   if [[ " ${negative_packages[*]} " != *" $negative_job "* ]]; then
     printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2
     exit 2

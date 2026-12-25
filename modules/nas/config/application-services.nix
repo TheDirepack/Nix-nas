@@ -3,12 +3,12 @@
 let
   inherit (nasInternal)
     authentikDataDir
-    bootstrapAuthentikCredentialDir
-    bootstrapAuthentikDataDir
-    bootstrapPostgresqlDataDir
-    bootstrapRuntimeRoot
-    bootstrapSecretsDir
-    bootstrapUsername
+    authentikCredentialDir
+    controlPlaneAuthentikDir
+    controlPlanePostgresqlDir
+    controlPlaneRoot
+    controlPlaneSecretsDir
+    setupAdministrator
     authentikUnlockedEnvironmentFile
     authentikRuntimeEnvironmentFile
     authentikRuntimeApiTokenFile
@@ -124,27 +124,6 @@ let
     "${cockpitSharedBridge}"
   ];
 
-  # Expects $target to hold the control-plane root. Releases before the
-  # credential directory kept these files in the authentik-owned data
-  # directory. rename(2) moves the entry itself, so a planted symlink arrives
-  # as a symlink. Every run then validates whatever is in place, including an
-  # entry an interrupted earlier run moved, before any root consumer reads it.
-  migrateBootstrapAuthentikCredentials = ''
-    ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
-    for name in environment api-token outpost-token; do
-      legacy="$target/authentik/$name"
-      current="$target/authentik-credentials/$name"
-      if [[ ! -e "$current" && ! -L "$current" ]] && [[ -e "$legacy" || -L "$legacy" ]]; then
-        ${pkgs.coreutils}/bin/mv -T -- "$legacy" "$current"
-      fi
-      if [[ -e "$current" || -L "$current" ]]; then
-        if [[ -L "$current" || ! -f "$current" ]] || [[ "$(${pkgs.coreutils}/bin/stat -c %u -- "$current")" != 0 ]]; then
-          echo "Discarding untrusted Authentik credential entry $name" >&2
-          ${pkgs.coreutils}/bin/rm -rf -- "$current"
-        fi
-      fi
-    done
-  '';
   authentikOutpostCredentialDir = "/run/nas-authentik-outpost";
   # Runs as root (ExecStartPre=+). Every source is a root-owned file or a link
   # that runtime selection or activation created to one, so these reads cannot
@@ -446,12 +425,12 @@ in
 
     environment.etc."authentik/config.yml".source = authentikSettings;
     systemd.tmpfiles.rules = [
-      "d ${bootstrapRuntimeRoot} 0755 root root -"
-      "d ${bootstrapAuthentikDataDir} 0750 authentik authentik -"
-      "d ${bootstrapAuthentikDataDir}/data 0750 authentik authentik -"
-      "d ${bootstrapAuthentikCredentialDir} 0700 root root -"
-      "d ${bootstrapPostgresqlDataDir} 0700 postgres postgres -"
-      "d ${bootstrapSecretsDir} 0700 root users -"
+      "d ${controlPlaneRoot} 0755 root root -"
+      "d ${controlPlaneAuthentikDir} 0750 authentik authentik -"
+      "d ${controlPlaneAuthentikDir}/data 0750 authentik authentik -"
+      "d ${authentikCredentialDir} 0700 root root -"
+      "d ${controlPlanePostgresqlDir} 0700 postgres postgres -"
+      "d ${controlPlaneSecretsDir} 0700 root users -"
       "d ${syncthingDataDir} 0700 syncthing copyparty -"
       "d ${syncthingDataDir}/.config 0700 syncthing copyparty -"
       "d ${syncthingConfigDir} 0700 syncthing copyparty -"
@@ -476,8 +455,8 @@ in
     };
     systemd.services.authentik-migrate = {
       description = "Migrate the Authentik database";
-      requires = [ "postgresql.service" "nas-bootstrap-runtime-select.service" ];
-      after = [ "postgresql.service" "nas-bootstrap-runtime-select.service" ];
+      requires = [ "postgresql.service" "nas-control-plane-prepare.service" ];
+      after = [ "postgresql.service" "nas-control-plane-prepare.service" ];
       before = [ "authentik.service" "authentik-worker.service" ];
       unitConfig.RequiresMountsFor = [ ];
       environment = authentikEnvironment;
@@ -499,8 +478,8 @@ in
     };
     systemd.services.authentik-worker = {
       description = "Authentik background worker";
-      requires = [ "authentik-migrate.service" "nas-bootstrap-runtime-select.service" ];
-      after = [ "authentik-migrate.service" "nas-bootstrap-runtime-select.service" ];
+      requires = [ "authentik-migrate.service" "nas-control-plane-prepare.service" ];
+      after = [ "authentik-migrate.service" "nas-control-plane-prepare.service" ];
       unitConfig.RequiresMountsFor = [ ];
       environment = authentikEnvironment;
       serviceConfig = authentikServiceConfig // {
@@ -512,8 +491,8 @@ in
     };
     systemd.services.authentik = {
       description = "Authentik identity provider";
-      requires = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
-      after = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
+      requires = [ "authentik-migrate.service" "authentik-worker.service" "nas-control-plane-prepare.service" ];
+      after = [ "authentik-migrate.service" "authentik-worker.service" "nas-control-plane-prepare.service" ];
       unitConfig.RequiresMountsFor = [ ];
       environment = authentikEnvironment // {
         AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikPort}";
@@ -665,32 +644,32 @@ in
     };
   };
 
-  config.systemd.services.nas-bootstrap-runtime-select = {
+  config.systemd.services.nas-control-plane-prepare = {
     description = "Prepare boot-side identity and unlock control storage";
     before = [ "postgresql.service" "authentik-migrate.service" "authentik-worker.service" "authentik.service" ];
-    requires = [ "nas-bootstrap-authentik-secrets.service" ]
-      ++ lib.optional cfg.firstStart.enable "nas-bootstrap-administrator.service";
+    requires = [ "nas-authentik-bootstrap-secrets.service" ]
+      ++ lib.optional cfg.firstStart.enable "nas-first-login.service";
     # A new bootstrap identity restarts only this unit and expects the identity
     # stack to follow.
     wants = [
-      "nas-bootstrap-authentik-secrets.service"
+      "nas-authentik-bootstrap-secrets.service"
       "authentik-migrate.service"
       "authentik-worker.service"
       "authentik.service"
     ];
-    after = [ "nas-bootstrap-authentik-secrets.service" ]
-      ++ lib.optional cfg.firstStart.enable "nas-bootstrap-administrator.service";
+    after = [ "nas-authentik-bootstrap-secrets.service" ]
+      ++ lib.optional cfg.firstStart.enable "nas-first-login.service";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = pkgs.writeShellScript "nas-bootstrap-runtime-select" ''
+      ExecStart = pkgs.writeShellScript "nas-control-plane-prepare" ''
         set -euo pipefail
-        target=${lib.escapeShellArg bootstrapRuntimeRoot}
-        ${migrateBootstrapAuthentikCredentials}
+        target=${lib.escapeShellArg controlPlaneRoot}
+        ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
         environment="$target/authentik-credentials/environment"
         api_token="$target/authentik-credentials/api-token"
         outpost_token="$target/authentik-credentials/outpost-token"
-        secret_owner=${lib.escapeShellArg bootstrapUsername}
+        secret_owner=${lib.escapeShellArg setupAdministrator}
         if [[ -s /var/lib/nas-setup/local-administrator.json ]]; then
           secret_owner="$(${pkgs.jq}/bin/jq -er \
             '.username | strings | select(test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))' \
@@ -756,9 +735,9 @@ in
         ${pkgs.coreutils}/bin/chown root:authentik "$locked_environment"
         ${pkgs.coreutils}/bin/chmod 0640 "$locked_environment"
         ${pkgs.coreutils}/bin/mv -f -- "$locked_environment" ${lib.escapeShellArg authentikRuntimeEnvironmentFile}
-        # The outpost token is the only boot-side Authentik credential after
-        # setup. A superuser API token on disk is legacy and is retired once
-        # activation has written the outpost token.
+        # The outpost token is the only Authentik credential that stays on disk
+        # after setup. The API token of the first start goes at the first locked
+        # boot that has the outpost token.
         if [[ -s "$outpost_token" ]]; then
           ${pkgs.coreutils}/bin/rm -f -- "$api_token"
           ${pkgs.coreutils}/bin/ln -s "$outpost_token" ${lib.escapeShellArg authentikRuntimeOutpostTokenFile}
@@ -773,16 +752,16 @@ in
     };
   };
 
-  config.systemd.services.nas-bootstrap-authentik-secrets = {
+  config.systemd.services.nas-authentik-bootstrap-secrets = {
     description = "Create the first-boot-only Authentik runtime secrets";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = pkgs.writeShellScript "nas-bootstrap-authentik-secrets" ''
+      ExecStart = pkgs.writeShellScript "nas-authentik-bootstrap-secrets" ''
         set -euo pipefail
-        target=${lib.escapeShellArg bootstrapRuntimeRoot}
-        ${migrateBootstrapAuthentikCredentials}
-        environment=${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment"}
+        target=${lib.escapeShellArg controlPlaneRoot}
+        ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
+        environment=${lib.escapeShellArg "${authentikCredentialDir}/environment"}
         # Completed setup retires this file. Recreating it would bring back a
         # persistent key and AUTHENTIK_BOOTSTRAP_PASSWORD, which recreates akadmin.
         if [[ -e /var/lib/nas-setup/state.json ]]; then
@@ -796,9 +775,9 @@ in
           fi
           exit 0
         fi
-        ${nasSetup}/bin/nas-setup check-bootstrap-admission
-        ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg bootstrapAuthentikDataDir}
-        temporary="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment.XXXXXX"})"
+        ${nasSetup}/bin/nas-setup check-first-start-admission
+        ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg controlPlaneAuthentikDir}
+        temporary="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${authentikCredentialDir}/environment.XXXXXX"})"
         token_file="$temporary.token"
         trap '${pkgs.coreutils}/bin/rm -f -- "$temporary" "$token_file"' EXIT
         {
@@ -812,11 +791,11 @@ in
           printf '%s\n' ${lib.escapeShellArg "AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}"}
         } > "$temporary"
         printf '%s' "$token" > "$token_file"
-        ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${authentikCredentialDir}/api-token"}
         # The environment marks completion, so it comes last and appears whole.
         ${pkgs.coreutils}/bin/chown root:authentik "$temporary"
         ${pkgs.coreutils}/bin/chmod 0640 "$temporary"
-        ${pkgs.coreutils}/bin/sync "$temporary" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        ${pkgs.coreutils}/bin/sync "$temporary" ${lib.escapeShellArg "${authentikCredentialDir}/api-token"}
         ${pkgs.coreutils}/bin/mv -f "$temporary" "$environment"
         unset token
       '';

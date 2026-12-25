@@ -80,7 +80,7 @@ func TestSecretLineKeepsOneTerminator(t *testing.T) {
 
 func TestJournalPositionBlocksUnfinishedStorage(t *testing.T) {
 	at := func(status, step string) JournalPosition {
-		return JournalPosition{FirstRun: true, Status: status, Step: step}
+		return JournalPosition{FirstStart: true, Status: status, Step: step}
 	}
 	for _, tc := range []struct {
 		position             JournalPosition

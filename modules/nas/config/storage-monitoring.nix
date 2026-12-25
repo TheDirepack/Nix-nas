@@ -2,7 +2,7 @@
 
 let
   inherit (nasInternal)
-    bootstrapAuthentikDataDir
+    controlPlaneAuthentikDir
     cfg
     copypartyDataDir
     copypartyUserConfigDir
@@ -331,6 +331,7 @@ in
             --output ${lib.escapeShellArg recoverySet} \
             --inventory ${lib.escapeShellArg v2BackupInventory} \
             --state ${lib.escapeShellArg v2BackupRuntimeState} \
+            --podman ${pkgs.podman}/bin/podman \
             --host-name ${lib.escapeShellArg config.networking.hostName} \
             --host-id ${lib.escapeShellArg (toString config.networking.hostId)} \
             --version ${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))} \
@@ -457,7 +458,7 @@ in
           && (( available >= needed + ${toString cfg.backup.stagingMinFreeBytes} )) \
           || { echo "Insufficient free space in $verify_root: $available bytes are free, the backup needs $needed" >&2; exit 1; }
         ${resticCommand} --retry-lock 6h restore latest --host "$host" --tag nas-boot-system --target "$restore_root"
-        [[ -d "$restore_root"${lib.escapeShellArg bootstrapAuthentikDataDir} ]]
+        [[ -d "$restore_root"${lib.escapeShellArg controlPlaneAuthentikDir} ]]
         [[ -s "$restore_root"${lib.escapeShellArg cfg.secrets.keepassDatabase} ]]
 
         # Check the restored database copies and every resource that applications

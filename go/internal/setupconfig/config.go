@@ -245,18 +245,7 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 			attributes[k] = val
 		}
 	}
-	_, plural := attributes["nasSyncthingDevices"]
-	_, singular := attributes["nasSyncthingDevice"]
-	if plural && singular {
-		return fail(setupErrorf("accounts[%d].attributes must not define both nasSyncthingDevices and nasSyncthingDevice", index))
-	}
-	if plural || singular {
-		key := "nasSyncthingDevice"
-		if plural {
-			key = "nasSyncthingDevices"
-		}
-		rawDevices := attributes[key]
-		delete(attributes, key)
+	if rawDevices, ok := attributes["nasSyncthingDevices"]; ok {
 		values, isList := rawDevices.([]any)
 		if !isList {
 			values = []any{rawDevices}

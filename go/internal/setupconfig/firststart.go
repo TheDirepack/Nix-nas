@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -54,7 +54,7 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 		s, ok := m[key].(string)
 		return s, ok && valid(s)
 	}
-	if request.JobID, ok = matches("jobId", firstrunrule.ValidJobID); !ok {
+	if request.JobID, ok = matches("jobId", firststartrule.ValidJobID); !ok {
 		return nil, setupErrorf("First-start job identifier is invalid")
 	}
 	if config, isString := m["config"].(string); isString && filepath.IsAbs(config) {
@@ -141,7 +141,7 @@ func parseAdministrator(value any) (Administrator, error) {
 	switch {
 	case identityrule.Reserved(fields["username"]):
 		return Administrator{}, setupErrorf("Administrator username is the reserved bootstrap identity")
-	case !firstrunrule.AdministratorOK(fields["username"]):
+	case !firststartrule.AdministratorOK(fields["username"]):
 		return Administrator{}, setupErrorf("Administrator username is invalid")
 	case !validEmail(fields["email"]):
 		return Administrator{}, setupErrorf("Administrator email is invalid")

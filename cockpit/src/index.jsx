@@ -4,7 +4,7 @@ import "@patternfly/patternfly/patternfly.css";
 import "@patternfly/patternfly/patternfly-addons.css";
 import "./cockpit-dark-theme.js";
 import App from "./app.jsx";
-import "./app.scss";
+import "./app.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Cockpit NAS root element is missing");

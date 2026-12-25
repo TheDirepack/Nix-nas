@@ -13,7 +13,7 @@
         {"pk": "g-grafana", "name": "application.grafana.admin"}
       ],
       "attributes": {
-        "nasSyncthingDevice": "{\"id\": \"AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-GGGGGGG-HHHHHHF\", \"name\": \"NAS Administrator Device\", \"addresses\": [\"dynamic\"]}"
+        "nasSyncthingDevices": "{\"deviceID\": \"AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-GGGGGGG-HHHHHHF\", \"name\": \"NAS Administrator Device\", \"addresses\": [\"dynamic\"]}"
       }
     },
     {
@@ -30,7 +30,7 @@
         {"pk": "g-syncthing", "name": "application.syncthing.access"}
       ],
       "attributes": {
-        "nasSyncthingDevices": "[{\"id\": \"IIIIIII-JJJJJJ7-KKKKKKK-LLLLLLZ-MMMMMMM-NNNNNNT-OOOOOOO-PPPPPPN\", \"name\": \"Alice Device\", \"addresses\": [\"dynamic\"]}]"
+        "nasSyncthingDevices": "[{\"deviceID\": \"IIIIIII-JJJJJJ7-KKKKKKK-LLLLLLZ-MMMMMMM-NNNNNNT-OOOOOOO-PPPPPPN\", \"name\": \"Alice Device\", \"addresses\": [\"dynamic\"]}]"
       }
     },
     {

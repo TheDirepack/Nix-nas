@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/diskid"
 	"github.com/TheDirepack/Nix-nas/go/internal/installrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 const byID = "/dev/disk/by-id/"
@@ -46,14 +46,10 @@ type probe func(path string) (number string, claimed bool, err error)
 // probeDevice opens the device exclusively. The kernel refuses that while a
 // mounted file system, swap, an imported pool or a mapping holds any part of it.
 func probeDevice(path string) (string, bool, error) {
-	var stat unix.Stat_t
-	if err := unix.Stat(path, &stat); err != nil {
+	number, err := storage.DeviceNumber(path)
+	if err != nil {
 		return "", false, err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFBLK {
-		return "", false, errors.New(path + " is not a block device")
-	}
-	number := diskid.Number(stat.Rdev)
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_EXCL|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.EBUSY) {
 		return number, true, nil
@@ -107,7 +103,7 @@ func (i *Installer) inspect(node lsblkNode) (disk, error) {
 	if node.IDLink != "" {
 		path = byID + node.IDLink
 	}
-	identity, err := diskid.Read(i.sysBlock, path, node.Number)
+	identity, err := storage.ReadIdentity(i.sysBlock, path, node.Number)
 	if err != nil {
 		return disk{}, err
 	}
@@ -118,6 +114,8 @@ func (i *Installer) inspect(node lsblkNode) (disk, error) {
 	one := disk{node: node.Path, model: printable(node.Model)}
 	one.Serial = printable(node.Serial)
 	one.Sectors, one.ReadOnly = sectors, node.ReadOnly
+	// A model that cannot be read is unknown, and the rule refuses it.
+	one.Zones, _ = storage.ReadZones(i.sysBlock, node.Number)
 	if sectors == 0 {
 		// A card reader without a card. Opening it fails.
 		one.Device = identity
@@ -220,6 +218,8 @@ func verdictText(verdict installrule.Verdict) string {
 		return "not available: in use"
 	case installrule.IsReadOnly:
 		return "not available: read-only"
+	case installrule.IsZoned:
+		return "not available: a host-managed SMR disk, or of an unknown kind"
 	case installrule.IsTooSmall:
 		return fmt.Sprintf("not available: smaller than %d GiB", installrule.MinimumSectors/(1<<21))
 	case installrule.HasNoStableName:

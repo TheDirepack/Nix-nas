@@ -21,9 +21,20 @@ services:
       - resource: data
         mountPath: /data
         access: write
+    interfaces:
+      api: {protocol: tcp, port: 9090}
     routes:
       main:
         target: {type: http, port: 8080}
         exposure: {type: path, paths: ["/web"]}
         auth: {mode: identity, capability: access}
         portal: {visible: true, title: Web, category: Services, order: 1}
+  reader:
+    name: Reader of the web service
+    workload: {kind: daemon}
+    runtime: {type: oci, image: example/reader:latest}
+    sandbox:
+      addCapabilities: [nested-sandbox]
+    # A connection does not start the other application.
+    connections:
+      - {service: web, interface: api}

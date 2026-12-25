@@ -512,7 +512,7 @@ func TestSetupAndUpdateStatusUseFixedCommands(t *testing.T) {
 	if len(env.host.callsFor("nas-update", "--status", "--json")) != 1 || len(env.host.callsFor("nas-setup", "status")) != 1 {
 		t.Fatalf("calls %v", env.host.calls)
 	}
-	if len(env.host.callsFor("nas-setup", "prepare-first-start", "--config", env.app.Cfg.FirstRunConfig)) != 1 {
+	if len(env.host.callsFor("nas-setup", "prepare-first-start", "--config", env.app.Cfg.FirstStartConfig)) != 1 {
 		t.Fatalf("prepare-first-start calls %v", env.host.calls)
 	}
 }

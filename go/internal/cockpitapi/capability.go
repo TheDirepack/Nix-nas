@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -20,9 +19,6 @@ const (
 	// appears in URLs, logs, command arguments or environment.
 	capabilityHeader = "X-NAS-Setup-Capability"
 
-	capabilityInactivitySeconds = 30 * 60
-	capabilityLifetimeSeconds   = 24 * 60 * 60
-
 	scopeJob       = "job-poll-reboot"
 	scopeCompleted = "completed-reboot"
 )
@@ -33,10 +29,6 @@ func monotonicNanos() int64 {
 	return ts.Nano()
 }
 
-func numberSeconds(v float64) json.Number {
-	return json.Number(strconv.FormatFloat(v, 'f', -1, 64))
-}
-
 // capabilityRecord is the persisted, hash-named capability state.
 type capabilityRecord struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -44,9 +36,9 @@ type capabilityRecord struct {
 	JobID         string `json:"jobId,omitempty"`
 	PlanDigest    string `json:"planDigest,omitempty"`
 	CompletedAt   *int64 `json:"completedAt,omitempty"`
-	// Seconds are stored as raw JSON numbers so the on-disk format is unchanged.
-	IssuedAt   json.Number `json:"issuedAt"`
-	LastUsedAt json.Number `json:"lastUsedAt"`
+	// Nanoseconds of the monotonic clock; the records do not outlive a boot.
+	IssuedAt   int64 `json:"issuedAt"`
+	LastUsedAt int64 `json:"lastUsedAt"`
 }
 
 func decodeStrict(data []byte, into any) bool {
@@ -182,8 +174,8 @@ func (a *App) issue(record capabilityRecord) (Capability, error) {
 // IssueSetupCapability mints a header capability for one setup job; only its
 // hash names the persisted record.
 func (a *App) IssueSetupCapability(job JobID) (Capability, error) {
-	moment := float64(a.Now()) / 1e9
-	return a.issue(capabilityRecord{SchemaVersion: 2, Scope: scopeJob, JobID: job.String(), IssuedAt: numberSeconds(moment), LastUsedAt: numberSeconds(moment)})
+	moment := a.Now()
+	return a.issue(capabilityRecord{SchemaVersion: 2, Scope: scopeJob, JobID: job.String(), IssuedAt: moment, LastUsedAt: moment})
 }
 
 // IssueCompletedSetupCapability mints reboot-only authority bound to the
@@ -193,11 +185,11 @@ func (a *App) IssueCompletedSetupCapability(status PreparedStart) (Capability, e
 	if !ok || !status.Complete() || status.CompletedAt == nil || *status.CompletedAt != identity.completedAt || !digestEqual(status.PlanDigest, identity.digest) {
 		return Capability{}, apiErrorf("Completed setup state no longer matches the current setup plan")
 	}
-	moment := float64(a.Now()) / 1e9
+	moment := a.Now()
 	completedAt := identity.completedAt
 	return a.issue(capabilityRecord{
 		SchemaVersion: 2, Scope: scopeCompleted, PlanDigest: identity.digest.String(), CompletedAt: &completedAt,
-		IssuedAt: numberSeconds(moment), LastUsedAt: numberSeconds(moment),
+		IssuedAt: moment, LastUsedAt: moment,
 	})
 }
 
@@ -206,7 +198,7 @@ var validJobStates = map[string]bool{"pending": true, "submitted": true, "runnin
 // lookup validates a capability of the given scope, refreshes its inactivity
 // window and returns the record, or revokes it.
 func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
-	moment := float64(a.Now()) / 1e9
+	moment := a.Now()
 	path := a.capabilityPath(token)
 	var found capabilityRecord
 	var valid bool
@@ -221,10 +213,7 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 			_ = os.Remove(path)
 			return
 		}
-		issued, issueErr := record.IssuedAt.Float64()
-		lastUsed, useErr := record.LastUsedAt.Float64()
-		if record.Scope != scope || issueErr != nil || useErr != nil ||
-			moment-issued > capabilityLifetimeSeconds || moment-lastUsed > capabilityInactivitySeconds {
+		if !capabilityLive(record.Scope, scope, moment, record.IssuedAt, record.LastUsedAt) {
 			if record.Scope == scope {
 				_ = os.Remove(path)
 			}
@@ -249,7 +238,7 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 				return
 			}
 		}
-		record.LastUsedAt = numberSeconds(moment)
+		record.LastUsedAt = moment
 		if a.writeRecord(path, record) != nil {
 			return
 		}

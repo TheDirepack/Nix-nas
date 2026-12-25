@@ -1,0 +1,388 @@
+// Package authentik writes the Authentik blueprint of the applications and records whether Authentik took it over.
+package authentik
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+)
+
+type Manifest struct {
+	SchemaVersion int       `json:"schemaVersion"`
+	Groups        []string  `json:"groups"`
+	Applications  []string  `json:"applications"`
+	Recovery      *Manifest `json:"recovery,omitempty"`
+}
+
+func readBlueprintManifest(path string, optional bool) (Manifest, error) {
+	var manifest Manifest
+	err := statefile.ReadDescriptor(path, &manifest)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, nil
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	if manifest.SchemaVersion != 1 || manifest.Groups == nil || manifest.Applications == nil {
+		return Manifest{}, errors.New("invalid Authentik object manifest")
+	}
+	if err := validateBlueprintObjects(manifest.Groups, manifest.Applications); err != nil {
+		return Manifest{}, err
+	}
+	if recovery := manifest.Recovery; recovery != nil {
+		if recovery.SchemaVersion != 1 || recovery.Groups == nil || recovery.Applications == nil || recovery.Recovery != nil {
+			return Manifest{}, errors.New("invalid Authentik object manifest")
+		}
+		if err := validateBlueprintObjects(recovery.Groups, recovery.Applications); err != nil {
+			return Manifest{}, err
+		}
+		slices.Sort(recovery.Groups)
+		slices.Sort(recovery.Applications)
+	}
+	slices.Sort(manifest.Groups)
+	slices.Sort(manifest.Applications)
+	return manifest, nil
+}
+
+func validateBlueprintObjects(groups, applications []string) error {
+	seenGroups := make(map[string]bool)
+	for _, group := range groups {
+		if !capabilityGroup(group) || seenGroups[group] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
+		}
+		seenGroups[group] = true
+	}
+	seenApplications := make(map[string]bool)
+	for _, app := range applications {
+		if !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
+		}
+		seenApplications[app] = true
+	}
+	return nil
+}
+
+func unionBlueprintObjects(sets ...[]string) []string {
+	combined := make([]string, 0)
+	seen := make(map[string]bool)
+	for i := 0; i < len(sets); i++ {
+		members := sets[i]
+		for _, value := range members {
+			if seen[value] {
+				continue
+			}
+			seen[value] = true
+			combined = append(combined, value)
+		}
+	}
+	slices.Sort(combined)
+	return combined
+}
+
+type State struct {
+	SchemaVersion int `json:"schemaVersion"`
+	Services      map[string]struct {
+		Enabled bool
+		Name    string
+	}
+	Derived struct {
+		Authorization map[string]struct{ Capabilities map[string]string }
+		Routes        []*stateRoute
+	}
+}
+
+type stateRoute struct {
+	Service, Route, AuthMode, RequiredCapability string
+	Portal                                       struct {
+		Visible bool
+		Title   string
+	}
+	Exposure struct {
+		Type, Path       string
+		Paths, Hostnames []string
+	}
+}
+
+type application struct {
+	name, launch, capability string
+}
+
+func quotedBlueprint(value string) (string, error) {
+	// PyYAML refuses C0, DEL and C1 controls, and a raw line/paragraph
+	// separator would break the blueprint scalar.
+	if strings.IndexFunc(value, func(character rune) bool {
+		return !nativerule.SafeBlueprintRune(character)
+	}) >= 0 {
+		return "", errors.New("Authentik blueprint string contains a control character")
+	}
+	raw, err := json.Marshal(value)
+	return string(raw), err
+}
+
+func blueprintLaunch(host, path string) (string, error) {
+	if host == "" || strings.ContainsAny(host, "\\/@?#\r\n\x00") || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return "", errors.New("portal-visible route has no safe launch URL")
+	}
+	result := "https://" + host + path
+	parsed, err := url.Parse(result)
+	if err != nil || parsed.Host != host || parsed.User != nil || parsed.Hostname() == "" {
+		return "", errors.New("portal-visible route has no safe launch URL")
+	}
+	return result, nil
+}
+
+func blueprintObjects(effective State, publicHost string) (map[string]string, map[string]application, error) {
+	if effective.SchemaVersion != 3 || effective.Services == nil || effective.Derived.Authorization == nil || effective.Derived.Routes == nil {
+		return nil, nil, errors.New("compiled effective state is missing V3 authorization or routes")
+	}
+	if _, err := blueprintLaunch(publicHost, "/"); err != nil {
+		return nil, nil, err
+	}
+	groups := make(map[string]string)
+	for service, metadata := range effective.Derived.Authorization {
+		if metadata.Capabilities == nil {
+			return nil, nil, errors.New("compiled effective state is missing capabilities")
+		}
+		for _, capability := range metadata.Capabilities {
+			if _, own := routerule.OwnCapability(capability, service); !own {
+				return nil, nil, errors.New("canonical capability name is unsafe for its service")
+			}
+			if owner, found := groups[capability]; found && owner != service {
+				return nil, nil, errors.New("canonical capability is shared by multiple services")
+			}
+			groups[capability] = service
+		}
+	}
+	applications := make(map[string]application)
+	for _, route := range effective.Derived.Routes {
+		if route == nil {
+			return nil, nil, errors.New("compiled routes must contain objects")
+		}
+		service := effective.Services[route.Service]
+		if route.AuthMode != "identity" || !service.Enabled || !route.Portal.Visible {
+			continue
+		}
+		if route.Service == "" || route.Route == "" || groups[route.RequiredCapability] != route.Service {
+			return nil, nil, errors.New("compiled identity route has an invalid service capability")
+		}
+		slug := "v2-" + route.Service + "-" + route.Route
+		if !nativerule.OwnsBlueprintApplication(slug) {
+			return nil, nil, errors.New("generated Authentik application slug is unsafe")
+		}
+		if _, found := applications[slug]; found {
+			return nil, nil, errors.New("duplicate Authentik application slug")
+		}
+		host, launch := publicHost, ""
+		switch route.Exposure.Type {
+		case "path":
+			if len(route.Exposure.Paths) != 0 {
+				launch = route.Exposure.Paths[0]
+			}
+		case "hostname":
+			if len(route.Exposure.Hostnames) != 0 {
+				host = route.Exposure.Hostnames[0]
+				launch = route.Exposure.Path
+				if launch == "" {
+					launch = "/"
+				}
+			}
+		}
+		full, err := blueprintLaunch(host, launch)
+		if err != nil {
+			return nil, nil, err
+		}
+		title := route.Portal.Title
+		if title == "" {
+			title = service.Name
+		}
+		if title == "" {
+			title = "NAS " + route.Service + " (" + route.Route + ")"
+		}
+		applications[slug] = application{name: title, launch: full, capability: route.RequiredCapability}
+	}
+	return groups, applications, nil
+}
+
+func Render(effective State, publicHost string, previous Manifest) ([]byte, Manifest, error) {
+	groups, applications, err := blueprintObjects(effective, publicHost)
+	if err != nil {
+		return nil, Manifest{}, err
+	}
+	admin, err := quotedBlueprint(nascommon.AdminGroup)
+	if err != nil {
+		return nil, Manifest{}, err
+	}
+	slugs := make([]string, 0, len(applications))
+	for slug := range applications {
+		slugs = append(slugs, slug)
+	}
+	slices.Sort(slugs)
+	manifest := Manifest{
+		SchemaVersion: 1,
+		Groups:        append([]string{}, slices.Sorted(maps.Keys(groups))...),
+		Applications:  slugs,
+	}
+	var rendered bytes.Buffer
+	rendered.WriteString("# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json\n")
+	rendered.WriteString("version: 1\nmetadata:\n  name: Managed Services V2 applications\n")
+	if len(groups)+len(applications)+len(previous.Groups)+len(previous.Applications) == 0 {
+		rendered.WriteString("entries: []\n")
+		return rendered.Bytes(), manifest, nil
+	}
+	rendered.WriteString("entries:\n")
+	for _, group := range manifest.Groups {
+		name, err := quotedBlueprint(groups[group])
+		if err != nil {
+			return nil, Manifest{}, err
+		}
+		fmt.Fprintf(&rendered, `  - model: authentik_core.group
+    state: present
+    identifiers:
+      name: %q
+    attrs:
+      is_superuser: false
+      attributes:
+        nasManagedCapability: true
+        nasManagedService: %s
+`, group, name)
+	}
+	for _, slug := range manifest.Applications {
+		app := applications[slug]
+		title, err := quotedBlueprint(app.name)
+		if err != nil {
+			return nil, Manifest{}, err
+		}
+		launch, err := quotedBlueprint(app.launch)
+		if err != nil {
+			return nil, Manifest{}, err
+		}
+		fmt.Fprintf(&rendered, `  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: %q
+    attrs:
+      name: %s
+      meta_launch_url: %s
+      provider: null
+`, slug, title, launch)
+		for index, group := range []string{fmt.Sprintf("%q", app.capability), admin} {
+			fmt.Fprintf(&rendered, `  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, %q]]
+      order: %d
+    attrs:
+      group: !Find [authentik_core.group, [name, %s]]
+      enabled: true
+      negate: false
+`, slug, index, group)
+		}
+	}
+	for _, slug := range previous.Applications {
+		if _, present := applications[slug]; !present {
+			fmt.Fprintf(&rendered, "  - model: authentik_core.application\n    state: absent\n    identifiers:\n      slug: %q\n", slug)
+		}
+	}
+	for _, group := range previous.Groups {
+		if _, present := groups[group]; !present {
+			fmt.Fprintf(&rendered, "  - model: authentik_core.group\n    state: absent\n    identifiers:\n      name: %q\n", group)
+		}
+	}
+	return rendered.Bytes(), manifest, nil
+}
+
+func Generate(effectivePath, blueprint, manifestPath, next, host string) error {
+	var effective State
+	if err := statefile.ReadDescriptor(effectivePath, &effective); err != nil {
+		var field *json.UnmarshalTypeError
+		if errors.As(err, &field) && strings.Contains(strings.ToLower(field.Field), ".routes") {
+			return errors.New("compiled routes must contain objects")
+		}
+		return err
+	}
+	previous, err := readBlueprintManifest(manifestPath, true)
+	if err != nil {
+		return err
+	}
+	raw, manifest, err := Render(effective, host, previous)
+	if err != nil {
+		return err
+	}
+	// An interrupted apply may have created any object in the staged manifest.
+	// Track their union durably until the exact desired projection commits.
+	pending, err := readBlueprintManifest(next, true)
+	if err != nil {
+		return err
+	}
+	recovered := Manifest{SchemaVersion: 1, Groups: previous.Groups, Applications: previous.Applications}
+	if pending.SchemaVersion == 1 {
+		recovery := Manifest{}
+		if pending.Recovery != nil {
+			recovery = *pending.Recovery
+		}
+		recovered.Groups = unionBlueprintObjects(previous.Groups, pending.Groups, recovery.Groups)
+		recovered.Applications = unionBlueprintObjects(previous.Applications, pending.Applications, recovery.Applications)
+		if raw, manifest, err = Render(effective, host, recovered); err != nil {
+			return err
+		}
+	}
+	manifest.Recovery = &Manifest{
+		SchemaVersion: 1,
+		Groups:        unionBlueprintObjects(recovered.Groups, manifest.Groups),
+		Applications:  unionBlueprintObjects(recovered.Applications, manifest.Applications),
+	}
+	if err := statefile.WriteJSON(next, manifest, 0o640); err != nil {
+		return err
+	}
+	return statefile.Publish(blueprint, 0o644, func(writer io.Writer) error {
+		_, err := writer.Write(raw)
+		return err
+	})
+}
+
+func Commit(next, manifestPath string) error {
+	manifest, err := readBlueprintManifest(next, false)
+	if err != nil {
+		return err
+	}
+	manifest.Recovery = nil
+	if err := statefile.WriteJSON(manifestPath, manifest, 0o640); err != nil {
+		return err
+	}
+	if err := os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func Publish(source, destination string) error {
+	file, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return statefile.Publish(destination, 0o644, func(writer io.Writer) error {
+		_, err := io.Copy(writer, file)
+		return err
+	})
+}
+
+// capabilityGroup admits application.<service>.<capability>. A service ID has
+// no dot, so the group belongs to exactly one service.
+func capabilityGroup(group string) bool {
+	service, _, _ := strings.Cut(strings.TrimPrefix(group, "application."), ".")
+	_, ok := routerule.OwnCapability(group, service)
+	return ok
+}

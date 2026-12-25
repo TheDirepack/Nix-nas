@@ -12,3 +12,6 @@ check_mutation evidence '/^func Successful/,/^}/ s/case pending || !recorded:/ca
 check_mutation evidence '/^func Current/,/^}/ s/case !timeKnown:/case false:/' 'res == Yes ==> run == Yes && timeKnown && recent'
 check_mutation evidence '/^func OffAppliance/,/^}/ s/case Independent(l):/case Ready(l):/' 'res == Yes ==> l == Network || l == OffPool'
 check_mutation evidence '/^func Configured/,/^}/ s/case !enabled || l == Invalid:/case l == Invalid:/' '!enabled ==> res == No'
+check_mutation backuprule '/^func OnPool(/,/^}/ s/ \&\& source\[len(pool)\] == .\/.//' 'UnderSpec(source, pool)'
+check_mutation backuprule '/^func Independent(/ s/ || l == OffPool/ || l == OffPool || l == SystemDisk/' 'res == (l == Network || l == OffPool)'
+check_mutation evidence '/^func Either(/,/^}/ s/case a == No \&\& b == No:/case a == No || b == No:/' 'a == No && b == No'

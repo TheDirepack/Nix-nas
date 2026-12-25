@@ -1,0 +1,69 @@
+# ADR-0006: Pools are described by capability
+
+## Status
+
+Accepted
+
+## Context
+
+Everything above the kernel assumed ZFS. Setup built `zpool` commands, the doctor
+and the update parsed their output, and the backup named `.zfs/snapshot`. Nothing
+said which disks ZFS cannot use. Setup erased the disks first and only then did
+`zpool create` refuse a mirror whose disks differ in size, and it offered a
+host-managed SMR disk, which ZFS cannot write to. Btrfs (#314), mergerfs with
+SnapRAID (#315), zoned XFS (#316) and AnyRaid (#317) need other answers to the same
+questions.
+
+## Decision
+
+**The record of a pool is joined, not stored.** Each fact has one owner:
+
+| Fact | Owner |
+|---|---|
+| Name and backend of the pool | `nas.zfsPool`, `nas.storageBackend` |
+| What the backend can do: checksums, encryption, snapshots, replication, mixed sizes, host-managed disks | `storageplanrule.CapabilitiesOf` |
+| Zone model and size of a disk | the kernel, in sysfs |
+| Layout of the pool, cipher of the dataset | the backend |
+
+`nas-doctor --json` joins them in `pool`. The setup state and the plan do not repeat
+them: a copy would be wrong after the first replaced disk.
+
+**A proved rule refuses what cannot work.** `storageplanrule.AllowPool` takes the
+backend, the layout and the facts of each disk and names the reason and the disk.
+Setup asks it when it writes a plan, when it shows one and when it runs one.
+`nas-setup-storage` reads the zone model again, directly before each erasure and
+before it creates the pool; its proof demands the answer. `AllowEncryption` decides
+about encryption.
+
+- A host-aware disk accepts random writes and counts as conventional.
+- A drive-managed SMR disk hides its zones. The kernel reports it as conventional,
+  so the rule cannot know it.
+- A zone model that this version does not know is refused.
+- Disks of a mirror or RAIDZ may differ by 16 MiB, the limit of `zpool create`. A
+  stripe may mix sizes.
+
+**The boundary has two sides.** The Go package `storage` asks questions and handles
+snapshots; setup, the doctor, the update and the backup use it and run no ZFS
+command themselves. What changes storage stays in the commands of the backend, which
+systemd starts and Gobra proves:
+
+| Task | Command or unit |
+|---|---|
+| Create the pool and the dataset | `nas-setup-storage`, `nas-zfs-create-encrypted-dataset` |
+| Unlock and lock | `nas-zfs-unlock`, `nas-zfs-lock`, `nas-zfs-unlock.service` |
+| Guard the mount | `nas-zfs-mount-check`, `nas-zfs-mount-guard.service` |
+
+They keep their names. `storage.Backend` is a struct, not an interface: with one
+backend an interface would have one implementation. The second backend turns it into
+an interface with the methods that exist then.
+
+## Consequences
+
+- A second backend adds its name to the enum of `nas.storageBackend`, a case in
+  `CapabilitiesOf`, the answers in `storage`, and its own commands for the three
+  tasks. The callers do not change.
+- Cockpit still shows the output of `zpool status` and `zfs list` as text, and
+  Sanoid and Syncoid are configured as ZFS tools. They describe ZFS to the operator
+  and decide nothing. A backend with other tools brings its own modules.
+- The consistency `zfs-snapshot` of a V2 resource names the mechanism of the backend
+  and belongs to the application schema. A second mechanism is a second word there.
