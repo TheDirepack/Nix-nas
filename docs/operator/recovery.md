@@ -11,7 +11,7 @@ Record and update these after every storage or identity change:
 - exact pool topology, ashift, feature flags, dataset hierarchy, mountpoints, encryption roots, and key fingerprints;
 - a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
 - the raw ZFS key as a second way in: `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
-- the password of the Restic repository and access to it;
+- for each backup repository its address, its password, and how to sign in to the place where it is (access key, or name and password). They are in `NAS-backup.kdbx`, which you cannot get out of the backup without them;
 - latest successful backup snapshot IDs and repository access procedure;
 - Authentik hostname, bootstrap email, provider/application names, outpost assignment, and MFA recovery material;
 - Syncthing local device ID and the location of its backed-up config directory.
@@ -22,8 +22,8 @@ The `installation/` directory contains a destructive fresh-install Disko example
 
 Four parts together rebuild the appliance. None of them replaces another:
 
-1. **The offline records** above: the KeePassXC database with its password, the raw ZFS key, `networking.hostId`, the pool layout, and the password and address of the Restic repository. No backup job makes these copies.
-2. **The Restic backup `nas-boot-system`** in a repository that survives the failure: configuration, identities, the KeePassXC database, database dumps and the state of the applications that declare a backup.
+1. **The offline records** above: the KeePassXC database with its password, the raw ZFS key, `networking.hostId`, the pool layout, and the address, password and sign-in of the backup repository. No backup job makes these copies.
+2. **The backup of the job NAS** of Hangar in a repository that survives the failure: configuration, identities, the KeePassXC database, database dumps and the state of the applications that declare a backup.
 3. **The data pool or its replica**: shares, personal folders and all other application data. They are not in Restic.
 4. **The configuration repository or a verified release**, from which Nix builds the system again. The backup holds the configuration, not the packages, so the rebuild needs the network or a cache.
 
@@ -127,16 +127,20 @@ The repository must be reachable without the old system. A repository inside the
 
    ```bash
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
-     snapshots --tag nas-boot-system
+     snapshots --path /run/nas-backup/tree
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
-     restore latest --tag nas-boot-system --target /root/restore/files
+     restore latest:/run/nas-backup/tree --path /run/nas-backup/tree --target /root/restore/files
    ```
 
-3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
+   This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
+
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
 4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
-User files are not in this repository. They are on the data pool and in its replica.
+After the first unlock, Hangar has its repositories, passwords, jobs and schedules back. Until the old machine is out of use, turn the jobs off on one of the two, so that they do not write to the same repository.
+
+User files are in this repository only when you added a job for them. Otherwise they are on the data pool and in its replica.
 
 ## Replace a failed disk
 
@@ -337,7 +341,7 @@ sudo nas-state diff /path/to/nas-state.tar.gz
 
 `nas-state restore` requires an exact hostname confirmation, explicit sensitive-state permission, and creates a rollback bundle before applying authorities. Use `--allow-partial` only when the manifest identifies an understood missing optional authority.
 
-The `nas-boot-system` repository contains `/boot`, machine and SSH identity, the Nix configuration, KeePass, Authentik media/database dump, CopyParty mutable configuration plus staged native share-link databases, Syncthing identity, and selected service state.
+The job NAS stores `/boot`, machine and SSH identity, the Nix configuration, KeePass, Authentik media/database dump, CopyParty mutable configuration plus staged native share-link databases, Syncthing identity, the secrets and settings of Hangar, and selected service state.
 
 When the repository is on the same ZFS pool, import, unlock and mount the pool before using Restic. Restore the boot/configuration paths to a staging directory first, compare them, and then copy the required files to the new boot device. A same-pool repository does not help when that pool is lost, or when the pool is encrypted and its key was lost with the system disk; use the Syncoid replica or an external Restic repository in that scenario.
 
@@ -449,7 +453,7 @@ Then confirm:
 - a small test file can be restored from backup;
 - alert delivery works; and
 - Cockpit **NAS Help** loads and search finds the command help;
-- the `nas-boot-system` Restic restore and Syncoid replica recovery have both been tested.
+- the restore of the job NAS on a machine that has only your notes, and the Syncoid replica recovery, have both been tested.
 
 Perform a quarterly restore drill against disposable media or a VM and record the date, backup snapshot, commands used, failures, and corrective actions.
 

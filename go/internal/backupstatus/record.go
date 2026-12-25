@@ -46,6 +46,9 @@ type Runs struct {
 	Directory, Name string
 	// Destination identifies where the unit writes; empty when it is unknown.
 	Destination string
+	// Hidden says that the destination cannot be read at present, as on a locked
+	// NAS. The last result then stays valid.
+	Hidden bool
 }
 
 func policyRuns(policy *Policy, name string) (Runs, error) {
@@ -56,7 +59,9 @@ func policyRuns(policy *Policy, name string) (Runs, error) {
 	if !ok {
 		destination = ""
 	}
-	return Runs{Directory: policy.RecordDirectory.String(), Name: name, Destination: destination}, nil
+	hidden := name != "replication" && !ok && len(SystemJobs(policy)) != 0 &&
+		!secretsShown(filepath.Join(policy.HangarConfiguration.String(), "repos"))
+	return Runs{Directory: policy.RecordDirectory.String(), Name: name, Destination: destination, Hidden: hidden}, nil
 }
 
 func (r Runs) recordPath() string  { return filepath.Join(r.Directory, r.Name+".json") }
@@ -200,11 +205,17 @@ func truncateRunes(text string, limit int) string {
 //
 // The destination comes from the attempt captured at start, so a repository
 // file replaced during the run does not relabel its result. A zero now means
-// the current time.
+// the current time. A run that systemd stopped, for example because the NAS was
+// locked, says nothing about the task: Finish keeps the last result and returns
+// none.
 func (r Runs) Finish(environment map[string]string, now time.Time) (*Record, error) {
 	result := environment["SERVICE_RESULT"]
 	if !inputrule.Word(result, inputrule.Lower, inputrule.LowerHyphen, 64) {
 		return nil, fail("SERVICE_RESULT is missing; run this from ExecStopPost")
+	}
+	// systemd reports a stop as a success with another status.
+	if status := environment["EXIT_STATUS"]; result == "success" && status != "" && status != "0" {
+		return nil, r.Discard()
 	}
 	record := &Record{
 		Result:     result,

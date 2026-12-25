@@ -13,6 +13,14 @@ resort and needs a removal condition here. The two exceptions change no code:
 - `nas-authentik-migrate` reuses the environment of Authentik's `ak` launcher to
   run `lifecycle.migrate`.
 
+**Hangar is a modified copy.** `packages/hangar` builds version 1.0.10 with our
+patches, because it assumes a writable `/etc/systemd/system` and installs its own
+tools ([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. For a new version
+rebase the patches, compare the unit text of `js/core/schedule.js` and the state file
+of `libexec/hangar-run` with `config/backup.nix` and `internal/backupstatus`, and
+look at each new network request, program and secret file. Drop a patch that upstream
+accepted, and return to the plain package when none is left.
+
 CI tests what this repository owns: our commands, the Cockpit page, the setup
 wizard, the generated configuration, and the routes and access rules of the proxy.
 
@@ -29,9 +37,16 @@ another one needs is not ours to list. The direct ones are:
 | `santhosh-tekuri/jsonschema` | the check of those files against the schema |
 | `golang.org/x/crypto` | Argon2, bcrypt and scrypt |
 | `golang.org/x/sys` | system calls that `syscall` does not have |
+| `hanwen/go-fuse/v2` | the kernel protocol of the file system for backup secrets |
 | `react`, `react-dom`, `@patternfly/patternfly`, `@patternfly/react-core` | the Cockpit page and the setup wizard |
 | `esbuild` | their bundles, at build time |
 | `@playwright/test`, `@axe-core/playwright` | browser tests |
+
+For FUSE the candidates were `hanwen/go-fuse` (maintained, no further dependency
+except `x/sys`, a low-level interface where every request that we do not implement
+answers `ENOSYS`), `jacobsa/fuse` (maintained for gcsfuse, whose needs decide its
+interface) and `bazil.org/fuse` (no release for years). The protocol itself is about
+forty message types that follow the kernel, so it is not code that we should write.
 
 ## Linux and OpenZFS
 
@@ -63,14 +78,12 @@ The CopyParty flake is consumed as one reviewed upstream input and follows this 
 
 ## Restic repositories
 
-The appliance uses only Restic's own repository selection: `--repo` for the
-acknowledged local repository and `--repository-file` for every off-pool backend,
-including `rclone:`. Do not add a provider list, an rclone wrapper or a second
-destination setting. `nas-backup-status` reads the repository file the way Restic
-does: one trimmed line, a Restic backend scheme, or an absolute or `local:` path.
-It classifies only the location and never prints the string. When Restic adds a
-backend scheme, add it to `networkBackends` in
-`go/internal/backupstatus/classify.go` with a test.
+Hangar owns the repositories. Do not add a second setting for a destination.
+`nas-backup-status` builds the address from Hangar's definition the way
+`js/core/repos.js` does, classifies only the location and never prints it. When
+Hangar adds a kind of repository, add it to `reference` in
+`go/internal/backupstatus/hangar.go` and to `networkBackends` in `classify.go`, with
+a test.
 
 ## rclone in cloud sync
 

@@ -43,7 +43,7 @@ func Main(ctx context.Context, arguments, environ []string, stderr io.Writer) in
 	case "start":
 		_, err = policy.runs(name).Start(time.Time{})
 	case "record":
-		err = record(policy.runs(name), environment)
+		_, err = policy.runs(name).Finish(environment, time.Time{})
 	default:
 		fmt.Fprint(stderr, usage)
 		return exitUsage
@@ -53,14 +53,4 @@ func Main(ctx context.Context, arguments, environ []string, stderr io.Writer) in
 		return exitFailed
 	}
 	return 0
-}
-
-// record keeps the earlier result when the run was stopped: a stop says
-// nothing about the task. systemd reports one as a success with another status.
-func record(runs backupstatus.Runs, environment map[string]string) error {
-	if environment["SERVICE_RESULT"] == "success" && (environment["EXIT_CODE"] != "exited" || environment["EXIT_STATUS"] != "0") {
-		return runs.Discard()
-	}
-	_, err := runs.Finish(environment, time.Time{})
-	return err
 }

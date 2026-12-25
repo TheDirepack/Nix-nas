@@ -93,17 +93,18 @@ const (
 	VaultwardenOIDCClientSecret
 	VaultwardenAdmin
 	CloudSyncConfig
+	BackupSecretsKey
 )
 
 // @ ghost
 // @ pure
 // @ decreases
-// @ func (e Entry) Valid() bool { return AuthentikSecretKey <= e && e <= CloudSyncConfig }
+// @ func (e Entry) Valid() bool { return AuthentikSecretKey <= e && e <= BackupSecretsKey }
 
 // @ ghost
 // @ pure
 // @ decreases
-// @ func (e Entry) KeySpec() string { return e == 0 ? "authentik-secret-key" : e == 1 ? "authentik-bootstrap-token" : e == 2 ? "authentik-api-token" : e == 3 ? "authentik-bootstrap-password" : e == 4 ? "authentik-outpost-token" : e == 5 ? "state-bundle-signing-key" : e == 6 ? "grafana-secret-key" : e == 7 ? "ntfy-admin-password" : e == 8 ? "ntfy-alert-topic" : e == 9 ? "nut-webgui-server-key" : e == 10 ? "zfs-dataset-key" : e == 11 ? "vaultwarden-oidc-client-secret" : e == 12 ? "vaultwarden-admin" : e == 13 ? "cloud-sync-rclone-config" : "" }
+// @ func (e Entry) KeySpec() string { return e == 0 ? "authentik-secret-key" : e == 1 ? "authentik-bootstrap-token" : e == 2 ? "authentik-api-token" : e == 3 ? "authentik-bootstrap-password" : e == 4 ? "authentik-outpost-token" : e == 5 ? "state-bundle-signing-key" : e == 6 ? "grafana-secret-key" : e == 7 ? "ntfy-admin-password" : e == 8 ? "ntfy-alert-topic" : e == 9 ? "nut-webgui-server-key" : e == 10 ? "zfs-dataset-key" : e == 11 ? "vaultwarden-oidc-client-secret" : e == 12 ? "vaultwarden-admin" : e == 13 ? "cloud-sync-rclone-config" : e == 14 ? "backup-secrets-key" : "" }
 
 // KeysDistinct is the KP-01 lemma: titles of distinct entries differ.
 //
@@ -147,6 +148,8 @@ func (e Entry) Key() (res string) {
 		return "vaultwarden-admin"
 	case CloudSyncConfig:
 		return "cloud-sync-rclone-config"
+	case BackupSecretsKey:
+		return "backup-secrets-key"
 	}
 	panic(fmt.Sprintf("keepass: unknown entry %d", int(e)))
 }

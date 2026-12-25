@@ -223,8 +223,7 @@ in
       jq
       skopeo
     ]
-    ++ lib.optional cfg.alerting.enable nasAlert
-    ++ lib.optional cfg.backup.enable restic;
+    ++ lib.optional cfg.alerting.enable nasAlert;
 
     services.openssh = {
       enable = true;

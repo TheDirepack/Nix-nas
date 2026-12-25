@@ -1,87 +1,38 @@
 { lib }:
 
 let
-  policyFor = requireIndependentCopy: import ../../modules/nas/internal/backup-policy.nix {
-    inherit lib requireIndependentCopy;
-  };
-  repositoryFile = "/run/secrets/restic-repository";
-  rcloneConfig = "/run/secrets/rclone.conf";
-  cfgFor = {
-    backup ? { },
+  assertionsFor = {
+    backup ? true,
     installationReady ? false,
     replication ? false,
-  }: {
+    fixture ? false,
+    keepassDatabase ? "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx",
+  }: (import ../../modules/nas/internal/backup-policy.nix {
+    inherit lib;
+    requireIndependentCopy = !fixture;
+  } {
     inherit installationReady;
-    zfsReplication.enable = replication;
+    zfsReplication = { enable = replication; target = "backup:tank/nas"; };
     zfsPool = "tank";
     zfsRoot = "/tank";
-    secrets.keepassDatabase = "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx";
-    backup = lib.recursiveUpdate {
-      enable = true;
-      passwordFile = "/run/secrets/restic-password";
-      repositoryFile = "";
-      localRepository = "";
-      rcloneConfigFile = "";
-      allowSamePoolRepository = false;
-      restoreVerification.enable = true;
-    } backup;
-  };
-  policy = { fixture ? false, ... }@args: policyFor (!fixture) (cfgFor (builtins.removeAttrs args [ "fixture" ]));
-  failures = args: map (assertion: assertion.message) (lib.filter (assertion: !assertion.assertion) (policy args).assertions);
-  messages = lib.listToAttrs (lib.zipListsWith
-    (name: assertion: lib.nameValuePair name assertion.message)
-    [ "password" "local" "ready" "rclone" "paths" ]
-    (policy { }).assertions);
+    secrets = { inherit keepassDatabase; };
+    backup = { enable = backup; restoreVerification.enable = true; };
+  });
+  failures = args: map (assertion: assertion.message)
+    (lib.filter (assertion: !assertion.assertion) (assertionsFor args).assertions);
+  ready = "installationReady requires nas.backup.enable or ZFS replication.";
 
   checks = {
-    messageNamesCoverEveryAssertion = lib.length (policy { }).assertions == lib.length (lib.attrNames messages);
-    repositoryFileIsInstallationReady =
-      failures { backup.repositoryFile = repositoryFile; installationReady = true; } == [ ];
-    implicitLocalRepositoryRejected = failures { } == [ messages.local ];
-    acknowledgedLocalRepositoryIsRollbackOnly = failures { backup.allowSamePoolRepository = true; } == [ ];
-    acknowledgedLocalRepositoryIsNotInstallationReady =
-      failures { backup.allowSamePoolRepository = true; installationReady = true; } == [ messages.ready ];
-    explicitLocalRepositoryIsNotIndependent =
-      failures { backup.localRepository = "/mnt/usb/restic"; installationReady = true; }
-      == [ messages.local messages.ready ];
-    replicationSatisfiesInstallationReady =
-      failures { backup.allowSamePoolRepository = true; installationReady = true; replication = true; } == [ ];
-    disabledBackupIsNotInstallationReady = failures { backup.enable = false; installationReady = true; } == [ messages.ready ];
-    disabledBackupWithReplicationIsInstallationReady =
-      failures { backup.enable = false; installationReady = true; replication = true; } == [ ];
-    disabledBackupDoesNotRequireAcknowledgement = failures { backup.enable = false; } == [ ];
-    readinessFixtureSkipsOnlyTheReadinessGate =
-      failures { installationReady = true; fixture = true; } == [ messages.local ];
-    rcloneConfigWithRepositoryFile =
-      failures { backup.repositoryFile = repositoryFile; backup.rcloneConfigFile = rcloneConfig; } == [ ];
-    rcloneConfigWithoutRepositoryFileRejected =
-      failures { backup.allowSamePoolRepository = true; backup.rcloneConfigFile = rcloneConfig; } == [ messages.rclone ];
-    relativeRcloneConfigRejected =
-      failures { backup.repositoryFile = repositoryFile; backup.rcloneConfigFile = "rclone.conf"; } == [ messages.paths ];
-    relativeRepositoryFileRejected = failures { backup.repositoryFile = "restic-repository"; } == [ messages.paths ];
-    missingPasswordRejected =
-      failures { backup.repositoryFile = repositoryFile; backup.passwordFile = ""; } == [ messages.password messages.paths ];
-
-    repositoryFilePolicy =
-      let
-        selected = policy { backup.repositoryFile = repositoryFile; };
-      in
-      !selected.usesLocalRepository
-      && selected.independentCopyConfigured
-      && selected.runtime.repositorySource == "repository-file"
-      && selected.runtime.repositoryFile == repositoryFile
-      && !(selected.runtime ? repository);
-    localPolicy =
-      let
-        selected = policy { backup.allowSamePoolRepository = true; };
-      in
-      selected.usesLocalRepository
-      && !selected.independentCopyConfigured
-      && selected.runtime.repositorySource == "local"
-      && selected.runtime.repositoryFile == null
-      && selected.runtime.localRepository == "/tank/backups/restic-system";
-    disabledRestoreVerificationInRuntime =
-      !(policy { backup.enable = false; }).runtime.restoreVerification;
+    backupIsReady = failures { installationReady = true; } == [ ];
+    replicationIsReady = failures { backup = false; replication = true; installationReady = true; } == [ ];
+    nothingIsNotReady = failures { backup = false; installationReady = true; } == [ ready ];
+    fixtureSkipsReadiness = failures { backup = false; installationReady = true; fixture = true; } == [ ];
+    disabledBackupIsAllowedBefore = failures { backup = false; } == [ ];
+    relativeDatabaseRejected = lib.length (failures { keepassDatabase = "NAS.kdbx"; }) == 1;
+    disabledBackupHasNoRestoreCheck = !(assertionsFor { backup = false; }).runtime.restoreVerification;
+    replicationTargetOnlyWhenEnabled =
+      (assertionsFor { }).runtime.replicationTarget == ""
+      && (assertionsFor { replication = true; }).runtime.replicationTarget == "backup:tank/nas";
   };
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) checks);
 in

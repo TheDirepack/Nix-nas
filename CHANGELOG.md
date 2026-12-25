@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** Hangar in Cockpit now manages the backups: repositories, jobs, schedules, retention and restores. The ready job "NAS" needs only a repository and a schedule. The options `nas.backup.repositoryFile`, `localRepository`, `passwordFile`, `rcloneConfigFile`, `prune` and `allowSamePoolRepository` are gone.
+- Repository passwords and rclone remotes are kept in a KeePass database of their own and are readable only while the NAS is unlocked.
+- A backup and an update, a state restore or a rollback of a dataset no longer run at the same time. `nas-update` waits up to two hours for a running backup.
 - **Breaking:** every container application runs with its own host users and without capabilities. Set `sandbox.userNamespace: host` for one that cannot; the review then says that root in its container is the root user of the NAS (#141).
 - Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.

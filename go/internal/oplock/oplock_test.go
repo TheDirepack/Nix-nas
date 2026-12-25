@@ -157,7 +157,7 @@ func TestApplianceClassCoversNestedClassesWithoutExpandingLockFiles(t *testing.T
 		t.Fatal(err)
 	}
 	matches, _ := filepath.Glob(filepath.Join(root, "*.lock"))
-	if !reflect.DeepEqual(matches, []string{filepath.Join(root, LockPathName)}) {
+	if !reflect.DeepEqual(matches, []string{filepath.Join(root, backupLockName), filepath.Join(root, LockPathName)}) {
 		t.Fatal(matches)
 	}
 }

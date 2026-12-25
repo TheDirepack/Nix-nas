@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,8 +116,10 @@ func (a *App) staticLinks() map[string]string {
 		"docs":            "/cockpit/cockpit/@localhost/nas/docs/index.html",
 		"accountSettings": "/settings/",
 	}
-	if _, err := os.Stat(a.Cfg.MachinesPage); err == nil {
-		links["virtualMachines"] = "/cockpit/@localhost/machines"
+	for link, page := range map[string]string{"virtualMachines": "machines", "backups": "hangar"} {
+		if _, err := os.Stat(filepath.Join(a.Cfg.PagesDirectory, page, "manifest.json")); err == nil {
+			links[link] = "/cockpit/@localhost/" + page
+		}
 	}
 	return links
 }

@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nix-nas <nix-nas@localhost>
+Date: Thu, 24 Dec 2026 22:18:34 -0500
+Subject: [PATCH] Turn rescue images off
+
+The host cannot build and boot a rescue image. Remove the tab and its dialog,
+which are the only ways to the feature, and keep its code.
+---
+ js/app.js              | 5 ++++-
+ js/boot.js             | 1 -
+ tests/unit/app.test.js | 2 +-
+ 3 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/js/app.js b/js/app.js
+index f07cf11..e709c54 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -11,7 +11,10 @@
+         { id: 'repos',     label: 'Repositories' },
+         { id: 'jobs',      label: 'Jobs' },
+         { id: 'logbook',   label: 'Logbook' },
+-        { id: 'recovery',  label: 'Recovery' },
++        // Rescue images are off: the host cannot build and boot one. To turn them
++        // on, add this tab, html/modals/recovery.html in boot.js and the tools in
++        // HOST_TOOLS of core/provision.js.
++        // { id: 'recovery',  label: 'Recovery' },
+         { id: 'settings',  label: 'Settings' }
+     ];
+ 
+diff --git a/js/boot.js b/js/boot.js
+index e576f1f..f361833 100644
+--- a/js/boot.js
++++ b/js/boot.js
+@@ -8,7 +8,6 @@
+         'html/modals/rclone-remote.html',
+         'html/modals/job-edit.html',
+         'html/modals/restore.html',
+-        'html/modals/recovery.html',
+         'html/modals/password.html',
+         'html/modals/fspicker.html'
+     ];
+diff --git a/tests/unit/app.test.js b/tests/unit/app.test.js
+index cf061f8..dc8fc02 100644
+--- a/tests/unit/app.test.js
++++ b/tests/unit/app.test.js
+@@ -19,7 +19,7 @@ test('module loads with no DOM present', () => {
+ 
+ test('tabs cover every screen the plugin ships', () => {
+     const ids = App.TABS.map((t) => t.id);
+-    assert.deepEqual(ids, ['overview', 'repos', 'jobs', 'logbook', 'recovery', 'settings']);
++    assert.deepEqual(ids, ['overview', 'repos', 'jobs', 'logbook', 'settings']);
+     for (const t of App.TABS) {
+         assert.ok(t.label && typeof t.label === 'string', `${t.id} has no label`);
+     }

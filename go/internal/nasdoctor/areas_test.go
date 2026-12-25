@@ -135,12 +135,12 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 			map[string]string{"identity": "unknown"}, "was not checked yet"},
 		{"old backup", func(_ *testing.T, d *Doctor, _ *host) {
 			d.backup = func() backupstatus.Status {
-				return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "ok"}, {ID: "backup-age", State: "attention"}}, LastBackup: &backupstatus.Record{}}
+				return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "ok"}, {ID: "backup-age", State: "attention"}}}
 			}
 		}, map[string]string{"backup": "stale"}, "The backup needs attention"},
 		{"failed and old backup", func(_ *testing.T, d *Doctor, _ *host) {
 			d.backup = func() backupstatus.Status {
-				return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "attention"}, {ID: "backup-age", State: "attention"}}, LastBackup: &backupstatus.Record{}}
+				return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "attention"}, {ID: "backup-age", State: "attention"}}}
 			}
 		}, map[string]string{"backup": "failed"}, "The backup needs attention"},
 		{"interrupted update", func(t *testing.T, d *Doctor, _ *host) { write(t, d.cfg.Update.Journal, unfinishedUpdate) },

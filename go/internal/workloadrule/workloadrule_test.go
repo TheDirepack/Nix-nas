@@ -334,7 +334,7 @@ func TestUnit(t *testing.T) {
 		"demo.service": true, "demo.timer": false, "tank.mount": false, "zfs.target": false, "nscd.service": false, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
 		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-zfs-mount-guard.service": false,
 		"podman-nut-webgui.service": true, "nas-metrics.service": false, "grafana.service": false,
-		"restic-backups-nas-boot-system.service": false, "NetworkManager.service": false,
+		"hangar-backup@nas.service": false, "NetworkManager.service": false,
 		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
 		"sshd.service": false, "sshd.socket": false, "sshd@1.service": false, "caddy.service": false, "firewalld.service": false,
 		"nftables.service": false, "systemd-logind.service": false, "systemd-networkd.socket": false, "dbus.service": false,

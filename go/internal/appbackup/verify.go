@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
-	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -113,43 +112,16 @@ func (verifier restoreVerifier) candidates(resource backupResource) ([]string, e
 		if resource.Consistency != "zfs-snapshot" {
 			return []string{path}, nil
 		}
-		return verifier.nonemptySnapshots(path, resource.ID)
+		// The files of a snapshot are stored at the path of the resource. An empty
+		// directory there is only the mount point of a dataset that is missing.
+		children, err := fs.ReadDir(verifier.root.FS(), path)
+		if err != nil || len(children) == 0 {
+			return nil, err
+		}
+		return []string{path}, nil
 	default:
 		return nil, fmt.Errorf("backup resource %q has unsupported consistency %q", resource.ID, resource.Consistency)
 	}
-}
-
-func (verifier restoreVerifier) nonemptySnapshots(path, id string) ([]string, error) {
-	snapshotRoot := filepath.Join(path, ".zfs", "snapshot")
-	info, err := verifier.root.Lstat(snapshotRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("unable to inspect restored ZFS snapshot tree for %q: %w", id, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("restored ZFS snapshot root for %q must not be a symlink", id)
-	}
-	entries, err := fs.ReadDir(verifier.root.FS(), snapshotRoot)
-	if err != nil {
-		return nil, fmt.Errorf("unable to inspect restored ZFS snapshot tree for %q: %w", id, err)
-	}
-	var candidates []string
-	for _, entry := range entries {
-		if !entry.IsDir() || !backuprule.SnapshotName(entry.Name()) {
-			continue
-		}
-		candidate := filepath.Join(snapshotRoot, entry.Name())
-		children, err := fs.ReadDir(verifier.root.FS(), candidate)
-		if err != nil {
-			return nil, fmt.Errorf("unable to inspect restored ZFS snapshot %s for %q: %w", candidate, id, err)
-		}
-		if len(children) != 0 {
-			candidates = append(candidates, candidate)
-		}
-	}
-	return candidates, nil
 }
 
 func (verifier restoreVerifier) dumpFiles(path string) ([]string, bool, error) {

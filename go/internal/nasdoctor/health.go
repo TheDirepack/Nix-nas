@@ -190,7 +190,7 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 		run := row.ID == "last-backup" || row.ID == "replication"
 		// A backup that is too old or cannot clean up does not repair itself.
 		blocked := row.State == "attention" && (row.ID == "backup-age" || row.ID == "cleanup")
-		never := row.ID == "last-backup" && status.LastBackup == nil || row.ID == "replication" && status.LastReplication == nil
+		never := row.ID == "last-backup" && row.State == "unavailable" || row.ID == "replication" && status.LastReplication == nil
 		text := row.Label + ": " + row.Summary
 		old := row.ID == "backup-age" || run && row.State != "attention" && never && overdue
 		switch {
@@ -207,7 +207,7 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	switch {
 	case len(problems) != 0:
 		result := check(id, level, "The backup needs attention").detail(strings.Join(problems, "; ")).
-			remediation("See Backups in Cockpit or run nas-backup-status")
+			remediation("Open Hangar in Cockpit or run nas-backup-status status")
 		if onlyOld {
 			result = result.observed(StaleObservation)
 		}

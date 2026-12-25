@@ -22,3 +22,5 @@ check_mutation runrule 's/^\treturn DefaultPath$/\treturn ""/' 'res == PathSpec(
 check_mutation runrule "s/if name\[i\] == '\/' {/if false {/" "name[j] != '/'" 'Loop invariant might not be preserved'
 check_mutation runrule 's/dir = "\."/dir = ""/' 'out[j] == DirSpec(dirs[j]) + "/" + name' 'Loop invariant might not be preserved'
 check_mutation runrule 's/return \[\]string{name}, true/return []string{name}, false/' 'direct == SlashSpec(name)'
+check_mutation backup 's/contains(classes, "state") || contains(classes, "update")/contains(classes, "state")/' 'res == BackupSpec('
+check_mutation backup 's/if onlyReads {/if false {/' 'res == BackupSpec('

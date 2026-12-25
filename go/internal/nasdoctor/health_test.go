@@ -92,7 +92,6 @@ func TestUnfinishedUpdateIsCritical(t *testing.T) {
 func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	d, _ := fixture(t)
 	row := func(id, state string) backupstatus.Row { return backupstatus.Row{ID: id, State: state, Label: id} }
-	record := &backupstatus.Record{}
 	expect := func(name string, status backupstatus.Status, want Status) {
 		t.Helper()
 		if got := d.backupCheck(status); got.Status != want {
@@ -101,7 +100,6 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	}
 	healthy := backupstatus.Status{Rows: []backupstatus.Row{row("last-backup", "ok"), row("replication", "ok"), row("independent-restore", "unavailable")}}
 	never := backupstatus.Status{Rows: []backupstatus.Row{row("last-backup", "unavailable")}}
-	running := backupstatus.Status{Rows: never.Rows, LastBackup: record}
 	expect("healthy", healthy, OK)
 	expect("no second copy", backupstatus.Status{Rows: append(healthy.Rows, row("user-files", "attention"))}, Warning)
 	expect("failed", backupstatus.Status{Rows: []backupstatus.Row{row("replication", "attention")}}, Critical)
@@ -113,7 +111,6 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	expect("just set up", never, Info)
 	d.now = func() time.Time { return time.Now().Add(firstBackupDeadline + time.Hour) }
 	expect("never ran", never, Critical)
-	expect("running now", running, Info)
 }
 
 func TestCloudSyncChecks(t *testing.T) {

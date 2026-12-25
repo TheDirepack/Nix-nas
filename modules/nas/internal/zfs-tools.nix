@@ -11,7 +11,7 @@ let
     zfsKeyFingerprintProperty
     zfsKeyPath
   ;
-  rollbackBlockers = [ "restic-backups-nas-boot-system" "nas-syncoid" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
+  rollbackBlockers = [ "nas-syncoid" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
   zfsCockpitWrapper = pkgs.writeShellApplication {
     name = "zfs";
     runtimeInputs = [
@@ -29,14 +29,14 @@ let
 
       source_snapshot="''${!#}"
       # An update, a restore or a backup must not run on data that is rolled back.
-      # Backup, replication and cloud sync do not take the operation lock.
+      # Class state excludes a backup. The others take no lock.
       for unit in ${lib.concatMapStringsSep " " (unit: "${unit}.service") rollbackBlockers}; do
         if [[ "$(systemctl show --property=ActiveState --value "$unit")" == activating ]]; then
           echo "Refusing the rollback while $unit runs." >&2
           exit 1
         fi
       done
-      if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime -- \
+      if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime --class state -- \
         "$real_zfs" "$@"; then
         :
       else

@@ -345,6 +345,7 @@ def activate_after_reboot() -> None:
         raise CheckError("protected services or runtime secrets remained active across the locked reboot")
     verify_locked_browser_surface()
     require(("nas-vm-guest-test", "--oci-probe", "locked"))
+    require(("nas-vm-guest-test", "--hangar", "locked"))
     if run("zpool", "list", "-H", "tank").returncode == 0:
         raise CheckError("the pool was imported before unlock although nas.zfsImportAtBoot is false")
     code, document = unlock_api("not-the-keepass-password")
@@ -540,6 +541,7 @@ def finish(ok: bool, **extra: Any) -> None:
 def verify_reboot(stage: str) -> None:
     activate_after_reboot()
     verify_services(stage)
+    require(("nas-vm-guest-test", "--hangar", "recovered"), timeout=900)
     browser_sign_in(stage)
 
 

@@ -14,7 +14,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Known risks](known-risks.md): failure boundaries that are still open.
 - [Dependency policy](dependencies.md).
 - [Releases](releases.md), the [checklist for an install-ready release](release-checklist.md), and [external validation](external-validation.md) on real hardware.
-- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md), [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md), [ADR-0003: Nix builds the frontend bundles](adr-0003-frontend-bundles-built-by-nix.md), [ADR-0004: Names and package boundaries](adr-0004-names-and-package-boundaries.md), [ADR-0005: packages of the application control plane](adr-0005-application-packages.md) and [ADR-0006: pools are described by capability](adr-0006-storage-backends.md).
+- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md), [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md), [ADR-0003: Nix builds the frontend bundles](adr-0003-frontend-bundles-built-by-nix.md), [ADR-0004: Names and package boundaries](adr-0004-names-and-package-boundaries.md), [ADR-0005: packages of the application control plane](adr-0005-application-packages.md), [ADR-0006: pools are described by capability](adr-0006-storage-backends.md) and [ADR-0007: Hangar runs the backups](adr-0007-hangar.md).
 - [Design system](../../.interface-design/system.md) of the Cockpit page.
 
 ## Repository shape

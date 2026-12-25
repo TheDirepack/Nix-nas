@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,6 +45,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, true, err.Error())
 	}
+	if opts.backup {
+		return fail(stderr, false, becomeBackup(stderr, opts.command).Error())
+	}
 	token := os.Getenv(oplock.CoordinationTokenEnv)
 	command := opts.command
 	switch oplockrule.Decide(opts.validateCurrent, len(command) > 0, token != "", opts.action != "", len(command) > 0) {
@@ -81,6 +85,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer operation.Release()
 	environment := oplockrule.ReplaceEnv(os.Environ(), oplock.CoordinationTokenEnv, operation.Active.CoordinationToken)
 	return invoke(stderr, command, environment, opts.forwardTermination)
+}
+
+// becomeBackup replaces this process, so systemd supervises the backup itself
+// and the lock ends with it. It returns only when that fails.
+func becomeBackup(stderr io.Writer, command []string) error {
+	path, err := lookPath(command[0], os.Environ())
+	if err != nil {
+		return err
+	}
+	lock, err := oplock.HoldForBackup(context.Background(), func(message string) {
+		fmt.Fprintf(stderr, "%s: %s\n", prog, message)
+	})
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return syscall.Exec(path, command, os.Environ()) // #nosec G204 -- the unit names the command
 }
 
 func reportValidation(stderr io.Writer, err error) int {

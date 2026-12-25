@@ -21,7 +21,7 @@ let
   buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
-    vendorHash = "sha256-f1Of/YLIarQzWd6irEcdsSER2oyPWQJSJ4+npybzOvY=";
+    vendorHash = "sha256-LVmYBfdQnjM+ifMVS3PPwgtVEShH2FTJe+k5BoI8j38=";
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
     # The compile-fail probes resolve the module via the local Go module cache.
@@ -110,6 +110,7 @@ let
       zfsEncryption = cfg.zfsEncryption.enable;
       vaultwarden = cfg.vaultwarden.enable;
       cloudSync = cfg.cloudSync.tasks != { };
+      backup = cfg.backup.enable;
     };
   });
 

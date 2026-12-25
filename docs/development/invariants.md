@@ -47,6 +47,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - `nas-v2` is one binary with several names. Nix grants each caller one name with fixed arguments; a sudo or Cockpit entry for one of them must never allow another subcommand.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
+- The hooks of a Hangar job are shell commands that run as `root`. Whoever can edit a job already has the root session of Cockpit, so the page adds no privilege. Nothing outside that session may write to `/etc/hangar`.
 - Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. Caddy reaches only `nas-cockpit-gate`, and only the gate reaches the bridge.
 - A Cockpit connection ends within one minute after its sign-in ended, its account was disabled or its user left `nas_admin`, and within eleven minutes when Authentik does not answer. `nas-cockpit-gate` asks Authentik for the user and their sessions; the headers of forward-auth do not count, because they repeat the groups from the time of the sign-in. The gate removes the token before Cockpit sees the request.
 - The V2 compiler rejects every route to the sockets of Cockpit and its gate and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
@@ -96,7 +97,12 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - `recovery-set.json` describes the backup that contains it. A part that could not be made is recorded without a digest, fails the backup unit and never passes the restore check. Its digests detect damage, not an author.
 - A restore of application data never writes into the present data. `restore-data` copies to a new place, syncs it, and then names that place in the desired state with one edit; the apply guard returns to the previous place. Data of another or an unproven version needs `--accept-mismatch`. The NAS never migrates a database.
 - `restore-data` removes only a copy that its own record names, with the exact generated suffix, and only when neither the desired nor the applied state names it. It uses `zfs destroy -r` on that dataset, because a snapshot schedule can have added snapshots, and never `-R`. The previous data stays for the administrator.
-- Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
+- A backup repository on the same pool is boot/appliance recovery, not independent whole-pool backup.
+- Hangar's page alone owns the files in `/etc/hangar`. Nix places the job `nas` there once and never changes it. Terms that hold for every job belong in the drop-in of `hangar-backup@`, not in a patch.
+- A backup job never unlocks the NAS: it has `Requisite=` on the protected target, never `Requires=` or `Wants=`.
+- The secrets of the backups exist as files only in the FUSE mounts of `nas-backup-secrets`. A write is acknowledged after the KeePass database is on the disk. While the mounts are gone, an empty read-only tmpfs refuses every write.
+- `nas-backup-secrets` gets only the key of its own database. It must never get the password or the path of the main vault.
+- The prepared tree is read-only and private to its mounts. It reaches a job through mount propagation, so the units that mount it must not get a mount namespace of their own.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 
 ## Health
