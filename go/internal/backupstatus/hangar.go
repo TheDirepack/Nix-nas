@@ -179,9 +179,12 @@ func (r repositoryFile) reference() (string, bool) {
 	return "", false
 }
 
-// secretsShown reports whether the directory is the file system that shows the
-// secrets while the NAS is unlocked. Tests replace it.
-var secretsShown = func(directory string) bool {
+// secretsShown is replaced by tests.
+var secretsShown = showsSecrets
+
+// showsSecrets reports whether the directory is the file system that shows the
+// secrets while the NAS is unlocked.
+func showsSecrets(directory string) bool {
 	var state unix.Statfs_t
 	return unix.Statfs(directory, &state) == nil && state.Type == unix.FUSE_SUPER_MAGIC
 }

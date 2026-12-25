@@ -260,11 +260,11 @@ type systemEvidence struct{ configured, successful, current, independent backupr
 
 // jobStatus adds the rows of all jobs.
 func (status *Status) jobStatus(policy *Policy, mounts []Mount) systemEvidence {
-	none := systemEvidence{backuprule.No, backuprule.Unknown, backuprule.Unknown, backuprule.No}
+	absent := systemEvidence{backuprule.No, backuprule.Unknown, backuprule.Unknown, backuprule.No}
 	if !policy.Enabled {
 		status.Rows = append(status.Rows, Row{"repository", "Backup repository", "attention", "Not configured",
 			"The backup of the appliance is disabled (nas.backup.enable = false)."})
-		return none
+		return absent
 	}
 	jobs, unreadable := readJobs(policy)
 	system := 0
@@ -275,7 +275,7 @@ func (status *Status) jobStatus(policy *Policy, mounts []Mount) systemEvidence {
 		}
 		status.Jobs = append(status.Jobs, report)
 	}
-	total := none
+	total := absent
 	first := true
 	for _, report := range status.Jobs {
 		if !report.System {

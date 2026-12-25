@@ -400,7 +400,7 @@ The trusted functions of each package are in §4.4.
 | `internal/osupdaterule` | A | none |
 | `cmd/nas-unlock-api` | B | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | B | `range` over a channel in a goroutine |
-| `cmd/nas-cockpit-api` | B | keywords `in`, `match`; map of function values |
+| `cmd/nas-cockpit-api` | B | keywords `in`, `match`, `none` (also in packages it imports); method expressions and function literals in package variables; map of function values |
 | `cmd/nas-zfs` | B | keywords `get`, `in`; `select`; `defer func` |
 | `cmd/nas-setup-storage` | A | keywords `apply`, `seq`, `exclusive`; constants inside functions |
 | `internal/statefile` | B | only `cleanup.go` is verified: the other files read and write files through the standard library and hold no decision. |
