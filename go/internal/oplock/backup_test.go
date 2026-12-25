@@ -100,6 +100,11 @@ func TestABackupWaitsForAnUpdate(t *testing.T) {
 	if _, err := HoldForBackup(ctx, func(string) {}); err == nil {
 		t.Fatal("a backup started during an update")
 	}
-	time.AfterFunc(20*time.Millisecond, update.Release)
+	released := make(chan struct{})
+	time.AfterFunc(20*time.Millisecond, func() {
+		update.Release()
+		close(released)
+	})
 	_ = holdBackup(t).Close()
+	<-released
 }

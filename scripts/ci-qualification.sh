@@ -40,7 +40,7 @@ case "$section" in
     nix_check pyright pyright --project pyproject.toml
     nix_check go-static ./scripts/go-check.sh --static-only
     nix_check go-race env CGO_ENABLED=1 go -C go test -race -count=2 \
-      ./cmd/nas-v2 ./internal/appbackup ./internal/apply ./internal/control ./internal/editor \
+      ./cmd/nas-backup-secrets ./cmd/nas-v2 ./internal/appbackup ./internal/apply ./internal/control ./internal/editor \
       ./internal/firewalld ./internal/guard ./internal/history ./internal/nativetool \
       ./internal/projection ./internal/reconcile ./internal/rootedfs ./internal/appspec \
       ./internal/unlockapi ./internal/cockpitapi ./internal/oplock ./internal/nassecrets

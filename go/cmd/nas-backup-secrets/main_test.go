@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 
 // memory stands in for the database. Every call fails while broken is set.
 type memory struct {
+	mu     sync.Mutex
 	files  map[string]string
 	broken bool
 }
@@ -24,6 +27,8 @@ func (m *memory) save(name string, content []byte) error {
 	if m.broken {
 		return errors.New("disk full")
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.files[name] = string(content)
 	return nil
 }
@@ -32,8 +37,16 @@ func (m *memory) drop(name string) error {
 	if m.broken {
 		return errors.New("disk full")
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.files, name)
 	return nil
+}
+
+func (m *memory) all() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.files)
 }
 
 func mounted(t *testing.T, kept *memory) (repos, remotes string) {
@@ -52,7 +65,7 @@ func mounted(t *testing.T, kept *memory) (repos, remotes string) {
 		}
 	}
 	files := map[string][]byte{}
-	for name, content := range kept.files {
+	for name, content := range kept.all() {
 		files[name] = []byte(content)
 	}
 	served, err := mount(kept, files, map[backuprule.SecretDir]string{backuprule.Repositories: repos, backuprule.Remotes: remotes}, os.Geteuid() == 0)
@@ -115,8 +128,8 @@ func TestCockpitCreatesReplacesAndRemovesASecret(t *testing.T) {
 	if err := replaceLikeCockpit(key, "changed", false); err != nil {
 		t.Fatal(err)
 	}
-	if read(t, key) != "changed" || kept.files["nas.key"] != "changed" || read(t, filepath.Join(repos, "old.key")) != "first" {
-		t.Fatalf("kept: %v", kept.files)
+	if read(t, key) != "changed" || kept.all()["nas.key"] != "changed" || read(t, filepath.Join(repos, "old.key")) != "first" {
+		t.Fatalf("kept: %v", kept.all())
 	}
 	info, err := os.Stat(key)
 	if err != nil || info.Mode() != 0o600 {
@@ -126,8 +139,8 @@ func TestCockpitCreatesReplacesAndRemovesASecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(repos)
-	if err != nil || len(entries) != 1 || len(kept.files) != 1 {
-		t.Fatalf("%v %v %v", entries, kept.files, err)
+	if err != nil || len(entries) != 1 || len(kept.all()) != 1 {
+		t.Fatalf("%v %v %v", entries, kept.all(), err)
 	}
 }
 
@@ -141,14 +154,14 @@ func TestRcloneReplacesItsConfiguration(t *testing.T) {
 	if err := errors.Join(os.WriteFile(config+".old456", nil, 0o600), os.Rename(config, config+".old456")); err != nil {
 		t.Fatal(err)
 	}
-	if kept.files["rclone.conf"] != "[a]" {
+	if kept.all()["rclone.conf"] != "[a]" {
 		t.Fatal("the old configuration is lost before the new one is published")
 	}
 	if err := errors.Join(os.Rename(config+"123", config), os.Remove(config+".old456")); err != nil {
 		t.Fatal(err)
 	}
-	if read(t, config) != "[b]" || kept.files["rclone.conf"] != "[b]" {
-		t.Fatalf("%v", kept.files)
+	if read(t, config) != "[b]" || kept.all()["rclone.conf"] != "[b]" {
+		t.Fatalf("%v", kept.all())
 	}
 }
 
@@ -166,8 +179,8 @@ func TestTheRealRcloneKeepsItsRemotes(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"first", "second"} {
-		if content := read(t, config); !strings.Contains(content, "url = http://127.0.0.1:9/"+name) || kept.files["rclone.conf"] != content {
-			t.Fatalf("%q, kept %q", content, kept.files)
+		if content := read(t, config); !strings.Contains(content, "url = http://127.0.0.1:9/"+name) || kept.all()["rclone.conf"] != content {
+			t.Fatalf("%q, kept %q", content, kept.all())
 		}
 	}
 	entries, err := os.ReadDir(remotes)
@@ -206,8 +219,8 @@ func TestAnythingElseIsRefused(t *testing.T) {
 			break
 		}
 	}
-	if read(t, key) != "secret" || len(kept.files) != 1 {
-		t.Fatalf("%v", kept.files)
+	if read(t, key) != "secret" || len(kept.all()) != 1 {
+		t.Fatalf("%v", kept.all())
 	}
 }
 

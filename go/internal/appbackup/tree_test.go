@@ -22,7 +22,9 @@ const treeTestChild = "NAS_TEST_BACKUP_TREE"
 func inMountNamespace(t *testing.T) bool {
 	t.Helper()
 	if os.Getenv(treeTestChild) != "" {
-		if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); errors.Is(err, os.ErrPermission) {
+			t.Skip("this host allows no mounts in a user namespace: ", err)
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		return true
