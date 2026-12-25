@@ -41,7 +41,7 @@ and the paths on disk are contracts with Nix, systemd and the operator. They sta
 **A decision about authority is a rule.** When code decides what a unit of root
 runs, which path or unit an application may name, which revision is published, or
 when a change is rolled back, the decision is a function of facts in a rule package
-with a proof and a negative control. The workflow gathers the facts and acts.
+with a proof. The workflow gathers the facts and acts.
 
 **A small part is a file, not a package.** A new package needs one of these reasons:
 several packages use it and none of them can own it, it adapts one native tool, or

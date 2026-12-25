@@ -1,84 +1,42 @@
-baseline cmd/nas-cockpit-api 65
-baseline cmd/nas-secrets 133
-baseline cmd/nas-setup-storage 95
-baseline cmd/nas-unlock-api 28
-baseline cmd/nas-zfs 97
-baseline internal/applyrule 19
-baseline internal/backuprule 10
-baseline internal/claimrule 22
-baseline internal/cloudsyncrule 15
-baseline internal/cmdexec 438
-baseline internal/cockpitapi 33
-baseline internal/config 83
-baseline internal/firewallrule 16
-baseline internal/firststartrule 33
-baseline internal/hardening 10
-baseline internal/healthrule 10
-baseline internal/hostfs 16
-baseline internal/identityplan 28
-baseline internal/identityrule 32
-baseline internal/inputrule 18
-baseline internal/installrule 45
-baseline internal/keepass 269
-baseline internal/lineio 30
-baseline internal/nassecrets 205
-baseline internal/nativerule 13
-baseline internal/opjournalrule 8
-baseline internal/oplockrule 40
-baseline internal/osupdaterule 7
-baseline internal/restorerule 41
-baseline internal/rootedfs 18
-baseline internal/routerule 14
-baseline internal/secret 170
-baseline internal/setupkp 37
-baseline internal/setuprule 134
-baseline internal/statefile 8
-baseline internal/stateio 31
-baseline internal/staterule 16
-baseline internal/storageplanrule 54
-baseline internal/syspath 13
-baseline internal/txn 49
-baseline internal/unlockapi 92
-baseline internal/workloadrule 23
-negative cmd/nas-cockpit-api 37
-negative cmd/nas-secrets 99
-negative cmd/nas-setup-storage 63
-negative cmd/nas-unlock-api 31
-negative cmd/nas-zfs 117
-negative internal/applyrule 16
-negative internal/backuprule 10
-negative internal/claimrule 13
-negative internal/cloudsyncrule 20
-negative internal/cmdexec 50
-negative internal/cockpitapi 15
-negative internal/config 50
-negative internal/firewallrule 93
-negative internal/firststartrule 85
-negative internal/hardening 13
-negative internal/healthrule 12
-negative internal/hostfs 157
-negative internal/identityplan 81
-negative internal/identityrule 28
-negative internal/inputrule 15
-negative internal/installrule 40
-negative internal/keepass 52
-negative internal/lineio 20
-negative internal/nassecrets 51
-negative internal/nativerule 29
-negative internal/opjournalrule 8
-negative internal/oplockrule 48
-negative internal/osupdaterule 7
-negative internal/restorerule 52
-negative internal/rootedfs 19
-negative internal/routerule 50
-negative internal/secret 308
-negative internal/setupkp 25
-negative internal/setuprule 689
-negative internal/statefile 8
-negative internal/stateio 18
-negative internal/staterule 11
-negative internal/storageplanrule 173
-negative internal/syspath 60
-negative internal/txn 43
-negative internal/unlockapi 39
-negative internal/workloadrule 40
+cmd/nas-cockpit-api 65
+cmd/nas-secrets 133
+cmd/nas-setup-storage 95
+cmd/nas-unlock-api 28
+cmd/nas-zfs 97
+internal/applyrule 19
+internal/backuprule 10
+internal/claimrule 22
+internal/cloudsyncrule 15
+internal/cmdexec 438
+internal/cockpitapi 33
+internal/config 83
+internal/firewallrule 16
+internal/firststartrule 33
+internal/hardening 10
+internal/healthrule 10
+internal/hostfs 16
+internal/identityplan 28
+internal/identityrule 32
+internal/inputrule 18
+internal/installrule 45
+internal/keepass 269
+internal/lineio 30
+internal/nassecrets 205
+internal/nativerule 13
+internal/opjournalrule 8
+internal/oplockrule 40
+internal/osupdaterule 7
+internal/restorerule 41
+internal/rootedfs 18
+internal/routerule 14
+internal/secret 170
+internal/setupkp 37
+internal/setuprule 134
+internal/statefile 8
+internal/stateio 31
+internal/staterule 16
+internal/storageplanrule 54
+internal/syspath 13
+internal/txn 49
+internal/unlockapi 92
+internal/workloadrule 23

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
 - ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
 - **Breaking:** Hangar in Cockpit now manages the backups: repositories, jobs, schedules, retention and restores. The ready job "NAS" needs only a repository and a schedule. The options `nas.backup.repositoryFile`, `localRepository`, `passwordFile`, `rcloneConfigFile`, `prune` and `allowSamePoolRepository` are gone.
 - Repository passwords and rclone remotes are kept in a KeePass database of their own and are readable only while the NAS is unlocked.

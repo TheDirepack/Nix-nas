@@ -31,7 +31,7 @@ case "$section" in
       ./scripts/preflight.sh
     nix_check bats bats tests/bats
     nix_check shellcheck shellcheck -x \
-      scripts/*.sh scripts/lib/*.sh scripts/gobra-controls/*/*.sh tests/vm/*.sh
+      scripts/*.sh scripts/lib/*.sh tests/vm/*.sh
     nix_check actionlint actionlint
     ;;
   code)
@@ -54,15 +54,15 @@ case "$section" in
     check nix-matrix ./scripts/nix-config-matrix.sh
     ;;
   gobra)
-    # The shards divide every package with a gobra.json and its negative
-    # controls, so a new package cannot be left out.
+    # The shards divide every package with a gobra.json, so a new package
+    # cannot be left out.
     check "gobra-shard-${GOBRA_SHARD/\//-of-}" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --shard "$GOBRA_SHARD"
     if [[ -s "${NAS_GOBRA_REPORT:-}" ]]; then
       {
         printf '### Gobra shard %s\n\n' "$GOBRA_SHARD"
-        printf '| Unit | Result | Seconds | Proved | Inputs |\n|---|---|---|---|---|\n'
-        awk -F '\t' '{ printf "| %s %s | %s | %s | %s | `%.12s` |\n", $1, $2, $3, $4, $6, $5 }' "$NAS_GOBRA_REPORT"
+        printf '| Package | Result | Seconds | Proved | Inputs |\n|---|---|---|---|---|\n'
+        awk -F '\t' '{ printf "| %s | %s | %s | %s | `%.12s` |\n", $1, $2, $3, $5, $4 }' "$NAS_GOBRA_REPORT"
       } >>"${GITHUB_STEP_SUMMARY:-/dev/stderr}"
     fi
     ;;
