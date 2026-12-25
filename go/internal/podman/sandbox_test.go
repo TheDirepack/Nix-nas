@@ -44,17 +44,17 @@ func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
 		"writable colon":         {WritablePaths: []string{"/srv/app:ro"}},
 		"writable traversal":     {WritablePaths: []string{"/srv/../etc"}},
 	} {
-		if _, err := sessionSandboxArgs(sandbox, true); err == nil {
+		if _, err := sessionSandboxArgs("demo", sandbox, true); err == nil {
 			t.Errorf("%s: OCI sandbox accepted an unsafe path", name)
 		}
-		if _, err := quadletSandboxLines(sandbox, true); err == nil {
+		if _, err := quadletSandboxLines("demo", sandbox, true); err == nil {
 			t.Errorf("%s: Quadlet sandbox accepted an unsafe path", name)
 		}
 	}
 }
 
 func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
-	args, err := sessionSandboxArgs(withTmpfs("/var/tmp", "67108864"), true)
+	args, err := sessionSandboxArgs("demo", withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
 	if !slices.Contains(args, "--read-only") || !slices.Contains(args, "no-new-privileges") {
 		t.Fatalf("a session without explicit settings has an open sandbox: %v", args)
 	}
-	quadlet, err := quadletSandboxLines(withTmpfs("/var/tmp", "67108864"), true)
+	quadlet, err := quadletSandboxLines("demo", withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,5 +73,27 @@ func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
 		return strings.HasPrefix(line, "Tmpfs=") && strings.Contains(line, "/var/tmp:size=67108864")
 	}) {
 		t.Fatalf("Quadlet tmpfs was not rendered: %v", quadlet)
+	}
+}
+
+func TestContainersHaveNoRightsBeyondTheirClasses(t *testing.T) {
+	host := appmodel.Sandbox{Mode: "inherit", UserNamespace: "host", AddCapabilities: []string{"own-files"}, DropCapabilities: []string{"CAP_DAC_OVERRIDE"}}
+	for _, test := range []struct {
+		sandbox          appmodel.Sandbox
+		quadlet, session string
+	}{
+		{appmodel.Sandbox{Mode: "inherit"}, "DropCapability=all UIDMap=0:1710620672:65536 GIDMap=0:1710620672:65536",
+			"--cap-drop all --uidmap 0:1710620672:65536 --gidmap 0:1710620672:65536"},
+		{host, "DropCapability=all AddCapability=CAP_CHOWN CAP_FOWNER CAP_FSETID",
+			"--cap-drop all --cap-add CAP_CHOWN --cap-add CAP_FOWNER --cap-add CAP_FSETID"},
+	} {
+		lines, err := quadletSandboxLines("web", test.sandbox, true)
+		if err != nil || strings.Join(lines, " ") != test.quadlet {
+			t.Errorf("Quadlet: %q, %v", lines, err)
+		}
+		args, err := sessionSandboxArgs("web", test.sandbox, true)
+		if err != nil || strings.Join(args, " ") != test.session {
+			t.Errorf("session: %q, %v", args, err)
+		}
 	}
 }

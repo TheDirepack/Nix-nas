@@ -288,7 +288,7 @@ func (projection *Projection) serveIsolated(id, lanZone string, service appmodel
 	}
 	host := projectedPolicy(objectName("h", id), "DROP", -50, zone, "HOST")
 	allowed := policy.AllowedHostPorts
-	if policy.ExternallyRoutable() || service.Runtime.Type == "compose" {
+	if policy.ExternallyRoutable() || service.Runtime.Type == "compose" || service.Connected() {
 		// Podman's resolver answers on the bridge address of the host.
 		allowed = append([]int{53}, allowed...)
 	}
@@ -336,6 +336,11 @@ func (projection *Projection) AddApplications(effective appmodel.Network, lanZon
 		case "isolated":
 			if err := projection.serveIsolated(id, lanZone, service, policy); err != nil {
 				return err
+			}
+			if len(service.Interfaces) != 0 {
+				if err := projection.addInterfaces(id); err != nil {
+					return err
+				}
 			}
 		case "host":
 			ports, forwards, err := firewallListeners(service, true)

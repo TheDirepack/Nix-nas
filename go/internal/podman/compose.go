@@ -91,6 +91,16 @@ func (project ComposeProject) checkTargets() error {
 			return err
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(network.Interfaces)) {
+		if err := check("interface "+id, network.Interfaces[id].RuntimeTarget); err != nil {
+			return err
+		}
+	}
+	for _, connection := range network.Connections {
+		if err := check("connection to "+connection.Service, connection.RuntimeTarget); err != nil {
+			return err
+		}
+	}
 	for _, id := range network.ListenerIDs() {
 		if err := check("listener "+id, network.Listeners[id].RuntimeTarget); err != nil {
 			return err
@@ -134,19 +144,17 @@ func (project ComposeProject) policy(name string) (requirements, lines []string,
 			delete(exposed.Listeners, id)
 		}
 	}
+	exposed.Interfaces = maps.Clone(exposed.Interfaces)
+	maps.DeleteFunc(exposed.Interfaces, func(_ string, offer appmodel.Interface) bool { return offer.RuntimeTarget != name })
+	exposed.Connections = slices.DeleteFunc(slices.Clone(exposed.Connections), func(connection appmodel.Connection) bool {
+		return connection.RuntimeTarget != name
+	})
 	network := project.Network
 	network.Services = map[string]appmodel.NetworkService{project.ID: exposed}
-	if lines, err = quadletPolicyLines(project.State, network, project.ID, service); err != nil {
+	if lines, err = quadletPolicyLines(project.State, network, project.ID, name, service); err != nil {
 		return nil, nil, err
 	}
-	if requirements, err = credentialRequirements(project.State, service); err != nil {
-		return nil, nil, err
-	}
-	policy, err := network.Policy(exposed)
-	if err == nil && policy.EffectiveMode() == "isolated" {
-		// The containers of one application find each other by name.
-		lines = append(lines, "NetworkAlias="+name)
-	}
+	requirements, err = credentialRequirements(project.State, service)
 	return requirements, lines, err
 }
 
@@ -305,9 +313,10 @@ func (project ComposeProject) volumes(source appsource.ComposeContainer) ([]stri
 		case volume.Tmpfs:
 			key = "Tmpfs"
 		case volume.Name != "":
-			value = project.unit(volume.Name) + ".volume:" + target
+			value = project.unit(volume.Name) + ".volume:" + target + ":" +
+				idmapped(cmp.Or(volume.Options, "rw"), project.State.Services[project.ID].Sandbox)
 		}
-		if volume.Options != "" {
+		if volume.Name == "" && volume.Options != "" {
 			value += ":" + volume.Options
 		}
 		escaped, err := quadletValue(value, "volume")

@@ -1360,9 +1360,45 @@ oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
 
-# Record the effective isolation of a V2 OCI app (#141). This fixture uses
-# system-level Quadlet, so it is rootful with UID 0 in the container. The
-# assertions pin that qualified baseline; they are not a rootless claim.
+# Restarted target members (for example nas-syncthing-sync) retry with exit 75
+# while the worker holds the lock and take it once released. A launch during
+# that window is correctly refused, so wait for them before each launch.
+wait_operation_lock_idle() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
+    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
+    sleep 2
+  done
+}
+# Changes the desired state or data of applications. A sync timer can hold the
+# operation lock; that refusal comes before standard input is read.
+change_applications() {
+  local status errors=/tmp/nas-v2-change-errors.log deadline=$((SECONDS + TEST_TIMEOUT))
+  while :; do
+    status=0
+    nas-managed-services-control "$@" 2>"$errors" || status=$?
+    ((status != 0 && SECONDS < deadline)) || break
+    grep -qF 'Another privileged operation conflicts' "$errors" || break
+    sleep 2
+  done
+  cat "$errors" >&2
+  return "$status"
+}
+
+# The first host ID of the range that a running container uses for its users
+# and its groups. Podman itself is rootful; root in the container is not root here.
+oci_host_ids() {
+  local pid map
+  pid="$(podman inspect --format '{{.State.Pid}}' "$1")" || return
+  map="$(awk '{print $1, $2, $3}' "/proc/$pid/uid_map")"
+  [[ "$map" == "$(awk '{print $1, $2, $3}' "/proc/$pid/gid_map")" ]] || return
+  [[ "$map" =~ ^0\ ([0-9]+)\ 65536$ ]] || return
+  ((BASH_REMATCH[1] >= 889192448 && BASH_REMATCH[1] + 65535 <= 1879048191)) || return
+  [[ "$(stat -c %u "/proc/$pid")" == "${BASH_REMATCH[1]}" ]] || return
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Record the effective isolation of a V2 OCI app (#141).
 assert_oci_isolation_profile() {
   local profile
   profile="$(oci_inspect | jq -c --arg state "$oci_state" --arg credential "$oci_credential" '
@@ -1400,9 +1436,10 @@ assert_oci_isolation_profile() {
       )}
   ')" || fail "OCI inspection failed"
   [[ "$(jq -r '.ok' <<<"$profile")" == true ]] ||
-    fail "OCI isolation profile drifted from the qualified rootful baseline: $(jq -c 'del(.ok)' <<<"$profile")"
+    fail "OCI isolation profile drifted from the qualified baseline: $(jq -c 'del(.ok)' <<<"$profile")"
   [[ "$(oci_rootless)" == false ]] ||
     fail "OCI app is unexpectedly rootless; re-qualify the #141 isolation evidence before accepting it"
+  oci_host_ids "$oci_container" >/dev/null || fail "OCI app has no range of host users of its own"
   local probes
   # The probe is expanded by the container's shell, not the guest's. Each step
   # prints a marker first so a failed probe names the check it stopped on.
@@ -1418,9 +1455,8 @@ seccomp="$(awk "/^Seccomp:/ {print \$2}" /proc/1/status)"
 [ "$seccomp" != 0 ]
 printf "capabilities\n"
 cap_eff="$(awk "/^CapEff:/ {print \$2}" /proc/1/status)"
-[ "$cap_eff" = "$(awk "/^CapPrm:/ {print \$2}" /proc/1/status)" ]
-[ "$cap_eff" != 000001ffffffffff ]
-[ "$cap_eff" != ffffffffffffffff ]
+[ "$cap_eff" = 0000000000000000 ]
+[ "$(awk "/^CapBnd:/ {print \$2}" /proc/1/status)" = 0000000000000000 ]
 printf "podman-socket\n"
 [ ! -e /run/podman/podman.sock ]
 printf "read-only-root\n"
@@ -1439,7 +1475,7 @@ printf "ok %s %s\n" "$(id -u)" "$seccomp"
   probes="${probes##*$'\n'}"
   [[ "$probes" =~ ^ok\ 0\ [1-9][0-9]*$ ]] ||
     fail "OCI container identity or seccomp state is unexpected: $probes"
-  pass "OCI app isolation recorded: rootful system Quadlet, container uid 0, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
+  pass "OCI app isolation recorded: container uid 0 is an unprivileged host user, no capabilities, seccomp active, no-new-privileges, read-only root, only declared bind mounts"
 }
 
 assert_oci_durable_state() {
@@ -1521,7 +1557,7 @@ jq '.document
         }
       }
     }' /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-create.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-create.json >/tmp/nas-v2-oci-create-result.json
 wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "OCI Quadlet projection is missing"
@@ -1613,9 +1649,49 @@ CREATE TABLE tasks(task TEXT PRIMARY KEY);
 INSERT INTO tasks VALUES ('task-1');
 OCI_DATABASE
 oci_db_metadata="$(stat -c '%u:%g:%a' "$oci_state/app.db")"
-[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI rootful fixture database has unexpected ownership or mode"
+[[ "$oci_db_metadata" == 0:0:600 ]] || fail "OCI fixture database has unexpected ownership or mode"
 assert_oci_durable_state "task-1"
 assert_oci_isolation_profile
+
+oci_ids="$(oci_host_ids "$oci_container")" || fail "the OCI application has no range of host users"
+oci_twin_ids="$(oci_host_ids systemd-nas-v2-vm-oci-twin)" || fail "the second OCI application has no range of host users"
+[[ "$oci_ids" != "$oci_twin_ids" ]] || fail "two applications share a range of host users"
+oci_pid="$(podman inspect --format '{{.State.Pid}}' "$oci_container")"
+as_oci_twin() {
+  setpriv --reuid "$oci_twin_ids" --regid "$oci_twin_ids" --clear-groups --no-new-privs "$@"
+}
+as_oci_twin test -r /etc/passwd || fail "the user of the second application cannot run the probes"
+for oci_private in "$oci_state/app.db" "$oci_credential" "/proc/$oci_pid/root/state/app.db" "/proc/$oci_pid/environ"; do
+  ! as_oci_twin cat "$oci_private" >/dev/null 2>&1 || fail "the user of one application reads $oci_private of another"
+done
+# shellcheck disable=SC2016
+! as_oci_twin bash -c 'kill -0 "$1"' _ "$oci_pid" 2>/dev/null || fail "the user of one application can signal another"
+! as_oci_twin curl --silent --max-time 5 --unix-socket /run/podman/podman.sock http://d/_ping >/dev/null 2>&1 ||
+  fail "the user of an application reaches the Podman socket"
+podman exec systemd-nas-v2-vm-oci-twin /bin/sh -c '
+  [ ! -e /state ] && [ ! -e /run/secrets/token ] && [ "$(wc -l </proc/net/unix)" -le 1 ]' ||
+  fail "one application sees files or sockets of another"
+pass "two applications have separate host users, and neither reaches the files, credentials, processes or sockets of the other"
+
+# A browser builds its own sandbox from a user namespace and chroot. The flags
+# are those of an application with addCapabilities: [nested-sandbox].
+podman exec --user 1000 systemd-nas-v2-vm-oci-twin /bin/unshare -U -r /bin/true ||
+  fail "an application cannot create a nested user namespace"
+run_browser() {
+  timeout 90 podman run --rm --pull=never --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+    --env "FONTCONFIG_FILE=$(readlink -f /etc/fonts/fonts.conf)" \
+    --cap-drop all "$@" --security-opt no-new-privileges \
+    --uidmap "0:$oci_twin_ids:65536" --gidmap "0:$oci_twin_ids:65536" --user 1000 \
+    --volume /nix/store:/nix/store:ro localhost/nas-v2-vm-probe:v2 \
+    "$(readlink -f "$(command -v chromium)")" --headless --disable-gpu --user-data-dir=/tmp/profile \
+    --dump-dom 'data:text/html,<p>nas-browser-sandbox' 2>/tmp/nas-v2-browser.log
+}
+run_browser --cap-add CAP_SYS_CHROOT | grep -F '<p>nas-browser-sandbox</p>' >/dev/null || {
+  tail -n 40 /tmp/nas-v2-browser.log >&2
+  fail "Chromium does not start its own sandbox in an application with nested-sandbox"
+}
+! run_browser >/dev/null || fail "Chromium started without nested-sandbox, so it ran without its own sandbox"
+pass "Chromium keeps its own sandbox inside a container application"
 oci_first_container="$(podman inspect --format '{{.Id}}' "$oci_container")"
 systemctl restart nas-v2-vm-oci-probe.service
 wait_active nas-v2-vm-oci-probe.service
@@ -1729,7 +1805,7 @@ assert_oci_durable_state "task-1,task-2"
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq '.services["vm-oci-probe"].runtime.image = "localhost/nas-v2-vm-probe:v2"' \
   /tmp/nas-v2-oci-create.json >/tmp/nas-v2-oci-update.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-update-result.json
 wait_active nas-v2-vm-oci-probe.service
 wait_http "http://$oci_backend"
@@ -1741,7 +1817,7 @@ assert_oci_durable_state "task-1,task-2"
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq '.services["vm-oci-probe"].runtime.image = "localhost/nas-v2-vm-probe:missing"' \
   /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-failing.json
-if nas-managed-services-control replace-json-document - "$oci_revision" \
+if change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-failing.json >/tmp/nas-v2-oci-failing-result.log 2>&1; then
   fail "OCI update with a missing offline image unexpectedly succeeded"
 fi
@@ -1761,7 +1837,7 @@ oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 oci_applied_hash="$(cd /var/lib/nas-control/services && sha256sum ./*.yaml)"
 jq '.services["vm-oci-probe"].runtime.command = ["/bin/sh", "-c", "printf started > /state/unhealthy-started; exec /bin/httpd -f -p 8080 -h /tmp"]' \
   /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-unhealthy.json
-if nas-managed-services-control replace-json-document - "$oci_revision" \
+if change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-unhealthy.json >/tmp/nas-v2-oci-unhealthy-result.log 2>&1; then
   fail "running OCI update without a healthy HTTP endpoint unexpectedly succeeded"
 fi
@@ -1796,7 +1872,7 @@ pass "dynamic OCI route enforces administrator access, capability grants, unrela
 oci_restored_datasets() {
   zfs list -H -o name | grep "^$oci_dataset\.restored-" || true
 }
-! nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
+! change_applications restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
   fail "data of another application version was restored without a warning"
 for oci_text in nas-v2-vm-probe:v1 nas-v2-vm-probe:v2 'belongs to another version' 'Nothing was replaced'; do
   grep -F "$oci_text" /tmp/nas-v2-oci-mismatch.log >/dev/null ||
@@ -1816,6 +1892,7 @@ chmod 0700 /run/nas-v2-slow-cp
 sed 's|^export NAS_V2_CP=.*|export NAS_V2_CP=/run/nas-v2-slow-cp|' \
   "$(readlink -f "$(command -v nas-managed-services-control)")" >/run/nas-v2-slow-control
 grep -Fx 'export NAS_V2_CP=/run/nas-v2-slow-cp' /run/nas-v2-slow-control >/dev/null || fail "the restore has no slow copy"
+wait_operation_lock_idle
 bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
   >/tmp/nas-v2-oci-interrupted.log 2>&1 &
 oci_restore=$!
@@ -1833,7 +1910,7 @@ nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
 ' >/dev/null || fail "the NAS does not say which data is in use after an interrupted restore"
 pass "an interrupted restore left the previous data in use, and the NAS says so"
 
-nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+change_applications restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
   >/tmp/nas-v2-oci-restored-result.json || fail "the accepted restore failed"
 jq -e '.earlier.inUse == "previous" and (.earlier.message | contains("unused copy was removed"))' \
   /tmp/nas-v2-oci-restored-result.json >/dev/null || fail "the restore does not report the interrupted one"
@@ -1850,10 +1927,11 @@ pass "a snapshot backup of a live WAL database was restored beside the present d
 
 # A directory that is no backup says nothing about its origin.
 oci_quiesced=/tank/vm-oci-state/.zfs/snapshot/consistent
-! nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
+! change_applications restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
   fail "data of an unknown origin was restored without a warning"
-grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null || fail "the refused restore does not say that the origin is unknown"
-nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
+grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null ||
+  { cat /tmp/nas-v2-oci-unproven.log >&2; fail "the refused restore does not say that the origin is unknown"; }
+change_applications restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
   >/tmp/nas-v2-oci-quiesced-result.json || fail "the restore of the quiesced snapshot failed"
 oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-quiesced-result.json)"
 wait_active nas-v2-vm-oci-probe.service
@@ -1865,9 +1943,83 @@ nas-managed-services-control document | jq -e '
 ' >/dev/null || fail "OCI restore changed the desired credential reference"
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
 
+# Two callers share the network of one target. Each may use one of its two ports.
+link_network=nas-v2-ifc-vm-link-tool
+link_document() {
+  oci_revision="$(nas-managed-services-control document | jq -er .revision)"
+  change_applications replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
+}
+link_get() {
+  podman exec "systemd-nas-v2-vm-link-$1" /bin/wget -T 3 -q -O - "$2" 2>/dev/null
+}
+link_waits() {
+  for _ in {1..20}; do
+    [[ "$(link_get "$1" "$2")" != nas-v2-oci-v2 ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+link_address() {
+  podman inspect --format "{{(index .NetworkSettings.Networks \"$link_network\").IPAddress}}" "systemd-nas-v2-vm-link-$1"
+}
+nas-managed-services-control document | jq -e .document >/tmp/nas-v2-link-before.json
+jq 'def app: {"workload": {"kind": "daemon"}, "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"}};
+  .services["vm-link-tool"] = (app + {"name": "VM link target",
+      "interfaces": {"api": {"protocol": "tcp", "port": 8080}, "admin": {"protocol": "tcp", "port": 9090}}}
+      | .runtime.command = ["/bin/sh", "-c", "/bin/httpd -p 9090 -h /www && exec /bin/httpd -f -p 8080 -h /www"])
+  | .services["vm-link-caller"] = (app + {"name": "VM link caller", "network": {"outboundDefault": "deny"},
+      "connections": [{"service": "vm-link-tool", "interface": "api"}]})
+  | .services["vm-link-other"] = (app + {"name": "VM link second caller",
+      "connections": [{"service": "vm-link-tool", "interface": "admin"}]})' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-link-create.json
+link_document /tmp/nas-v2-link-create.json || { cat /tmp/nas-v2-link-result.log >&2; fail "connected applications were refused"; }
+for link_app in tool caller other; do wait_active "nas-v2-vm-link-$link_app.service"; done
+link_waits caller http://api.vm-link-tool.internal:8080/ || fail "a declared connection does not work"
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "the connection of the second caller does not work"
+link_tool="$(link_address tool)" link_caller="$(link_address caller)"
+! link_get caller "http://$link_tool:9090/" || fail "a caller reached a port of the target that it did not ask for"
+! link_get other "http://$link_tool:8080/" || fail "a third application used the connection of another"
+! link_get other "http://$link_caller:8080/" || fail "one caller reached another over the network of the target"
+! link_get tool "http://$link_caller:8080/" || fail "the target reached its caller"
+! podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 3 -q -O /dev/null "http://$link_tool:8080/" ||
+  fail "an application without a connection reached the target"
+! runuser -u nobody -- curl --silent --max-time 5 "http://$link_tool:8080/" >/dev/null ||
+  fail "a local user reached an interface of an application"
+[[ -z "$(podman port systemd-nas-v2-vm-link-tool)" ]] || fail "an interface opened a port of the host"
+pass "a connection opens one port in one direction for one application"
+
+for link_app in tool caller; do
+  systemctl restart "nas-v2-vm-link-$link_app.service"
+  wait_active "nas-v2-vm-link-$link_app.service"
+  link_waits caller http://api.vm-link-tool.internal:8080/ || fail "the connection is lost after a restart of the $link_app"
+done
+pass "a connection survives a restart of either side"
+
+jq 'del(.services["vm-link-tool"])' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was removed without an error"
+grep -F 'does not exist: it was removed or renamed' /tmp/nas-v2-link-result.log >/dev/null || fail "the removed target is not named"
+jq '.services["vm-link-tool"].enabled = false' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-refused.json
+! link_document /tmp/nas-v2-link-refused.json || fail "an application with callers was turned off without an error"
+
+jq 'del(.services["vm-link-caller"].connections)' /tmp/nas-v2-link-create.json >/tmp/nas-v2-link-revoked.json
+link_document /tmp/nas-v2-link-revoked.json || fail "a connection could not be removed"
+wait_active nas-v2-vm-link-caller.service
+link_waits other http://admin.vm-link-tool.internal:9090/ || fail "removing one connection broke another"
+! link_get caller "http://$(link_address tool):8080/" || fail "a removed connection still works"
+[[ "$(nft --json list set bridge nas-connections flows | jq '[.nftables[].set.elem? // [] | .[]] | length')" == 1 ]] ||
+  fail "a removed connection left a rule"
+
+link_document /tmp/nas-v2-link-before.json || fail "the connected applications could not be removed"
+wait_inactive nas-v2-vm-link-tool.service
+wait_inactive "$link_network-network.service"
+! podman network exists "$link_network" || fail "the network of a removed interface remains"
+nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the filter of the connections is gone"
+! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
+pass "a removed connection, and a removed application, leave no rule and no network"
+
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-remove.json >/tmp/nas-v2-oci-remove-result.json
 wait_inactive nas-v2-vm-oci-probe.service
 ! systemctl --failed --no-legend --plain | grep -F 'nas-v2-vm-oci-probe.service' >/dev/null ||
@@ -2015,16 +2167,6 @@ protected_restart_worker_finished() {
   done
   journalctl --after-cursor="$cursor" -u nas-protected-restart.service --no-pager >&2 || true
   fail "timed out waiting for the protected-restart worker"
-}
-# Restarted target members (for example nas-syncthing-sync) retry with exit 75
-# while the worker holds the lock and take it once released. A launch during
-# that window is correctly refused, so wait for them before each launch.
-wait_operation_lock_idle() {
-  local deadline=$((SECONDS + TEST_TIMEOUT))
-  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
-    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
-    sleep 2
-  done
 }
 # Privileged operations refuse a held lock with exit 75 instead of queueing, and
 # recovered sync timers can take it between an idle check and the launch. The

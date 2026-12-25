@@ -43,7 +43,7 @@ class V2TransactionFaultTests(unittest.TestCase):
             1
         ].split("  '';", 1)[0]
         clear_guard = source.split("pkgs.writeShellScript \"nas-v2-clear-current-guard\" ''", 1)[1].split("  '';", 1)[0]
-        stages = ("nmstate", "firewalld", "systemd", "caddy", "mark-applied", "ack-pending", "cancel")
+        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "cancel")
         for established in (False, True):
             for stage in stages:
                 with self.subTest(established=established, stage=stage), tempfile.TemporaryDirectory() as raw:
@@ -78,6 +78,8 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArgs statelessFirewalldArgs": "dependency firewalld",
                         "lib.escapeShellArgs systemdReconcileArgs": "dependency systemd",
                         "pkgs.systemd": str(root / "tools"),
+                        "pkgs.nftables": str(root / "tools"),
+                        'lib.escapeShellArg "${firewalldProjectionPath}/connections.nft"': "connections.nft",
                         "pkgs.coreutils": "/usr",
                         "pkgs.git": "/usr",
                         "pkgs.jq": str(root / "tools"),
@@ -147,7 +149,8 @@ class V2TransactionFaultTests(unittest.TestCase):
                         + shlex.join([sys.executable, str(recompile)])
                         + '; exec bash "$POST"; fi\n',
                     )
-                    executable("caddy", 'printf "caddy\\n" >> "$LOG"\n[[ "${FAIL_STAGE:-}" != caddy ]]\n')
+                    for tool in ("caddy", "nft"):
+                        executable(tool, f'printf "{tool}\\n" >> "$LOG"\n[[ "${{FAIL_STAGE:-}}" != {tool} ]]\n')
                     prelude = f"""
 dependency() {{ printf '%s\\n' "$1" >> "$LOG"; [[ "${{FAIL_STAGE:-}}" != "$1" ]]; }}
 history_command() {{
@@ -171,7 +174,7 @@ guard_command() {{ dependency cancel; }}
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                     calls = (root / "calls").read_text().splitlines()
                     self.assertIn(stage, calls)
-                    if stage in stages[:4]:
+                    if stage in stages[:5]:
                         self.assertNotIn("mark-applied", calls)
                     env["FAIL_STAGE"] = "systemd"
                     compensation = subprocess.run(

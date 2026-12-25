@@ -87,7 +87,7 @@ The same run checks the unit graph of each configuration with `tests/nixos/unit-
 
 A failed browser run leaves its report, traces, serial console and `guest-diagnostics.log` in `NAS_FINAL_VM_EVIDENCE_DIR`. Traces and journals can contain credentials; read them before you pass them on.
 
-The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running.
+The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running. `vm-link-caller` uses a connection to `vm-link-tool`; `vm-link-other` and the reverse direction are refused, and so is the caller after the connection is gone.
 
 The fixture `vm-oci-probe` in `guest-test.sh` covers what can go wrong with the data of an application: a container killed during WAL writes, a missing and an empty credential, a backup of the live database that another image wrote, a restore killed after its copy, and a failed update. A killed container is a crash of processes. No test cuts the power.
 

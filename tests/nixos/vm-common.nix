@@ -72,6 +72,7 @@ let
       iproute2
       jq
       keepassxc
+      nftables
       nodejs_26
       openssh
       (python3.withPackages (pythonPackages: [

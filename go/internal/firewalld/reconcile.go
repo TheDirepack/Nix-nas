@@ -106,7 +106,7 @@ func parseFirewallObject(raw json.RawMessage) (nativeObject, error) {
 		if err := strictFirewallObject(raw, &zone); err != nil {
 			return nativeObject{}, err
 		}
-		if header.Name[3] != 'z' || (!inputrule.HexTail(zone.Interface, "nv2", 11) &&
+		if header.Name[3] != 'z' || (!inputrule.HexTail(zone.Interface, "nv2", 11) && !inputrule.HexTail(zone.Interface, "nv2i", 11) &&
 			(header.Name != defaultNetworkZone || zone.Interface != defaultNetworkBridge)) {
 			return nativeObject{}, errors.New("invalid projected native zone")
 		}

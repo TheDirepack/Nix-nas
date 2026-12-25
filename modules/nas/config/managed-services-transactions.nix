@@ -307,8 +307,9 @@ in
 
     # Native subsystem projections participate in one guarded finite apply.
     # nmstate owns host VLAN/VRF state, firewalld owns its permanent policy
-    # objects, systemd/Quadlet own process/container activation, and Caddy's
-    # own Admin API transaction owns live route replacement.
+    # objects, nftables filters the connections between applications,
+    # systemd/Quadlet own process/container activation, and Caddy's own Admin API
+    # transaction owns live route replacement.
     systemd.services.nas-managed-services-reconcile.postStart = lib.mkForce ''
       set -euo pipefail
 
@@ -321,6 +322,9 @@ in
       ''}
       ${lib.optionalString firewalldEnabled ''
       ${lib.escapeShellArgs statelessFirewalldArgs}
+      # Before the containers: a connection that is gone closes first, and a
+      # new network never runs without its rules.
+      ${pkgs.nftables}/bin/nft --file ${lib.escapeShellArg "${firewalldProjectionPath}/connections.nft"}
       ''}
       ${lib.escapeShellArgs systemdReconcileArgs}
 

@@ -154,7 +154,7 @@ services:
       tmpfs: [{path: /tmp, sizeBytes: 67108864}]
 ```
 
-This is a pattern, not a recommendation of an image. Create the dataset and set the owner of its files yourself, for the user that the application runs as. `credentials` name files; the values come from KeePassXC.
+This is a pattern, not a recommendation of an image. Create the dataset and set the owner of its files yourself, for the user that the application runs as. The IDs on disk are those that the container sees, also in a backup and after a restore. `credentials` name files; the values come from KeePassXC.
 
 ### What a backup of a live database promises
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 type QuadletInput struct {
@@ -98,6 +100,21 @@ func quadletPath(value, field string) (string, error) {
 	return path.String(), nil
 }
 
+// idmapped returns the options of a mount. In a user namespace of its own, the
+// files keep the IDs that the container sees. Their owners on disk then do not
+// depend on the range of the application, in a backup or for another program.
+func idmapped(access string, sandbox appmodel.Sandbox) string {
+	if sandbox.OwnUsers() {
+		return access + ",idmap"
+	}
+	return access
+}
+
+// hostIDMap maps the users and the groups of a container to those of its application.
+func hostIDMap(id string) string {
+	return fmt.Sprintf("0:%d:%d", appspec.HostIDs(id), workloadrule.HostIDCount)
+}
+
 func quadletStorageLines(state QuadletInput, service appmodel.Service) ([]string, error) {
 	var lines []string
 	for _, attachment := range service.Storage {
@@ -122,7 +139,7 @@ func quadletStorageLines(state QuadletInput, service appmodel.Service) ([]string
 			return nil, fmt.Errorf("unsupported storage access mode %q", attachment.Access)
 		}
 		// These fields are passed verbatim by Quadlet, which escapes spaces itself.
-		value, err := quadletValue(source+":"+destination+":"+access, "storage volume")
+		value, err := quadletValue(source+":"+destination+":"+idmapped(access, service.Sandbox), "storage volume")
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +178,7 @@ func quadletCredentialLines(state QuadletInput, service appmodel.Service) ([]str
 			if err != nil {
 				return nil, err
 			}
-			value, err := quadletValue(source+":"+destination+":ro", "credential volume")
+			value, err := quadletValue(source+":"+destination+":"+idmapped("ro", service.Sandbox), "credential volume")
 			if err != nil {
 				return nil, err
 			}
@@ -206,36 +223,29 @@ func quadletResourceLines(resources appmodel.Resources) []string {
 	return lines
 }
 
-func quadletSandboxLines(sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
-	if sandbox.Mode == "inherit" {
-		return nil, nil
-	}
-	if len(sandbox.WritablePaths) != 0 {
-		return nil, errors.New("OCI sandbox.writablePaths requires explicit storage/tmpfs projection rather than implicit host access")
-	}
-	var lines []string
-	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
-		lines = append(lines, "ReadOnly=true")
-	}
-	if appmodel.Enabled(sandbox.NoNewPrivileges) {
-		lines = append(lines, "NoNewPrivileges=true")
+func quadletSandboxLines(id string, sandbox appmodel.Sandbox, isolated bool) ([]string, error) {
+	lines := []string{"DropCapability=all"}
+	if sandbox.OwnUsers() {
+		lines = append(lines, "UIDMap="+hostIDMap(id), "GIDMap="+hostIDMap(id))
 	}
 	added, err := sandbox.Capabilities(true, isolated)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range []struct {
-		key    string
-		values []string
-	}{{"AddCapability", added}, {"DropCapability", sandbox.DropCapabilities}} {
-		if len(entry.values) == 0 {
-			continue
-		}
-		capabilities, err := quadletValue(strings.Join(entry.values, " "), "capability")
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, entry.key+"="+capabilities)
+	if len(added) != 0 {
+		lines = append(lines, "AddCapability="+strings.Join(added, " "))
+	}
+	if sandbox.Mode == "inherit" {
+		return lines, nil
+	}
+	if len(sandbox.WritablePaths) != 0 {
+		return nil, errors.New("OCI sandbox.writablePaths requires explicit storage/tmpfs projection rather than implicit host access")
+	}
+	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
+		lines = append(lines, "ReadOnly=true")
+	}
+	if appmodel.Enabled(sandbox.NoNewPrivileges) {
+		lines = append(lines, "NoNewPrivileges=true")
 	}
 	for _, mount := range sandbox.Tmpfs {
 		path, err := unittext.SandboxPath("tmpfs path", mount.Path)
@@ -306,7 +316,45 @@ func quadletAcceleratorLines(resources appmodel.Resources) ([]string, error) {
 	return lines, nil
 }
 
-func quadletPolicyLines(state QuadletInput, network appmodel.Network, id string, service appmodel.Service) ([]string, error) {
+// quadletNetworkLines joins a container to the network of its application, to
+// the one on which it offers interfaces, and to that of each application that
+// it calls.
+func quadletNetworkLines(id, container, reference string, service appmodel.NetworkService, policy appmodel.NetworkPolicy) ([]string, error) {
+	isolated := policy.EffectiveMode() == "isolated"
+	if service.Connected() && !isolated {
+		return nil, fmt.Errorf("service %q needs an isolated network for its interfaces and connections", id)
+	}
+	if isolated && container != "" {
+		// The containers of one application find each other by name. NetworkAlias=
+		// would show the name on the other networks too.
+		reference += ":alias=" + container
+	}
+	lines := []string{"Network=" + reference}
+	join := func(target string, options ...string) {
+		options = append([]string{"host_interface_name=" + appmodel.Endpoint(target, id, container)}, options...)
+		lines = append(lines, "Network="+appmodel.InterfaceNetwork(target)+".network:"+strings.Join(options, ","))
+	}
+	if len(service.Interfaces) != 0 {
+		var aliases []string
+		for _, name := range slices.Sorted(maps.Keys(service.Interfaces)) {
+			aliases = append(aliases, "alias="+appmodel.InterfaceHost(id, name))
+		}
+		join(id, aliases...)
+	}
+	var targets []string
+	for _, connection := range service.Connections {
+		targets = append(targets, connection.Service)
+	}
+	slices.Sort(targets)
+	for _, target := range slices.Compact(targets) {
+		join(target)
+	}
+	return lines, nil
+}
+
+// quadletPolicyLines returns the V2 lines of a container. container is its name
+// in a Compose application, and empty for any other.
+func quadletPolicyLines(state QuadletInput, network appmodel.Network, id, container string, service appmodel.Service) ([]string, error) {
 	networkService := network.Services[id]
 	policy, err := network.Policy(networkService)
 	if err != nil {
@@ -317,6 +365,10 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id string,
 		return nil, err
 	}
 	reference, err := podmanNetworkRef(id, networkService, policy, vrf, true)
+	if err != nil {
+		return nil, err
+	}
+	networks, err := quadletNetworkLines(id, container, reference, networkService, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +384,7 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id string,
 	if err != nil {
 		return nil, err
 	}
-	sandbox, err := quadletSandboxLines(service.Sandbox, policy.EffectiveMode() == "isolated")
+	sandbox, err := quadletSandboxLines(id, service.Sandbox, policy.EffectiveMode() == "isolated")
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +392,7 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id string,
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat([]string{"Network=" + reference}, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
+	return slices.Concat(networks, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }
 
 func quadletCommand(command []string) (string, error) {
@@ -359,7 +411,7 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 	if !found || !routerule.ValidID(id) {
 		return "", fmt.Errorf("Quadlet service %q is missing or invalid", id)
 	}
-	policy, err := quadletPolicyLines(state, network, id, service)
+	policy, err := quadletPolicyLines(state, network, id, "", service)
 	if err != nil {
 		return "", err
 	}

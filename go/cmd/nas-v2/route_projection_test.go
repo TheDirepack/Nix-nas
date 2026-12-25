@@ -133,7 +133,7 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &system); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"example.service", "nas-v2-activate-web-main.socket", "nas-v2-timer-nightly-job-0.timer"}
+	want := []string{"example.service", "nas-v2-activate-web-main.socket", "nas-v2-reader.service", "nas-v2-timer-nightly-job-0.timer"}
 	if !slices.Equal(system.Manifest.StartUnits, want) {
 		t.Fatalf("unexpected boot units %v", system.Manifest.StartUnits)
 	}
@@ -145,8 +145,12 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 	}
 	var networks []podman.NetworkUnit
 	raw = projectionOutput(t, 0, effective, "podman-networks")
-	if err := json.Unmarshal([]byte(raw), &networks); err != nil || len(networks) != 1 {
+	if err := json.Unmarshal([]byte(raw), &networks); err != nil {
 		t.Fatal(raw, err)
+	}
+	networks = slices.DeleteFunc(networks, func(network podman.NetworkUnit) bool { return network.Owner != "nas-v2-web.service" })
+	if len(networks) != 2 {
+		t.Fatal(raw)
 	}
 	container := string(system.Files[filepath.Join(root, "quadlet", "nas-v2-web.container")])
 	if !strings.Contains(container, "Network="+networks[0].Reference+"\n") || !strings.Contains(container, `PublishPort=`+appspec.Publication("web", "", 8080)+`:1000:8080/tcp`) {

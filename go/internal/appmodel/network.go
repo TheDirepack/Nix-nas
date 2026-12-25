@@ -52,6 +52,13 @@ type NetworkService struct {
 	Workload         struct{ Kind string }
 	Listeners        map[string]Listener
 	Routes           map[string]ContainerRoute
+	Interfaces       map[string]Interface
+	Connections      []Connection
+}
+
+// Connected reports whether a service takes part in connections between applications.
+func (service NetworkService) Connected() bool {
+	return len(service.Interfaces)+len(service.Connections) != 0
 }
 
 type Network struct {
@@ -87,7 +94,7 @@ func (policy NetworkPolicy) ExternallyRoutable() bool {
 
 func (policy NetworkPolicy) NeedsIsolationFirewall(service NetworkService) bool {
 	return policy.DefaultEgress() != "deny" || policy.LanAccess || len(policy.AllowedEgress) != 0 ||
-		len(policy.AllowedHostPorts) != 0 || len(service.Routes) != 0 || len(service.Listeners) != 0
+		len(policy.AllowedHostPorts) != 0 || len(service.Routes) != 0 || len(service.Listeners) != 0 || service.Connected()
 }
 
 func Enabled(flag *bool) bool {
@@ -121,8 +128,7 @@ func (effective Network) RequiresFirewall() (bool, error) {
 }
 
 func BridgeName(id string) string {
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
-	return "nv2" + digest[:11]
+	return shortName("nv2", id)
 }
 
 func (listener Listener) Port() (string, error) {
