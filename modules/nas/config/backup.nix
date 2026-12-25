@@ -473,6 +473,9 @@ in
         onFailure = failureAlert;
         restartIfChanged = true;
         unitConfig.ConditionPathExists = "${secretRoot}/ready";
+        # A lasting fault alerts once, after the last attempt.
+        startLimitIntervalSec = 300;
+        startLimitBurst = 5;
         path = [ pkgs.keepassxc ];
         environment.HOME = "/run/nas-backup-secrets";
         serviceConfig = {
@@ -488,6 +491,7 @@ in
           UMask = "0077";
           Restart = "on-failure";
           RestartSec = "5s";
+          RestartMode = "direct";
           # The mounts must reach every program of the host. Each setting that
           # gives this unit a mount namespace of its own would hide them.
           CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
