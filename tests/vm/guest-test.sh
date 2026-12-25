@@ -1653,8 +1653,24 @@ namespace_reaches() {
 ! namespace_reaches nas-home-test 10.250.0.1 18999 ||
   fail "an interface that nobody trusts reaches the published port of an application"
 firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+# A reload of firewalld forgets an interface that was added at run time. Those of
+# the NAS come back from NetworkManager; this one does not.
+home_reaches() {
+  local deadline=$((SECONDS + 20))
+  until namespace_reaches nas-home-test 10.250.0.1 "$1"; do
+    if ! firewall-cmd --zone="$trusted_zone" --query-interface=nhome-host >/dev/null; then
+      printf 'firewalld was reloaded and forgot the test interface\n' >&2
+      firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+    fi
+    ((SECONDS < deadline)) || return 1
+  done
+}
 for port in 18998 18999; do
-  namespace_reaches nas-home-test 10.250.0.1 "$port" || fail "the local network does not reach the published port $port"
+  home_reaches "$port" || {
+    { firewall-cmd --get-active-zones; nft list table inet nas-published; podman ps; ip route; ip neigh
+      journalctl -b -n 80 --no-pager -u firewalld -u NetworkManager -u 'nas-managed-services-*' -u nas-v2-vm-oci-twin; } >&2 || true
+    fail "the local network does not reach the published port $port"
+  }
 done
 ip netns exec nas-home-test python3 -m http.server --directory /var/empty 80 >/dev/null 2>&1 &
 home_server=$!
