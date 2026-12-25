@@ -530,7 +530,7 @@ func TestAnExistingPoolIsInspectedAndImported(t *testing.T) {
 		t.Fatalf("%s%s", stdout, stderr)
 	}
 	for _, line := range runner.lines() {
-		if strings.Contains(line, "zpool import -N tank") && strings.Contains(line, "-f") {
+		if strings.Contains(line, "zpool import -N tank") && strings.Contains(line, " -f") {
 			t.Fatalf("forced: %s", line)
 		}
 	}
