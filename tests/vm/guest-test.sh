@@ -266,6 +266,36 @@ activate_secrets() {
   run_as_admin_with_stdin "$(nas_vm_timeout_value "$budget")" nas-secrets activate-stdin
 }
 
+# Restarted target members (for example nas-syncthing-sync) retry with exit 75
+# while the worker holds the lock and take it once released. A launch during
+# that window is correctly refused, so wait for them before each launch.
+wait_operation_lock_idle() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
+    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
+    sleep 2
+  done
+}
+
+# Privileged operations refuse a held lock with exit 75 instead of queueing, and
+# recovered sync timers can take it between an idle check and the launch. The
+# refusal happens before the operation starts, so relaunching is safe.
+retry_when_operation_busy() {
+  local output=$1 status deadline=$((SECONDS + TEST_TIMEOUT))
+  shift
+  while :; do
+    wait_operation_lock_idle
+    status=0
+    "$@" >"$output" 2>&1 || status=$?
+    if ((status != 75)) || ! grep -qF 'Another privileged operation conflicts' "$output" || ((SECONDS >= deadline)); then
+      break
+    fi
+    printf 'Relaunching after an operation-lock conflict: %s\n' "$*" >&2
+  done
+  cat "$output"
+  return "$status"
+}
+
 run_as_admin_with_stdin() {
   local timeout_seconds=$1 administrator home
   shift
@@ -1277,9 +1307,11 @@ pass "the recovery backup runs, restores in isolation, and is reported"
 
 cloud_sync_test=/var/lib/nas-test/repo/tests/vm/cloud-sync.sh
 cloud_sync_config="$(bash "$cloud_sync_test" prepare)" || fail "the cloud sync test server is unavailable"
-printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$cloud_sync_config" | run_as_admin nas-secrets set-cloud-sync-config \
-  >/tmp/nas-cloud-sync-config.log 2>&1 || { cat /tmp/nas-cloud-sync-config.log >&2; fail "the cloud sync configuration was not stored"; }
-activate_secrets >/tmp/nas-cloud-sync-activation.log 2>&1 || { cat /tmp/nas-cloud-sync-activation.log >&2; fail "activation with a cloud sync configuration failed"; }
+store_cloud_sync_config() {
+  printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$cloud_sync_config" | run_as_admin nas-secrets set-cloud-sync-config
+}
+retry_when_operation_busy /tmp/nas-cloud-sync-config.log store_cloud_sync_config || fail "the cloud sync configuration was not stored"
+retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with a cloud sync configuration failed"
 bash "$cloud_sync_test" check || fail "a cloud sync task does not behave as documented"
 pass "cloud sync pushes, pulls, mirrors to an encrypted remote, and refuses a harmful mirror"
 
@@ -1369,16 +1401,6 @@ oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
 
-# Restarted target members (for example nas-syncthing-sync) retry with exit 75
-# while the worker holds the lock and take it once released. A launch during
-# that window is correctly refused, so wait for them before each launch.
-wait_operation_lock_idle() {
-  local deadline=$((SECONDS + TEST_TIMEOUT))
-  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
-    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
-    sleep 2
-  done
-}
 # Changes the desired state or data of applications. A sync timer can hold the
 # operation lock; that refusal comes before standard input is read.
 change_applications() {
@@ -2176,24 +2198,6 @@ protected_restart_worker_finished() {
   done
   journalctl --after-cursor="$cursor" -u nas-protected-restart.service --no-pager >&2 || true
   fail "timed out waiting for the protected-restart worker"
-}
-# Privileged operations refuse a held lock with exit 75 instead of queueing, and
-# recovered sync timers can take it between an idle check and the launch. The
-# refusal happens before the operation starts, so relaunching is safe.
-retry_when_operation_busy() {
-  local output=$1 status deadline=$((SECONDS + TEST_TIMEOUT))
-  shift
-  while :; do
-    wait_operation_lock_idle
-    status=0
-    "$@" >"$output" 2>&1 || status=$?
-    if ((status != 75)) || ! grep -qF 'Another privileged operation conflicts' "$output" || ((SECONDS >= deadline)); then
-      break
-    fi
-    printf 'Relaunching after an operation-lock conflict: %s\n' "$*" >&2
-  done
-  cat "$output"
-  return "$status"
 }
 activate_wrong_password() {
   printf '%s\n' wrong-password | run_as_admin nas-secrets activate-stdin
