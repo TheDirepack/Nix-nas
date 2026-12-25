@@ -86,13 +86,20 @@ func reviewPrivilege(service, network object, add addFact) {
 	case kind == "vm":
 		add("virtual-machine", "Its libvirt definition decides which networks and devices it gets.")
 	case sandbox["mode"] == "inherit":
-		add("own-sandbox", "Its container source decides its sandbox, instead of the strict sandbox of the NAS.")
+		add("own-sandbox", "Its container source decides whether its files are writable and whether its programs may gain rights, instead of the strict sandbox of the NAS.")
+	}
+	if sandbox["userNamespace"] == "host" {
+		add("host-users", "Root in its container is the root user of the NAS.")
 	}
 	if workloadrule.ManagedBridge(true, kind) && network["mode"] == "host" {
 		add("host-network", "It shares the network of the NAS, so it also reaches services that listen only on the NAS itself.")
 	}
 	if network["mode"] == "isolated" {
 		reviewNetwork(network, add)
+	}
+	for _, value := range items(service, "connections") {
+		connection := value.(object)
+		add("connection", "It can open connections to %s of the application %s.", connection["interface"], connection["service"])
 	}
 	if classes := stringItems(sandbox, "addCapabilities"); len(classes) != 0 {
 		add("extra-capabilities", "It gets extra rights: %s.", strings.Join(classes, ", "))

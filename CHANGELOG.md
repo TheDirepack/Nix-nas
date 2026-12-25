@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** every container application runs with its own host users and without capabilities. Set `sandbox.userNamespace: host` for one that cannot; the review then says that root in its container is the root user of the NAS (#141).
 - Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
 - **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
@@ -75,6 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).
+- The capability class `nested-sandbox` is for programs such as Chromium that bring their own sandbox (#141).
 - Setup refuses disks that ZFS cannot use (host-managed SMR, or different sizes in a mirror or RAIDZ) before it erases anything, and says why. `nas-doctor` describes the pool: backend, capabilities, redundancy, encryption and disks (#311).
 - The option `nas.storageBackend` names what stores the data; `zfs` is the only value for now (#311).
 - An application does not start with a missing or empty credential. The status, Cockpit and `nas-doctor` name the credential and the next step, never the value (#143).

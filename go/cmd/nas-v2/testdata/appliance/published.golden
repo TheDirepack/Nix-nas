@@ -494,18 +494,21 @@ https://share.nas.test {
     "--pull=missing",
     "--network=nas-v2-session-desk",
     "--volume",
-    "/srv/the catalogue 100%:/catalogue:ro",
+    "/srv/the catalogue 100%:/catalogue:ro,idmap",
     "--volume",
-    "/run/nas-secrets/api-key:/run/secrets/api-key:ro",
+    "/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap",
     "--memory",
     "4000000b",
     "--pids-limit",
     "128",
     "--device",
     "/dev/dri/renderD128:/dev/dri/renderD129:rw",
-    "--read-only",
-    "--security-opt",
-    "no-new-privileges",
+    "--cap-drop",
+    "all",
+    "--uidmap",
+    "0:1316618240:65536",
+    "--gidmap",
+    "0:1316618240:65536",
     "--cap-add",
     "CAP_CHOWN",
     "--cap-add",
@@ -514,8 +517,9 @@ https://share.nas.test {
     "CAP_FOWNER",
     "--cap-add",
     "CAP_FSETID",
-    "--cap-drop",
-    "CAP_NET_RAW",
+    "--read-only",
+    "--security-opt",
+    "no-new-privileges",
     "--tmpfs",
     "/tmp"
   ],
@@ -524,7 +528,7 @@ https://share.nas.test {
       "root": "/srv/homes",
       "sourceTemplate": "/srv/homes/{user}",
       "target": "/home",
-      "access": "rw",
+      "access": "rw,idmap",
       "scope": "user"
     }
   ],
@@ -592,6 +596,9 @@ ConditionPathExists=/run/nas-secrets/ready
 Image="example.invalid/camera:1"
 Pull=missing
 Network=nas-v2-net-camera.network
+DropCapability=all
+UIDMap=0:1481703424:65536
+GIDMap=0:1481703424:65536
 ReadOnly=true
 NoNewPrivileges=true
 
@@ -610,7 +617,35 @@ ConditionPathExists=/run/nas-secrets/ready
 
 [Container]
 Network=nas-v2-net-database.network
-Volume=/srv/scratch:/var/lib/db:rw
+Network=nas-v2-ifc-database.network:host_interface_name=nv2p90ea82d5992,alias=sql.database.internal
+Volume=/srv/scratch:/var/lib/db:rw,idmap
+DropCapability=all
+UIDMap=0:939655168:65536
+GIDMap=0:939655168:65536
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-ifc-database.network 0644 --
+[Unit]
+Description=Managed Services V2 interfaces of database
+StopWhenUnneeded=yes
+
+[Network]
+NetworkName=nas-v2-ifc-database
+InterfaceName=nv2i3549b0028b7
+Driver=bridge
+Internal=true
+Options=isolate=strict
+NetworkDeleteOnStop=true
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-ifc-media.network 0644 --
+[Unit]
+Description=Managed Services V2 interfaces of media
+StopWhenUnneeded=yes
+
+[Network]
+NetworkName=nas-v2-ifc-media
+InterfaceName=nv2i721c9525ade
+Driver=bridge
+Internal=true
+Options=isolate=strict
+NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container 0644 --
 [Unit]
 Description=Container cache of Managed Services V2 application media
@@ -625,13 +660,15 @@ HealthCmd=["CMD-SHELL","cache-cli ping | grep \"PONG\""]
 HealthInterval=5s
 HealthRetries=3
 Notify=healthy
-Network=nas-v2-net-media.network
+Network=nas-v2-net-media.network:alias=cache
 PodmanArgs=--cpus=0.5
 Memory=3000000b
+DropCapability=all
+UIDMap=0:1780809728:65536
+GIDMap=0:1780809728:65536
 ReadOnly=true
 NoNewPrivileges=true
 Tmpfs=/tmp
-NetworkAlias=cache
 
 [Service]
 CPUQuota=50%
@@ -655,14 +692,16 @@ ConditionPathExists=/run/nas-secrets/ready
 Image="example.invalid/media:1"
 Pull=missing
 Entrypoint=["media","migrate"]
-Volume=nas-v2-media-library.volume:/var/lib/media
-Network=nas-v2-net-media.network
+Volume=nas-v2-media-library.volume:/var/lib/media:rw,idmap
+Network=nas-v2-net-media.network:alias=migrate
 PodmanArgs=--cpus=0.5
 Memory=3000000b
+DropCapability=all
+UIDMap=0:1780809728:65536
+GIDMap=0:1780809728:65536
 ReadOnly=true
 NoNewPrivileges=true
 Tmpfs=/tmp
-NetworkAlias=migrate
 
 [Service]
 CPUQuota=50%
@@ -688,18 +727,22 @@ Pull=missing
 Exec="serve" "--title" "Home $$media"
 Environment="CACHE=cache:6379"
 Environment="RATE=50%%"
-Volume=nas-v2-media-library.volume:/var/lib/media
+Volume=nas-v2-media-library.volume:/var/lib/media:rw,idmap
 StopTimeout=90
-Network=nas-v2-net-media.network
+Network=nas-v2-net-media.network:alias=server
+Network=nas-v2-ifc-media.network:host_interface_name=nv2p48cea96af95,alias=api.media.internal
+Network=nas-v2-ifc-database.network:host_interface_name=nv2p1eac8f49e55
 PublishPort=9200:9200/tcp
-Volume=/srv/photos:/media:ro
-Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro
+Volume=/srv/photos:/media:ro,idmap
+Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 PodmanArgs=--cpus=0.5
 Memory=3000000b
+DropCapability=all
+UIDMap=0:1780809728:65536
+GIDMap=0:1780809728:65536
 ReadOnly=true
 NoNewPrivileges=true
 Tmpfs=/tmp
-NetworkAlias=server
 
 [Service]
 CPUQuota=50%
@@ -719,6 +762,9 @@ Image="example.invalid/photos:1"
 Pull=missing
 Exec="migrate"
 Network=nas-v2-net-migrate.network
+DropCapability=all
+UIDMap=0:1705181184:65536
+GIDMap=0:1705181184:65536
 ReadOnly=true
 NoNewPrivileges=true
 
@@ -843,8 +889,11 @@ ConditionPathExists=/run/nas-secrets/ready
 Image="example.invalid/nightly:1"
 Pull=missing
 Network=nas-v2-net-nightly.network
-Volume=/srv/exports:/exports:ro
-Volume=/srv/dump:/dump:rw
+Volume=/srv/exports:/exports:ro,idmap
+Volume=/srv/dump:/dump:rw,idmap
+DropCapability=all
+UIDMap=0:1303707648:65536
+GIDMap=0:1303707648:65536
 ReadOnly=true
 NoNewPrivileges=true
 
@@ -864,6 +913,9 @@ Image="example.invalid/office:1"
 Pull=missing
 Network=nas-v2-net-office.network
 PublishPort=127.249.51.233:1000:8090/tcp
+DropCapability=all
+UIDMap=0:925368320:65536
+GIDMap=0:925368320:65536
 ReadOnly=true
 NoNewPrivileges=true
 AddDevice="/dev/dri/renderD128:rw"
@@ -889,19 +941,21 @@ PublishPort=9100-9102:9100-9102/udp
 PublishPort=9001:9001/tcp
 PublishPort=127.135.136.30:1000:8081/tcp
 PublishPort=127.174.117.245:1000:8080/tcp
-Volume=/srv/photos:/photos:rw
-Volume=/srv/the catalogue 100%%:/catalogue:ro
-Volume=/srv/thumbs:/thumbs:rw
-Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro
+Volume=/srv/photos:/photos:rw,idmap
+Volume=/srv/the catalogue 100%%:/catalogue:ro,idmap
+Volume=/srv/thumbs:/thumbs:rw,idmap
+Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 EnvironmentFile="/run/nas-secrets/photos.env"
 PodmanArgs=--cpus=1.5
 PodmanArgs=--memory-reservation=1000000b
 Memory=2000000b
 PidsLimit=64
+DropCapability=all
+UIDMap=0:1776549888:65536
+GIDMap=0:1776549888:65536
+AddCapability=CAP_NET_BIND_SERVICE
 ReadOnly=true
 NoNewPrivileges=true
-AddCapability=CAP_NET_BIND_SERVICE
-DropCapability=CAP_SYS_ADMIN
 Tmpfs=/tmp:size=1048576
 
 [Service]
@@ -943,11 +997,15 @@ Entrypoint=python
 Exec="/app/bin/reports.py" "--title" "50%% of $$HOME"
 User=1500
 Group=1500
-DropCapability=all
 Environment="REPORTS_TITLE=a \"b\" 100%%"
 Network=nas-v2-net-reports.network
+Network=nas-v2-ifc-database.network:host_interface_name=nv2pcb5d0ec7b1b
+Network=nas-v2-ifc-media.network:host_interface_name=nv2p8d984083c25
 PublishPort=127.245.125.249:1000:8070/tcp
-Volume=/srv/dump:/dump:rw
+Volume=/srv/dump:/dump:rw,idmap
+DropCapability=all
+UIDMap=0:1062141952:65536
+GIDMap=0:1062141952:65536
 ReadOnly=true
 NoNewPrivileges=true
 
@@ -1315,6 +1373,14 @@ WantedBy=timers.target
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-database.container"
     },
     {
+      "target": "nas-v2-ifc-database.network",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-ifc-database.network"
+    },
+    {
+      "target": "nas-v2-ifc-media.network",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-ifc-media.network"
+    },
+    {
       "target": "nas-v2-media-cache.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container"
     },
@@ -1439,6 +1505,46 @@ WantedBy=timers.target
 {
   "schemaVersion": 2,
   "objects": [
+    {
+      "kind": "policy",
+      "name": "nv2h0477dfe85520",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "nv2z0477dfe85520",
+      "egress": "HOST",
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2h0ae9acd5af19",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "nv2z0ae9acd5af19",
+      "egress": "HOST",
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
+      "forwardPorts": [],
+      "richRules": []
+    },
     {
       "kind": "policy",
       "name": "nv2h2a3b62b53ddb",
@@ -1760,6 +1866,28 @@ WantedBy=timers.target
           "tcp"
         ]
       ],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2w0477dfe85520",
+      "target": "DROP",
+      "priority": 50,
+      "ingress": "nv2z0477dfe85520",
+      "egress": "ANY",
+      "ports": [],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2w0ae9acd5af19",
+      "target": "DROP",
+      "priority": 50,
+      "ingress": "nv2z0ae9acd5af19",
+      "egress": "ANY",
+      "ports": [],
       "forwardPorts": [],
       "richRules": []
     },
@@ -2324,6 +2452,16 @@ WantedBy=timers.target
       ]
     },
     {
+      "interface": "nv2i3549b0028b7",
+      "kind": "zone",
+      "name": "nv2z0477dfe85520"
+    },
+    {
+      "interface": "nv2i721c9525ade",
+      "kind": "zone",
+      "name": "nv2z0ae9acd5af19"
+    },
+    {
       "interface": "nv22a3b62b53dd",
       "kind": "zone",
       "name": "nv2z2a3b62b53ddb"
@@ -2409,11 +2547,23 @@ WantedBy=timers.target
     },
     {
       "service": "database",
+      "target": "policies/nv2h0477dfe85520"
+    },
+    {
+      "service": "database",
       "target": "policies/nv2h3549b0028b75"
     },
     {
       "service": "database",
+      "target": "policies/nv2w0477dfe85520"
+    },
+    {
+      "service": "database",
       "target": "policies/nv2w3549b0028b75"
+    },
+    {
+      "service": "database",
+      "target": "zones/nv2z0477dfe85520"
     },
     {
       "service": "database",
@@ -2433,6 +2583,10 @@ WantedBy=timers.target
     },
     {
       "service": "media",
+      "target": "policies/nv2h0ae9acd5af19"
+    },
+    {
+      "service": "media",
       "target": "policies/nv2h721c9525ade2"
     },
     {
@@ -2441,7 +2595,15 @@ WantedBy=timers.target
     },
     {
       "service": "media",
+      "target": "policies/nv2w0ae9acd5af19"
+    },
+    {
+      "service": "media",
       "target": "policies/nv2w721c9525ade2"
+    },
+    {
+      "service": "media",
+      "target": "zones/nv2z0ae9acd5af19"
     },
     {
       "service": "media",
@@ -2524,6 +2686,22 @@ WantedBy=timers.target
       "target": "zones/nv2z7f26104f77a7"
     }
   ]
+}
+-- @ROOT@/runtime/firewalld/connections.nft 0640 --
+table bridge nas-connections
+delete table bridge nas-connections
+table bridge nas-connections {
+  set flows { type ifname . ifname . inet_proto . inet_service; elements = { "nv2p1eac8f49e55" . "nv2p90ea82d5992" . tcp . 5432, "nv2p8d984083c25" . "nv2p48cea96af95" . udp . 8200, "nv2pcb5d0ec7b1b" . "nv2p90ea82d5992" . tcp . 5432 }; }
+  set pairs { type ifname . ifname; elements = { "nv2p1eac8f49e55" . "nv2p90ea82d5992", "nv2p48cea96af95" . "nv2p8d984083c25", "nv2p8d984083c25" . "nv2p48cea96af95", "nv2p90ea82d5992" . "nv2p1eac8f49e55", "nv2p90ea82d5992" . "nv2pcb5d0ec7b1b", "nv2pcb5d0ec7b1b" . "nv2p90ea82d5992" }; }
+  set replies { type ifname . ifname; elements = { "nv2p48cea96af95" . "nv2p8d984083c25", "nv2p90ea82d5992" . "nv2p1eac8f49e55", "nv2p90ea82d5992" . "nv2pcb5d0ec7b1b" }; }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    meta ibrname != "nv2i*" meta obrname != "nv2i*" accept
+    ether type arp iifname . oifname @pairs accept
+    ip version 4 iifname . oifname . ip protocol . th dport @flows accept
+    iifname . oifname @replies ct state established,related accept
+    counter drop
+  }
 }
 -- Authentik blueprint --
 # yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json

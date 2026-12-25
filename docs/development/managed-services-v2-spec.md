@@ -354,27 +354,33 @@ A container gets the device through CDI or a device node, a systemd unit through
 
 | Class | Capabilities | Available to |
 | --- | --- | --- |
-| `bind-low-ports` | `CAP_NET_BIND_SERVICE` | every runtime |
-| `lock-memory` | `CAP_IPC_LOCK` | every runtime |
-| `realtime` | `CAP_SYS_NICE` | every runtime |
+| `bind-low-ports` | `CAP_NET_BIND_SERVICE` | every runtime; a container on the host network needs `userNamespace: host` |
+| `lock-memory` | `CAP_IPC_LOCK` | `systemd`, and containers with `userNamespace: host` |
+| `realtime` | `CAP_SYS_NICE` | `systemd`, and containers with `userNamespace: host` |
 | `own-files` | `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID` | containers |
 | `switch-user` | `CAP_KILL`, `CAP_SETGID`, `CAP_SETUID` | containers |
 | `administer-network` | `CAP_NET_ADMIN`, `CAP_NET_RAW` | containers with an `isolated` network |
+| `nested-sandbox` | `CAP_SYS_CHROOT` | containers |
 
-The schema refuses every other value. A class that the runtime cannot have, or
-a class together with the mode `inherit`, is refused with `capability-grant`.
+The schema refuses every other value. A class that the runtime cannot have, a
+class that would have no effect, and a class of a `systemd` unit with the mode
+`inherit` are refused with `capability-grant`. The kernel asks for
+`CAP_IPC_LOCK` and `CAP_SYS_NICE` in the user namespace of the host, so a
+container with users of its own cannot use them.
 No class contains a capability that owns the host, such as `CAP_SYS_ADMIN`; a
 program that needs one belongs in the NixOS configuration.
 
 ### 8.1 What isolates a container
 
-V2 containers are rootful. This is the profile of `oci` and `python` in the
-mode `strict`:
+Podman runs as root, but the users of a container are not those of the NAS.
+This is the profile of `oci` and `python` in the mode `strict`. `quadlet` and
+`compose` have the same, except that their source decides about the read-only
+root, `tmpfs` and `no-new-privileges`:
 
 | Boundary | State |
 | --- | --- |
-| Users | No user namespace. UID 0 in an `oci` container is UID 0 of the host. `python` runs as `runtime.uid`, never as 0 |
-| Capabilities | `oci`: Podman's default set, less `dropCapabilities`, plus `addCapabilities`. `python`: none, plus `addCapabilities` |
+| Users | A user namespace with 65536 host users and groups that nothing else has (8.2). `python` runs as `runtime.uid`, never as 0 |
+| Capabilities | None, plus `addCapabilities`, less `dropCapabilities` |
 | System calls | Podman's default seccomp filter |
 | Privileges | `no-new-privileges`, unless `noNewPrivileges: false` |
 | Files | Read-only root. Writable are only `tmpfs` and attached storage; a container with `writablePaths` is refused |
@@ -382,10 +388,53 @@ mode `strict`:
 | Sockets and devices | No Podman socket and no host devices, except a declared accelerator |
 | Limits | `resources` as cgroup limits; without them only Podman's defaults apply |
 
-A kernel or container-runtime flaw that lets UID 0 leave its namespaces is
-therefore host root. The VM test checks this profile on a running container.
+A process that leaves its container is an unprivileged user of the NAS without
+capabilities. A flaw in the kernel can still make it root. The VM test checks
+this profile on two running containers.
 
 There is no switch for a privileged container.
+
+### 8.2 Users of a container
+
+`sandbox.userNamespace` is `private` (the default for every container) or
+`host`. It is independent of `mode`, and refused for `systemd` and `vm`.
+
+With `private`, the IDs 0–65535 of the container are the host IDs
+`FIRST`–`FIRST+65535` (`UIDMap=`, `GIDMap=`; for a session `--uidmap`,
+`--gidmap`). `FIRST` follows from the SHA-256 of the application name alone
+(`workloadrule.HostIDs`, GOBRA-V2P-17), so it survives every other change. All
+containers and sessions of one application share the range. The 15104 ranges lie
+in 889192448–1879048191, above the subordinate IDs of accounts and the build
+users of Nix. A NixOS assertion keeps accounts out. If two names select one
+range, the document is refused with `user-namespace-conflict`; with 20
+applications the chance is about 1 %.
+
+Podman's `UserNS=auto` was not used: it hands out ranges when a container
+starts, so a range is neither stable nor known in advance.
+
+Every attached path, credential file and Compose volume is an idmapped mount.
+The files therefore have the same owners on disk as in the container, and
+backups, restores, shares and `runtime.uid` do not depend on `FIRST`. Owners
+above 65535 appear as `nobody` and cannot be used. ZFS supports such mounts
+since OpenZFS 2.2. If a file system does not, as NFS, the container does not
+start, and the application needs `host`. A named volume in a Quadlet source is
+passed on unchanged: Podman gives it to the range of the application, so a change
+of `userNamespace` needs a new volume.
+
+`host` makes root in the container the root user of the NAS. The review lists it.
+Reasons to choose it are a device node that only a group of the NAS may open, a
+port below 1024 on the host network, and the classes `lock-memory` and
+`realtime`. The network mode `host` works with both values. With `private` such
+an application is no longer root for the guard of the loopback ports.
+
+### 8.3 Programs with a sandbox of their own
+
+A container may create nested user namespaces. Chromium also needs `chroot`,
+which Podman's seccomp filter allows only with `CAP_SYS_CHROOT`: the class
+`nested-sandbox`. It must run as a user other than root. Never use
+`--no-sandbox`: without the class, Chromium refuses to start. A sandbox that
+mounts a new `/proc`, such as `bubblewrap --proc`, does not work. The VM test
+runs Chromium with and without the class.
 
 ## 9. Storage
 
@@ -465,7 +514,8 @@ public (GOBRA-FW-06).
 | `deny` | `false` | no | no | no |
 
 `allowedEgress` opens its destinations in every row, also inside the local
-ranges. No setting opens the NAS itself or another application. V2 networks have
+ranges. No setting here opens the NAS itself or another application; section 11.1
+describes connections between applications. V2 networks have
 no IPv6; the last column is for a workload that adds an address on its own.
 
 Podman's default network has a zone and policies of its own in the same
@@ -499,8 +549,53 @@ container.
 Direct OCI, Python, Quadlet and Compose services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
 loopback interface with control-plane listeners, so `host` must be requested
-explicitly and grants the container the same loopback reach as a root process.
+explicitly. With `sandbox.userNamespace: host` such a container has the same
+loopback reach as a root process.
 Adopted `systemd` services keep `host` as their default.
+
+### 11.1 Connections between applications
+
+```yaml
+services:
+  search:
+    interfaces:
+      api: {protocol: tcp, port: 8080}
+  assistant:
+    connections:
+      - {service: search, interface: api}
+```
+
+`interfaces` names ports of a container, and `connections` asks for one of them.
+In a Compose application both need `runtimeTarget`. Without a connection nothing
+is open. An administrator writes both sides, so the two documents are the grant;
+a connection is an object, so that a separate grant (#139) can be added to it.
+
+Both sides need a managed container runtime with the mode `isolated` and no VLAN,
+and no session (`connection-network`). The compiler also refuses a connection of an
+application to itself (`connection-self`), the same one twice
+(`connection-duplicate`), an application or interface that does not exist
+(`missing-reference`), and an enabled application that is connected to a disabled
+one (`connection-disabled`). `workloadrule.Connect` and `Flows` decide this
+(GOBRA-V2P-18).
+
+An application with interfaces gets a second Podman network, `nas-v2-ifc-ID`. It
+is internal: no default route, no published port and no NAT. The containers that offer an
+interface join it, and so do the containers that are connected to one. Podman's
+resolver answers there to `INTERFACE.ID.internal`. The network has no server for
+other names, because Podman would send it all other questions of the callers too. A new caller does not
+restart the target. The network goes away with its last container.
+
+Containers on one bridge exchange frames that firewalld does not see. The
+nftables table `bridge nas-connections` filters them, and drops what it does not
+list. It knows a container by the name of its host interface
+(`host_interface_name`), which the container cannot change, and not by its
+address. For each connection it admits ARP between the two, new packets to the
+port of the interface, and answers. `connections.nft` holds the whole table. The
+apply loads it in one step before it starts or stops a container, and so does a
+rollback. A removed connection also ends open sessions. firewalld closes the
+bridge to the host, except port 53, and to every other network.
+
+A connection is no dependency. It does not start or wake the target.
 
 ## 12. Listeners
 
@@ -586,4 +681,4 @@ Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstre
 
 Cockpit edits one application at a time. `nas-cockpit-api services-review` compiles the draft without saving it. If the draft adds access that the saved state does not have, Cockpit lists it and asks before it writes the file with the expected revision and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.
 
-The list comes from `appspec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.
+The list comes from `appspec.Review`, and `nas-v2 validate` and `nas-v2 plan` print it as `review`: public routes, routes without the sign-in of the NAS, listeners open to the local network, public, local and single destinations, ports of the NAS, host networking, connections to other applications, host users, a sandbox that the source decides, capability classes, GPUs, system units and virtual machines. It is information, not a permission: whoever may edit the desired state is root-equivalent, and a refusal is the task of validation. Restricted editors do not exist yet (#139). Cockpit does not ask about the internet access of a new application, which is the default.

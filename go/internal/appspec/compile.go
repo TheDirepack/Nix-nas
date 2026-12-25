@@ -173,6 +173,16 @@ func Plan(effective map[string]any) map[string]any {
 			})
 		}
 	}
+	for _, id := range serviceIDs {
+		service := services[id].(object)
+		interfaces := service["interfaces"].(object)
+		for _, name := range slices.Sorted(maps.Keys(interfaces)) {
+			networking = append(networking, object{"action": "interface", "service": id, "name": name, "interface": cloneValue(interfaces[name])})
+		}
+		for _, connection := range items(service, "connections") {
+			networking = append(networking, object{"action": "connection", "service": id, "connection": cloneValue(connection)})
+		}
+	}
 	for _, route := range items(derived, "routes") {
 		action := cloneValue(route).(object)
 		action["action"] = "route"

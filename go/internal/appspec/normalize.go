@@ -131,7 +131,7 @@ func normalizeNetwork(policy object) {
 func normalizeService(id string, service object) {
 	setDefaults(service, object{
 		"enabled": true, "managed": true, "dependencies": []any{},
-		"requiresCapabilities": []any{}, "storage": []any{}, "credentials": []any{},
+		"requiresCapabilities": []any{}, "storage": []any{}, "credentials": []any{}, "connections": []any{},
 	})
 	setDefaults(child(service, "authorization"), object{"capabilities": []any{}})
 	resources := child(service, "resources")
@@ -150,6 +150,9 @@ func normalizeService(id string, service object) {
 		mode = "strict"
 	}
 	setDefaults(sandbox, object{"mode": mode})
+	if workloadrule.ManagedBridge(true, runtimeKind) {
+		setDefaults(sandbox, object{"userNamespace": "private", "addCapabilities": []any{}, "dropCapabilities": []any{}})
+	}
 	if sandbox["mode"] == "strict" {
 		setDefaults(sandbox, object{
 			"readOnlyRoot": true, "writablePaths": []any{}, "tmpfs": []any{},
@@ -182,6 +185,7 @@ func normalizeService(id string, service object) {
 		}
 	}
 
+	child(service, "interfaces")
 	normalizeServiceNetwork(service, workloadrule.ManagedBridge(true, runtimeKind), workload["kind"] == "session")
 	for _, dependency := range items(service, "dependencies") {
 		setDefaults(dependency.(object), object{"condition": "ready"})

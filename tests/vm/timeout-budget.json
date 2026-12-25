@@ -105,8 +105,8 @@
     {
       "id": "oci-lifecycle",
       "label": "Unknown OCI service lifecycle",
-      "ordinaryWaits": 14,
-      "fixedSeconds": 900,
+      "ordinaryWaits": 23,
+      "fixedSeconds": 1260,
       "timeoutKeys": [
         "browserAuthorization"
       ]

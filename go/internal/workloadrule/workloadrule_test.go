@@ -287,16 +287,30 @@ func TestGrants(t *testing.T) {
 		"own-files":          {"[]", "[CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID]", "[CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID]"},
 		"switch-user":        {"[]", "[CAP_KILL CAP_SETGID CAP_SETUID]", "[CAP_KILL CAP_SETGID CAP_SETUID]"},
 		"administer-network": {"[]", "[]", "[CAP_NET_ADMIN CAP_NET_RAW]"},
+		"nested-sandbox":     {"[]", "[CAP_SYS_CHROOT]", "[CAP_SYS_CHROOT]"},
 		"CAP_CHOWN":          {"[]", "[]", "[]"},
 	} {
 		for _, c := range []struct {
 			container, isolated bool
 			want                string
 		}{{false, false, want.unit}, {false, true, want.unit}, {true, false, want.container}, {true, true, want.isolated}} {
-			names, ok := Grants(class, c.container, c.isolated)
+			names, ok := Grants(class, c.container, c.isolated, false)
 			if fmt.Sprint(names) != c.want || ok != (c.want != "[]") {
 				t.Errorf("Grants(%q, %t, %t) = %v, %t, want %s", class, c.container, c.isolated, names, ok, c.want)
 			}
+		}
+	}
+}
+
+func TestGrantsInAUserNamespace(t *testing.T) {
+	for class, want := range map[string]struct{ host, isolated int }{
+		"bind-low-ports": {0, 1}, "lock-memory": {0, 0}, "realtime": {0, 0},
+		"own-files": {4, 4}, "switch-user": {3, 3}, "administer-network": {0, 2}, "nested-sandbox": {1, 1},
+	} {
+		host, _ := Grants(class, true, false, true)
+		isolated, _ := Grants(class, true, true, true)
+		if len(host) != want.host || len(isolated) != want.isolated {
+			t.Errorf("%s: %v on the host network, %v on its own", class, host, isolated)
 		}
 	}
 }

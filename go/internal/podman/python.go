@@ -51,7 +51,7 @@ func pythonContainerLines(id string, runtime appmodel.PythonRuntime) ([]string, 
 		return nil, err
 	}
 	lines := []string{"Image=nas-v2-" + id + ".build", "Entrypoint=python", command,
-		fmt.Sprintf("User=%d", runtime.UID), fmt.Sprintf("Group=%d", runtime.GID), "DropCapability=all"}
+		fmt.Sprintf("User=%d", runtime.UID), fmt.Sprintf("Group=%d", runtime.GID)}
 	environment, err := quadletPairs("Environment", runtime.Environment)
 	if err != nil {
 		return nil, err

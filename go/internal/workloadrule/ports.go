@@ -29,6 +29,15 @@ decreases
 func apart(a, b PortClaim, protocol string, port int) {}
 @*/
 
+// collide is apart from the loop in Overlap, because the prover can refute a
+// wrong comparison only without the slice.
+//
+// @ ensures res == overlaps(a, b)
+// @ decreases
+func collide(a, b PortClaim) (res bool) {
+	return a.Protocol == b.Protocol && a.First <= b.Last && b.First <= a.Last
+}
+
 // Overlap returns the first claim that shares a port with c, or -1. A listener
 // is admitted only without one, so no host port has two listeners.
 //
@@ -44,7 +53,7 @@ func Overlap(claims []PortClaim, c PortClaim) (res int) {
 	// @ invariant forall j int :: { claims[j] } 0 <= j && j < i ==> !overlaps(claims[j], c)
 	// @ decreases len(claims) - i
 	for i := 0; i < len(claims); i++ {
-		if claims[i].Protocol == c.Protocol && claims[i].First <= c.Last && c.First <= claims[i].Last {
+		if collide(claims[i], c) {
 			return i
 		}
 	}
