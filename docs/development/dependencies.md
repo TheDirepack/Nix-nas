@@ -13,12 +13,13 @@ resort and needs a removal condition here. The two exceptions change no code:
 - `nas-authentik-migrate` reuses the environment of Authentik's `ak` launcher to
   run `lifecycle.migrate`.
 
-**Hangar is a modified copy.** `packages/hangar` builds version 1.0.10 with our
-patches, because it assumes a writable `/etc/systemd/system` and installs its own
-tools ([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. For a new version
-rebase the patches, compare the unit text of `js/core/schedule.js` and the state file
+**Hangar is our fork.** `packages/hangar` builds a tag of
+[TheDirepack/hangar](https://github.com/TheDirepack/hangar), because Hangar assumes a
+writable `/etc/systemd/system` and installs its own tools
+([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. For a new version
+rebase the branch `nix-nas`, tag it as `v<upstream version>-nas.<number>`, compare the unit text of `js/core/schedule.js` and the state file
 of `libexec/hangar-run` with `config/backup.nix` and `internal/backupstatus`, and
-look at each new network request, program and secret file. Drop a patch that upstream
+look at each new network request, program and secret file. Drop a commit that upstream
 accepted, and return to the plain package when none is left.
 
 CI tests what this repository owns: our commands, the Cockpit page, the setup
