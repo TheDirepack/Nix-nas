@@ -216,9 +216,13 @@ def transient_authentik_login_error(diagnostics: dict[str, Any]) -> bool:
         asset_prefix = urllib.parse.urlunsplit((location.scheme, location.netloc, "/identity/static/", "", ""))
         for entry in diagnostics.get("console", []):
             message = str(entry.get("message", ""))
-            # Chromium invalidates in-flight asset requests when its certificate
-            # verifier changes; a fresh navigation must still pass every gate.
-            if message.startswith(asset_prefix) and message.endswith("net::ERR_CERT_VERIFIER_CHANGED"):
+            # Chromium drops in-flight asset requests when its certificate verifier
+            # changes, shortly after its start, and names one of these errors. A
+            # server that is down has other names, and a fresh navigation must
+            # still pass every gate.
+            if message.startswith(asset_prefix) and message.endswith(
+                ("net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_FAILED")
+            ):
                 return True
     if urllib.parse.urlsplit(str(diagnostics.get("url", ""))).path != "/identity/if/flow/default-authentication-flow/":
         return False
