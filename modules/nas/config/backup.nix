@@ -556,7 +556,7 @@ in
         wants = [ "nas-backup-awake.service" ];
         after = [ protectedTarget secretsUnit "nas-backup-tree.service" "nas-backup-awake.service" ];
         onFailure = failureAlert;
-        path = runnerPath;
+        path = runnerPath ++ [ treeCommand ];
         environment = runnerEnvironment // {
           HANGAR_JOB = "%i";
           HANGAR_RESTIC_STOP_WAIT = "840";
