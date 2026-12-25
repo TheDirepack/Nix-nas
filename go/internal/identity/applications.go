@@ -3,6 +3,7 @@ package identity
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -140,6 +141,14 @@ func applicationRestoreFor(desired ApplicationSettings, before ApplicationRecord
 	return restore
 }
 
+func applicationWith(applications []ApplicationRecord, slug string) *ApplicationRecord {
+	at := slices.IndexFunc(applications, func(a ApplicationRecord) bool { return a.Slug == slug })
+	if at < 0 {
+		return nil
+	}
+	return &applications[at]
+}
+
 // ensureProxyApplication reconciles one proxy application as a staged
 // transaction: every dependency and rollback snapshot is read before the
 // first write, and any failure restores the snapshot.
@@ -190,13 +199,7 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 	if err != nil {
 		return LauncherResult{}, err
 	}
-	var applicationBefore *ApplicationRecord
-	for i := range applications {
-		if applications[i].Slug == slug {
-			applicationBefore = &applications[i]
-			break
-		}
-	}
+	applicationBefore := applicationWith(applications, slug)
 	outposts, err := a.Outposts()
 	if err != nil {
 		return LauncherResult{}, err
@@ -275,8 +278,25 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 				return err
 			}
 		} else {
-			applicationCreateAttempted = true
-			if err := changeApplication(a, identityplan.CreateApplication, payload); err != nil {
+			err := changeApplication(a, identityplan.CreateApplication, payload)
+			if HTTPStatus(err) == http.StatusBadRequest {
+				// Authentik refused it, so this call created nothing. A blueprint
+				// that starts at the same time may have been first.
+				found, readErr := a.Applications()
+				if readErr != nil {
+					return readErr
+				}
+				before := applicationWith(found, slug)
+				if before == nil {
+					return err
+				}
+				applicationExisting, applicationRestoreNeeded = true, true
+				applicationRestore = applicationRestoreFor(desiredApplication, *before, providerName)
+				err = changeApplication(a, identityplan.UpdateApplication, payload)
+			} else {
+				applicationCreateAttempted = true
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -318,9 +338,7 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		if err != nil {
 			rollbackErrors = append(rollbackErrors, "application discovery: "+typeLabel(err))
 		} else {
-			for _, item := range found {
-				applicationCommitted = applicationCommitted || item.Slug == slug
-			}
+			applicationCommitted = applicationWith(found, slug) != nil
 		}
 	}
 	if !providerExisting && providerCreateAttempted && !providerCommitted {
