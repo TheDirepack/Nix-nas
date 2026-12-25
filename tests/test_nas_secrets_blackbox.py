@@ -259,7 +259,7 @@ class SetupActivationTests(Base):
 
 
 class OptionalConsumerTests(Base):
-    features = {"observability": True, "grafana": True, "ntfy": True, "vaultwarden": True, "nutWeb": True}
+    features = {"observability": True, "grafana": True, "ntfy": True, "vaultwarden": True, "nutWeb": True, "backup": True}
 
     def test_every_optional_secret_is_validated_and_rendered(self) -> None:
         self.app.write_store(
@@ -271,6 +271,7 @@ class OptionalConsumerTests(Base):
                     "nut-webgui-server-key": "nut-key",
                     "vaultwarden-oidc-client-secret": "client-secret-01",
                     "vaultwarden-admin": "admin-token-0123",
+                    "backup-secrets-key": "d" * 64,
                 }
             )
         )
@@ -284,6 +285,7 @@ class OptionalConsumerTests(Base):
             vault, r"^ADMIN_TOKEN='\$argon2id\$v=19\$m=65536,t=3,p=4\$[^']+'\nSSO_CLIENT_SECRET='client-secret-01'\n$"
         )
         self.assertEqual((self.app.secret_root / "power/nut-webgui-server-key").read_text(), "nut-key")
+        self.assertEqual((self.app.secret_root / "backup/secrets-key").read_text(), "d" * 64)
         for key, value in (("ntfy-alert-topic", "topic/../../admin"), ("vaultwarden-admin", "bad'quote-value")):
             with self.subTest(key=key):
                 self.app.write_store({**self.app.entries(), key: value})

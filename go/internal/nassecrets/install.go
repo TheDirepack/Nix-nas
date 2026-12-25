@@ -55,6 +55,11 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 			return err
 		}
 	}
+	if f.Backup {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("backup")), 0o700, accRoot); err != nil {
+			return err
+		}
+	}
 	if f.Observability || f.Ntfy {
 		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("observability")), 0o750, accObservability); err != nil {
 			return err

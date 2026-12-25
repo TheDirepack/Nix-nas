@@ -121,6 +121,11 @@ exercise_rejected_vault_value \
   "State bundle signing key has an unsafe or unexpected format"
 
 exercise_rejected_vault_value \
+  backup-secrets-key \
+  'not-64-hex' \
+  "Backup secrets key has an unsafe or unexpected format"
+
+exercise_rejected_vault_value \
   ntfy-alert-topic \
   'safe-topic"attacker' \
   "ntfy alert topic has an unsafe or unexpected format"

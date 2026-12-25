@@ -283,7 +283,10 @@ func (a *App) createApplicationSecrets(ctx context.Context, s *keepass.Session) 
 	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenOIDCClientSecret, "Vaultwarden Authentik OIDC client secret", 32); err != nil {
 		return err
 	}
-	return a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32)
+	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32); err != nil {
+		return err
+	}
+	return a.storeRandomIfEnabled(ctx, s, f.Backup, keepass.BackupSecretsKey, "Key of the database with the backup secrets", 32)
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
