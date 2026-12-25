@@ -140,6 +140,41 @@ func TestCockpitApplicationFailureRemovesNewProvider(t *testing.T) {
 	}
 }
 
+// The blueprint of the appliance pages makes the Cockpit entry too, with the
+// policy that shows it to administrators only.
+func TestAnApplicationThatABlueprintMadeMeanwhileIsKept(t *testing.T) {
+	made := ApplicationRecord{Slug: "nas-cockpit", Name: "NAS Cockpit"}
+	for name, outpostError := range map[string]error{"completes": nil, "is rolled back": syncErr("injected outpost failure")} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAK(t)
+			f.fail = func(op, _ string) error {
+				switch op {
+				case "CreateApplication":
+					f.apps = append(f.apps, made)
+					return &SyncError{Status: 400, Msg: "slug already exists"}
+				case "UpdateOutpost":
+					return outpostError
+				}
+				return nil
+			}
+			_, err := EnsureCockpitLauncher(f, testHost)
+			if (err != nil) != (outpostError != nil) || len(f.apps) != 1 || len(f.called("DeleteApplication")) != 0 {
+				t.Fatalf("%v, apps %+v, %v", err, f.apps, f.calls)
+			}
+			if linked := f.apps[0].Provider != nil; linked != (outpostError == nil) {
+				t.Fatalf("provider = %v", f.apps[0].Provider)
+			}
+		})
+	}
+	f := newFakeAK(t)
+	f.fail = failOps(map[string]error{"CreateApplication": &SyncError{Status: 400, Msg: "refused"}})
+	_, err := EnsureCockpitLauncher(f, testHost)
+	wantError(t, err, "refused")
+	if len(f.providers) != 0 {
+		t.Fatalf("providers = %v", f.providers)
+	}
+}
+
 func TestLostProviderPostResponseRemovesDiscoveredProvider(t *testing.T) {
 	f := newFakeAK(t)
 	f.failAfter = failOnce("CreateProxyProvider", syncErr("lost provider POST response"))
