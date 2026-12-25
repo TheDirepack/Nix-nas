@@ -32,8 +32,12 @@ wait_until() {
 property() { systemctl show --property="$2" --value "$1"; }
 finished() { [[ "$(property "$1" ActiveState)" == inactive || "$(property "$1" ActiveState)" == failed ]]; }
 state() { jq -er "$2" "/var/lib/hangar/state/$1.json"; }
-# The page writes a new file beside the old one and renames it.
-page_writes() { cat >"${1%/*}/.${1##*/}.page"; mv -f "${1%/*}/.${1##*/}.page" "$1"; }
+# Cockpit writes a new file under this kind of name and renames it.
+page_writes() {
+  local temporary="${1%/*}/.${1##*/}-vmwrites"
+  cat >"$temporary"
+  mv -f "$temporary" "$1"
+}
 repository() { restic --no-cache -r "$1" --password-file "$repos/$2.key" "${@:3}"; }
 serve_offsite() {
   systemctl is-active --quiet vm-offsite.service || systemd-run --quiet --collect --unit=vm-offsite \
