@@ -12,7 +12,7 @@ import (
 
 const (
 	prog  = "nas-backup-status"
-	usage = "usage: nas-backup-status [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n                         {status,check-readiness,start,record} ...\n"
+	usage = "usage: nas-backup-status [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n                         {status,jobs,start,record} ...\n"
 )
 
 type usageError struct{ message string }
@@ -57,7 +57,7 @@ func parseArguments(argv []string, policy, mountinfo string) (arguments, error) 
 	args.command = argv[i]
 	rest := argv[i+1:]
 	switch args.command {
-	case "status", "check-readiness":
+	case "status", "jobs":
 		if len(rest) > 0 {
 			return args, usageError{"unrecognized arguments: " + strings.Join(rest, " ")}
 		}
@@ -73,7 +73,7 @@ func parseArguments(argv []string, policy, mountinfo string) (arguments, error) 
 		}
 		args.name = rest[0]
 	default:
-		return args, usageError{fmt.Sprintf("argument command: invalid choice: '%s' (choose from status, check-readiness, start, record)", args.command)}
+		return args, usageError{fmt.Sprintf("argument command: invalid choice: '%s' (choose from status, jobs, start, record)", args.command)}
 	}
 	return args, nil
 }
@@ -90,7 +90,7 @@ func Run(argv, environ []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if args.help {
-		fmt.Fprint(stdout, usage+"\nInterpret the configured Restic recovery backup for status and readiness.\n")
+		fmt.Fprint(stdout, usage+"\nReport the backups that Hangar runs, or name the jobs that hold the appliance.\n")
 		return 0
 	}
 	code, err := execute(args, env, stdout, stderr)
@@ -118,18 +118,15 @@ func execute(args arguments, env map[string]string, stdout, stderr io.Writer) (i
 		_, err = WriteRecord(policy, args.name, env, time.Time{})
 		return 0, err
 	}
-	mounts := ReadMountinfo(args.mountinfo)
-	if args.command == "check-readiness" {
-		failures := CheckReadiness(policy, mounts)
-		for _, failure := range failures {
-			fmt.Fprintln(stderr, failure)
-		}
-		if len(failures) > 0 {
-			return 1, nil
+	if args.command == "jobs" {
+		for _, id := range SystemJobs(policy) {
+			if _, err := fmt.Fprintln(stdout, id); err != nil {
+				return 1, err
+			}
 		}
 		return 0, nil
 	}
-	encoded, err := json.MarshalIndent(BackupStatus(policy, mounts), "", "  ")
+	encoded, err := json.MarshalIndent(BackupStatus(policy, ReadMountinfo(args.mountinfo)), "", "  ")
 	if err != nil {
 		return 0, err
 	}

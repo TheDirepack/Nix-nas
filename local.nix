@@ -109,12 +109,9 @@
 
     alerting.enable = false;
 
+    # Repositories, passwords and schedules are set in Hangar, a page of Cockpit.
     backup = {
-      enable = false;
-      # Root-owned 0600 files on the system disk. /run is empty after a boot.
-      repositoryFile = "/var/lib/nas-backup/restic-repository";
-      passwordFile = "/var/lib/nas-backup/restic-password";
-      allowSamePoolRepository = false;
+      enable = true;
       stagingPath = "/var/lib/nas-backup/staging";
       restoreVerification = {
         enable = true;

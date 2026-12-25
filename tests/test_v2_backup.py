@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import re
 import sys
 import unittest
 
@@ -12,44 +11,6 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 from tests.v2_cli import nas_v2_backup as backup  # noqa: E402
-
-
-def _nix_attrset(source: str, attribute: str) -> str:
-    """Return the balanced body of ``attribute = { ... }`` regardless of indentation."""
-    body = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#"))
-    match = re.search(rf"\b{re.escape(attribute)}\s*=\s*\{{", body)
-    if match is None:
-        raise AssertionError(f"Nix attribute {attribute!r} is missing")
-    depth = 0
-    for index in range(match.end() - 1, len(body)):
-        if body[index] == "{":
-            depth += 1
-        elif body[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return body[match.end() : index]
-    raise AssertionError(f"Nix attribute {attribute!r} is not closed")
-
-
-def _nix_string(body: str, attribute: str) -> str:
-    match = re.search(rf'"{re.escape(attribute)}"\s*=\s*"([^"]*)"\s*;', body)
-    if match is None:
-        raise AssertionError(f"Nix string {attribute!r} is missing")
-    return match.group(1)
-
-
-def _nix_tag_list(body: str) -> list[str]:
-    match = re.search(r"\btag\s*=\s*\[(.*?)\]\s*;", body, re.DOTALL)
-    if match is None:
-        raise AssertionError("Nix tag list is missing")
-    return re.findall(r'"([^"]*)"', match.group(1))
-
-
-def _nix_bool(body: str, attribute: str) -> bool:
-    match = re.search(rf"\b{re.escape(attribute)}\s*=\s*(true|false)\s*;", body)
-    if match is None:
-        raise AssertionError(f"Nix boolean {attribute!r} is missing")
-    return match.group(1) == "true"
 
 
 class V2BackupTests(unittest.TestCase):
@@ -175,30 +136,6 @@ class V2BackupTests(unittest.TestCase):
 
         with self.assertRaisesRegex(backup.BackupProjectionError, "same path"):
             backup.compile_backup_projection(effective)
-
-    def profile_identity(self, source: str) -> dict:
-        backup_section = _nix_attrset(source, "backup")
-        retention_section = _nix_attrset(source, "retention")
-        return {
-            "backupGroupBy": _nix_string(backup_section, "group-by"),
-            "backupTags": _nix_tag_list(backup_section),
-            "retentionGroupBy": _nix_string(retention_section, "group-by"),
-            "retentionTagFilter": _nix_bool(retention_section, "tag"),
-        }
-
-    def test_restic_profile_uses_stable_host_tag_identity_for_backups_and_retention(self):
-        source = (ROOT / "modules/nas/config/managed-services-backup-profile.nix").read_text(encoding="utf-8")
-
-        self.assertEqual(
-            self.profile_identity(source),
-            {
-                "backupGroupBy": "host,tags",
-                "backupTags": ["nas-boot-system"],
-                "retentionGroupBy": "host,tags",
-                "retentionTagFilter": True,
-            },
-        )
-        self.assertNotIn('"host,paths"', source)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,8 @@
-// Package backupstatus interprets the configured Restic recovery backup for
-// status and readiness. Nix owns the backup configuration and writes a
-// non-secret policy file; this package classifies where the configured
-// repository lives, reports the last recorded backup and restore-verification
-// results, and never returns the repository string itself because a Restic
-// repository URL may embed credentials.
+// Package backupstatus reports the state of the backups for the health check
+// and Cockpit. Hangar runs them and owns its jobs, repositories and records;
+// this package only reads those. It says where each repository lives, how the
+// last run and the last restore verification ended, and never returns the
+// repository string, because that can hold a password.
 package backupstatus
 
 import (
@@ -14,7 +13,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -27,16 +25,15 @@ const (
 	PolicyEnv            = "NAS_BACKUP_POLICY"
 	MountinfoEnv         = "NAS_BACKUP_MOUNTINFO"
 
-	maxRepositoryBytes = 4096
-	maxPolicyBytes     = 64 * 1024
-	maxMountinfoBytes  = 16 << 20
-	maxRecordBytes     = 64 * 1024
+	maxPolicyBytes    = 64 * 1024
+	maxMountinfoBytes = 16 << 20
+	maxRecordBytes    = 64 * 1024
 
 	maxRuntimeStateBytes = 16 << 20
 )
 
-// RecordNames are the backup units whose runs are recorded.
-var RecordNames = []string{"backup", "restore-verify", "replication"}
+// RecordNames are the units whose runs are recorded here. Hangar records its own.
+var RecordNames = []string{"restore-verify", "replication"}
 
 // Error reports an unusable backup policy, repository reference or record name.
 type Error struct{ Message string }
@@ -51,12 +48,15 @@ type Policy struct {
 	RestoreVerification bool
 	// ReplicationTarget is empty when ZFS replication is disabled.
 	ReplicationTarget string
-	// RepositoryFile is the zero Abs when the repository is the local one.
-	RepositoryFile  syspath.Abs
-	ZFSPool         string
-	ZFSRoot         syspath.Abs
-	LocalRepository syspath.Abs
-	RecordDirectory syspath.Abs
+	ZFSPool           string
+	ZFSRoot           syspath.Abs
+	RecordDirectory   syspath.Abs
+	// HangarConfiguration holds jobs and repos, HangarState the records.
+	HangarConfiguration syspath.Abs
+	HangarState         syspath.Abs
+	RcloneConfiguration syspath.Abs
+	// SourceTree is where the appliance shows what its backup has to hold.
+	SourceTree syspath.Abs
 	// RuntimeState lists the snapshots and dumps that the backup must remove.
 	RuntimeState syspath.Abs
 }
@@ -67,11 +67,12 @@ type policyFile struct {
 	Enabled             *bool   `json:"enabled"`
 	ReplicationTarget   *string `json:"replicationTarget"`
 	RestoreVerification *bool   `json:"restoreVerification"`
-	RepositorySource    *string `json:"repositorySource"`
-	RepositoryFile      *string `json:"repositoryFile"`
 	ZFSPool             *string `json:"zfsPool"`
 	ZFSRoot             *string `json:"zfsRoot"`
-	LocalRepository     *string `json:"localRepository"`
+	HangarConfiguration *string `json:"hangarConfiguration"`
+	HangarState         *string `json:"hangarState"`
+	RcloneConfiguration *string `json:"rcloneConfiguration"`
+	SourceTree          *string `json:"sourceTree"`
 	RecordDirectory     *string `json:"recordDirectory"`
 	RuntimeState        *string `json:"runtimeState"`
 }
@@ -141,10 +142,13 @@ func LoadPolicy(path string) (*Policy, error) {
 		value  *string
 		target *syspath.Abs
 	}{
-		"zfsRoot":         {file.ZFSRoot, &policy.ZFSRoot},
-		"localRepository": {file.LocalRepository, &policy.LocalRepository},
-		"recordDirectory": {file.RecordDirectory, &policy.RecordDirectory},
-		"runtimeState":    {file.RuntimeState, &policy.RuntimeState},
+		"zfsRoot":             {file.ZFSRoot, &policy.ZFSRoot},
+		"hangarConfiguration": {file.HangarConfiguration, &policy.HangarConfiguration},
+		"hangarState":         {file.HangarState, &policy.HangarState},
+		"rcloneConfiguration": {file.RcloneConfiguration, &policy.RcloneConfiguration},
+		"sourceTree":          {file.SourceTree, &policy.SourceTree},
+		"recordDirectory":     {file.RecordDirectory, &policy.RecordDirectory},
+		"runtimeState":        {file.RuntimeState, &policy.RuntimeState},
 	} {
 		if field.value == nil {
 			return nil, fail("Backup policy field " + key + " must be a clean absolute path")
@@ -155,80 +159,30 @@ func LoadPolicy(path string) (*Policy, error) {
 		}
 		*field.target = path
 	}
-	switch {
-	case file.RepositorySource == nil:
-	case *file.RepositorySource == "local" && file.RepositoryFile == nil:
-		return policy, nil
-	case *file.RepositorySource == "repository-file" && file.RepositoryFile != nil:
-		path, err := syspath.NewAbs(*file.RepositoryFile)
-		if err != nil {
-			return nil, fail("Backup policy repositoryFile must be a clean absolute path")
-		}
-		policy.RepositoryFile = path
-		return policy, nil
-	}
-	return nil, fail("Backup policy repositorySource must be local without a repositoryFile or repository-file with one")
+	return policy, nil
 }
 
-// UsesRepositoryFile reports whether the repository is named by a private file.
-func (p *Policy) UsesRepositoryFile() bool { return !p.RepositoryFile.IsZero() }
-
-func (p *Policy) source() string {
-	if p.UsesRepositoryFile() {
-		return "repository-file"
-	}
-	return "local"
-}
-
-// ReadRepositoryReference reads the repository string the way Restic's
-// --repository-file does: the whole file with surrounding white space removed.
-func ReadRepositoryReference(path string) (string, error) {
-	file, err := os.Open(path) // #nosec G304 -- repository file path comes from the backup policy
-	if err != nil {
-		return "", fail("The Restic repository file is unreadable")
-	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, maxRepositoryBytes+1))
-	if err != nil {
-		return "", fail("The Restic repository file is unreadable")
-	}
-	if len(raw) > maxRepositoryBytes {
-		return "", fail("The Restic repository file is too large")
-	}
-	if !utf8.Valid(raw) {
-		return "", fail("The Restic repository file is not UTF-8 text")
-	}
-	value := strings.TrimSpace(string(raw))
-	if value == "" || strings.ContainsAny(value, "\n\r") {
-		return "", fail("The Restic repository file must contain exactly one repository")
-	}
-	return value, nil
-}
-
-func (p *Policy) repositoryReference() (string, error) {
-	if p.UsesRepositoryFile() {
-		return ReadRepositoryReference(p.RepositoryFile.String())
-	}
-	return p.LocalRepository.String(), nil
-}
-
-// RepositoryFingerprint identifies the destination a run used without storing
-// the secret string; ok is false when the reference is unusable.
-func RepositoryFingerprint(policy *Policy) (string, bool) {
-	reference, err := policy.repositoryReference()
-	if err != nil {
-		return "", false
-	}
-	sum := sha256.Sum256([]byte("nas-backup-repository\x00" + policy.source() + "\x00" + reference))
-	return hex.EncodeToString(sum[:]), true
-}
-
-// destinationFingerprint identifies where the named unit writes, so that a
-// result recorded for another destination does not count for this one.
+// destinationFingerprint identifies where the named unit reads or writes, so
+// that a result recorded for another destination does not count for this one. It
+// is not known while the repositories cannot be read.
 func destinationFingerprint(policy *Policy, name string) (string, bool) {
-	if name != "replication" {
-		return RepositoryFingerprint(policy)
+	if name == "replication" {
+		sum := sha256.Sum256([]byte("nas-replication-target\x00" + policy.ReplicationTarget))
+		return hex.EncodeToString(sum[:]), policy.ReplicationTarget != ""
 	}
-	sum := sha256.Sum256([]byte("nas-replication-target\x00" + policy.ReplicationTarget))
-	return hex.EncodeToString(sum[:]), policy.ReplicationTarget != ""
+	digest := sha256.New()
+	jobs, _ := readJobs(policy)
+	known := false
+	for _, job := range jobs {
+		if !job.holdsSystem(policy.SourceTree.String()) {
+			continue
+		}
+		identity := policy.destination(job.Repo, nil).identity
+		if identity == "" {
+			return "", false
+		}
+		known = true
+		_, _ = digest.Write([]byte(job.ID + "\x00" + identity + "\x00"))
+	}
+	return hex.EncodeToString(digest.Sum(nil)), known
 }

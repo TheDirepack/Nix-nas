@@ -16,6 +16,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
+// stoppedStatus is the exit status of a run that systemd stopped; its unit
+// lists the status as a success, so that a lock of the NAS raises no alert.
+const stoppedStatus = "130"
+
 var (
 	// Replaced by tests to interrupt WriteRecord and the status read ordering.
 	removeFile      = os.Remove
@@ -185,7 +189,8 @@ func truncateRunes(text string, limit int) string {
 //
 // The repository fingerprint comes from the attempt captured at start, so a
 // repository file replaced during the run does not relabel its result. A zero
-// now means the current time.
+// now means the current time. A run that a lock of the NAS stopped says nothing
+// about the backup, so it leaves the last record alone and returns none.
 func WriteRecord(policy *Policy, name string, environment map[string]string, now time.Time) (*Record, error) {
 	path, err := recordPath(policy, name, false)
 	if err != nil {
@@ -194,6 +199,13 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 	result := environment["SERVICE_RESULT"]
 	if !inputrule.Word(result, inputrule.Lower, inputrule.LowerHyphen, 64) {
 		return nil, fail("SERVICE_RESULT is missing; run this from ExecStopPost")
+	}
+	attemptPath, err := recordPath(policy, name, true)
+	if err != nil {
+		return nil, err
+	}
+	if result == "success" && environment["EXIT_STATUS"] == stoppedStatus {
+		return nil, removeAttempt(attemptPath)
 	}
 	record := &Record{
 		Result:     result,
@@ -215,14 +227,17 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 	if err := writePrivateJSON(path, record); err != nil {
 		return nil, err
 	}
-	attemptPath, err := recordPath(policy, name, true)
-	if err != nil {
-		return nil, err
-	}
-	if err := removeFile(attemptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeAttempt(attemptPath); err != nil {
 		return nil, err
 	}
 	return record, nil
+}
+
+func removeAttempt(path string) error {
+	if err := removeFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func validText(text string) string {

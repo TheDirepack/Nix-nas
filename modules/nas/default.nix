@@ -23,6 +23,7 @@
     ./config/observability.nix
     ./config/alertmanager-ntfy.nix
     ./config/storage-monitoring.nix
+    ./config/backup.nix
     ./config/systemd-services.nix
     ./config/schedules.nix
     ./config/system.nix
@@ -30,7 +31,6 @@
     ./config/managed-services-transactions.nix
     ./config/managed-services-lifecycle.nix
     ./config/managed-services-generations.nix
-    ./config/managed-services-backup-profile.nix
     ./config/managed-services-network-platform.nix
     ./config/managed-services-authentik-blueprint.nix
     ./config/vaultwarden-identity.nix

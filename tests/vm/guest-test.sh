@@ -1250,30 +1250,6 @@ nas-managed-services-control document | jq -e '.document.services | type == "obj
 ! run_as_nasadmin nas-setup account apply --username 'operator;touch /tmp/nas-account-pwned' --disabled >>/tmp/nas-account-injection.log 2>&1 || fail "shell-like account username was accepted"
 [[ ! -e /tmp/nas-account-pwned ]] || fail "account username injection created an unexpected file"
 nas-cockpit-api overview | jq -e '.protectedReady == true and (.services | length > 0)' >/dev/null
-# A real recovery backup: back up, restore in isolation, and report both.
-install -d -m 0700 /var/lib/nas-backup
-printf 'restic-vm-test' >/var/lib/nas-backup/restic-password
-chmod 0600 /var/lib/nas-backup/restic-password
-for unit in restic-backups-nas-boot-system.service nas-backup-restore-verify.service; do
-  systemctl start "$unit" || {
-    journalctl --no-pager -b -u "$unit" >&2 || true
-    fail "$unit failed"
-  }
-done
-restic-nas-boot-system dump latest /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-recovery-set.json
-jq -e '.host.id != "" and .system.desiredRevision != "" and (.parts | length >= 4 and all(.digest != ""))' \
-  /tmp/nas-recovery-set.json >/dev/null || { cat /tmp/nas-recovery-set.json >&2; fail "the backup does not describe itself"; }
-[[ ! -e /var/lib/nas-backup/restore-verify ]] || fail "restore verification left the restored files behind"
-nas-backup-status status >/tmp/nas-backup-status.json
-jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVerification.result == "success"' \
-  /tmp/nas-backup-status.json >/dev/null || {
-  cat /tmp/nas-backup-status.json >&2
-  fail "backup status does not report the finished backup"
-}
-nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
-  fail "Cockpit overview does not carry the CLI backup status"
-pass "the recovery backup runs, restores in isolation, and is reported"
-
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
 (( doctor_status <= 1 )) || { cat /tmp/nas-doctor.json >&2; fail "nas-doctor reports a critical finding"; }
@@ -1310,6 +1286,28 @@ wait_active copyparty.service
 wait_active caddy.service
 rm -f /tmp/nas-qemu-state.tar.gz
 pass "all custom command surfaces succeeded"
+
+log "Backups with Hangar"
+hangar_test() { bash "$CONFIG_DIR/tests/vm/hangar.sh" "$1" || fail "the backup test failed in the step $1"; }
+hangar_secret_dir=$(mktemp -d /run/nas-hangar-browser.XXXXXX)
+printf '%s\n' nasadmin-vm-password >"$hangar_secret_dir/administrator"
+hangar_browser_status=0
+timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
+  "$(nas_vm_timeout_value browserAuthorization)" python3 "$CONFIG_DIR/tests/browser/hangar.py" \
+  --origin "https://$AUTHENTIK_PUBLIC_HOST" --administrator-password-file "$hangar_secret_dir/administrator" ||
+  hangar_browser_status=$?
+rm -rf -- "$hangar_secret_dir"
+(( hangar_browser_status == 0 )) || fail "Hangar's page cannot add a repository and a job"
+hangar_test page
+pass "Hangar's page adds a repository and a job through the Cockpit gate"
+hangar_test set-up
+hangar_test back-up
+jq -e '.host.id != "" and .system.desiredRevision != "" and (.parts | length >= 4 and all(.digest != ""))' \
+  /var/lib/nas-test/hangar/restored/var/lib/nas-backup/staging/recovery-set.json >/dev/null ||
+  fail "the backup does not describe itself"
+nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
+  fail "Cockpit overview does not carry the CLI backup status"
+pass "two jobs store the NAS in two places, the restored data is valid, and the status reports it"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state
@@ -1754,12 +1752,13 @@ wait_active nas-v2-vm-oci-probe.service
 pass "an OCI application without a usable credential stays stopped, and the status, Cockpit and nas-doctor name it"
 
 # The later restore needs data that another version of the application wrote.
-systemctl start restic-backups-nas-boot-system.service || {
-  journalctl --no-pager -b -u restic-backups-nas-boot-system.service >&2 || true
+systemctl start hangar-backup@nas.service || {
+  journalctl --no-pager -b -u hangar-backup@nas.service -u nas-backup-tree.service >&2 || true
   fail "the backup with a live OCI database failed"
 }
 install -d -m 0700 "$oci_backup_tree"
-restic-nas-boot-system restore latest --target "$oci_backup_tree" \
+restic --no-cache -r /tank/vm-hangar/main --password-file /etc/hangar/repos/main.key \
+  restore latest:/run/nas-backup/tree --target "$oci_backup_tree" \
   --include "$oci_state" --include /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-v2-oci-restic-restore.log
 jq -e '.applications[] | select(.id == "vm-oci-state") | .writers
   | length == 1 and .[0].application == "vm-oci-probe" and .[0].image == "localhost/nas-v2-vm-probe:v1" and (.[0].imageId | length == 64)
@@ -2249,6 +2248,7 @@ python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
 caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
 mount_guard_invocation="$(systemctl show nas-zfs-mount-guard.service --property=InvocationID --value)"
+hangar_test slow
 retry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
@@ -2265,9 +2265,12 @@ wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
 [[ ! -e /run/nas-secrets ]] || fail "runtime secret tree survived nas-secrets stop"
+hangar_test locked
+hangar_test stopped
 
 retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
+hangar_test recovered
 wait_active copyparty.service
 wait_active authentik.service
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered

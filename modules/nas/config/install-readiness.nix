@@ -103,7 +103,7 @@ let
       esac
     }
 
-    # A broken backup or UPS setting must not take the NAS offline. The unit
+    # A broken UPS setting must not take the NAS offline. The unit
     # that needs the file fails on its own and raises an alert.
     warn_file() {
       ( check_file "$@" ) || echo "WARNING: $2 is not usable; the service that needs it will fail." >&2
@@ -123,19 +123,6 @@ let
         check_file "$first_start_config" "first-start configuration" root-config
       fi
     ''}
-    ${lib.optionalString cfg.backup.enable ''
-      warn_file ${lib.escapeShellArg cfg.backup.passwordFile} "Restic password file" private
-      ${lib.optionalString (cfg.backup.repositoryFile != "") ''
-        warn_file ${lib.escapeShellArg cfg.backup.repositoryFile} "Restic repository file" root-private
-      ''}
-      ${lib.optionalString (cfg.backup.rcloneConfigFile != "") ''
-        warn_file ${lib.escapeShellArg cfg.backup.rcloneConfigFile} "rclone configuration" root-private
-      ''}
-    ''}
-    # The repository string is secret, so only its location can be checked
-    # here: a repository file naming the managed pool is not off-pool.
-    ${nasInternal.nasBackupStatus}/bin/nas-backup-status check-readiness \
-      || echo "WARNING: the backup policy is not ready." >&2
     ${lib.optionalString cfg.power.ups.enable ''
       warn_file ${lib.escapeShellArg cfg.power.ups.passwordFile} "UPS password file" private
     ''}

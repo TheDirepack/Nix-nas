@@ -151,7 +151,6 @@ func TestRealpathResolvesSymlinksAndKeepsMissingTails(t *testing.T) {
 type fixture struct {
 	t          *testing.T
 	root       string
-	repository string
 	mountinfo  string
 	policyPath string
 	policy     map[string]any
@@ -162,11 +161,12 @@ func newFixture(t *testing.T, root string, overrides map[string]any) *fixture {
 	if root == "" {
 		root = t.TempDir()
 	}
-	f := &fixture{t: t, root: root, repository: filepath.Join(root, "restic-repository"), mountinfo: filepath.Join(root, "mountinfo"), policyPath: filepath.Join(root, "backup-policy.json")}
+	f := &fixture{t: t, root: root, mountinfo: filepath.Join(root, "mountinfo"), policyPath: filepath.Join(root, "backup-policy.json")}
 	f.write(f.mountinfo, mountinfoFixture)
 	f.policy = map[string]any{
-		"schemaVersion": 1, "enabled": true, "repositorySource": "repository-file",
-		"localRepository": "/tank/backups/restic-system", "repositoryFile": f.repository,
+		"schemaVersion": 1, "enabled": true,
+		"hangarConfiguration": filepath.Join(root, "hangar"), "hangarState": filepath.Join(root, "state"),
+		"rcloneConfiguration": filepath.Join(root, "rclone.conf"), "sourceTree": filepath.Join(root, "tree"),
 		"replicationTarget": "", "restoreVerification": true,
 		"zfsPool": "tank", "zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
 		"runtimeState": filepath.Join(root, "runtime-state.json"),
@@ -194,7 +194,60 @@ func (f *fixture) savePolicy() {
 	f.write(f.policyPath, string(raw))
 }
 
-func (f *fixture) setRepository(value string) { f.write(f.repository, value) }
+// place writes a file of Hangar.
+func (f *fixture) place(name string, value any) {
+	f.t.Helper()
+	path := filepath.Join(f.root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(path, mustMarshal(value))
+}
+
+func (f *fixture) job(id, repository, source string) {
+	f.place("hangar/jobs/"+id+".json", map[string]any{"id": id, "name": strings.ToUpper(id), "repo": repository, "enabled": true,
+		"sources":  []any{map[string]any{"id": "main", "kind": "filesystem", "paths": []string{source}}},
+		"schedule": map[string]any{"calendar": "daily"}})
+}
+
+func definition(reference string) map[string]any {
+	kind, rest, _ := strings.Cut(reference, ":")
+	name, prefix, _ := strings.Cut(rest, ":")
+	switch kind {
+	case "rclone":
+		return map[string]any{"kind": kind, "remote": name, "prefix": prefix}
+	case "b2":
+		return map[string]any{"kind": kind, "bucket": name, "prefix": prefix}
+	case "rest":
+		return map[string]any{"kind": kind, "url": rest}
+	case "s3":
+		endpoint, bucket, _ := strings.Cut(rest, "/")
+		return map[string]any{"kind": kind, "endpoint": endpoint, "bucket": bucket}
+	}
+	return map[string]any{"kind": "local", "path": reference}
+}
+
+// setRepository gives the job of the appliance a repository.
+func (f *fixture) setRepository(reference string) {
+	f.job("nas", "main", filepath.Join(f.root, "tree"))
+	f.place("hangar/repos/main.json", definition(reference))
+	f.write(filepath.Join(f.root, "hangar/repos/main.key"), "secret")
+}
+
+// ran writes the record of hangar-run for a run into the present repository.
+func (f *fixture) ran(status, kind string, finished time.Time) {
+	identity := f.loaded().destination("main", nil).identity
+	record := map[string]any{"job": "nas", "status": status, "kind": kind, "repository": identity, "finished": float64(finished.Unix())}
+	if completeResult(status) {
+		record["last_complete"] = map[string]any{"finished": record["finished"], "repository": identity, "snapshot": "1"}
+	} else {
+		var previous map[string]any
+		if raw, err := os.ReadFile(filepath.Join(f.root, "state/nas.json")); err == nil && json.Unmarshal(raw, &previous) == nil {
+			record["last_complete"] = previous["last_complete"]
+		}
+	}
+	f.place("state/nas.json", record)
+}
 
 func (f *fixture) loaded() *Policy {
 	f.t.Helper()
@@ -250,112 +303,22 @@ func utc(year int, month time.Month, day, hour, minute, second, nanos int) time.
 	return time.Date(year, month, day, hour, minute, second, nanos, time.UTC)
 }
 
-func TestConfiguredCompletedAndRestoreVerifiedAreDistinctObservations(t *testing.T) {
-	f := newFixture(t, "", nil)
-	f.setRepository("rclone:gdrive:nas-backup\n")
-	value := f.status()
-	rows := rowsOf(value)
-	if rows["repository"]["state"] != "ok" || value["independentCopyConfigured"] != true {
-		t.Fatal("repository should be independent")
-	}
-	if value["ok"] != false {
-		t.Error("a configured repository is not a completed backup")
-	}
-	if rows["last-backup"]["state"] != "unavailable" || rows["restore-verification"]["state"] != "unavailable" || rows["independent-restore"]["summary"] != "Not proven" || value["independentRestoreProven"] != false {
-		t.Fatalf("rows: %v", rows)
-	}
-
-	finished := map[string]string{"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0"}
-	f.mustRun(finished, "record", "backup")
-	value = f.status()
-	rows = rowsOf(value)
-	if value["ok"] != true || rows["last-backup"]["state"] != "ok" || rows["restore-verification"]["state"] != "unavailable" {
-		t.Fatalf("after backup: %v", value)
-	}
-
-	f.mustRun(finished, "record", "restore-verify")
-	value = f.status()
-	rows = rowsOf(value)
-	if rows["restore-verification"]["state"] != "ok" || !strings.Contains(rows["restore-verification"]["detail"].(string), "on this host") {
-		t.Fatalf("restore row: %v", rows["restore-verification"])
-	}
-	if value["independentRestoreProven"] != false || rows["independent-restore"]["state"] == "ok" {
-		t.Fatal("same-host restore must not prove disaster recovery")
-	}
-}
-
-func TestSuccessForAPreviousRepositoryIsNotReportedForTheCurrentOne(t *testing.T) {
-	f := newFixture(t, "", nil)
-	f.setRepository("rclone:old:nas-backup")
-	f.mustRun(success(), "record", "backup")
-	f.mustRun(success(), "record", "restore-verify")
-	if f.status()["ok"] != true {
-		t.Fatal("expected ok")
-	}
-	raw, _ := os.ReadFile(filepath.Join(f.root, "records", "backup.json"))
-	if strings.Contains(string(raw), "old:nas-backup") {
-		t.Fatal("record leaks repository")
-	}
-	f.setRepository("rclone:new:nas-backup")
-	value := f.status()
-	rows := rowsOf(value)
-	if value["ok"] != false || value["lastBackup"] != nil || rows["last-backup"]["summary"] != "No run recorded" ||
-		!strings.Contains(rows["last-backup"]["detail"].(string), "current repository") || rows["restore-verification"]["summary"] != "No run recorded" {
-		t.Fatalf("status: %v", value)
-	}
-	f.write(filepath.Join(f.root, "records", "backup.json"), `{"result": "success", "finishedAt": "2026-11-09T03:00:00+00:00"}`)
-	if f.status()["lastBackup"] != nil {
-		t.Fatal("a record without a fingerprint must not count")
-	}
-}
-
 func TestResultIsBoundToTheRepositoryCapturedWhenTheRunStarted(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("rclone:old:nas-backup")
-	f.mustRun(nil, "start", "backup")
-	attempt := filepath.Join(f.root, "records", "backup.attempt.json")
+	f.mustRun(nil, "start", "restore-verify")
+	attempt := filepath.Join(f.root, "records", "restore-verify.attempt.json")
 	if info, err := os.Stat(attempt); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("attempt mode: %v %v", info, err)
 	}
 	f.setRepository("rclone:new:nas-backup")
-	f.mustRun(success(), "record", "backup")
+	f.mustRun(success(), "record", "restore-verify")
 	if _, err := os.Stat(attempt); !os.IsNotExist(err) {
 		t.Fatal("attempt should be removed")
 	}
 	value := f.status()
-	if value["lastBackup"] != nil || rowsOf(value)["last-backup"]["summary"] != "No run recorded" {
+	if value["lastRestoreVerification"] != nil || rowsOf(value)["restore-verification"]["summary"] != "No run recorded" {
 		t.Fatalf("old success relabelled the new repository: %v", value)
-	}
-}
-
-func TestAStartedRunWithoutAResultHidesThePreviousSuccess(t *testing.T) {
-	f := newFixture(t, "", nil)
-	f.setRepository("b2:bucket:nas")
-	policy := f.loaded()
-	early, late := utc(2026, 11, 8, 3, 0, 0, 0), utc(2026, 11, 9, 3, 0, 0, 0)
-	mustAttempt(t, policy, "backup", early)
-	mustRecord(t, policy, "backup", success(), early)
-	if f.status()["ok"] != true {
-		t.Fatal("expected ok")
-	}
-	mustAttempt(t, policy, "backup", late)
-	value := f.status()
-	row := rowsOf(value)["last-backup"]
-	if value["ok"] != false || row["state"] != "unavailable" || row["summary"] != "Not recorded" || !strings.Contains(row["detail"].(string), "2026-11-09T03:00:00Z") {
-		t.Fatalf("row: %v", row)
-	}
-	mustRecord(t, policy, "backup", map[string]string{"SERVICE_RESULT": "exit-code"}, late)
-	if rowsOf(f.status())["last-backup"]["summary"] != "Failed" {
-		t.Fatal("expected Failed")
-	}
-
-	attempt := mustAttempt(t, policy, "restore-verify", early)
-	mustRecord(t, policy, "restore-verify", success(), late)
-	if err := writePrivateJSON(filepath.Join(f.root, "records", "restore-verify.attempt.json"), attempt); err != nil {
-		t.Fatal(err)
-	}
-	if rowsOf(f.status())["restore-verification"]["summary"] != "Succeeded" {
-		t.Fatal("a leftover attempt whose result is durable must not be pending")
 	}
 }
 
@@ -381,7 +344,7 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 	firstStart := utc(2026, 11, 9, 3, 0, 0, 100_000_000)
 	firstFinish := utc(2026, 11, 9, 3, 0, 0, 200_000_000)
 	for _, name := range RecordNames {
-		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification", "replication": "replication"}[name]
+		rowID := map[string]string{"restore-verify": "restore-verification", "replication": "replication"}[name]
 		for _, retryStart := range []time.Time{utc(2026, 11, 9, 3, 0, 0, 900_000_000), utc(2026, 11, 8, 3, 0, 0, 100_000_000)} {
 			t.Run(fmt.Sprintf("%s/%s", name, retryStart.Format(time.RFC3339Nano)), func(t *testing.T) {
 				f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
@@ -391,7 +354,7 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 				mustRecord(t, policy, name, success(), firstFinish)
 				retry := mustAttempt(t, policy, name, retryStart)
 				value := f.status()
-				if rowsOf(value)[rowID]["summary"] != "Not recorded" || (name == "backup" && value["ok"] != false) {
+				if rowsOf(value)[rowID]["summary"] != "Not recorded" {
 					t.Fatalf("status: %v", value)
 				}
 				if first.RunID == "" || first.RunID == retry.RunID {
@@ -408,7 +371,7 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 
 func TestCompletedAttemptSurvivesResultWriteBeforeUnlinkWithBackwardClock(t *testing.T) {
 	for _, name := range RecordNames {
-		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification", "replication": "replication"}[name]
+		rowID := map[string]string{"restore-verify": "restore-verification", "replication": "replication"}[name]
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
 			f.setRepository("b2:bucket:nas")
@@ -435,20 +398,35 @@ func TestCompletedAttemptSurvivesResultWriteBeforeUnlinkWithBackwardClock(t *tes
 				t.Fatalf("record not persisted: %v", record)
 			}
 			value := f.status()
-			if rowsOf(value)[rowID]["summary"] != "Succeeded" || (name == "backup" && value["ok"] != true) {
+			if rowsOf(value)[rowID]["summary"] != "Succeeded" {
 				t.Fatalf("status: %v", value)
 			}
 		})
 	}
 }
 
+func TestStoppedRunKeepsTheLastRecord(t *testing.T) {
+	f := newFixture(t, "", nil)
+	policy := f.loaded()
+	first := mustAttempt(t, policy, "restore-verify", time.Time{})
+	mustRecord(t, policy, "restore-verify", success(), time.Time{})
+	mustAttempt(t, policy, "restore-verify", time.Time{})
+	stopped := map[string]string{"SERVICE_RESULT": "success", "EXIT_STATUS": "130"}
+	if record := mustRecord(t, policy, "restore-verify", stopped, time.Time{}); record != nil {
+		t.Fatalf("record = %v", record)
+	}
+	if attempt, _ := ReadAttempt(policy, "restore-verify"); attempt != nil {
+		t.Fatalf("attempt = %v", attempt)
+	}
+	if record, _ := ReadRecord(policy, "restore-verify"); record == nil || record.RunID != first.RunID {
+		t.Fatalf("record = %v", record)
+	}
+}
+
 func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 	for _, name := range RecordNames {
-		rowID, key := "last-backup", "lastBackup"
-		switch name {
-		case "restore-verify":
-			rowID, key = "restore-verification", "lastRestoreVerification"
-		case "replication":
+		rowID, key := "restore-verification", "lastRestoreVerification"
+		if name == "replication" {
 			rowID, key = "replication", "lastReplication"
 		}
 		t.Run(name, func(t *testing.T) {
@@ -472,7 +450,7 @@ func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 				return original(p, recordName)
 			}
 			value := f.status()
-			if rowsOf(value)[rowID]["summary"] != "Failed" || value[key].(map[string]any)["result"] != "exit-code" || (name == "backup" && value["ok"] != false) {
+			if rowsOf(value)[rowID]["summary"] != "Failed" || value[key].(map[string]any)["result"] != "exit-code" {
 				t.Fatalf("status: %v", value)
 			}
 		})
@@ -483,22 +461,22 @@ func TestMatchingRunIDAlsoRequiresMatchingRepositoryFingerprint(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("b2:bucket:old")
 	policy := f.loaded()
-	attempt := mustAttempt(t, policy, "backup", time.Time{})
+	attempt := mustAttempt(t, policy, "restore-verify", time.Time{})
 	f.setRepository("b2:bucket:new")
-	record := mustRecord(t, policy, "backup", success(), time.Time{})
+	record := mustRecord(t, policy, "restore-verify", success(), time.Time{})
 	if record.Repository == nil || attempt.Repository == nil || *record.Repository != *attempt.Repository {
 		t.Fatal("record must carry the fingerprint captured at start")
 	}
-	if f.status()["lastBackup"] != nil {
+	if f.status()["lastRestoreVerification"] != nil {
 		t.Fatal("old repository result must not be reported")
 	}
-	current, _ := RepositoryFingerprint(policy)
+	current, _ := destinationFingerprint(policy, "restore-verify")
 	attempt.Repository = &current
-	if err := writePrivateJSON(filepath.Join(f.root, "records", "backup.attempt.json"), attempt); err != nil {
+	if err := writePrivateJSON(filepath.Join(f.root, "records", "restore-verify.attempt.json"), attempt); err != nil {
 		t.Fatal(err)
 	}
 	value := f.status()
-	if rowsOf(value)["last-backup"]["summary"] != "Not recorded" || value["ok"] != false {
+	if rowsOf(value)["restore-verification"]["summary"] != "Not recorded" {
 		t.Fatalf("status: %v", value)
 	}
 }
@@ -507,7 +485,7 @@ func TestLegacyResultsAreUsableButCannotAcknowledgeOutstandingAttempts(t *testin
 	f := newFixture(t, "", nil)
 	f.setRepository("b2:bucket:nas")
 	policy := f.loaded()
-	fingerprint, _ := RepositoryFingerprint(policy)
+	fingerprint, _ := destinationFingerprint(policy, "restore-verify")
 	aID := strings.Repeat("a", 32)
 	for _, ids := range [][2]any{{nil, nil}, {nil, aID}, {aID, nil}, {"", ""}} {
 		attempt := map[string]any{"startedAt": "2026-11-09T03:00:00+00:00", "repository": fingerprint}
@@ -518,19 +496,19 @@ func TestLegacyResultsAreUsableButCannotAcknowledgeOutstandingAttempts(t *testin
 		if ids[1] != nil {
 			record["runId"] = ids[1]
 		}
-		attemptPath := filepath.Join(f.root, "records", "backup.attempt.json")
-		if err := writePrivateJSON(filepath.Join(f.root, "records", "backup.json"), record); err != nil {
+		attemptPath := filepath.Join(f.root, "records", "restore-verify.attempt.json")
+		if err := writePrivateJSON(filepath.Join(f.root, "records", "restore-verify.json"), record); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Remove(attemptPath)
-		if f.status()["ok"] != true {
+		if f.status()["lastRestoreVerification"] == nil {
 			t.Fatalf("%v: legacy result should be usable", ids)
 		}
 		if err := writePrivateJSON(attemptPath, attempt); err != nil {
 			t.Fatal(err)
 		}
 		value := f.status()
-		if value["ok"] != false || rowsOf(value)["last-backup"]["summary"] != "Not recorded" {
+		if rowsOf(value)["restore-verification"]["summary"] != "Not recorded" {
 			t.Fatalf("%v: %v", ids, value)
 		}
 	}
@@ -542,13 +520,13 @@ func TestRestoreVerificationOlderThanTheLastBackupSaysSo(t *testing.T) {
 	policy := f.loaded()
 	early, late := utc(2026, 11, 1, 3, 0, 0, 0), utc(2026, 11, 9, 3, 0, 0, 0)
 	mustRecord(t, policy, "restore-verify", success(), early)
-	mustRecord(t, policy, "backup", success(), late)
+	f.ran("ok", "OK", late)
 	detail := rowsOf(f.status())["restore-verification"]["detail"].(string)
 	if !strings.Contains(detail, "latest when verification started") || !strings.Contains(detail, "later backups have not been restore-verified") {
 		t.Fatal(detail)
 	}
 	mustRecord(t, policy, "restore-verify", success(), late)
-	mustRecord(t, policy, "backup", success(), early)
+	f.ran("ok", "OK", early)
 	if detail = rowsOf(f.status())["restore-verification"]["detail"].(string); strings.Contains(detail, "later backups") {
 		t.Fatal(detail)
 	}
@@ -561,9 +539,9 @@ func TestInvalidUTF8PolicyMountinfoAndRecordsDoNotCrash(t *testing.T) {
 	if err := os.Mkdir(records, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f.write(filepath.Join(records, "backup.json"), "\xff\xfe")
+	f.write(filepath.Join(records, "restore-verify.json"), "\xff\xfe")
 	f.write(f.mountinfo, "\xff")
-	if f.status()["lastBackup"] != nil {
+	if f.status()["lastRestoreVerification"] != nil {
 		t.Fatal("garbage record must be ignored")
 	}
 	f.write(f.policyPath, "\xff\xfe")
@@ -577,40 +555,10 @@ func TestInvalidUTF8PolicyMountinfoAndRecordsDoNotCrash(t *testing.T) {
 	}
 }
 
-func TestFailedBackupRunIsReportedAsFailed(t *testing.T) {
-	f := newFixture(t, "", nil)
-	f.setRepository("s3:host/bucket")
-	f.mustRun(map[string]string{"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"}, "record", "backup")
-	value := f.status()
-	row := rowsOf(value)["last-backup"]
-	if value["ok"] != false || row["summary"] != "Failed" || !strings.Contains(row["detail"].(string), "exit-code") {
-		t.Fatalf("%v", row)
-	}
-}
-
-func TestSamePoolRepositoryIsNeverReportedAsIndependent(t *testing.T) {
-	for name, overrides := range map[string]map[string]any{
-		"repository file": nil,
-		"local":           {"repositorySource": "local", "repositoryFile": nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, "", overrides)
-			if overrides == nil {
-				f.setRepository("/tank/backups/restic")
-			}
-			f.mustRun(success(), "record", "backup")
-			value := f.status()
-			row := rowsOf(value)["repository"]
-			if value["independentCopyConfigured"] != false || value["ok"] != false || row["summary"] != "Same pool" || row["state"] != "attention" {
-				t.Fatalf("%v", value)
-			}
-		})
-	}
-}
-
 func TestReplicationSuppliesTheIndependentCopyForASamePoolRepository(t *testing.T) {
-	f := newFixture(t, "", map[string]any{"repositorySource": "local", "repositoryFile": nil, "replicationTarget": "backup@other:pool/nas"})
-	f.mustRun(success(), "record", "backup")
+	f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
+	f.setRepository("/tank/backups/restic")
+	f.ran("ok", "OK", now())
 	value := f.status()
 	rows := rowsOf(value)
 	if value["independentCopyConfigured"] != true || value["ok"] != false || rows["replication"]["summary"] != "No run recorded" || rows["repository"]["summary"] != "Same pool" {
@@ -629,25 +577,10 @@ func TestReplicationSuppliesTheIndependentCopyForASamePoolRepository(t *testing.
 	}
 }
 
-func TestDisabledBackupReportsNotConfigured(t *testing.T) {
-	f := newFixture(t, "", map[string]any{"enabled": false, "repositorySource": "local", "repositoryFile": nil, "restoreVerification": false})
-	value := f.status()
-	rows := rowsOf(value)
-	if rows["repository"]["summary"] != "Not configured" || value["ok"] != false || value["repository"] != nil {
-		t.Fatalf("%v", value)
-	}
-	if _, found := rows["last-backup"]; found {
-		t.Error("last-backup row present")
-	}
-	if _, found := rows["restore-verification"]; found {
-		t.Error("restore-verification row present")
-	}
-}
-
 func TestSystemDiskRepositoryIsNotIndependent(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("/var/lib/restic")
-	f.mustRun(success(), "record", "backup")
+	f.ran("ok", "OK", now())
 	value := f.status()
 	if value["independentCopyConfigured"] != false || value["ok"] != false || rowsOf(value)["repository"]["summary"] != "System disk" {
 		t.Fatalf("%v", value)
@@ -671,22 +604,8 @@ func TestStatusNeverPrintsTheRepositoryString(t *testing.T) {
 	}
 	var value map[string]any
 	_ = json.Unmarshal([]byte(out), &value)
-	if value["repository"].(map[string]any)["backend"] != "rest" {
-		t.Fatal(value["repository"])
-	}
-}
-
-func TestUnreadableOrMalformedRepositoryFileIsUnavailable(t *testing.T) {
-	f := newFixture(t, "", nil)
-	if rowsOf(f.status())["repository"]["state"] != "unavailable" {
-		t.Fatal("missing repository file must be unavailable")
-	}
-	for _, content := range []string{"", "\n", "rclone:a\nrclone:b\n", strings.Repeat("x", 5000), "\xff"} {
-		f.setRepository(content)
-		value := f.status()
-		if value["repository"].(map[string]any)["location"] != "unavailable" || value["independentCopyConfigured"] != false {
-			t.Errorf("%.20q: %v", content, value)
-		}
+	if value["jobs"].([]any)[0].(map[string]any)["repository"].(map[string]any)["backend"] != "rest" {
+		t.Fatal(value["jobs"])
 	}
 }
 
@@ -711,18 +630,15 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 		"array":               "[]",
 		"wrong schema":        `{"schemaVersion": 2}`,
 		"string flag":         with("enabled", "yes"),
-		"bad source":          with("repositorySource", "remote"),
 		"empty pool":          with("zfsPool", ""),
 		"relative root":       with("zfsRoot", "tank"),
 		"relative record dir": with("recordDirectory", "records"),
-		"relative local":      with("localRepository", "x"),
-		"relative file":       with("repositoryFile", "relative/file"),
-		"missing file":        with("repositoryFile", missing),
+		"relative hangar":     with("hangarConfiguration", "x"),
+		"missing tree":        with("sourceTree", missing),
 		"unknown field":       with("extra", true),
 		"missing flag":        with("replicationTarget", missing),
 		"unclean root":        with("zfsRoot", "/tank/../srv"),
 		"option-like pool":    with("zfsPool", "-tank"),
-		"file with local":     with("repositorySource", "local"),
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -731,8 +647,8 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 			if code != 2 || out != "" || !strings.Contains(errText, "nas-backup-status:") {
 				t.Fatalf("%d %q %q", code, out, errText)
 			}
-			if code, _, _ := f.run(nil, "check-readiness"); code != 2 {
-				t.Fatalf("check-readiness exit %d", code)
+			if code, _, _ := f.run(nil, "jobs"); code != 2 {
+				t.Fatalf("jobs exit %d", code)
 			}
 		})
 	}
@@ -773,73 +689,28 @@ func TestStatusFromEnvironmentUsesMountinfoEnvironment(t *testing.T) {
 	f.setRepository("/mnt/usb disk/restic")
 	t.Setenv(PolicyEnv, f.policyPath)
 	t.Setenv(MountinfoEnv, f.mountinfo)
-	if got := StatusFromEnvironment().Repository.Location; got != "off-pool" {
+	if got := StatusFromEnvironment().Jobs[0].Repository.Location; got != "off-pool" {
 		t.Fatal(got)
-	}
-}
-
-func TestReadinessMatrix(t *testing.T) {
-	local := map[string]any{"repositorySource": "local", "repositoryFile": nil}
-	cases := []struct {
-		name       string
-		overrides  map[string]any
-		mountinfo  *string
-		repository string
-		hasRepo    bool
-		expected   int
-		message    string
-	}{
-		{"network repository", nil, nil, "rclone:gdrive:nas-backup", true, 0, ""},
-		{"off-pool local disk", nil, nil, "/mnt/usb disk/restic", true, 0, ""},
-		{"backup disk not yet mounted", nil, nil, "/mnt/usb/restic", true, 0, ""},
-		{"same-pool repository file", nil, nil, "/tank/backups/restic", true, 1, "managed ZFS pool"},
-		{"same-pool local: prefix", nil, nil, "local:/srv/apps/restic", true, 1, "managed ZFS pool"},
-		{"relative repository", nil, nil, "restic", true, 1, "absolute local path"},
-		{"backend without destination", nil, nil, "rclone:", true, 1, "with a destination"},
-		{"tmpfs repository", nil, nil, "/run/restic", true, 1, "lost at reboot"},
-		{"unverifiable mount", nil, ptr(""), "/mnt/usb/restic", true, 1, "could not be determined"},
-		{"missing repository file", nil, nil, "", false, 1, "unreadable"},
-		{"replication covers same-pool", map[string]any{"replicationTarget": "backup@other:pool/nas"}, nil, "/tank/backups/restic", true, 0, ""},
-		{"local repository without replication", local, nil, "", false, 1, "off-pool Restic repository"},
-		{"backup disabled without replication", map[string]any{"enabled": false, "repositorySource": "local", "repositoryFile": nil}, nil, "", false, 1, "off-pool Restic repository"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, "", c.overrides)
-			if c.mountinfo != nil {
-				f.write(f.mountinfo, *c.mountinfo)
-			}
-			if c.hasRepo {
-				f.setRepository(c.repository)
-			}
-			code, out, errText := f.run(nil, "check-readiness")
-			if code != c.expected || out != "" || !strings.Contains(errText, c.message) {
-				t.Fatalf("%d %q %q", code, out, errText)
-			}
-			if c.hasRepo && strings.Contains(errText, c.repository) {
-				t.Fatalf("stderr leaks the repository: %q", errText)
-			}
-		})
 	}
 }
 
 func TestRecordRequiresSystemdResultAndWritesAReadableRecord(t *testing.T) {
 	f := newFixture(t, "", nil)
-	code, _, errText := f.run(nil, "record", "backup")
+	code, _, errText := f.run(nil, "record", "restore-verify")
 	if code != 2 || !strings.Contains(errText, "ExecStopPost") {
 		t.Fatalf("%d %q", code, errText)
 	}
-	path := filepath.Join(f.root, "records", "backup.json")
+	path := filepath.Join(f.root, "records", "restore-verify.json")
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("record written without SERVICE_RESULT")
 	}
 	for _, bad := range []string{"Success", "1", "a_b", strings.Repeat("a", 65), "success\n"} {
-		if _, err := WriteRecord(f.loaded(), "backup", map[string]string{"SERVICE_RESULT": bad}, time.Time{}); err == nil {
+		if _, err := WriteRecord(f.loaded(), "restore-verify", map[string]string{"SERVICE_RESULT": bad}, time.Time{}); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
 
-	record := mustRecord(t, f.loaded(), "backup", map[string]string{"SERVICE_RESULT": "timeout", "EXIT_CODE": strings.Repeat("é", 70)}, utc(2026, 11, 9, 3, 0, 0, 0))
+	record := mustRecord(t, f.loaded(), "restore-verify", map[string]string{"SERVICE_RESULT": "timeout", "EXIT_CODE": strings.Repeat("é", 70)}, utc(2026, 11, 9, 3, 0, 0, 0))
 	raw, _ := os.ReadFile(path)
 	var onDisk map[string]any
 	if err := json.Unmarshal(raw, &onDisk); err != nil || onDisk["finishedAt"] != "2026-11-09T03:00:00Z" || record.FinishedAt != onDisk["finishedAt"] || onDisk["runId"] != record.RunID {
@@ -852,9 +723,6 @@ func TestRecordRequiresSystemdResultAndWritesAReadableRecord(t *testing.T) {
 	dir, _ := os.Stat(filepath.Dir(path))
 	if info.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700 {
 		t.Fatalf("modes %v %v", info.Mode().Perm(), dir.Mode().Perm())
-	}
-	if strings.Contains(string(raw), f.repository) {
-		t.Fatal("record leaks repository path")
 	}
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	for _, entry := range entries {
@@ -877,8 +745,8 @@ func TestCorruptRecordIsTreatedAsNoRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, content := range []string{"{broken", "[]", `{"result": "success"}`, `{"finishedAt": "x"}`, `{"result": 1, "finishedAt": "x"}`} {
-		f.write(filepath.Join(records, "backup.json"), content)
-		if record, _ := ReadRecord(f.loaded(), "backup"); record != nil {
+		f.write(filepath.Join(records, "restore-verify.json"), content)
+		if record, _ := ReadRecord(f.loaded(), "restore-verify"); record != nil {
 			t.Errorf("%q accepted", content)
 		}
 	}
@@ -898,7 +766,7 @@ func TestCommandLineParsing(t *testing.T) {
 		"start no name":    {"start"},
 		"start bad name":   {"start", "other"},
 		"extra argument":   {"status", "extra"},
-		"extra after name": {"start", "backup", "extra"},
+		"extra after name": {"start", "replication", "extra"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -993,8 +861,8 @@ func TestThisHostMatchesLocalInterfaceAddresses(t *testing.T) {
 	}
 }
 
-func TestThisHostReadinessAndStatusTextAreNotOffPool(t *testing.T) {
-	if backuprule.Ready(backuprule.ThisHost) || backuprule.Independent(backuprule.ThisHost) {
+func TestThisHostStatusTextIsNotOffPool(t *testing.T) {
+	if backuprule.Independent(backuprule.ThisHost) {
 		t.Fatal("a backend on this host is not an independent copy")
 	}
 	if text := locationTexts[backuprule.ThisHost]; text.state != "attention" || !strings.Contains(text.detail, "this machine") {
@@ -1002,25 +870,10 @@ func TestThisHostReadinessAndStatusTextAreNotOffPool(t *testing.T) {
 	}
 }
 
-func TestAnOldSuccessIsNotReportedAsAWorkingBackup(t *testing.T) {
-	finished := now().Add(-maxBackupAge)
-	record := &Record{Result: "success", FinishedAt: finished.Format(time.RFC3339)}
-	if stale(record, maxBackupAge) {
-		t.Error("a backup within the allowed age is reported as out of date")
-	}
-	record.FinishedAt = finished.Add(-time.Second).Format(time.RFC3339)
-	if !stale(record, maxBackupAge) {
-		t.Error("a backup beyond the allowed age is reported as current")
-	}
-	record.FinishedAt = "unknown"
-	if !stale(record, maxBackupAge) {
-		t.Error("a backup without a readable time is reported as current")
-	}
-}
-
 func TestMain(m *testing.M) {
 	// The recorded runs in these tests end on this day.
 	now = func() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC) }
+	secretsShown = func(string) bool { return true }
 	os.Exit(m.Run())
 }
 
@@ -1039,93 +892,23 @@ func (f *fixture) evidence(want map[string]string) map[string]map[string]any {
 	return rowsOf(value)
 }
 
-func TestEvidenceIsAnsweredOneByOne(t *testing.T) {
-	for _, tc := range []struct{ name, repository, independent string }{
-		{"network", "b2:bucket:nas", "yes"},
-		{"this host", "rest:http://127.0.0.1:8000/nas", "no"},
-		{"system disk", "/var/lib/restic", "no"},
-		{"same pool", "/tank/backups/restic", "no"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, "", nil)
-			f.setRepository(tc.repository)
-			f.evidence(map[string]string{"configured": "yes", "successful": "unknown", "current": "unknown", "restoreVerified": "unknown"})
-			f.mustRun(success(), "record", "backup")
-			f.mustRun(success(), "record", "restore-verify")
-			rows := f.evidence(map[string]string{"configured": "yes", "successful": "yes", "current": "yes",
-				"independent": tc.independent, "restoreVerified": "yes"})
-			if state := map[string]string{"yes": "ok", "no": "attention"}[tc.independent]; rows["independent-copy"]["state"] != state {
-				t.Errorf("independent copy: %v", rows["independent-copy"])
-			}
-			if ok := f.status()["ok"]; ok != (tc.independent == "yes") {
-				t.Errorf("ok = %v", ok)
-			}
-		})
-	}
-	f := newFixture(t, "", nil) // its repository file does not exist
-	f.evidence(map[string]string{"configured": "unknown", "independent": "unknown", "current": "unknown"})
-}
-
 func TestAFailedRecordingIsNeverReadAsSuccess(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("b2:bucket:nas")
 	policy := f.loaded()
-	mustRecord(t, policy, "backup", success(), utc(2026, 11, 8, 3, 0, 0, 0))
-	mustAttempt(t, policy, "backup", utc(2026, 11, 9, 3, 0, 0, 0))
+	mustRecord(t, policy, "restore-verify", success(), utc(2026, 11, 8, 3, 0, 0, 0))
+	mustAttempt(t, policy, "restore-verify", utc(2026, 11, 9, 3, 0, 0, 0))
 	// ExecStopPost could not write its result.
 	records := filepath.Join(f.root, "records")
 	if err := os.Rename(records, records+".away"); err != nil {
 		t.Fatal(err)
 	}
 	f.write(records, "not a directory")
-	if code, _, _ := f.run(success(), "record", "backup"); code == 0 {
+	if code, _, _ := f.run(success(), "record", "restore-verify"); code == 0 {
 		t.Fatal("the failed recording was not reported")
 	}
 	if err := errors.Join(os.Remove(records), os.Rename(records+".away", records)); err != nil {
 		t.Fatal(err)
 	}
-	f.evidence(map[string]string{"successful": "unknown", "current": "unknown"})
-}
-
-func TestAgeNeedsAPlausibleClock(t *testing.T) {
-	for finished, want := range map[time.Time]string{
-		utc(2026, 11, 9, 3, 0, 0, 0):  "yes",
-		utc(2026, 11, 5, 3, 0, 0, 0):  "no",
-		utc(2026, 11, 20, 3, 0, 0, 0): "unknown",
-	} {
-		f := newFixture(t, "", nil)
-		f.setRepository("b2:bucket:nas")
-		mustRecord(t, f.loaded(), "backup", success(), finished)
-		rows := f.evidence(map[string]string{"successful": "yes", "current": want})
-		if rows["last-backup"]["state"] != "ok" || rows["backup-age"]["summary"] != map[string]string{"yes": "Yes", "no": "No", "unknown": "Unknown"}[want] {
-			t.Errorf("%s: %v", finished, rows)
-		}
-	}
-}
-
-func TestCleanupThatAnEarlierRunLeftIsReported(t *testing.T) {
-	f := newFixture(t, "", nil)
-	f.setRepository("b2:bucket:nas")
-	policy := f.loaded()
-	state := filepath.Join(f.root, "runtime-state.json")
-	if row := rowsOf(f.status())["cleanup"]; row != nil {
-		t.Fatalf("nothing remains, but: %v", row)
-	}
-	f.write(state, `{"schemaVersion":1,"snapshots":[{"dataset":"tank/a","name":"nas-v2-restic-1-1"}],"nativeDumps":[]}`)
-	row := rowsOf(f.status())["cleanup"]
-	if row["summary"] != "Incomplete" || !strings.Contains(row["detail"].(string), "tank/a@nas-v2-restic-1-1") {
-		t.Fatalf("row = %v", row)
-	}
-	mustAttempt(t, policy, "backup", time.Time{})
-	if row := rowsOf(f.status())["cleanup"]; row != nil {
-		t.Fatalf("a running backup owns its snapshots: %v", row)
-	}
-	mustRecord(t, policy, "backup", success(), time.Time{})
-	if rowsOf(f.status())["cleanup"]["summary"] != "Incomplete" {
-		t.Fatal("the leftover disappeared with the run")
-	}
-	f.write(state, "{broken")
-	if row := rowsOf(f.status())["cleanup"]; row["summary"] != "Blocked" || row["state"] != "attention" {
-		t.Fatalf("row = %v", row)
-	}
+	f.evidence(map[string]string{"restoreVerified": "unknown"})
 }

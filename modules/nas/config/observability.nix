@@ -196,7 +196,7 @@ let
   ];
   # These timers run while the NAS is unlocked. One that stopped, or that never
   # started, raises no failure of its own.
-  backupTimers = lib.optional cfg.backup.enable "restic-backups-nas-boot-system.timer"
+  backupTimers = lib.optional cfg.backup.enable "hangar-backup@nas.timer"
     ++ lib.optional (cfg.backup.enable && cfg.backup.restoreVerification.enable) "nas-backup-restore-verify.timer"
     ++ lib.optional cfg.zfsReplication.enable "nas-syncoid.timer";
   backupScheduleRules = lib.concatMapStrings (timer: lib.concatLines [
@@ -207,7 +207,7 @@ let
     "          severity: critical"
     "        annotations:"
     "          summary: \"${timer} does not run\""
-    "          description: \"No run is scheduled. Start it with systemctl start ${timer}, then read systemctl status ${timer} and the Backup card in Cockpit.\""
+    "          description: \"No run is scheduled. For hangar-backup@nas.timer choose a repository in the job NAS of Hangar and enable the job. For another one read systemctl status ${timer} and the Backup card in Cockpit.\""
   ]) backupTimers;
   rules = pkgs.writeText "nas-vmalert-rules.yml" ''
     groups:

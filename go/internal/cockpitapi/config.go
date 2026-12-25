@@ -26,7 +26,7 @@ type Config struct {
 
 	SetupState     string
 	SetupActiveJob string
-	MachinesPage   string
+	PagesDirectory string
 	CapabilityDir  string
 	CaddyUser      string
 	CaddyGroup     string
@@ -77,7 +77,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		V2Bin:             setting("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
 		V2Authority:       authority,
 		SetupState:        setting("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
-		MachinesPage:      "/run/current-system/sw/share/cockpit/machines/manifest.json",
+		PagesDirectory:    "/run/current-system/sw/share/cockpit",
 		SetupActiveJob:    setting("NAS_SETUP_ACTIVE_JOB", "/run/nas-first-start/active-job.json"),
 		CapabilityDir:     setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
 		CaddyUser:         setting("NAS_CADDY_USER", "caddy"),

@@ -56,7 +56,7 @@ func TestRequestingBackupBlockIsRetired(t *testing.T) {
 		var documentErr *DocumentError
 		_, err := schema.Compile(retiredDocument(block), nil)
 		if !errors.As(err, &documentErr) || documentErr.Code != "retired-field" || documentErr.Path != "$.backup" ||
-			!strings.Contains(err.Error(), "nas.backup.repositoryFile") {
+			!strings.Contains(err.Error(), "Hangar") {
 			t.Fatalf("%v: %v", block, err)
 		}
 	}

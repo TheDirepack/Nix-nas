@@ -71,12 +71,6 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
             timeout=10,
         )
 
-    def test_restic_cleanup_unit_preserves_inherited_stop_deadline(self):
-        source = (ROOT / "modules/nas/config/storage-monitoring.nix").read_text(encoding="utf-8")
-        unit = source.split("systemd.services.restic-backups-nas-boot-system = ", 1)[1]
-        unit = unit.split("systemd.services.nas-backup-authentik-dump", 1)[0]
-        self.assertNotIn("TimeoutStopSec", unit)
-
     def test_native_subprocess_fixture_partial_dump_is_cleaned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -186,7 +180,7 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
                 "backup-prepare", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout)["paths"], [str(artifact)])
+            self.assertEqual(json.loads(result.stdout)["paths"], [{"source": str(artifact), "target": str(artifact)}])
             dumped = artifact / "backup.db"
             self.assertTrue(dumped.is_file())
             with closing(sqlite3.connect(f"file:{dumped}?mode=ro", uri=True)) as handle:

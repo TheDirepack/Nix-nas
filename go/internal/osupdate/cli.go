@@ -19,6 +19,7 @@ const usage = `Usage: nas-update [OPTIONS]
 Validate and optionally deploy the reviewed flake revision in NAS_CONFIG_DIR.
 With --sync it fast-forwards to the configured upstream branch. It never edits
 flake inputs or dependency pins itself; Renovate and CI own those changes.
+A running backup ends first: the command waits up to two hours for it.
 
 Options:
   --sync        Fetch the configured Git upstream and fast-forward only.

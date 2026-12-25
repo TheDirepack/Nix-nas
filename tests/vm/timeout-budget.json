@@ -103,6 +103,15 @@
       "timeoutKeys": []
     },
     {
+      "id": "backup",
+      "label": "Backups with Hangar",
+      "ordinaryWaits": 6,
+      "fixedSeconds": 600,
+      "timeoutKeys": [
+        "browserAuthorization"
+      ]
+    },
+    {
       "id": "oci-lifecycle",
       "label": "Unknown OCI service lifecycle",
       "ordinaryWaits": 23,
@@ -137,8 +146,8 @@
     {
       "id": "secrets",
       "label": "Secret stop/reactivation transaction",
-      "ordinaryWaits": 11,
-      "fixedSeconds": 240,
+      "ordinaryWaits": 14,
+      "fixedSeconds": 540,
       "timeoutKeys": [
         "secretActivation"
       ]

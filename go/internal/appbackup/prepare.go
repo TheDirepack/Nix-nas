@@ -53,7 +53,7 @@ type runtimeState struct {
 }
 
 type backupPreparation struct {
-	Paths       []string           `json:"paths"`
+	Paths       []preparedPath     `json:"paths"`
 	Snapshots   []backupSnapshot   `json:"snapshots"`
 	NativeDumps []stagedNativeDump `json:"nativeDumps"`
 	// Failures names what is not in Paths. The rest is still backed up.
@@ -413,7 +413,7 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInventory, state *runtimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
-	uniquePaths := map[string]bool{}
+	paths := []preparedPath{}
 	for _, resource := range inventory.Resources {
 		path, err := runtime.preparePath(ctx, resource, state, snapshotPaths)
 		if ctx.Err() != nil {
@@ -423,16 +423,20 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 			result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: %v", resource.ID, err))
 			continue
 		}
-		uniquePaths[path] = true
+		prepared := preparedPath{Source: path, Target: path}
+		if resource.Consistency == "zfs-snapshot" {
+			prepared.Target = resource.Path
+		}
+		if !slices.Contains(paths, prepared) {
+			paths = append(paths, prepared)
+		}
 	}
-	paths := slices.Sorted(maps.Keys(uniquePaths))
-	var list string
-	if len(paths) == 0 {
-		paths = []string{}
-	} else {
-		list = strings.Join(paths, "\n") + "\n"
+	slices.SortFunc(paths, func(a, b preparedPath) int { return strings.Compare(a.Target, b.Target) })
+	list, err := json.Marshal(paths)
+	if err != nil {
+		return result, err
 	}
-	if err := statefile.Write(runtime.Paths, []byte(list), 0o640); err != nil {
+	if err := statefile.Write(runtime.Paths, list, 0o640); err != nil {
 		return result, err
 	}
 	if err := runtime.persist(*state); err != nil {

@@ -158,54 +158,6 @@ func machineHost(host string) bool {
 	return err == nil && name != "" && (host == name || host == strings.SplitN(name, ".", 2)[0])
 }
 
-// Repository is the classified configured repository.
-type Repository struct {
-	Source   string
-	Backend  string
-	Location backuprule.Location
-	Error    string
-}
-
-// ConfiguredRepository classifies the repository the Restic units use under policy.
-func ConfiguredRepository(policy *Policy, mounts []Mount) Repository {
-	reference, err := policy.repositoryReference()
-	if err != nil {
-		return Repository{Source: policy.source(), Backend: "unknown", Location: backuprule.Unavailable, Error: err.Error()}
-	}
-	classified := Classify(reference, policy.ZFSPool, policy.ZFSRoot.String(), mounts, nil)
-	return Repository{Source: policy.source(), Backend: classified.Backend, Location: classified.Location}
-}
-
-// CheckReadiness returns the reasons the configuration cannot claim an
-// off-pool copy. ZFS replication satisfies the requirement on its own;
-// otherwise the Restic repository must be backuprule.Ready.
-func CheckReadiness(policy *Policy, mounts []Mount) []string {
-	if policy.ReplicationTarget != "" {
-		return nil
-	}
-	if !policy.Enabled || !policy.UsesRepositoryFile() {
-		return []string{"installationReady requires an off-pool Restic repository or enabled ZFS replication."}
-	}
-	repository := ConfiguredRepository(policy, mounts)
-	if backuprule.Ready(repository.Location) {
-		return nil
-	}
-	switch repository.Location {
-	case backuprule.Unavailable:
-		return []string{repository.Error}
-	case backuprule.SamePool:
-		return []string{"nas.backup.repositoryFile names a path on the managed ZFS pool; it is not an independent backup."}
-	case backuprule.Volatile:
-		return []string{"nas.backup.repositoryFile names a memory-backed or pseudo filesystem that is lost at reboot."}
-	case backuprule.Unverified:
-		return []string{"nas.backup.repositoryFile names a local path whose filesystem could not be determined."}
-	case backuprule.ThisHost:
-		return []string{"nas.backup.repositoryFile names a backend served by this host; it is not an independent backup."}
-	case backuprule.Invalid, backuprule.SystemDisk, backuprule.OffPool, backuprule.Network:
-	}
-	return []string{"nas.backup.repositoryFile must name an absolute local path or a supported Restic backend with a destination."}
-}
-
 const maxSymlinkDepth = 40
 
 // realpath resolves symlinks like os.path.realpath(strict=False): components

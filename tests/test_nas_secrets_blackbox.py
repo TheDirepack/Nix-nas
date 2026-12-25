@@ -259,7 +259,14 @@ class SetupActivationTests(Base):
 
 
 class OptionalConsumerTests(Base):
-    features = {"observability": True, "grafana": True, "ntfy": True, "vaultwarden": True, "nutWeb": True, "backup": True}
+    features = {
+        "observability": True,
+        "grafana": True,
+        "ntfy": True,
+        "vaultwarden": True,
+        "nutWeb": True,
+        "backup": True,
+    }
 
     def test_every_optional_secret_is_validated_and_rendered(self) -> None:
         self.app.write_store(

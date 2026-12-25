@@ -95,3 +95,19 @@ func Either(a, b Evidence) (res Evidence) {
 	}
 	return Unknown
 }
+
+// Both is Yes only when both answers are, and No when one is.
+//
+// @ ensures res == Yes ==> a == Yes && b == Yes
+// @ ensures a == No || b == No ==> res == No
+// @ ensures res == No ==> a == No || b == No
+// @ decreases
+func Both(a, b Evidence) (res Evidence) {
+	switch {
+	case a == No || b == No:
+		return No
+	case a == Yes && b == Yes:
+		return Yes
+	}
+	return Unknown
+}

@@ -18,7 +18,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 	flags.SetOutput(stderr)
 	var runtime appbackup.Runtime
 	flags.StringVar(&runtime.Inventory, "inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
-	flags.StringVar(&runtime.Paths, "paths", "/run/nas-control/restic-v2-runtime-paths", "prepared Restic list")
+	flags.StringVar(&runtime.Paths, "paths", "/run/nas-control/backup-paths.json", "prepared paths")
 	flags.StringVar(&runtime.State, "state", "/var/lib/nas-backup/runtime-state.json", "pending backup operations")
 	flags.StringVar(&runtime.Staging, "staging-root", appbackup.StagingPath, "native-dump staging directory")
 	flags.StringVar(&runtime.ZFS, "zfs", "", "pinned ZFS executable")
@@ -110,6 +110,37 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 	if err != nil {
 		fmt.Fprintf(stderr, "nas-v2-backup-verify: %v\n", err)
 		return 2
+	}
+	return 0
+}
+
+// runBackupTree shows the prepared paths and the arguments below one directory.
+func runBackupTree(argv []string, stderr io.Writer) int {
+	flags := flag.NewFlagSet("backup-tree", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	root := flags.String("root", "", "directory of the tree")
+	prepared := flags.String("paths", "", "paths that backup-prepare listed")
+	remove := flags.Bool("remove", false, "unmount the tree")
+	if err := flags.Parse(argv); err != nil {
+		return 2
+	}
+	for _, value := range append([]string{*root}, flags.Args()...) {
+		if _, err := statefile.SafePath(value, "path of the backup tree"); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
+	var err error
+	if *remove {
+		err = appbackup.RemoveTree(*root)
+	} else {
+		err = appbackup.BuildTree(*root, *prepared, flags.Args(), func(path string) {
+			fmt.Fprintf(stderr, "Nothing to back up at %s\n", path)
+		})
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "nas-v2-backup-tree: %v\n", err)
+		return 1
 	}
 	return 0
 }

@@ -80,10 +80,12 @@ let
         pythonPackages.selenium
       ]))
       procps
+      rclone
+      restic
       systemd
       util-linux
       zfs
-    ];
+    ] ++ [ config.services.postgresql.package ];
     text = ''
       ${builtins.readFile ../../scripts/lib/nas-vm-report.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-cleanup.sh}
@@ -95,6 +97,11 @@ let
       if [[ "''${1:-}" == "--oci-probe" ]]; then
         shift
         exec python3 /var/lib/nas-test/repo/tests/vm/oci-probe.py "$@"
+      fi
+
+      if [[ "''${1:-}" == "--hangar" ]]; then
+        shift
+        exec bash /var/lib/nas-test/repo/tests/vm/hangar.sh "$@"
       fi
 
       if [[ "''${1:-}" == "--setup-reboot-e2e" ]]; then
@@ -241,12 +248,7 @@ in
     zfsImportAtBoot = lib.mkForce false;
     zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
     autoUpdate.enable = lib.mkForce false;
-    backup = {
-      enable = lib.mkForce true;
-      allowSamePoolRepository = lib.mkForce true;
-      repositoryFile = lib.mkForce "";
-      passwordFile = "/var/lib/nas-backup/restic-password";
-    };
+    backup.enable = lib.mkForce true;
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
     alerting.enable = lib.mkForce true;
@@ -274,6 +276,10 @@ in
   environment.etc = {
     "nas-test/oci-vm-probe-v1.tar".source = testOciImageV1;
     "nas-test/oci-vm-probe-v2.tar".source = testOciImageV2;
+    "nas-test/hangar".source = pkgs.runCommand "nas-vm-hangar-fixture" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+      node ${../vm/hangar-fixture.cjs} ${nasInternal.hangar}/share/cockpit/hangar \
+        ${config.systemd.tmpfiles.settings."10-nas-hangar"."/etc/hangar/jobs/nas.json".C.argument} $out
+    '';
   };
 
   systemd.services.nas-vm-test-repository = {

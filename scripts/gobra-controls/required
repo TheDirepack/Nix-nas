@@ -17,8 +17,8 @@ internal/applyrule restore RestoreDesired
 internal/applyrule rollback RestoreUnit RollsBack
 internal/applyrule state ObservedState Recover Running Stable
 internal/applyrule units Repeated
-internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Ready Under UnescapeMountField number snapshotName
-internal/backuprule evidence Configured Current Either OffAppliance Successful
+internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Under UnescapeMountField number snapshotName
+internal/backuprule evidence Both Configured Current Either OffAppliance Successful
 internal/backuprule secretfiles ClassifySecret CreateSecret PermanentName PublishSecret RemoveSecret WriteSecret idByte repositoryFile suffix
 internal/claimrule names Contains Declared
 internal/claimrule path Beneath Contained Path Protected

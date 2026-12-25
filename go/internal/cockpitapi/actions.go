@@ -26,7 +26,6 @@ type ActionResult struct {
 // Cockpit page offers those whose unit is installed. The prefix keeps the names
 // apart from the jobs of V2 applications.
 var hostJobs = map[string]syspath.Unit{
-	"nas-backups":               syspath.MustUnit("restic-backups-nas-boot-system.service"),
 	"nas-backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
 	"nas-zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
 	"nas-zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),

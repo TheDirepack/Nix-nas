@@ -191,14 +191,14 @@ func WriteSecret(c SecretName, offset, length int64) (res SecretStep) {
 // until its replacement is published or it is removed.
 //
 // @ requires 0 <= permanents
-// @ ensures res == SaveSecret ==> from == Temporary && to == Permanent && (exists || permanents < MaxPermanent)
+// @ ensures res == SaveSecret ==> from == Temporary && to == Permanent && (replaces || permanents < MaxPermanent)
 // @ ensures res == InMemory ==> from == Permanent && to == Temporary
 // @ ensures from == Foreign || to == Foreign || from == to ==> res == RefuseSecret
 // @ ensures res != DropSecret
 // @ decreases
-func PublishSecret(from, to SecretName, exists bool, permanents int) (res SecretStep) {
+func PublishSecret(from, to SecretName, replaces bool, permanents int) (res SecretStep) {
 	switch {
-	case from == Temporary && to == Permanent && (exists || permanents < MaxPermanent):
+	case from == Temporary && to == Permanent && (replaces || permanents < MaxPermanent):
 		return SaveSecret
 	case from == Permanent && to == Temporary:
 		return InMemory

@@ -58,11 +58,11 @@ func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
 	env := newTestEnv(t)
 	env.host.on([]string{"systemctl", "start"}, ok(""), nil)
-	if _, err := env.app.RunAction(action(t, "nas-backups")); err != nil {
+	if _, err := env.app.RunAction(action(t, "nas-backup-restore-verify")); err != nil {
 		t.Fatal(err)
 	}
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || starts[0].argv[3] != "restic-backups-nas-boot-system.service" {
+	if len(starts) != 1 || starts[0].argv[3] != "nas-backup-restore-verify.service" {
 		t.Fatalf("starts %v", starts)
 	}
 	if len(env.host.callsFor("nas-managed-services-control")) != 0 {
