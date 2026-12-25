@@ -25,14 +25,15 @@ func PythonBuildUnit(id, containerfile, source string, unit []string) (string, e
 	}
 	label := "nas-v2-python=" + id
 	return strings.Join(slices.Concat([]string{"[Unit]", "Description=Image build of Managed Services V2 application " + id}, unit, []string{
-		"", "[Build]", "ImageTag=" + pythonImage(id), "Label=" + label, "Pull=newer",
+		"", "[Build]", "ImageTag=" + PythonImage(id), "Label=" + label, "Pull=newer",
 		"File=" + strings.ReplaceAll(file, "%", "%%"), "SetWorkingDirectory=" + strings.ReplaceAll(directory, "%", "%%"),
 		"", "[Service]", "RemainAfterExit=no", fmt.Sprintf("TimeoutStartSec=%d", appmodel.PythonBuildSeconds),
 		"ExecStartPost=-/run/current-system/sw/bin/podman image prune --force --filter label=" + label, "",
 	}), "\n"), nil
 }
 
-func pythonImage(id string) string { return "localhost/nas-v2-python-" + id + ":latest" }
+// PythonImage names the image that PythonBuildUnit builds.
+func PythonImage(id string) string { return "localhost/nas-v2-python-" + id + ":latest" }
 
 func pythonContainerLines(id string, runtime appmodel.PythonRuntime) ([]string, error) {
 	if !workloadrule.PythonIdentity(int(runtime.UID), int(runtime.GID), false) {

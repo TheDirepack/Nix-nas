@@ -166,6 +166,24 @@ func (input AttachmentInput) acceleratorLines(lines []string) ([]string, error) 
 	return lines, nil
 }
 
+// Requirements returns the [Unit] lines that keep the service from starting
+// without a credential that it requires.
+func (input AttachmentInput) Requirements() ([]string, error) {
+	var lines []string
+	for _, attachment := range input.Service.Credentials {
+		credential := input.Credentials[attachment.Credential]
+		if credential.Required != nil && !*credential.Required {
+			continue
+		}
+		line, err := unittext.RequireCredential(credential.Path)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
 func (input AttachmentInput) Lines() ([]string, error) {
 	lines, err := input.storageLines([]string{})
 	if err == nil {

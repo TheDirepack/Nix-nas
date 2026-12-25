@@ -194,7 +194,7 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 		{"stopped schedule", "nightly", unit("nas-v2-timer-nightly-0.timer", "ActiveState=inactive"),
 			"yes", "yes", "no", "unknown", "nas-v2-timer-nightly-0.timer is stopped"},
 		{"finished container", "media", unit("nas-v2-media-migrate.service", "ActiveState=inactive", "ExecMainStartTimestampMonotonic=7"),
-			"yes", "yes", "yes", "unknown", ""},
+			"yes", "yes", "yes", "unknown", `The credential "api-key" is locked; unlock the NAS`},
 		{"dead container", "media", unit("nas-v2-media-server.service", "ActiveState=failed", "Result=exit-code"),
 			"yes", "yes", "no", "no", "nas-v2-media-server.service failed"},
 		{"left out", "camera", func(appliance *observedAppliance) {

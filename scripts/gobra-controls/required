@@ -33,6 +33,7 @@ internal/firststartrule admit Admit JobWrite Resume lowerHex
 internal/firststartrule completion Enter FindEvidence Settle ending
 internal/firststartrule steps Abandonable Complete ManualRecovery Repeatable hasAll
 internal/hardening process DisableDumps
+internal/healthrule credential JudgeCredential
 internal/healthrule healthrule Area Worse
 internal/healthrule unit Broken Judge
 internal/hostfs hostfs CheckDir MkdirExisting MoveNoReplace PublishDatabase RemoveAll Unlink linkRegular openDir openParent
@@ -80,6 +81,7 @@ internal/oplockrule oplockrule Admit Classes Covers Known Normalize OverrideAllo
 internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending
 internal/restorerule admission Admit Settled
+internal/restorerule data BothMatch DataInUse ReplaceData SameBuild
 internal/restorerule gate CompatibleVersion Prune SupportedFormat digits prefix
 internal/restorerule member Member MemberKey
 internal/restorerule payload FirstFailure Resolve SameSet TopLevel Unique

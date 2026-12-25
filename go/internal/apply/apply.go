@@ -251,7 +251,7 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 		return nil, err
 	}
 	files = append(files, systemd...)
-	backup, err := projection.BackupFiles(file.Data, options.Output.inventory, options.Output.resticPaths)
+	backup, err := projection.BackupFiles(file.Data, options.Systemd.AppRoot, options.Output.inventory, options.Output.resticPaths)
 	if err != nil {
 		return nil, err
 	}

@@ -250,6 +250,13 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
                                                    check a replacement without saving it and list
                                                    the exposure and the rights that it adds
   remove-application REVISION APPLICATION          remove one application file
+  review-data [RESOURCE DIRECTORY]                 compare the data of a restored backup with the
+                                                   applied application, or without arguments say
+                                                   which data is in use after the last restore
+  restore-data RESOURCE DIRECTORY [--accept-mismatch]
+                                                   put a copy of that data in use and keep the
+                                                   present data; another version of the
+                                                   application is refused unless you accept it
   split REVISION                                   give each service its own file
 
 FILE can be - for standard input. Exit status 3 means that the desired state may
@@ -265,7 +272,7 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 		return 2
 	}
 	arguments, known := control.Commands[args[0]]
-	if !known || len(args) < arguments.Min || len(args) > arguments.Max {
+	if !known || len(args) < arguments.Min || len(args) > arguments.Max || !control.DataArguments(args) {
 		fmt.Fprintln(stderr, controlUsage)
 		return 2
 	}

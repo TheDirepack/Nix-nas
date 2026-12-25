@@ -70,6 +70,10 @@ let
     text = ''
       export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
       export NAS_V2_JOURNALCTL=${pkgs.systemd}/bin/journalctl
+      export NAS_V2_ZFS=${pkgs.zfs}/bin/zfs
+      export NAS_V2_PODMAN=${pkgs.podman}/bin/podman
+      export NAS_V2_CP=${pkgs.coreutils}/bin/cp
+      export NAS_V2_RECOVERY_SET=${lib.escapeShellArg "${cfg.backup.stagingPath}/recovery-set.json"}
       exec ${nasV2}/bin/nas-v2 control "$@"
     '';
   };

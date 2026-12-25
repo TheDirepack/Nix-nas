@@ -331,6 +331,7 @@ in
             --output ${lib.escapeShellArg recoverySet} \
             --inventory ${lib.escapeShellArg v2BackupInventory} \
             --state ${lib.escapeShellArg v2BackupRuntimeState} \
+            --podman ${pkgs.podman}/bin/podman \
             --host-name ${lib.escapeShellArg config.networking.hostName} \
             --host-id ${lib.escapeShellArg (toString config.networking.hostId)} \
             --version ${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))} \

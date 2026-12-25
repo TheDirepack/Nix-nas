@@ -175,6 +175,20 @@ func quadletCredentialLines(state QuadletInput, service appmodel.Service) ([]str
 	return lines, nil
 }
 
+// credentialRequirements returns the [Unit] lines that keep a container from
+// starting without its credentials.
+func credentialRequirements(state QuadletInput, service appmodel.Service) ([]string, error) {
+	var lines []string
+	for _, attachment := range service.Credentials {
+		line, err := unittext.RequireCredential(state.Credentials[attachment.Credential].Path)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
 func quadletResourceLines(resources appmodel.Resources) []string {
 	var lines []string
 	if resources.CPUQuotaPercent != nil {
@@ -349,6 +363,11 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 	if err != nil {
 		return "", err
 	}
+	requirements, err := credentialRequirements(state, service)
+	if err != nil {
+		return "", err
+	}
+	unit := slices.Concat(state.UnitLines, requirements)
 	switch service.Runtime.Type {
 	case "oci":
 		if !inputrule.Image(service.Runtime.Image) {
@@ -366,13 +385,13 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 			}
 			container = append(container, command)
 		}
-		return unittext.Quadlet(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+		return unittext.Quadlet(unit, append(container, policy...), state.ServiceLines), nil
 	case "python":
 		container, err := pythonContainerLines(id, service.Runtime.PythonRuntime)
 		if err != nil {
 			return "", err
 		}
-		return unittext.Quadlet(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+		return unittext.Quadlet(unit, append(container, policy...), state.ServiceLines), nil
 	case "quadlet":
 		text, err := appsource.ReadQuadlet(appRoot, id, service.Runtime.Source)
 		if err != nil {
@@ -384,7 +403,7 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		return text + "\n" + unittext.Quadlet(state.UnitLines, policy, state.ServiceLines), nil
+		return text + "\n" + unittext.Quadlet(unit, policy, state.ServiceLines), nil
 	default:
 		return "", fmt.Errorf("runtime %q is not a Quadlet runtime", service.Runtime.Type)
 	}

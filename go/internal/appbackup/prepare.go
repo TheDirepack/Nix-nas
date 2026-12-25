@@ -228,6 +228,19 @@ func (runtime Runtime) prepareDump(ctx context.Context, resource backupResource,
 	return nil
 }
 
+// absentDataset reports whether zfs list failed because the name is not there.
+func absentDataset(err error) bool {
+	var failure *backupCommandFailure
+	var status *exec.ExitError
+	if !errors.As(err, &failure) || !errors.As(err, &status) {
+		return false
+	}
+	detail := strings.ToLower(failure.detail)
+	return slices.ContainsFunc([]string{"does not exist", "no such", "not found", "no dataset"}, func(absent string) bool {
+		return strings.Contains(detail, absent)
+	})
+}
+
 func (runtime Runtime) destroySnapshot(ctx context.Context, reference string) error {
 	_, err := runBackupCommand(ctx, runtime.ZFS, "destroy", reference)
 	if err == nil {
@@ -237,15 +250,8 @@ func (runtime Runtime) destroySnapshot(ctx context.Context, reference string) er
 	if probe == nil {
 		return fmt.Errorf("%s: %w", reference, err)
 	}
-	var failure *backupCommandFailure
-	var status *exec.ExitError
-	if errors.As(probe, &failure) && errors.As(probe, &status) {
-		detail := strings.ToLower(failure.detail)
-		for _, absent := range []string{"does not exist", "no such", "not found", "no dataset"} {
-			if strings.Contains(detail, absent) {
-				return nil
-			}
-		}
+	if absentDataset(probe) {
+		return nil
 	}
 	return fmt.Errorf("%s: %w; absence probe failed: %w", reference, err, probe)
 }
@@ -360,6 +366,10 @@ func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInven
 	return failures
 }
 
+func snapshotDirectory(mountpoint, name string) string {
+	return filepath.Join(mountpoint, ".zfs", "snapshot", name)
+}
+
 func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource, state *runtimeState, snapshotPaths map[string]string) (string, error) {
 	if resource.Dataset == nil || !inputrule.Dataset(*resource.Dataset) {
 		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
@@ -384,7 +394,7 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 	if _, err := runBackupCommand(ctx, runtime.ZFS, "snapshot", dataset+"@"+name); err != nil {
 		return "", err
 	}
-	path := filepath.Join(resource.Path, ".zfs", "snapshot", name)
+	path := snapshotDirectory(resource.Path, name)
 	snapshotPaths[dataset] = path
 	return path, nil
 }

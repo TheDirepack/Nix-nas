@@ -144,12 +144,16 @@ func (projector *systemdProjector) dependencies(service systemd.Service, entries
 	return result, nil
 }
 
-func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) ([]string, error) {
+func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) (requirements, lines []string, err error) {
 	input := projector.attachments
 	if err := json.Unmarshal(raw, &input.Service); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return input.Lines()
+	if lines, err = input.Lines(); err != nil {
+		return nil, nil, err
+	}
+	requirements, err = input.Requirements()
+	return requirements, lines, err
 }
 
 func (projector *systemdProjector) vmUnit(id, owner, description string, dependencies []string) (string, error) {
@@ -267,10 +271,11 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 	header := slices.Concat([]string{description}, unittext.ProtectedLines, dependencies)
 	switch service.Runtime.Type {
 	case "systemd":
-		attachments, err := projector.serviceAttachments(raw)
+		requirements, attachments, err := projector.serviceAttachments(raw)
 		if err != nil {
 			return nil, err
 		}
+		dependencies = append(dependencies, requirements...)
 		lines := slices.Concat(unittext.ResourceLines(service.Resources), attachments)
 		if service.Sandbox.Mode == "strict" {
 			sandbox, err := systemd.SandboxLines(service.Sandbox)

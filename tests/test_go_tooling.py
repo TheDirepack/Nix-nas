@@ -306,7 +306,7 @@ class GoToolingTests(unittest.TestCase):
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
             "internal/statefile": {"cleanup.go"},
-            "internal/healthrule": {"healthrule.go", "unit.go"},
+            "internal/healthrule": {"credential.go", "healthrule.go", "unit.go"},
             "internal/cockpitapi": {"auth.go", "ids.go", "surrogates.go"},
         }
         selected = {}
