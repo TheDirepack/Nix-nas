@@ -299,7 +299,7 @@ func (s *server) download(w http.ResponseWriter, r *http.Request, t target) erro
 	if err != nil || info.IsDir() {
 		return errHidden
 	}
-	content, err := os.Open(disk) // #nosec G304 -- a checked path in a snapshot
+	content, err := os.Open(disk) // #nosec G304 G703 -- a checked path in a snapshot
 	if err != nil {
 		return err
 	}
@@ -382,7 +382,7 @@ func (s *server) pack(r *http.Request, archive *zip.Writer, past history, t targ
 }
 
 func add(archive *zip.Writer, disk, name string, modified time.Time) error {
-	content, err := os.Open(disk) // #nosec G304 -- a checked path in a snapshot
+	content, err := os.Open(disk) // #nosec G304 G703 -- a checked path in a snapshot
 	if err != nil {
 		return err
 	}
