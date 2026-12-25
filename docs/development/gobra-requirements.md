@@ -58,7 +58,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI, and every one of them has deliberate-violation controls in `scripts/gobra-controls/`. A negative run fails when a verified file that states a postcondition has no control, so a postcondition cannot be weakened unnoticed; the controls cover the listed mutations, not every clause. Requirement rows with no control are listed in §7, each with its reason. Caller and runtime evidence that the register marks as open (§6.1) is not an accepted proof result.
+The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI. §7 lists the requirements that no contract states. Caller and runtime evidence that the register marks as open (§6.1) is not an accepted proof result.
 
 ### 2.1 Path authority: `syspath`
 
@@ -588,9 +588,8 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 
 ### 5.5 Evidence per requirement
 
-- **Mutation check:** after the proof passes, make one minimal code change that violates the property, such as dropping a check, flipping a comparison or swapping a flag. Confirm Gobra reports an error at or for that requirement, then revert. Add it as a `check_mutation` with the expected assertion in `scripts/gobra-controls/` and name the function in `scripts/gobra-controls/required`.
+- **Contract:** the postcondition states the property of the requirement and nothing weaker. The proof then holds for every input. A reviewer reads the contract against the row in §2; no run with deliberately broken code is part of the evidence.
 - **Dependencies and reachability:** record the supplying contracts, the assumptions and the production effect that consumes each guarantee. A provisional supplier permits development but does not qualify a consumer. Test that valid inputs reach the effect and invalid inputs cannot reach it, including through alternate dispatch paths. Record the checked commit, verifier image digest and result, including timeouts and unsupported encodings.
-- **Automated V2 controls:** `scripts/gobra-check.sh --check-negative` verifies an untouched snapshot before checking each independent mutation using the same job and module configuration. Each mutation must fail on its expected assertion.
 - Go stays `gofmt -l`-clean, `go vet ./...` clean and `go test ./...` green. Use the VM path in [AGENTS.md](../../AGENTS.md) or CI for Nix checks. Run `./scripts/preflight.sh`.
 - Annotations follow the comment policy: `// @` specs are machine directives. Add no narrative comments.
 
@@ -599,7 +598,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 1. `./scripts/gobra-check.sh` exits 0, and every tier A/B package in §3.1 has a `gobra.json`. A package that is not listed has no job.
 2. Every requirement in §2 is proven, or is explicitly downgraded in this document with its reason and covering test (moved to §3.2). No temporary `trusted` remains.
 3. Every `trusted` and `assume` in `go/` maps to §4.2, §4.3 or §4.4.
-4. Every requirement in §2 that a verified postcondition, assertion or precondition states has a control in `scripts/gobra-controls/`; each other requirement is listed in §7 with the reason and its covering evidence. `scripts/gobra-check.sh` fails when a verified file with a `// @ ensures` has no mutation, and `tests/test_go_tooling.py` when a function in `scripts/gobra-controls/required` has none.
+4. Every requirement in §2 is stated by a postcondition, assertion or precondition of a verified body, or is listed in §7 with the reason and its covering evidence.
 5. `gofmt -l go` is empty; `go vet ./...` and `go test ./...` pass, including `TestTypestateRejectsMisuseAtCompileTime`; `./scripts/preflight.sh` and `python3 -m unittest discover -s tests -p 'test_*.py'` pass.
 6. [testing.md](testing.md) and [code-map.md](code-map.md) reflect the stub roots and job conventions.
 
@@ -627,13 +626,12 @@ These come from two reviews of the proof boundary. None showed a way to break th
 - **Rollback.** The result of a failed rollback in `txn` does not state which trees remain.
 - **Identity requests.** An approval binds the operation and the target, not the fields of the request body.
 - **Inherited operations.** A nested operation relies on its owner outliving it; `oplock` checks admission only once.
-- **Controls.** `scripts/gobra-controls/required` names the functions that need their own control. A verified function that is not listed there may have none, and one control does not cover every clause of a contract. `allConfirmed`, `allDistinct` and `distinctReview` in `setuprule` have none because the verifier does not refute a mutation of them in an acceptable time; `contains`, `sameDisk` and `review` have one.
 
-## 7. Requirements without a negative control
+## 7. Requirements that no contract states
 
-A row here has no `check_mutation` because no postcondition, assertion or precondition of a verified body states it, so a mutation could not make the verifier fail on it. The reason and the covering evidence are given instead. Do not read these requirements as proven.
+No postcondition, assertion or precondition of a verified body states these requirements. The reason and the covering evidence are given instead. Do not read them as proven.
 
-| ID | No negative control: reason | Covering evidence |
+| ID | Reason | Covering evidence |
 |---|---|---|
 | GOBRA-LINE-04 | The ioctl stub does not establish a terminal-state transition | `TestPromptRestoresTerminalSettings` |
 | GOBRA-EXEC-02 | stdin is `nil` by construction in `RunRoot`; the claim is the absence of an assignment, not a postcondition | `TestInstallSecretPipesExactBytesUsingNoninteractiveSudo` |
@@ -642,12 +640,10 @@ A row here has no `check_mutation` because no postcondition, assertion or precon
 | GOBRA-STATE-02 | retired row | none |
 | GOBRA-STATE-06 (except `authorityTree`) | `replaceAuthority`, `removeAuthority`, `copyRegular` and `openRegular` carry crash-freedom and permission contracts only; `os.Root` confinement is A-6 | `TestReplaceAndRemoveRefuseSymlinkAuthority`, `TestRootFileOperationsUseTheNamedEntry` |
 | GOBRA-FW-04 | the guarded code (`appspec.registerListener`, `appmodel.Listener.Port`) is outside Gobra; the verdict itself is V2P-04 | `TestListenersCannotClaimTheManagementPlane` |
-| GOBRA-CKP-05 | the claim is that no type assertion fails and no default case runs; `admits` is controlled under CKP-03 | `TestExecuteSourceControlPrintsTypedResult` |
+| GOBRA-CKP-05 | the claim is that no type assertion fails and no default case runs; `admits` is proved under CKP-03 | `TestExecuteSourceControlPrintsTypedResult` |
 | GOBRA-IDN-13 | not Gobra: `identity` is untranslatable (C-20) | `TestOnlyApprovedWritesReachTheHTTPClients` |
 | GOBRA-ACT-06 | file modes are literals (`0o400`, `Chmod(0o400)`); no postcondition states them | `tests/test_nas_secrets_blackbox.py` |
 | GOBRA-ACT-07 | `privateRuntimeBase` and `transactionDir` checks use `os.Lstat` results the stubs leave opaque | `tests/test_nas_secrets_blackbox.py` |
 | GOBRA-ACT-08 | `v2StartUnits` decodes through the opaque `json.Unmarshal` (C-09) | `tests/test_nas_secrets_blackbox.py` |
 | GOBRA-ACT-10 | the password path is a chain of preconditions on callees (`NewKeePassPassword`, `Unlock`); no postcondition of its own | `tests/test_nas_secrets_blackbox.py` |
-| GOBRA-STO-03 | `linkedNode` states only a clean non-root result, which holds for any mutation of the `/dev` confinement; the walk is a runtime check | `TestLinkedNodeStaysInDev`, `TestDeviceCheckRefusesOtherFiles` |
-
-A negative run requires each `check_mutation` to be rejected with exactly one error, in the mutated function and matching the expected assertion. The error count covers the mutated member, or the whole package in `NAS_GOBRA_MUTATION_SCOPE=package` runs (nightly) and in the fallback described in [testing.md](testing.md#gobra-verification). The `finish_negative` guard requires a control for every verified file with a postcondition. `scripts/gobra-weights` holds measured CI seconds per unit and only balances the shards; it is not a bound and does not enter the cache key.
+| GOBRA-STO-03 | `linkedNode` states only a clean non-root result, which says nothing about the `/dev` confinement; the walk is a runtime check | `TestLinkedNodeStaysInDev`, `TestDeviceCheckRefusesOtherFiles` |

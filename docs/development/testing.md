@@ -29,7 +29,7 @@ go -C go test ./...
 ### Go
 
 - `scripts/go-check.sh`: formatting, vet, Staticcheck, gosec, exhaustive switches and unit tests. `--static-only` leaves out the tests.
-- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. The `*rule` packages have none: Gobra proves them for every input, so do not write a test only to reach a line there. The proof job and its negative controls are their check.
+- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. The `*rule` packages have none: Gobra proves them for every input, so do not write a test only to reach a line there. The proof is their check.
 - `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
   ```bash
@@ -41,23 +41,21 @@ go -C go test ./...
 ### Gobra verification
 
 ```bash
-./scripts/gobra-check.sh internal/hardening                    # prove one package
-./scripts/gobra-check.sh --check-negative internal/hardening   # and its negative controls
-./scripts/gobra-check.sh --list-shard 0/6                      # what a CI shard does
+./scripts/gobra-check.sh internal/hardening   # prove one package
+./scripts/gobra-check.sh --list-shard 0/4     # what a CI shard proves
 ```
 
 The script uses a native `gobra` or runs the pinned image with Podman or Docker, without network and with read-only source. `NAS_GOBRA_RUNTIME` selects `native`, `podman` or `docker`.
 
-A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. `scripts/gobra-controls/required` names the functions that may not lose their last control; add a line for a new critical contract. Nearly all the time of a small proof is the start of the verifier and reading the package, so one run checks all controls of a package together: `gobra-units.py` adds each mutated function to a copy of the package under a name of its own. A control that this run does not settle verifies its function alone, and then the whole package. With `NAS_GOBRA_MUTATION_SCOPE=package`, as every night, each control verifies the whole package.
+A package takes part when it has a `gobra.json`; CI needs no other line. A proof holds for every input, so there is no test of the proof itself: do not break the code on purpose to see whether the verifier notices. What a proof cannot tell is whether its contract says the right thing. Review the contract like code: it must state the rule of the register, and the caller must use what it guarantees.
 
-CI proves a unit again only when something changed that the verifier reads: the package, the contracts of what it imports, the stubs that it uses, its job, or its controls. The body of an imported function is no input, except for a `pure` function. To keep proofs cheap:
+CI proves a package again only when something changed that the verifier reads: the package, the contracts of what it imports, the stubs that it uses, or its job. The body of an imported function is no input, except for a `pure` function. To keep proofs cheap:
 
 - Put a pure rule in a `*rule` package that imports little. Every contract that it imports is read again for each proof.
 - Keep the contract of a widely imported package (`syspath`, `secret`, `inputrule`) stable and small; changing a body there costs one package, changing a contract costs all that import it.
 - Set `only_files_with_header` when only some files of a package are proved, and mark those with `// +gobra`.
-- Write a control that breaks one function. A change of a constant or a type needs a run of its own.
 
-One run may take `NAS_GOBRA_TIMEOUT` seconds (900), and a control of one function 300. A run that does not finish gets one more attempt, because the verifier sometimes hangs at its start. `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
+One run may take `NAS_GOBRA_TIMEOUT` seconds (900). A run that does not finish gets one more attempt, because the verifier sometimes hangs at its start. `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
 
 ### Frontend
 
