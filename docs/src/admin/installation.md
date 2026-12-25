@@ -228,7 +228,7 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 `nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`:
 
 - `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
-- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` naming private files that exist at boot, by default in `/var/lib/nas-backup`) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
+- Backups are chosen deliberately: `nas.backup.enable = true`, with a repository outside the NAS added in Hangar after the setup, or `nas.zfsReplication.enable`. See [Backups](backups.md#set-up-the-backup).
 - Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
 - You know what the chosen [protection profile](protection.md) does not cover, above all the system disk.
 - If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.

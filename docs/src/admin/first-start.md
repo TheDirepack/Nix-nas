@@ -108,8 +108,8 @@ database's password. Setup also discards the temporary Authentik/PostgreSQL
 state and regenerates clean databases there; it never moves them onto ZFS.
 
 The KeePassXC database password is the only protection for the storage
-encryption key and every service secret, and the database is backed up by
-Restic. The wizard and setup backend therefore require at least 16 characters
+encryption key and every service secret, and the database is part of
+each backup. The wizard and setup backend therefore require at least 16 characters
 and at least 6 different characters, and reject a password equal to the
 administrator password. A passphrase of several unrelated words works well.
 The Storage step includes an explicit ZFS encryption toggle, enabled by

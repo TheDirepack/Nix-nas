@@ -186,7 +186,7 @@ Common scheduled work includes:
 - Sanoid snapshots;
 - ZFS scrub and trim;
 - Syncoid replication;
-- Restic backup and restore verification;
+- a backup with Hangar and the restore verification;
 - SMART monitoring of the disks;
 - identity reconciliation;
 - the daily check with `nas-doctor`;

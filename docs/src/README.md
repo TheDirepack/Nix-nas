@@ -31,7 +31,7 @@ Configure each thing where it is authoritative:
 - **Cockpit:** appliance status, reviewed host operations, service policies, and recovery entry points.
 - **NixOS:** installed software, listeners, units, sandboxes, and declarative defaults.
 - **KeePassXC + `nas-secrets`:** machine secrets and unlock material.
-- **ZFS/Sanoid/Syncoid/Restic:** storage state and the appropriate snapshot/replication/backup layer.
+- **ZFS/Sanoid/Syncoid/Hangar:** storage state and the appropriate snapshot/replication/backup layer.
 - **Telegraf + VictoriaMetrics + vmalert:** metrics collection, history, and alert evaluation.
 
 When unsure, use [Configuration and management map](admin/service-map.md) before creating duplicate configuration elsewhere.

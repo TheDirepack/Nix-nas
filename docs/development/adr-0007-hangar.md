@@ -1,0 +1,89 @@
+# ADR-0007: Hangar runs the backups
+
+## Status
+
+Accepted
+
+## Context
+
+The project had its own Restic job: a Nix service, options for the repository and
+its password, and a card in Cockpit. Everything except the start of a run needed a
+terminal and a rebuild. There was one repository, no view of the snapshots, no
+restore from the browser and no job for the files of the users.
+
+[Hangar](https://github.com/ismetozalp/hangar) is a Cockpit page and a Python runner
+for Restic under the Apache-2.0 licence. It has all of this, writes plain systemd
+units and keeps plain Restic repositories. It is a young project with one maintainer.
+
+## Decision
+
+**Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
+ship version 1.0.10 from `packages/hangar`, with the patches in
+`packages/hangar/patches`. Each patch stands alone, so that it can be offered
+upstream or become a commit of a fork. The build runs the unit and integration
+tests of upstream and of the patches. This is an exception to the rule that
+[upstream packages stay unmodified](dependencies.md#upstream-packages-stay-unmodified).
+
+**The NAS owns what surrounds a run**, in `modules/nas/config/backup.nix`:
+
+| Subject | Owner |
+|---|---|
+| Repositories, jobs, schedules, unit files in `/etc/hangar` | Hangar's page |
+| First copy of the job `nas` | Nix, once (`tmpfiles` type `C`) |
+| Terms of every job: unlocked NAS, lock, alert, stop | Nix, as a drop-in of `hangar-backup@` |
+| Data of a run | `nas-backup-tree`, called by the hooks of the job |
+| Secrets of the repositories | `nas-backup-secrets` |
+| Result of a run | `/var/lib/hangar/state`, written by the runner, read by `nas-backup-status` |
+| Restore verification | `nas-backup-restore-verify`; Hangar has no equal |
+
+ZFS snapshots and replication stay separate. They answer other failures.
+
+**Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
+read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
+directory, and a patch changes one constant of Hangar. Making the system directory
+writable was the alternative. It would let any program replace a unit of Nix, and
+each system switch would compare and stop units that it does not know. With the
+directory of its own, a switch leaves the jobs alone, and a unit there is started
+only after the unlock, because it is wanted by the protected target.
+
+**The job reads one prepared tree.** `/run/nas-backup/tree` shows the dumps, the
+snapshots and the state files read-only at their usual paths. The list of Hangar's
+job is therefore one directory that never changes, although the applications do.
+The tree is a unit of its own: when a job is killed, systemd still removes the
+snapshots and dumps.
+
+**Secrets come from a KeePass database through a file system.** Hangar and rclone
+want files. `nas-backup-secrets` shows `/etc/hangar/repos` and
+`/root/.config/rclone` with FUSE and stores each change in `NAS-backup.kdbx` before
+it answers. The key of that database is an entry of the main vault, which
+`nas-secrets activate` hands over as a systemd credential. The service never sees
+the main vault or its password. While the NAS is locked, an empty read-only tmpfs
+lies there. What the service admits is the proved rule `backuprule` (GOBRA-BKP-07).
+
+**Installation, update and recovery of Hangar are off.** Nix installs the tools.
+Patches remove the entry points and keep the code, so that merges from upstream stay
+easy.
+
+Rescue images with ReaR are disabled for now. If they are taken up later, start from
+ReaR with an adapter for NixOS and from rear/rear#3672, which adds ZFS data pools. A
+recovery must then never recreate a pool that survived: a pool that can be imported is
+imported and left out of the layout.
+
+## Consequences
+
+- An administrator adds a backup in the browser, to any place that Restic or rclone
+  can reach.
+- We maintain the patches. A new version of Hangar needs a rebase, its tests, and a
+  look at the unit text and the state file, which `backup.nix` and `backupstatus`
+  read.
+- The hooks of a job are commands of `root`, and the page needs `unsafe-eval` in its
+  content security policy. See [known risks](known-risks.md).
+- The runner is Python and runs as `root`. The admission of names and paths and the
+  construction of the commands in `hangar-run` are candidates for proved Go code.
+
+## How to replace Hangar
+
+The repositories are plain Restic. `restic` with the password from `NAS-backup.kdbx`
+opens them without any part of this project. A successor needs the drop-in, the
+hooks and a status reader for its records; the tree, the secrets and the restore
+verification do not depend on Hangar's page.

@@ -49,7 +49,7 @@ sudo NAS_LIVE_CONFIRM=SYNCOID_DRILL \
 
 ## Restic independent backup and restore
 
-The drill writes a marker under `NAS_RESTIC_SOURCE`, creates a new Restic snapshot, restores that exact snapshot to independent storage, and compares the marker.
+The drill writes a marker under `NAS_RESTIC_SOURCE`, creates a new Restic snapshot, restores that exact snapshot to independent storage, and compares the marker. On an unlocked NAS the password of a repository of Hangar is in `/etc/hangar/repos/ID.key`.
 
 ```bash
 sudo NAS_LIVE_CONFIRM=RESTIC_DRILL \

@@ -14,7 +14,7 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Application lifecycle, runtime, routes, listeners, resources and network policy | Managed Services V2 | **NAS Overview** / `nas-managed-services-control` | `/var/lib/nas-control/services/` |
 | Application capability object definitions | Managed Services V2 + Authentik | schema-driven service policy / Authentik | `application.<service>.<capability>` objects; assignments remain Authentik-owned |
 | ZFS pools/datasets | ZFS/Sanoid/Syncoid | Cockpit ZFS + CLI | ZFS metadata |
-| Boot/appliance backup | Restic | Cockpit action + native systemd timer | Restic repository |
+| Boot/appliance backup | Hangar with Restic | Hangar page in Cockpit + native systemd timer | Restic repository |
 | Metrics collection | Telegraf | Declarative Nix configuration | systemd runtime state |
 | Metrics history/query | VictoriaMetrics | `/victoriametrics/` | `/var/lib/victoriametrics` |
 | Dashboards | Grafana | `/metrics/` | `/var/lib/grafana/grafana.db` |
