@@ -51,9 +51,44 @@
         example = { vpn = { interface = "wg0"; management = [ "console" ]; }; };
         description = ''
           Networks beside the LAN, such as a VPN whose interface something else on this
-          system sets up. A Managed Services V2 application is reachable there only on the
-          routes and listeners that list the name of the network under `networks`.
+          system sets up. `nas.remoteAccess` adds the networks `tailscale` and `netbird`.
+          A Managed Services V2 application is reachable there only on the routes and
+          listeners that list the name of the network under `networks`.
         '';
+      };
+    };
+
+    remoteAccess = lib.mapAttrs (name: client: {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Connect the NAS to ${client.title} while it is unlocked. Store the key of the
+          NAS with `nas-secrets ${client.command}`. Nothing is open on the network until
+          an application or `nas.networking.overlays.${name}.management` names it.
+        '';
+      };
+      controlServer = lib.mkOption {
+        type = lib.types.strMatching "https?://[A-Za-z0-9.-]+(:[0-9]+)?";
+        default = client.server;
+        example = "https://vpn.example.net";
+        description = ''
+          ${client.owner} The NAS registers there once. To move it to another
+          server, follow the documentation. Use https outside your own network.
+        '';
+      };
+    }) {
+      tailscale = {
+        title = "a Tailscale network";
+        command = "set-tailscale-auth-key";
+        server = "https://controlplane.tailscale.com";
+        owner = "Address of the service of Tailscale, or of your own Headscale server.";
+      };
+      netbird = {
+        title = "a NetBird network";
+        command = "set-netbird-setup-key";
+        server = "https://api.netbird.io:443";
+        owner = "Address of the service of NetBird, or of your own NetBird server.";
       };
     };
 

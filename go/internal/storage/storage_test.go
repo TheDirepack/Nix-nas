@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
@@ -156,6 +157,18 @@ func TestSnapshots(t *testing.T) {
 	backend, _ = answering(Result{}, nil)
 	if names, err := backend.Snapshots("tank/nas"); err != nil || len(names) != 0 {
 		t.Errorf("%q, %v", names, err)
+	}
+}
+
+func TestNewestSnapshots(t *testing.T) {
+	backend, _ := answering(Result{Stdout: "200\ttank/nas@b c\n100\ttank/nas@a\n"}, nil)
+	found, err := backend.NewestSnapshots("tank/nas")
+	if want := []Snapshot{{"b c", time.Unix(200, 0)}, {"a", time.Unix(100, 0)}}; err != nil || !slices.Equal(found, want) {
+		t.Errorf("%v, %v", found, err)
+	}
+	backend, _ = answering(Result{Stdout: "200\ttank/other@b\n"}, nil)
+	if _, err := backend.NewestSnapshots("tank/nas"); !errors.Is(err, ErrAnswer) {
+		t.Error(err)
 	}
 }
 

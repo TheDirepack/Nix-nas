@@ -36,20 +36,23 @@ const (
 	CmdShowZFSKeyStdin
 	CmdShowAuthentikBootstrap
 	CmdSetCloudSyncConfig
+	CmdSetTailscaleAuthKey
+	CmdSetNetbirdSetupKey
 )
 
 // Usage is the historical usage line.
-const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap|set-cloud-sync-config}"
+const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap|set-cloud-sync-config|set-tailscale-auth-key|set-netbird-setup-key}"
 
 // ParseCommand maps argv[1].
 //
-// @ ensures ok ==> CmdInit <= c && c <= CmdSetCloudSyncConfig
+// @ ensures ok ==> CmdInit <= c && c <= CmdSetNetbirdSetupKey
 // @ ensures ok ==> name == "init" || name == "adopt-authentik-bootstrap-stdin" || name == "activate" ||
 // @ 	name == "activate-stdin" || name == "activate-stdin-report" || name == "activate-setup-stdin" || name == "status" ||
 // @ 	name == "stop" || name == "set-authentik-token" || name == "set-authentik-token-stdin" ||
 // @ 	name == "set-authentik-runtime-stdin" || name == "retire-authentik-bootstrap-stdin" || name == "check-authentik-token" ||
 // @ 	name == "show-ntfy-password" || name == "show-zfs-key" || name == "show-zfs-key-stdin" ||
-// @ 	name == "show-authentik-bootstrap" || name == "set-cloud-sync-config"
+// @ 	name == "show-authentik-bootstrap" || name == "set-cloud-sync-config" ||
+// @ 	name == "set-tailscale-auth-key" || name == "set-netbird-setup-key"
 // @ ensures !ok ==> c == 0
 // @ decreases
 func ParseCommand(name string) (c Command, ok bool) {
@@ -90,6 +93,10 @@ func ParseCommand(name string) (c Command, ok bool) {
 		return CmdShowAuthentikBootstrap, true
 	case "set-cloud-sync-config":
 		return CmdSetCloudSyncConfig, true
+	case "set-tailscale-auth-key":
+		return CmdSetTailscaleAuthKey, true
+	case "set-netbird-setup-key":
+		return CmdSetNetbirdSetupKey, true
 	}
 	return 0, false
 }
@@ -104,7 +111,7 @@ func (c Command) Coordinated() (res bool) {
 	switch c {
 	case CmdInit, CmdAdoptAuthentikBootstrapStdin, CmdActivate, CmdActivateStdin, CmdActivateSetupStdin, CmdStop,
 		CmdSetAuthentikToken, CmdSetAuthentikTokenStdin, CmdSetAuthentikRuntimeStdin, CmdRetireAuthentikBootstrapStdin,
-		CmdSetCloudSyncConfig:
+		CmdSetCloudSyncConfig, CmdSetTailscaleAuthKey, CmdSetNetbirdSetupKey:
 		return true
 	case CmdStatus, CmdCheckAuthentikToken, CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:
 		return false
@@ -140,7 +147,11 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 	case CmdSetAuthentikRuntimeStdin:
 		err = a.cmdSetRuntime(ctx)
 	case CmdSetCloudSyncConfig:
-		err = a.cmdSetCloudSyncConfig(ctx)
+		err = a.cmdStoreLine(ctx, keepass.CloudSyncConfig, cloudSyncLabel, "Output of base64 -w0 rclone.conf: ")
+	case CmdSetTailscaleAuthKey:
+		err = a.cmdStoreLine(ctx, keepass.TailscaleAuthKey, tailscaleLabel, "Tailscale auth key: ")
+	case CmdSetNetbirdSetupKey:
+		err = a.cmdStoreLine(ctx, keepass.NetbirdSetupKey, netbirdLabel, "NetBird setup key: ")
 	case CmdRetireAuthentikBootstrapStdin:
 		err = a.cmdRetire(ctx)
 	case CmdCheckAuthentikToken:
@@ -544,12 +555,12 @@ func (a *App) cmdSetToken(ctx context.Context, src PasswordSource) error {
 	return nil
 }
 
-// cmdSetCloudSyncConfig stores the rclone configuration as one line of base64
-// text, because an entry holds one line.
+// cmdStoreLine asks for a secret that another service issued to the operator and
+// stores it as the one line that an entry holds.
 //
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && e.Valid()
 // @ preserves a.StdinMem()
-func (a *App) cmdSetCloudSyncConfig(ctx context.Context) error {
+func (a *App) cmdStoreLine(ctx context.Context, e keepass.Entry, label, prompt string) error {
 	lock, s, err := a.locked(ctx, FromTerminal, true)
 	if err != nil {
 		return err
@@ -557,20 +568,20 @@ func (a *App) cmdSetCloudSyncConfig(ctx context.Context) error {
 	defer release(s, lock)
 	// @ unfold acc(a.Inv(), _)
 	// @ unfold a.StdinMem()
-	raw, err := a.In.Prompt("Output of base64 -w0 rclone.conf: ")
+	raw, err := a.In.Prompt(prompt)
 	// @ fold a.StdinMem()
 	defer raw.Destroy()
 	if err != nil {
-		return fail(ExitFailure, "Unable to read the rclone configuration.")
+		return fail(ExitFailure, "Unable to read the %s.", label)
 	}
-	config, err := secret.NewAtom(raw, cloudSyncLabel, 1, secret.MaxLineRunes)
+	line, err := secret.NewAtom(raw, label, 1, secret.MaxLineRunes)
 	if err != nil {
 		return formatFail(err)
 	}
-	if err := s.Store(ctx, keepass.CloudSyncConfig, config); err != nil {
+	if err := s.Store(ctx, e, line); err != nil {
 		return formatFail(err)
 	}
-	a.say("Cloud sync configuration stored. Run nas-secrets activate to stage it.")
+	a.say("The " + label + " is stored. Run nas-secrets activate to stage it.")
 	return nil
 }
 

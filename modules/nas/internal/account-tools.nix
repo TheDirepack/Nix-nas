@@ -31,6 +31,7 @@ let
     subPackages = [
       "cmd/nas-doctor"
       "cmd/nas-identity-sync"
+      "cmd/nas-lan-management"
       "cmd/nas-setup"
       "cmd/nas-state"
     ];
@@ -256,6 +257,7 @@ let
       "cmd/nas-backup-secrets"
       "cmd/nas-backup-status"
       "cmd/nas-cloud-sync"
+      "cmd/nas-old-versions"
       "cmd/nas-operation-run"
     ];
     # The database of the backup secrets is tested with the real program.

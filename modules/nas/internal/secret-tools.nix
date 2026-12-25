@@ -110,6 +110,8 @@ let
       zfsEncryption = cfg.zfsEncryption.enable;
       vaultwarden = cfg.vaultwarden.enable;
       cloudSync = cfg.cloudSync.tasks != { };
+      tailscale = cfg.remoteAccess.tailscale.enable;
+      netbird = cfg.remoteAccess.netbird.enable;
       backup = cfg.backup.enable;
     };
   });

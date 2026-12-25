@@ -13,6 +13,8 @@
     ./config/validation.nix
     ./config/install-readiness.nix
     ./config/network-firewall.nix
+    ./config/remote-access.nix
+    ./config/lan-management.nix
     ./config/host-platform.nix
     ./config/virtualization.nix
     ./config/identities.nix
@@ -25,6 +27,7 @@
     ./config/storage-monitoring.nix
     ./config/backup.nix
     ./config/cloud-sync.nix
+    ./config/old-versions.nix
     ./config/systemd-services.nix
     ./config/schedules.nix
     ./config/system.nix

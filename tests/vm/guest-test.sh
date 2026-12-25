@@ -1019,6 +1019,38 @@ done
 rm -f -- /tank/shares/users/alice/vm-{shared,private}.txt
 pass "share links work without a sign-in and stay within their files"
 
+# Older versions come from the snapshots, with the rules that CopyParty has now.
+shares_dataset="$(findmnt --noheadings --output SOURCE --target /tank/shares)"
+versions_page() {
+  curl --silent --show-error --max-time 60 --unix-socket /run/nas-old-versions/http.sock --get \
+    -H "Remote-User: $1" -H "Remote-Groups: $2" -H 'X-Forwarded-For: 192.0.2.33' \
+    --data-urlencode "path=$4" --data-urlencode at=vm-versions "http://localhost/versions/$3" "${@:5}"
+}
+install -d -m 2770 -o copyparty -g copyparty /tank/shares/vm-docs /tank/shares/vm-docs/deep
+printf 'first\n' >/tank/shares/vm-docs/deep/report.txt
+printf 'private\n' >/tank/shares/admin/vm-private.txt
+chown copyparty:copyparty /tank/shares/vm-docs/deep/report.txt /tank/shares/admin/vm-private.txt
+zfs snapshot "$shares_dataset@vm-versions"
+rm -rf -- /tank/shares/vm-docs /tank/shares/admin/vm-private.txt
+wait_active nas-old-versions.service
+versions_page alice application.copyparty.files "" "" | grep -F '>vm-docs/<' >/dev/null || fail "a deleted folder is missing in its snapshot"
+[[ "$(versions_page alice application.copyparty.files download vm-docs/deep/report.txt)" == first ]] ||
+  fail "a user cannot download a deleted file from a snapshot"
+versions_page alice application.copyparty.files zip vm-docs --output /tmp/vm-docs.zip
+[[ "$(python3 -c 'import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read("vm-docs/deep/report.txt").decode(), end="")' /tmp/vm-docs.zip)" == first ]] ||
+  fail "a user cannot download a deleted folder from a snapshot"
+[[ "$(versions_page alice application.copyparty.files download admin/vm-private.txt --output /dev/null --write-out '%{http_code}')" == 404 ]] ||
+  fail "a snapshot opens a file that CopyParty refuses"
+[[ "$(versions_page akadmin nas_admin download admin/vm-private.txt)" == private ]] || fail "an administrator cannot download from a snapshot"
+case "$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin' "https://$PUBLIC_HOST/versions/")" in
+  301|302|303|307|308) ;;
+  *) fail "the page with older versions does not ask for a sign-in" ;;
+esac
+# As Sanoid does, although the page has just looked into it.
+zfs destroy "$shares_dataset@vm-versions" || fail "a visited snapshot cannot be removed"
+rm -f /tmp/vm-docs.zip
+pass "users get deleted files and folders back from snapshots, but only what they may read now"
+
 # The Bitwarden apps start their sign-in without a browser session. The redirect
 # proves that Vaultwarden reached its Authentik provider over the public name.
 wait_oneshot_completed nas-vaultwarden-identity.service
@@ -1287,7 +1319,13 @@ store_cloud_sync_config() {
   printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$cloud_sync_config" | run_as_admin nas-secrets set-cloud-sync-config
 }
 retry_when_operation_busy /tmp/nas-cloud-sync-config.log store_cloud_sync_config || fail "the cloud sync configuration was not stored"
-retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with a cloud sync configuration failed"
+remote_access_test() { bash "$CONFIG_DIR/tests/vm/remote-access.sh" "$@" || fail "the VPN test failed in the step $1"; }
+remote_access_test servers
+{ read -r tailscale_key; read -r netbird_key; } < <(remote_access_test keys)
+store_vpn_key() { printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$2" | run_as_admin nas-secrets "$1"; }
+retry_when_operation_busy /tmp/nas-tailscale-key.log store_vpn_key set-tailscale-auth-key "$tailscale_key" || fail "the Tailscale key was not stored"
+retry_when_operation_busy /tmp/nas-netbird-key.log store_vpn_key set-netbird-setup-key "$netbird_key" || fail "the NetBird key was not stored"
+retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with the secrets of other services failed"
 bash "$cloud_sync_test" check || fail "a cloud sync task does not behave as documented"
 pass "cloud sync pushes, pulls, mirrors to an encrypted remote, and refuses a harmful mirror"
 
@@ -1570,7 +1608,7 @@ jq '.document
           "exposure": {"type": "path", "paths": ["/vm-oci-probe/"]},
           "proxy": {"stripPrefix": "/vm-oci-probe"},
           "auth": {"mode": "identity", "capability": "access"},
-          "networks": ["lan", "vm-net"]
+          "networks": ["lan", "vm-net", "tailscale", "netbird"]
         }
       }
     }
@@ -1579,7 +1617,7 @@ jq '.document
       "workload": {"kind": "daemon"},
       "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
       "listeners": {
-        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net"]},
+        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net", "tailscale", "netbird"]},
         "home": {"protocol": "tcp", "exposure": {"port": 18998}, "targetPort": 8080}
       },
       "routes": {
@@ -1647,8 +1685,24 @@ namespace_reaches() {
 ! namespace_reaches nas-home-test 10.250.0.1 18999 ||
   fail "an interface that nobody trusts reaches the published port of an application"
 firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+# A reload of firewalld forgets an interface that was added at run time. Those of
+# the NAS come back from NetworkManager; this one does not.
+home_reaches() {
+  local deadline=$((SECONDS + 20))
+  until namespace_reaches nas-home-test 10.250.0.1 "$1"; do
+    if ! firewall-cmd --zone="$trusted_zone" --query-interface=nhome-host >/dev/null; then
+      printf 'firewalld was reloaded and forgot the test interface\n' >&2
+      firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+    fi
+    ((SECONDS < deadline)) || return 1
+  done
+}
 for port in 18998 18999; do
-  namespace_reaches nas-home-test 10.250.0.1 "$port" || fail "the local network does not reach the published port $port"
+  home_reaches "$port" || {
+    { firewall-cmd --get-active-zones; nft list table inet nas-published; podman ps; ip route; ip neigh
+      journalctl -b -n 80 --no-pager -u firewalld -u NetworkManager -u 'nas-managed-services-*' -u nas-v2-vm-oci-twin; } >&2 || true
+    fail "the local network does not reach the published port $port"
+  }
 done
 ip netns exec nas-home-test python3 -m http.server --directory /var/empty 80 >/dev/null 2>&1 &
 home_server=$!
@@ -1699,6 +1753,10 @@ for path in /vm-oci-twin/ /cockpit/ /setup/api/first-start/resume; do
 done
 ip netns del nas-net-test
 pass "a network beside the LAN reaches only what names it"
+remote_access_test connected "$PUBLIC_HOST"
+pass "both VPNs connect and open only what names them, and the administration only where it is enabled"
+remote_access_test management "$PUBLIC_HOST" "$trusted_zone" "$(setup_administrator)"
+pass "the administration closes on the LAN and stays closed only after a login over the VPN"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;
@@ -2341,10 +2399,14 @@ wait_active nas-cockpit-sso.service
 [[ ! -e /run/nas-secrets ]] || fail "runtime secret tree survived nas-secrets stop"
 hangar_test locked
 hangar_test stopped
+remote_access_test locked
+pass "no VPN exists while the NAS is locked"
 
 retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
 hangar_test recovered
+remote_access_test recovered
+pass "both VPNs return with the unlock, and a removed device loses its access"
 wait_active copyparty.service
 wait_active authentik.service
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered

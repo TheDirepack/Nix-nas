@@ -3,7 +3,9 @@ package storage
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Mountpoint is where the backend mounts the volume.
@@ -24,6 +26,30 @@ func (b Backend) Snapshots(volume string) ([]string, error) {
 		return nil, err
 	}
 	return strings.Split(out, "\n"), nil
+}
+
+// Snapshot is a read-only copy of a volume.
+type Snapshot struct {
+	Name    string
+	Created time.Time
+}
+
+// NewestSnapshots lists the snapshots of exactly this volume, the newest first.
+func (b Backend) NewestSnapshots(volume string) ([]Snapshot, error) {
+	out, err := b.answer("zfs", "list", "-H", "-p", "-o", "creation,name", "-S", "creation", "-t", "snapshot", "-d", "1", volume)
+	if err != nil {
+		return nil, err
+	}
+	var found []Snapshot
+	for line := range strings.Lines(out) {
+		created, name, split := strings.Cut(strings.TrimSuffix(line, "\n"), "\t"+volume+"@")
+		seconds, err := strconv.ParseInt(created, 10, 64)
+		if !split || err != nil {
+			return nil, fmt.Errorf("%w: %q", ErrAnswer, line)
+		}
+		found = append(found, Snapshot{Name: name, Created: time.Unix(seconds, 0)})
+	}
+	return found, nil
 }
 
 // DestroySnapshot removes one snapshot. A snapshot that is already gone is a

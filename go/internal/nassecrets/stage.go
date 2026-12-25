@@ -33,7 +33,8 @@ pure func inTable(f staged) bool {
 		(f.dir == "zfs" && f.name == "dataset-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "backup" && f.name == "secrets-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "vaultwarden" && f.name == "environment" && f.owner == accRoot && f.group == accRoot) ||
-		(f.dir == "cloud-sync" && f.name == "rclone-config" && f.owner == accRoot && f.group == accRoot)
+		(f.dir == "cloud-sync" && f.name == "rclone-config" && f.owner == accRoot && f.group == accRoot) ||
+		(f.dir == "remote-access" && (f.name == "tailscale-auth-key" || f.name == "netbird-setup-key") && f.owner == accRoot && f.group == accRoot)
 }
 
 ghost
@@ -118,7 +119,7 @@ func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.
 func (v *activation) initStagingDirs(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
-	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync", "backup"}
+	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync", "remote-access", "backup"}
 	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
@@ -489,32 +490,38 @@ func (v *activation) prepareVaultwarden(ctx context.Context) error {
 	return v.stage("vaultwarden", "environment", env, accRoot, accRoot)
 }
 
-const cloudSyncLabel = "Cloud sync configuration"
+// The secrets that another service issued to the operator.
+const (
+	cloudSyncLabel = "cloud sync configuration"
+	tailscaleLabel = "Tailscale auth key"
+	netbirdLabel   = "NetBird setup key"
+)
 
-// prepareCloudSync stages the configuration that the operator stored. Without
-// a usable one the tasks refuse to run, but the NAS still unlocks.
+// prepareLine stages a secret that the operator stored with command. What needs
+// it refuses to run without a usable one, but the NAS still unlocks.
 //
-// @ requires ctx != nil
+// @ requires ctx != nil && e.Valid()
+// @ requires inTable(staged{dir: dir, name: name, owner: accRoot, group: accRoot})
+// @ requires name != "environment" && name != "ntfy-environment"
 // @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
-func (v *activation) prepareCloudSync(ctx context.Context) error {
-	raw, ok, err := v.optional(ctx, keepass.CloudSyncConfig)
+func (v *activation) prepareLine(ctx context.Context, e keepass.Entry, label, command, dir, name string) error {
+	raw, ok, err := v.optional(ctx, e)
 	if err != nil {
 		return err
 	}
 	// @ unfold acc(v.ro(), _)
 	if !ok {
-		v.a.warn("WARNING: No cloud sync configuration is stored. Run nas-secrets set-cloud-sync-config.")
+		v.a.warn("WARNING: No " + label + " is stored. Run nas-secrets " + command + ".")
 		return nil
 	}
 	// @ unfold acc(v.heldMem(), 1/8)
-	config, err := secret.NewAtom(raw, cloudSyncLabel, 1, secret.MaxLineRunes)
+	line, err := secret.NewAtom(raw, label, 1, secret.MaxLineRunes)
 	// @ fold acc(v.heldMem(), 1/8)
 	if err != nil {
-		v.a.warn("WARNING: The cloud sync configuration in KeePassXC is not one line of base64 text.")
+		v.a.warn("WARNING: The " + label + " in KeePassXC has characters that it cannot have. Run nas-secrets " + command + ".")
 		return nil
 	}
-	// @ assert reveal inTable(staged{dir: "cloud-sync", name: "rclone-config", owner: accRoot, group: accRoot})
-	return v.stage("cloud-sync", "rclone-config", config, accRoot, accRoot)
+	return v.stage(dir, name, line, accRoot, accRoot)
 }
 
 // @ requires ctx != nil
@@ -574,7 +581,20 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		}
 	}
 	if f.CloudSync {
-		if err := v.prepareCloudSync(ctx); err != nil {
+		// @ assert reveal inTable(staged{dir: "cloud-sync", name: "rclone-config", owner: accRoot, group: accRoot})
+		if err := v.prepareLine(ctx, keepass.CloudSyncConfig, cloudSyncLabel, "set-cloud-sync-config", "cloud-sync", "rclone-config"); err != nil {
+			return err
+		}
+	}
+	if f.Tailscale {
+		// @ assert reveal inTable(staged{dir: "remote-access", name: "tailscale-auth-key", owner: accRoot, group: accRoot})
+		if err := v.prepareLine(ctx, keepass.TailscaleAuthKey, tailscaleLabel, "set-tailscale-auth-key", "remote-access", "tailscale-auth-key"); err != nil {
+			return err
+		}
+	}
+	if f.Netbird {
+		// @ assert reveal inTable(staged{dir: "remote-access", name: "netbird-setup-key", owner: accRoot, group: accRoot})
+		if err := v.prepareLine(ctx, keepass.NetbirdSetupKey, netbirdLabel, "set-netbird-setup-key", "remote-access", "netbird-setup-key"); err != nil {
 			return err
 		}
 	}

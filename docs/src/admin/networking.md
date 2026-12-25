@@ -1,4 +1,4 @@
-# Networking and remote access
+# Networking
 
 NetworkManager owns runtime network profiles. firewalld owns mutable nftables policy. NixOS seeds the initial trusted-interface configuration, after which normal network changes can be made through Cockpit/NetworkManager without maintaining a second NAS-specific network database.
 
@@ -86,8 +86,9 @@ nas.networking.overlays.vpn = {
 };
 ```
 
-The NAS does not set up the VPN itself. The interface comes from something else
-on the system, and may appear later. Nothing is open on a new network. You
+For Tailscale and NetBird, use [`nas.remoteAccess`](remote-access.md) instead; it
+adds the network itself. The NAS does not set up any other VPN. Its interface comes
+from something else on the system, and may appear later. Nothing is open on a new network. You
 decide for each application where it can be reached:
 
 ```yaml
@@ -117,7 +118,9 @@ services:
   that are not open there.
 - `management` opens parts of the administration: `"ssh"` for port 22, and
   `"console"` for Cockpit and the monitoring pages. ntfy, NUT and mDNS stay at
-  home, and so does everything while the NAS is locked, except SSH.
+  home, and so does everything while the NAS is locked, except SSH. A network with
+  `"ssh"` can also [replace the LAN](remote-access.md#administer-the-nas-only-over-the-vpn)
+  for the administration.
 - An application that names a network that the NAS does not have is refused with
   `network-unknown`.
 - `nas.networking.overlays` needs the firewall of the NAS.

@@ -118,6 +118,25 @@ class LockedSiteTests(CaddyTestCase):
                 self.assertIn("form-action 'none'", response.getheader("Content-Security-Policy") or "")
 
 
+class FirstStartSiteTests(CaddyTestCase):
+    def test_cockpit_obeys_the_closure_of_the_lan(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stub = self.start_stub()
+        (port,) = free_ports(1)
+        site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
+        site = site.split("cat <<'EOCF'\n", 1)[1].split("\nEOCF", 1)[0]
+        self.start_caddy(appliance_site(site, port=port, auth_port=stub, backend_port=stub, root=root), [port])
+        response, _body = self.fetch("/cockpit/")
+        self.assertEqual(response.status, 200)
+        (root / "closed").touch()
+        self.stub_requests.clear()
+        for path in ("/cockpit", "/cockpit/", "/cockpit/socket", "/%63ockpit/"):
+            with self.subTest(path=path):
+                response, _body = self.fetch(path)
+                self.assertEqual(response.status, 403)
+        self.assertEqual(self.stub_requests, [])
+
+
 class LogTests(CaddyTestCase):
     def test_a_failed_request_leaves_no_credential_in_the_log(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))

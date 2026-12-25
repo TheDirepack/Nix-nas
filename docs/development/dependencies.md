@@ -77,6 +77,13 @@ its rootful mode has. Its default seccomp filter allows `chroot` only with
 
 The CopyParty flake is consumed as one reviewed upstream input and follows this repository's nixpkgs input. Nested lock nodes are not edited independently. A CopyParty update must include flake evaluation, closure builds, and the QEMU matrix.
 
+`internal/oldversions` reads two answers of CopyParty: the JSON listing `?ls` with
+`perms`, `dirs` and `files`, and the plain text of a 404, which differs between a
+missing path and a hidden one. The VM test finds a change of either; an unknown text
+hides the folder.
+
+`nas-copyparty-watch.service` waits for the line `Exception in thread up2k-rescan` in the journal. Before each update, check whether `init_indexes` still crashes without the volume flag `dbd`. If it does not, remove the unit.
+
 ## Restic repositories
 
 Hangar owns the repositories. Do not add a second setting for a destination.
@@ -98,6 +105,23 @@ rclone, which the VM test exercises:
   0 permits none; a negative number turns the limit off.
 - Without `--copy-links`, links are reported and skipped. CopyParty therefore
   runs with `reflink`, because its default for a duplicate is a link.
+
+## Tailscale and NetBird
+
+The clients come from nixpkgs with their own modules. `config/remote-access.nix`
+relies on this behaviour, which `tests/vm/remote-access.sh` checks against Headscale
+and a NetBird server inside the VM:
+
+- `tailscale up --auth-key file:PATH` reads the key from a file. The module puts the
+  content of `authKeyFile` on the command line, so that file holds only the path.
+- With the kernel implementation of WireGuard, NetBird inserts `accept` rules into
+  every input and forward chain that it finds, also into `inet nas-published`.
+  `NB_FORCE_USERSPACE_FIREWALL` needs `NB_WG_KERNEL_DISABLED`; then it touches input
+  chains only, where the owner flag protects those of firewalld.
+- NetBird asks firewalld to move its interface into the zone `trusted`. firewalld
+  refuses this for a user that is not root.
+- Both clients ask the router for a port mapping unless `TS_DISABLE_PORTMAPPER` and
+  `NB_DISABLE_NAT_MAPPER` are set.
 
 ## Updater runtime tools
 

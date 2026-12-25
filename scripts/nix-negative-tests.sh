@@ -72,6 +72,7 @@ valid_cases=(
   tests/nixos/valid/cloud-sync.nix
   tests/nixos/valid/existing-datasets.nix
   tests/nixos/valid/overlays.nix
+  tests/nixos/valid/remote-access.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

@@ -216,9 +216,13 @@ def transient_authentik_login_error(diagnostics: dict[str, Any]) -> bool:
         asset_prefix = urllib.parse.urlunsplit((location.scheme, location.netloc, "/identity/static/", "", ""))
         for entry in diagnostics.get("console", []):
             message = str(entry.get("message", ""))
-            # Chromium invalidates in-flight asset requests when its certificate
-            # verifier changes; a fresh navigation must still pass every gate.
-            if message.startswith(asset_prefix) and message.endswith("net::ERR_CERT_VERIFIER_CHANGED"):
+            # Chromium drops in-flight asset requests when its certificate verifier
+            # changes, shortly after its start, and names one of these errors. A
+            # server that is down has other names, and a fresh navigation must
+            # still pass every gate.
+            if message.startswith(asset_prefix) and message.endswith(
+                ("net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_FAILED")
+            ):
                 return True
     if urllib.parse.urlsplit(str(diagnostics.get("url", ""))).path != "/identity/if/flow/default-authentication-flow/":
         return False
@@ -707,13 +711,13 @@ def fetch_request(
 
 
 def delete_own_file(driver: webdriver.Chrome, path: str) -> dict[str, Any]:
-    # CopyParty can lose the reload that a new user causes. It then serves the
-    # volume of that user but refuses to delete there until its next scan
-    # (re-maxage, 300 seconds). Nine refusals in two minutes ban the address.
-    deadline = time.monotonic() + 330
+    # The indexing of CopyParty can crash when a user arrives, and it refuses to
+    # delete until nas-copyparty-watch.service has restarted it. Nine refusals in
+    # two minutes ban the address.
+    deadline = time.monotonic() + 120
     while True:
         deleted = fetch_request(driver, path, "DELETE")
-        if int(deleted.get("status", 0)) != 403 or time.monotonic() >= deadline:
+        if int(deleted.get("status", 0)) not in {403, 502, 503} or time.monotonic() >= deadline:
             return deleted
         print("CopyParty does not know the volume of the user for deletions yet", flush=True)
         time.sleep(30)

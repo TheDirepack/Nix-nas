@@ -271,6 +271,8 @@ class Appliance:
                         "zfsEncryption": True,
                         "vaultwarden": False,
                         "cloudSync": False,
+                        "tailscale": False,
+                        "netbird": False,
                         "backup": False,
                         **(features or {}),
                     },

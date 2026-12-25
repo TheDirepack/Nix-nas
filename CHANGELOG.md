@@ -81,6 +81,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).
+- The NAS can join a Tailscale, Headscale or NetBird network (`nas.remoteAccess`). It connects only while it is unlocked, and nothing is open there until an application or `management` names the network (#319).
+- `nas-lan-management close` closes SSH, Cockpit and the monitoring pages on the LAN, so that only a VPN and the console have them. The closure ends after ten minutes unless an administrator keeps it from a new SSH session over the VPN (#319).
 - `nas.networking.overlays` names networks beside the LAN, such as a VPN. An application is reachable there only on the routes and listeners that list the network under `networks`, and SSH and Cockpit only if `management` opens them (#327).
 - Setup can use a ZFS pool that TrueNAS or another system made. The wizard shows what the pool holds without writing to it and imports it without an upgrade. `nas.existingDatasets` shows its datasets in the share tree. The guide is `docs/src/admin/existing-pool.md` (#332).
 - Each release has an installer image for a USB stick. It asks a few questions and installs the NAS without editing Nix files, with UEFI or legacy BIOS. It erases only the disk whose serial number you type, refuses its own stick, disks in use and unsuitable disks, and asks a second time for a disk that belongs to a storage pool. The manual installation is still described (#322).
@@ -152,6 +155,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A new user could read and upload files but not delete them until CopyParty was restarted, because its indexing can crash when a user arrives. The NAS now notices the crash and restarts CopyParty.
+- The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.
 - The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.
 - The daily snapshot check first takes the snapshots that are due, and looks at the NAS dataset only. It sent an alert after a time off, and for months after a new application volume, which has no yearly snapshot yet.
 - Cockpit refuses a disabled account at the first request, not up to one minute later.

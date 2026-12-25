@@ -96,6 +96,14 @@ let
     @page_${name} path /${name} /${name}/*
     handle @page_${name} {
       route {
+        @page_${name}_closed {
+          not vars nas_beside_lan yes
+          file {
+            root ${args.lanManagementRuntime}
+            try_files /closed
+          }
+        }
+        respond @page_${name}_closed "The administration of this NAS is closed on this network." 403
         ${caddyForwardAuth}
         @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
         respond @page_${name}_denied 403

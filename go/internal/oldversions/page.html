@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{.Title}}</title>
+  <link rel="stylesheet" href="/versions/style.css">
+</head>
+<body>
+<main>
+  <nav aria-label="Folder"><ol>{{range .Parents}}<li><a href="{{.Link}}">{{.Name}}</a></li>{{end}}</ol></nav>
+  <h1>{{.Title}}</h1>
+{{- if eq .Kind "error"}}
+  <p role="alert">{{.Error}}</p>
+{{- else if eq .Kind "times"}}
+  <p>The NAS keeps read-only copies of the shares from certain times. Choose one to see this folder as it was. To bring a file back, download it and upload it to the shares again.</p>
+  <div class="panel">
+    {{if .Times}}<ul>{{range .Times}}<li><a href="{{.Link}}">{{.Name}}</a></li>{{end}}</ul>{{else}}<p>There is no copy yet.</p>{{end}}
+  </div>
+{{- else if eq .Kind "folder"}}
+  <p>This folder on <strong>{{date .Taken}}</strong>. <a href="{{.OtherTimes}}">Choose another time</a>{{if .Zip}} · <a href="{{.Zip}}">Download this folder as ZIP</a>{{end}}</p>
+  <div class="panel">
+    {{if .Rows}}{{template "rows" .}}{{else}}<p>There is nothing to show in this folder.</p>{{end}}
+  </div>
+{{- else}}
+  <p>Each version has the time of the last copy that holds it.</p>
+  <div class="panel">
+    {{template "rows" .}}
+  </div>
+{{- end}}
+</main>
+</body>
+</html>
+{{define "rows"}}<table>
+      <thead><tr><th scope="col">{{if eq .Kind "file"}}Copy{{else}}Name{{end}}</th><th scope="col">Compared with now</th><th scope="col">Size</th><th scope="col">Modified</th></tr></thead>
+      <tbody>{{range .Rows}}
+        <tr><td><a href="{{.Link}}">{{.Name}}{{if .Folder}}/{{end}}</a></td><td class="state">{{.State}}</td><td class="fixed">{{if not .Folder}}{{size .Size}}{{end}}</td><td class="fixed">{{date .Modified}}{{if .Versions}} · <a href="{{.Versions}}" aria-label="All versions of {{.Name}}">all versions</a>{{end}}</td></tr>{{end}}
+      </tbody>
+    </table>{{end}}

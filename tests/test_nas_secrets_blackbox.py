@@ -317,13 +317,39 @@ class CloudSyncTests(Base):
         self.assertEqual(staged.stat().st_mode & 0o777, 0o400)
 
     def test_a_missing_or_malformed_configuration_does_not_keep_the_nas_locked(self) -> None:
-        for value, warning in ((None, "No cloud sync configuration"), ("not one word", "not one line of base64")):
+        for value, warning in (
+            (None, "No cloud sync configuration"),
+            ("not one word", "characters that it cannot have"),
+        ):
             with self.subTest(value=value):
                 self.app.write_store(entries(**{"cloud-sync-rclone-config": value}))
                 result = self.app.run("activate-stdin")
                 self.assert_ok(result)
                 self.assertIn(warning, result.stderr)
                 self.assertFalse((self.app.secret_root / "cloud-sync/rclone-config").exists())
+
+
+class RemoteAccessTests(Base):
+    features = {"tailscale": True, "netbird": True}
+
+    def test_the_enrolment_keys_are_stored_and_staged_for_the_clients(self) -> None:
+        keys = {
+            "tailscale-auth-key": "hskey-auth-AbC_1-xyz",
+            "netbird-setup-key": "467EA428-57E1-48FE-80E7-25F84B34D1BF",
+        }
+        missing = self.app.run("activate-stdin")
+        self.assert_ok(missing)
+        for name, value in keys.items():
+            self.assertIn(f"Run nas-secrets set-{name}.", missing.stderr)
+            self.assertFalse((self.app.secret_root / "remote-access" / name).exists())
+            self.assert_ok(self.app.run(f"set-{name}", stdin=f"{KEEPASS}\n{value}\n"))
+        result = self.app.run("activate-stdin")
+        self.assert_ok(result)
+        for name, value in keys.items():
+            self.assertNotIn(value, result.stdout + result.stderr)
+            staged = self.app.secret_root / "remote-access" / name
+            self.assertEqual(staged.read_text(encoding="utf-8"), value)
+            self.assertEqual(staged.stat().st_mode & 0o777, 0o400)
 
 
 class PasswordInputTests(Base):
