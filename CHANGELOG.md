@@ -81,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).
 - The NAS can join a Tailscale, Headscale or NetBird network (`nas.remoteAccess`). It connects only while it is unlocked, and nothing is open there until an application or `management` names the network (#319).
 - `nas-lan-management close` closes SSH, Cockpit and the monitoring pages on the LAN, so that only a VPN and the console have them. The closure ends after ten minutes unless an administrator keeps it from a new SSH session over the VPN (#319).
 - `nas.networking.overlays` names networks beside the LAN, such as a VPN. An application is reachable there only on the routes and listeners that list the network under `networks`, and SSH and Cockpit only if `management` opens them (#327).

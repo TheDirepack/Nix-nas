@@ -1019,6 +1019,38 @@ done
 rm -f -- /tank/shares/users/alice/vm-{shared,private}.txt
 pass "share links work without a sign-in and stay within their files"
 
+# Older versions come from the snapshots, with the rules that CopyParty has now.
+shares_dataset="$(findmnt --noheadings --output SOURCE --target /tank/shares)"
+versions_page() {
+  curl --silent --show-error --max-time 60 --unix-socket /run/nas-old-versions/http.sock --get \
+    -H "Remote-User: $1" -H "Remote-Groups: $2" -H 'X-Forwarded-For: 192.0.2.33' \
+    --data-urlencode "path=$4" --data-urlencode at=vm-versions "http://localhost/versions/$3" "${@:5}"
+}
+install -d -m 2770 -o copyparty -g copyparty /tank/shares/vm-docs /tank/shares/vm-docs/deep
+printf 'first\n' >/tank/shares/vm-docs/deep/report.txt
+printf 'private\n' >/tank/shares/admin/vm-private.txt
+chown copyparty:copyparty /tank/shares/vm-docs/deep/report.txt /tank/shares/admin/vm-private.txt
+zfs snapshot "$shares_dataset@vm-versions"
+rm -rf -- /tank/shares/vm-docs /tank/shares/admin/vm-private.txt
+wait_active nas-old-versions.service
+versions_page alice application.copyparty.files "" "" | grep -F '>vm-docs/<' >/dev/null || fail "a deleted folder is missing in its snapshot"
+[[ "$(versions_page alice application.copyparty.files download vm-docs/deep/report.txt)" == first ]] ||
+  fail "a user cannot download a deleted file from a snapshot"
+versions_page alice application.copyparty.files zip vm-docs --output /tmp/vm-docs.zip
+[[ "$(python3 -c 'import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read("vm-docs/deep/report.txt").decode(), end="")' /tmp/vm-docs.zip)" == first ]] ||
+  fail "a user cannot download a deleted folder from a snapshot"
+[[ "$(versions_page alice application.copyparty.files download admin/vm-private.txt --output /dev/null --write-out '%{http_code}')" == 404 ]] ||
+  fail "a snapshot opens a file that CopyParty refuses"
+[[ "$(versions_page akadmin nas_admin download admin/vm-private.txt)" == private ]] || fail "an administrator cannot download from a snapshot"
+case "$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin' "https://$PUBLIC_HOST/versions/")" in
+  301|302|303|307|308) ;;
+  *) fail "the page with older versions does not ask for a sign-in" ;;
+esac
+# As Sanoid does, although the page has just looked into it.
+zfs destroy "$shares_dataset@vm-versions" || fail "a visited snapshot cannot be removed"
+rm -f /tmp/vm-docs.zip
+pass "users get deleted files and folders back from snapshots, but only what they may read now"
+
 # The Bitwarden apps start their sign-in without a browser session. The redirect
 # proves that Vaultwarden reached its Authentik provider over the public name.
 wait_oneshot_completed nas-vaultwarden-identity.service

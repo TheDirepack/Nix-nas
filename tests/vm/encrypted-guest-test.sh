@@ -461,6 +461,11 @@ pass "ZFS command contention leaves the running stack and recovery output intact
 
 log "Lock the dataset and prove reactivation restores it"
 wait_reconciliation_idle
+# A visited snapshot is a mount of its own, which must not keep the dataset open.
+zfs snapshot tank/nas@vm-visited
+curl --silent --show-error --fail --max-time 60 --unix-socket /run/nas-old-versions/http.sock --output /dev/null \
+  -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin' 'http://localhost/versions/?at=vm-visited'
+findmnt --types zfs --noheadings --output SOURCE | grep -Fx 'tank/nas@vm-visited' >/dev/null || fail "the snapshot was not visited"
 retry_on_operation_busy run_as_admin nas-zfs-lock
 wait_inactive nas-protected-services.target
 wait_inactive nas-managed-services-dirty.path

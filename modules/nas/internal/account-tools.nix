@@ -257,6 +257,7 @@ let
       "cmd/nas-backup-secrets"
       "cmd/nas-backup-status"
       "cmd/nas-cloud-sync"
+      "cmd/nas-old-versions"
       "cmd/nas-operation-run"
     ];
     # The database of the backup secrets is tested with the real program.

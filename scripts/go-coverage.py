@@ -103,6 +103,7 @@ FLOORS = {
     "internal/nasstate": 70.0,
     "internal/nativetool": 93.0,
     "internal/nmstate": 83.0,
+    "internal/oldversions": 80.0,
     "internal/opjournal": 85.0,
     "internal/oplock": 78.0,
     "internal/osupdate": 88.0,

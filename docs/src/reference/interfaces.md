@@ -15,6 +15,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/shares/` | `application.copyparty.files` or admin | CopyParty file browser and native share operations. |
 | `/shares/admin/copyparty-config/` | `nas_admin` | Authoritative mutable CopyParty configuration. |
 | `/shares/s/…` | Share recipient | CopyParty native token/password share links; authorization is controlled by CopyParty. |
+| `/versions/` | `application.copyparty.files` or admin | Older versions of files from the snapshots, read-only and with CopyParty's present access rules. |
 | `/shares/dav/` | `application.copyparty.webdav` | CopyParty WebDAV endpoint. `/shares/dav/admin` needs `application.copyparty.admin` or `nas_admin` instead. |
 | `/syncthing/` | `application.syncthing.admin` or `nas_admin` | Global upstream Syncthing UI. |
 | `/vault/` | `application.vaultwarden.access` | Vaultwarden web vault. The paths of the Bitwarden apps (`/vault/api`, `/vault/attachments`, `/vault/identity`, `/vault/icons`, `/vault/notifications`) are authenticated by Vaultwarden itself. |

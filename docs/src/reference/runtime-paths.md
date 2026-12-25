@@ -24,6 +24,7 @@
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
 | `<zfsRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
+| `/run/nas-old-versions/http.sock` | Socket of the page with previous versions, for Caddy | Runtime only |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |

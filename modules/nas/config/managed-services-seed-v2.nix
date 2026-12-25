@@ -8,7 +8,7 @@ let
   desiredPath = "/var/lib/nas-control/services";
   schemaPath = "/etc/nas-control/managed-services-v3.schema.json";
   platformPath = "/etc/nas-control/platform-capabilities.json";
-  inherit (nasInternal) syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort;
+  inherit (nasInternal) oldVersionsSocket syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort;
 
   daemon = unit: name: {
     inherit name;
@@ -55,7 +55,13 @@ let
         };
       };
       routes = lib.mapAttrs (_: route: route // { target = copypartyTarget; })
-        (lib.importJSON ../../../services/nas_policy/copyparty-routes.json);
+        (lib.importJSON ../../../services/nas_policy/copyparty-routes.json)
+        # Older versions of the same files, for the same users.
+        // {
+          versions = (pathRoute [ "/versions" ] { type = "unix-http"; socket = oldVersionsSocket; } (identity "files")) // {
+            portal = portal "Previous versions" "Files" "history" 15;
+          };
+        };
     };
   }
   // lib.optionalAttrs cfg.syncthing.enable {

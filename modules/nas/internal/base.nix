@@ -155,6 +155,7 @@ let
   # nas-lan-management keeps the file "closed" here while the administration is
   # closed on the LAN. Must match go/internal/lanmanagement.
   lanManagementRuntime = "/run/nas-lan-management";
+  oldVersionsSocket = "/run/nas-old-versions/http.sock";
   gpuVendors = cfg.hardware.gpuVendors;
   hasIntelGpu = lib.elem "intel" gpuVendors;
   hasAmdGpu = lib.elem "amd" gpuVendors;
@@ -177,7 +178,7 @@ in
     caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
     shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
-    lanManagementRuntime
+    lanManagementRuntime oldVersionsSocket
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
     observabilityUidCollisions observabilityGidCollisions managementPorts

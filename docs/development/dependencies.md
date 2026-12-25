@@ -77,6 +77,11 @@ its rootful mode has. Its default seccomp filter allows `chroot` only with
 
 The CopyParty flake is consumed as one reviewed upstream input and follows this repository's nixpkgs input. Nested lock nodes are not edited independently. A CopyParty update must include flake evaluation, closure builds, and the QEMU matrix.
 
+`internal/oldversions` reads two answers of CopyParty: the JSON listing `?ls` with
+`perms`, `dirs` and `files`, and the plain text of a 404, which differs between a
+missing path and a hidden one. The VM test finds a change of either; an unknown text
+hides the folder.
+
 ## Restic repositories
 
 Hangar owns the repositories. Do not add a second setting for a destination.

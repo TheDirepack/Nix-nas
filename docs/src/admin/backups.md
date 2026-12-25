@@ -10,7 +10,7 @@ The appliance uses separate tools for separate recovery jobs. Do not treat a sam
 
 ## ZFS snapshots and replication
 
-Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
+Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions). Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
 
 ```nix
 nas.zfsReplication = {

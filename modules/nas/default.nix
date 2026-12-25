@@ -27,6 +27,7 @@
     ./config/storage-monitoring.nix
     ./config/backup.nix
     ./config/cloud-sync.nix
+    ./config/old-versions.nix
     ./config/systemd-services.nix
     ./config/schedules.nix
     ./config/system.nix

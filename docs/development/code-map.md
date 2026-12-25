@@ -17,6 +17,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Storage, snapshots, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix` |
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
 | Cloud sync | `config/cloud-sync.nix` |
+| Page with previous versions | `config/old-versions.nix` |
 | Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
 | Vaultwarden sign-in | `config/vaultwarden-identity.nix` |
 | Packages of the commands | `internal/*-tools.nix` |
@@ -42,6 +43,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-backup-secrets` | `backuprule`, `keepass` | File system for the secrets of Hangar and rclone, kept in a KeePass database |
 | `nas-lan-management` | `lanmanagement`, `firewallrule` | Closes and opens SSH and the administration pages on the LAN |
 | `nas-cloud-sync` | `cloudsync` | One cloud sync task with rclone, and the record of its result |
+| `nas-old-versions` | `oldversions`, `storage` | The page `/versions/` with older versions of files from snapshots |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
