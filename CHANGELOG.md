@@ -75,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An application does not start with a missing or empty credential. The status, Cockpit and `nas-doctor` name the credential and the next step, never the value (#143).
+- `nas-managed-services-control restore-data` puts the data of a backup in use beside the present data, and `review-data` compares it with the running version first. Each backup records which image wrote the data; data of another or an unknown version needs `--accept-mismatch`. After an interruption the NAS says which data the application uses (#143).
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
 - `nas-update` records each step. After a power cut or a failed rollback it says what runs and what to do; `nas-update --acknowledge-recovery` closes such an update (#382).
 - Releases have a software bill of materials (SBOM) and signed attestations (#366).
