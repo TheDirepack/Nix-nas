@@ -40,6 +40,9 @@ stdenvNoCC.mkDerivation (final: {
     export HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1
     node tests/smoke.mjs
     patchShebangs libexec
+    # The build has no /usr/bin/env, which the restic stub of this test names.
+    substituteInPlace tests/integration/hangar-run-sizeguard.test.js \
+      --replace-fail "#!/usr/bin/env python3" "#!$(command -v python3)"
     node --test tests/unit/*.test.js
     node --test tests/integration/hangar-run*.test.js
     runHook postCheck
