@@ -334,8 +334,8 @@ in
                 details = false;
                 timeout = "5s";
               }
-            ] ++ lib.optional (backupTimers != [ ]) {
-              pattern = lib.concatStringsSep " " backupTimers;
+            ] ++ lib.optional (scheduleTimers != [ ]) {
+              pattern = lib.concatStringsSep " " scheduleTimers;
               unittype = "timer";
               scope = "system";
               timeout = "5s";

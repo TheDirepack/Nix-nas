@@ -77,9 +77,9 @@ func Limit(target, maxDelete, maxPercent int) (res int) {
 	if target < 0 || target > maxFiles || maxDelete < 0 || maxPercent < 0 || maxPercent > 100 {
 		return 0
 	}
-	share := target * maxPercent / 100
-	if share < maxDelete {
-		return share
+	part := target * maxPercent / 100
+	if part < maxDelete {
+		return part
 	}
 	return maxDelete
 }

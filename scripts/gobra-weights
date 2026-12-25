@@ -6,6 +6,7 @@ baseline cmd/nas-zfs 96
 baseline internal/applyrule 12
 baseline internal/backuprule 9
 baseline internal/claimrule 23
+baseline internal/cloudsyncrule 15
 baseline internal/cmdexec 390
 baseline internal/cockpitapi 12
 baseline internal/config 52
@@ -45,6 +46,7 @@ negative cmd/nas-zfs 300
 negative internal/applyrule 303
 negative internal/backuprule 110
 negative internal/claimrule 298
+negative internal/cloudsyncrule 95
 negative internal/cmdexec 120
 negative internal/cockpitapi 45
 negative internal/config 121
