@@ -22,6 +22,7 @@
 | `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx` | KeePass database with these secrets | Backup, and your notes outside the NAS |
 | `/var/lib/hangar/state` | Results of the last backups | Not needed |
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
+| `<zfsRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |

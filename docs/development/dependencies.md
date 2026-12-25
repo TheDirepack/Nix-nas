@@ -99,6 +99,23 @@ rclone, which the VM test exercises:
 - Without `--copy-links`, links are reported and skipped. CopyParty therefore
   runs with `reflink`, because its default for a duplicate is a link.
 
+## Tailscale and NetBird
+
+The clients come from nixpkgs with their own modules. `config/remote-access.nix`
+relies on this behaviour, which `tests/vm/remote-access.sh` checks against Headscale
+and a NetBird server inside the VM:
+
+- `tailscale up --auth-key file:PATH` reads the key from a file. The module puts the
+  content of `authKeyFile` on the command line, so that file holds only the path.
+- With the kernel implementation of WireGuard, NetBird inserts `accept` rules into
+  every input and forward chain that it finds, also into `inet nas-published`.
+  `NB_FORCE_USERSPACE_FIREWALL` needs `NB_WG_KERNEL_DISABLED`; then it touches input
+  chains only, where the owner flag protects those of firewalld.
+- NetBird asks firewalld to move its interface into the zone `trusted`. firewalld
+  refuses this for a user that is not root.
+- Both clients ask the router for a port mapping unless `TS_DISABLE_PORTMAPPER` and
+  `NB_DISABLE_NAT_MAPPER` are set.
+
 ## Updater runtime tools
 
 `nas-update` declares its deployment tools in `maintenance-tools.nix` through

@@ -81,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The NAS can join a Tailscale, Headscale or NetBird network (`nas.remoteAccess`). It connects only while it is unlocked, and nothing is open there until an application or `management` names the network (#319).
 - `nas.networking.overlays` names networks beside the LAN, such as a VPN. An application is reachable there only on the routes and listeners that list the network under `networks`, and SSH and Cockpit only if `management` opens them (#327).
 - Setup can use a ZFS pool that TrueNAS or another system made. The wizard shows what the pool holds without writing to it and imports it without an upgrade. `nas.existingDatasets` shows its datasets in the share tree. The guide is `docs/src/admin/existing-pool.md` (#332).
 - Each release has an installer image for a USB stick. It asks a few questions and installs the NAS without editing Nix files, with UEFI or legacy BIOS. It erases only the disk whose serial number you type, refuses its own stick, disks in use and unsuitable disks, and asks a second time for a disk that belongs to a storage pool. The manual installation is still described (#322).

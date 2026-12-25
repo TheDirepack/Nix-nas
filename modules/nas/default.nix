@@ -13,6 +13,7 @@
     ./config/validation.nix
     ./config/install-readiness.nix
     ./config/network-firewall.nix
+    ./config/remote-access.nix
     ./config/host-platform.nix
     ./config/virtualization.nix
     ./config/identities.nix

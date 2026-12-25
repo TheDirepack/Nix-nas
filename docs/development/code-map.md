@@ -12,6 +12,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | V2: seed, reconcile, generations, networks, backup | `config/managed-services*.nix`, `internal/v2-tools.nix`, `internal/v2-ports.nix` |
 | Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-select.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
+| Clients of Tailscale and NetBird | `config/remote-access.nix` |
 | Storage, snapshots, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix` |
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
 | Cloud sync | `config/cloud-sync.nix` |

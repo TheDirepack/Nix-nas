@@ -27,6 +27,13 @@ let
   testOciImageV1 = testOciImage "v1" "nas-v2-oci-v1";
   testOciImageV2 = testOciImage "v2" "nas-v2-oci-v2";
 
+  # For the control servers of tests/vm/remote-access.sh.
+  vpnTls = pkgs.runCommand "nas-vm-vpn-tls" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+    mkdir $out
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+      -subj "/CN=NAS VM test" -addext "subjectAltName=IP:10.252.0.2" -keyout $out/key.pem -out $out/cert.pem
+  '';
+
   guestTestSource = builtins.readFile ../vm/guest-test.sh;
 
   guestTest = pkgs.writeShellApplication {
@@ -222,6 +229,11 @@ in
     };
     # guest-test.sh makes the interface of this network.
     networking.overlays.vm-net.interface = "nasnet0";
+    remoteAccess = {
+      tailscale = { enable = true; controlServer = "https://10.252.0.2:8085"; };
+      netbird = { enable = true; controlServer = "https://10.252.0.2:8443"; };
+    };
+    networking.overlays.netbird.management = [ "ssh" "console" ];
     # The encrypted guest test makes this dataset as another system would.
     existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };
     virtualization.enable = lib.mkForce false;
@@ -245,9 +257,13 @@ in
     pkgs.parted
     pkgs.e2fsprogs
     pkgs.expect
+    pkgs.headscale
+    pkgs.netbird-combined
     pkgs.python3
   ];
+  security.pki.certificateFiles = [ "${vpnTls}/cert.pem" ];
   environment.etc = {
+    "nas-test/vpn-tls".source = vpnTls;
     "nas-test/oci-vm-probe-v1.tar".source = testOciImageV1;
     "nas-test/oci-vm-probe-v2.tar".source = testOciImageV2;
     "nas-test/hangar".source = pkgs.runCommand "nas-vm-hangar-fixture" { nativeBuildInputs = [ pkgs.nodejs ]; } ''

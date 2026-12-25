@@ -1287,7 +1287,13 @@ store_cloud_sync_config() {
   printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$cloud_sync_config" | run_as_admin nas-secrets set-cloud-sync-config
 }
 retry_when_operation_busy /tmp/nas-cloud-sync-config.log store_cloud_sync_config || fail "the cloud sync configuration was not stored"
-retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with a cloud sync configuration failed"
+remote_access_test() { bash "$CONFIG_DIR/tests/vm/remote-access.sh" "$@" || fail "the VPN test failed in the step $1"; }
+remote_access_test servers
+{ read -r tailscale_key; read -r netbird_key; } < <(remote_access_test keys)
+store_vpn_key() { printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$2" | run_as_admin nas-secrets "$1"; }
+retry_when_operation_busy /tmp/nas-tailscale-key.log store_vpn_key set-tailscale-auth-key "$tailscale_key" || fail "the Tailscale key was not stored"
+retry_when_operation_busy /tmp/nas-netbird-key.log store_vpn_key set-netbird-setup-key "$netbird_key" || fail "the NetBird key was not stored"
+retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with the secrets of other services failed"
 bash "$cloud_sync_test" check || fail "a cloud sync task does not behave as documented"
 pass "cloud sync pushes, pulls, mirrors to an encrypted remote, and refuses a harmful mirror"
 
@@ -1570,7 +1576,7 @@ jq '.document
           "exposure": {"type": "path", "paths": ["/vm-oci-probe/"]},
           "proxy": {"stripPrefix": "/vm-oci-probe"},
           "auth": {"mode": "identity", "capability": "access"},
-          "networks": ["lan", "vm-net"]
+          "networks": ["lan", "vm-net", "tailscale", "netbird"]
         }
       }
     }
@@ -1579,7 +1585,7 @@ jq '.document
       "workload": {"kind": "daemon"},
       "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
       "listeners": {
-        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net"]},
+        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net", "tailscale", "netbird"]},
         "home": {"protocol": "tcp", "exposure": {"port": 18998}, "targetPort": 8080}
       },
       "routes": {
@@ -1699,6 +1705,8 @@ for path in /vm-oci-twin/ /cockpit/ /setup/api/first-start/resume; do
 done
 ip netns del nas-net-test
 pass "a network beside the LAN reaches only what names it"
+remote_access_test connected "$PUBLIC_HOST"
+pass "both VPNs connect and open only what names them, and the administration only where it is enabled"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;
@@ -2341,10 +2349,14 @@ wait_active nas-cockpit-sso.service
 [[ ! -e /run/nas-secrets ]] || fail "runtime secret tree survived nas-secrets stop"
 hangar_test locked
 hangar_test stopped
+remote_access_test locked
+pass "no VPN exists while the NAS is locked"
 
 retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
 hangar_test recovered
+remote_access_test recovered
+pass "both VPNs return with the unlock, and a removed device loses its access"
 wait_active copyparty.service
 wait_active authentik.service
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered

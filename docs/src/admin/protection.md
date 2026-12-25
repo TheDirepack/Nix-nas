@@ -72,6 +72,7 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | `nut-webgui-server-key` | The UPS page | New entry | Its sessions end |
 | `vaultwarden-oidc-client-secret` | Vaultwarden and Authentik | New entry | None after the activation |
 | `cloud-sync-rclone-config` | [Cloud sync](cloud-sync.md) | `sudo nas-secrets set-cloud-sync-config` | Tasks refuse to run while it is missing. Revoke the old keys at the provider. |
+| `tailscale-auth-key`, `netbird-setup-key` | [Remote access](remote-access.md), once, to register the NAS | `sudo nas-secrets set-tailscale-auth-key` or `set-netbird-setup-key` | None while the NAS is registered. Revoke the old key at the control server. |
 | `vaultwarden-admin` | The administration page of Vaultwarden | New entry | None; the NAS passes on only a hash |
 
 ### Credentials on the system disk

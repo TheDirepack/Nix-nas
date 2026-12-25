@@ -1,4 +1,4 @@
-# Networking and remote access
+# Networking
 
 NetworkManager owns runtime network profiles. firewalld owns mutable nftables policy. NixOS seeds the initial trusted-interface configuration, after which normal network changes can be made through Cockpit/NetworkManager without maintaining a second NAS-specific network database.
 
@@ -86,8 +86,9 @@ nas.networking.overlays.vpn = {
 };
 ```
 
-The NAS does not set up the VPN itself. The interface comes from something else
-on the system, and may appear later. Nothing is open on a new network. You
+For Tailscale and NetBird, use [`nas.remoteAccess`](remote-access.md) instead; it
+adds the network itself. The NAS does not set up any other VPN. Its interface comes
+from something else on the system, and may appear later. Nothing is open on a new network. You
 decide for each application where it can be reached:
 
 ```yaml
