@@ -2,7 +2,8 @@
 # The VPN clients of the NAS against control servers of their own, so that no
 # outside service is needed. A network namespace holds both servers and one
 # other device of each VPN.
-# usage: remote-access.sh servers | keys | connected ORIGIN | locked | recovered
+# usage: remote-access.sh servers | keys | connected ORIGIN | management ORIGIN ZONE ADMINISTRATOR |
+#   locked | recovered
 #
 # In the test configuration only NetBird has the management of the NAS. Both VPNs
 # are named by the application vm-oci-probe.
@@ -59,6 +60,10 @@ reaches() {
 location() {
   within curl --silent --show-error --cacert /run/nas-caddy-ca/ca-bundle.crt --max-time 20 --output /dev/null \
     --write-out '%{redirect_url}' --resolve "$1:443:$2" "https://$1$3"
+}
+code() {
+  within curl --silent --show-error --cacert /run/nas-caddy-ca/ca-bundle.crt --max-time 20 --output /dev/null \
+    --write-out '%{http_code}' --resolve "$1:443:$2" "https://$1$3"
 }
 
 # Works without an application on the network.
@@ -193,6 +198,47 @@ connected)
     ! journalctl -b --no-pager -o cat | grep -F -- "$(<"$work/$key")" >/dev/null || fail "a key is in the journal"
   done
   { address tailscale0; address wt0; } >"$work/addresses"
+  ;;
+management)
+  # The administration only over the VPN that has it. The namespace is a device of
+  # the LAN here as well.
+  host=${2:?missing host} zone=${3:?missing zone} administrator=${4:?missing administrator}
+  lan=10.252.0.1
+  vpn=$(address wt0)
+  home=$(getent passwd "$administrator" | cut -d: -f6)
+  ssh-keygen -q -t ed25519 -N '' -f "$work/ssh-key"
+  install -d -m 0700 -o "$administrator" -g "$(id -g "$administrator")" "$home/.ssh"
+  install -m 0600 -o "$administrator" -g "$(id -g "$administrator")" "$work/ssh-key.pub" "$home/.ssh/authorized_keys"
+  firewall-cmd --zone="$zone" --add-interface=nvpn-host >/dev/null
+  open_on_lan() { reaches "$lan" 22 && [[ "$(code "$host" "$lan" /cockpit/)" != 403 ]]; }
+  closed_on_lan() {
+    ! reaches "$lan" 22 || fail "SSH is open on the LAN"
+    [[ "$(code "$host" "$lan" /cockpit/)" == 403 ]] || fail "Cockpit is open on the LAN"
+    [[ "$(location "$host" "$lan" /)" == "https://$host/identity/"* ]] || fail "the closure reaches the start page"
+    reaches "$vpn" 22 || fail "the closure reaches SSH on the VPN"
+    [[ "$(code "$host" "$vpn" /cockpit/)" != 403 ]] || fail "the closure reaches Cockpit on the VPN"
+  }
+
+  open_on_lan || fail "the administration is closed on the LAN from the start"
+  nas-lan-management close
+  closed_on_lan
+  systemctl is-active --quiet nas-lan-management.timer || fail "nothing ends the closure"
+  ! nas-lan-management keep || fail "the closure was kept without a session over the VPN"
+  # What the timer starts.
+  systemctl start nas-lan-management.service
+  open_on_lan || fail "a closure that nobody kept did not end"
+
+  nas-lan-management close
+  within ssh -i "$work/ssh-key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    "$administrator@$vpn" /run/wrappers/bin/sudo -S -p "''" /run/current-system/sw/bin/nas-lan-management keep \
+    </var/lib/nas-test/setup/nasadmin.password || fail "a session over the VPN cannot keep the closure"
+  ! systemctl is-active --quiet nas-lan-management.timer || fail "the timer would end a kept closure"
+  systemctl start nas-lan-management.service
+  closed_on_lan
+  nas-lan-management open
+  open_on_lan || fail "the administration does not open again"
+  firewall-cmd --zone="$zone" --remove-interface=nvpn-host >/dev/null
+  rm -f "$home/.ssh/authorized_keys"
   ;;
 locked)
   for interface in tailscale0 wt0; do

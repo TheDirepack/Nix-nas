@@ -118,7 +118,9 @@ services:
   that are not open there.
 - `management` opens parts of the administration: `"ssh"` for port 22, and
   `"console"` for Cockpit and the monitoring pages. ntfy, NUT and mDNS stay at
-  home, and so does everything while the NAS is locked, except SSH.
+  home, and so does everything while the NAS is locked, except SSH. A network with
+  `"ssh"` can also [replace the LAN](remote-access.md#administer-the-nas-only-over-the-vpn)
+  for the administration.
 - An application that names a network that the NAS does not have is refused with
   `network-unknown`.
 - `nas.networking.overlays` needs the firewall of the NAS.

@@ -1707,6 +1707,8 @@ ip netns del nas-net-test
 pass "a network beside the LAN reaches only what names it"
 remote_access_test connected "$PUBLIC_HOST"
 pass "both VPNs connect and open only what names them, and the administration only where it is enabled"
+remote_access_test management "$PUBLIC_HOST" "$trusted_zone" "$(setup_administrator)"
+pass "the administration closes on the LAN and stays closed only after a login over the VPN"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;

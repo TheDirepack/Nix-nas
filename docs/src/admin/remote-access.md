@@ -70,6 +70,38 @@ lead to two addresses:
 
 Remote devices must also trust the certificate of the NAS, like your devices at home.
 
+## Administer the NAS only over the VPN
+
+You can close SSH, Cockpit and the monitoring pages on the LAN, so that only the VPN
+and the console of the NAS have them. Applications and the sign-in stay open at home.
+The VPN needs `"ssh"` in its `management` for this, and `"console"` if you want to use
+Cockpit at all.
+
+1. Close the administration on the LAN:
+
+   ```bash
+   sudo nas-lan-management close
+   ```
+
+   This lasts ten minutes. Connections that already exist stay open.
+2. Connect with SSH over the VPN, **with a new connection**, and keep the closure:
+
+   ```bash
+   sudo nas-lan-management keep
+   ```
+
+   The command refuses every other session, so you cannot lock yourself out by
+   mistake. Without it the LAN opens again after ten minutes, or when the NAS
+   restarts.
+
+`nas-lan-management status` shows the current state, and `sudo nas-lan-management
+open` opens the administration at home again.
+
+If the VPN fails later, run `open` at the console of the NAS (screen and keyboard, or
+a remote console of the hardware). While the NAS is locked there is no VPN, so then
+only the console and the unlock page work. If a new configuration has no VPN with
+`"ssh"`, the administration opens on the LAN by itself.
+
 ## While the NAS is locked
 
 There is no VPN while the NAS is locked. The keys and the identity of the NAS in the

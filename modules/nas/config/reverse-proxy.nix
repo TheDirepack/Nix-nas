@@ -19,8 +19,9 @@ let
   ;
   setupApi = import ../internal/setup-api-routes.nix;
   # The site of the appliance as one network sees it. console adds the pages of
-  # the administrators, and setup the routes of the setup wizard.
-  mainSite = { console, setup }: {
+  # the administrators. Only the LAN has the routes of the setup wizard, and
+  # only on the others these pages ignore nas-lan-management.
+  mainSite = { console, lan }: {
     # The log below replaces the default log of the module, which has no filter.
     logFormat = null;
     extraConfig = ''
@@ -44,6 +45,7 @@ let
       # Authentik's own web interface sends its CSRF token in a header that the
       # next lines remove. Only the route to Authentik gets it back.
       vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+      ${lib.optionalString (!lan) "vars nas_beside_lan yes"}
 
       # Recreate identity headers only from Authentik forward-auth.
       request_header -Remote-*
@@ -65,7 +67,7 @@ let
       ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
       # Managed Services V2 adds the routes of the applications.
       ${lib.optionalString console (lib.concatMapStringsSep "\n" (page: page.handler) appliancePages)}
-      ${lib.optionalString setup ''
+      ${lib.optionalString lan ''
         # Keep the setup job of the open wizard page usable across the final Caddy
         # transition. The setup service is absent after the subsequent reboot.
         ${setupApi.capabilityRoutes}
@@ -110,9 +112,9 @@ in
     logFormat = caddyLogFormat;
     extraConfig = builtins.readFile ../../../services/nas_policy/proxy-policy.caddy;
     virtualHosts = lib.mapAttrs' (_: network:
-      lib.nameValuePair "${siteHost}:${toString network.door}" (mainSite { inherit (network) console; setup = false; })
+      lib.nameValuePair "${siteHost}:${toString network.door}" (mainSite { inherit (network) console; lan = false; })
     ) overlayNetworks // {
-      ${siteHost} = mainSite { console = true; setup = true; };
+      ${siteHost} = mainSite { console = true; lan = true; };
     } // lib.optionalAttrs cfg.observability.ntfy.enable {
       # ntfy has no sub-path support: its topics and web app need a whole origin.
       # It checks its own credentials, so phones and scripts work without a browser.

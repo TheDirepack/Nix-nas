@@ -56,6 +56,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     routes = nix_string(helpers.split("proxy =", 1)[1].split("'';", 1)[1], "in")
     routes = routes.replace("${proxy}", nix_string(helpers, "proxy =").replace("${csrf}", ""))
     page = nix_string(helpers, "adminPage =").replace("${name}", "cockpit").replace("${directives}", "")
+    page = page.replace("${args.lanManagementRuntime}", str(root))
     page = page.replace("${upstream}", f"127.0.0.1:{backend_port}").replace("${proxy}", "")
     sign_in = nix_string(source, "signInMatcher =").replace("${path}", IDENTITY_PATH)
     log_format = nix_string(helpers, "caddyLogFormat =")

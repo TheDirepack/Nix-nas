@@ -31,6 +31,7 @@ let
     subPackages = [
       "cmd/nas-doctor"
       "cmd/nas-identity-sync"
+      "cmd/nas-lan-management"
       "cmd/nas-setup"
       "cmd/nas-state"
     ];

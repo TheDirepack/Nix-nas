@@ -31,6 +31,10 @@ in
       message = "remote-access: the zones of the NAS decide what is open to a VPN.";
     }
     {
+      assertion = builtins.fromJSON config.environment.etc."nas-control/lan-management.json".text == { interfaces = [ "tailscale0" ]; };
+      message = "remote-access: only a network with SSH may replace the LAN.";
+    }
+    {
       assertion = services.netbird.serviceConfig.User == "netbird"
         && client.environment.NB_FORCE_USERSPACE_FIREWALL == "true"
         && client.config.DisableServerRoutes && !client.config.ServerSSHAllowed

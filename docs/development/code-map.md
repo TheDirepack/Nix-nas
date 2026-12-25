@@ -13,6 +13,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-select.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
 | Clients of Tailscale and NetBird | `config/remote-access.nix` |
+| Administration closed on the LAN | `config/lan-management.nix` |
 | Storage, snapshots, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix` |
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
 | Cloud sync | `config/cloud-sync.nix` |
@@ -39,6 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Reads the jobs and records of Hangar: where the backups are and how the last runs ended |
 | `nas-backup-secrets` | `backuprule`, `keepass` | File system for the secrets of Hangar and rclone, kept in a KeePass database |
+| `nas-lan-management` | `lanmanagement`, `firewallrule` | Closes and opens SSH and the administration pages on the LAN |
 | `nas-cloud-sync` | `cloudsync` | One cloud sync task with rclone, and the record of its result |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
