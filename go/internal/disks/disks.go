@@ -474,6 +474,8 @@ func (m *Manager) Change(request Request) error {
 			return errors.New("the serial number does not match; nothing was erased")
 		case setuprule.Changed:
 			return errors.New("a disk changed since the review; nothing was erased")
+		case setuprule.NothingToCreate, setuprule.NotDestructive, setuprule.AlreadyStarted, setuprule.Repeated:
+			fallthrough
 		default:
 			return errors.New("the choice of disks is not valid; nothing was erased")
 		}

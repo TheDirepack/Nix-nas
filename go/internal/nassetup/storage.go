@@ -279,6 +279,8 @@ func (s *Setup) requireUsableDisks(topology string, devices []setuprule.DeviceId
 	case storageplanrule.DiskHostManaged, storageplanrule.DiskZonesUnknown, storageplanrule.SizesDiffer:
 		return setupErrorf("%s cannot be used for the pool: %s", devices[at].Path, storage.Explain(verdict))
 	case storageplanrule.BackendUnknown, storageplanrule.LayoutRefused:
+	case storageplanrule.PoolBusy, storageplanrule.DiskTooSmall, storageplanrule.GroupDegraded, storageplanrule.WeakerThanPool:
+		// Only for changes of an existing pool.
 	}
 	return setupErrorf("The pool cannot be created: %s", storage.Explain(verdict))
 }
