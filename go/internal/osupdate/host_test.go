@@ -116,7 +116,7 @@ func newHost(t *testing.T) *host {
 	h.link("store/old", "current")
 	h.link("../store/old", "profiles/system-7-link")
 	h.link("system-7-link", "profiles/system")
-	h.write("pools", "tank\tONLINE\n")
+	h.write("pools", "tank\tONLINE\t40%\n")
 	h.write("zone", "nas-lan\n")
 	h.write("sockets", "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 *:443 *:*\n")
 	h.write("v2.json", `{"schemaVersion":1,"startUnits":["app.service","app-ready.service","copyparty.service"],"readinessUnits":["app-ready.service"]}`)

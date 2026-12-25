@@ -47,7 +47,7 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return set.Write(output, RecoverySources{System: root, Plan: plan, Inventory: runtime.Inventory, State: runtime.State})
+		return set.Write(t.Context(), output, RecoverySources{System: root, Plan: plan, Inventory: runtime.Inventory, State: runtime.State})
 	}
 
 	contents, err := os.ReadFile(plan)

@@ -128,6 +128,17 @@ func splitQuadletSource(text string) (map[string]string, []sourceEntry, error) {
 	return bodies, entries, nil
 }
 
+// QuadletImage returns the image that a source names, or nothing.
+func QuadletImage(text string) (image string) {
+	_, entries, _ := splitQuadletSource(text)
+	for _, entry := range entries {
+		if entry.section == "Container" && entry.key == "Image" {
+			image = entry.value
+		}
+	}
+	return image
+}
+
 func CheckQuadlet(text string, strict bool) error {
 	bodies, entries, err := splitQuadletSource(text)
 	if err != nil {

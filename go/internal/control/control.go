@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
@@ -33,6 +34,10 @@ type Control struct {
 	Options                                compiler.Options
 	Effective, Reconciled, Systemctl, unit string
 	journalctl                             string
+	// ready exists while the machine secrets are active.
+	ready string
+	// restore brings application data back from a backup.
+	restore appbackup.Restore
 }
 
 func Installed() Control {
@@ -41,12 +46,20 @@ func Installed() Control {
 	if info, err := os.Stat(options.Platform); err != nil || !info.Mode().IsRegular() { // #nosec G703 -- the unit names the file, and only its presence is read
 		options.Platform = ""
 	}
+	effective := cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json")
 	return Control{
-		Options: options, Effective: cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
+		Options: options, Effective: effective,
 		Reconciled: cmp.Or(os.Getenv("NAS_V2_SYSTEMD_STATE"), "/run/nas-control/systemd-reconciled.json"),
 		Systemctl:  cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL"), "systemctl"),
 		journalctl: cmp.Or(os.Getenv("NAS_V2_JOURNALCTL"), "journalctl"),
+		ready:      cmp.Or(os.Getenv("NAS_SECRETS_READY"), "/run/nas-secrets/ready"),
 		unit:       cmp.Or(os.Getenv("NAS_V2_RECONCILE_UNIT"), "nas-managed-services-reconcile.service"),
+		restore: appbackup.Restore{
+			Applied:     filepath.Join(filepath.Dir(effective), generation.AppliedLink),
+			RecoverySet: cmp.Or(os.Getenv("NAS_V2_RECOVERY_SET"), "/var/lib/nas-backup/staging/recovery-set.json"),
+			Record:      cmp.Or(os.Getenv("NAS_V2_DATA_RESTORE"), "/var/lib/nas-backup/data-restore.json"),
+			ZFS:         os.Getenv("NAS_V2_ZFS"), Podman: os.Getenv("NAS_V2_PODMAN"), Copy: os.Getenv("NAS_V2_CP"),
+		},
 	}
 }
 
@@ -238,6 +251,7 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 	for _, row := range rows {
 		enrichServiceStatus(row, states, checkTime)
 		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
+		control.observeCredentials(row)
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = authentik.ConvergenceStatus(
@@ -283,9 +297,14 @@ func (control Control) failure(ctx context.Context) string {
 }
 
 func (control Control) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
+	// Before the apply, because a failed one brings the previous state back.
+	credentials := control.missingCredentials()
 	if err := control.reconcile(ctx); err != nil {
 		if reason := control.failure(ctx); reason != "" {
 			err = errors.New(reason)
+		}
+		if len(credentials) != 0 {
+			err = fmt.Errorf("%w; %s", err, strings.Join(credentials, "; "))
 		}
 		return nil, editor.UncertainError{Err: fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
 	}
@@ -323,6 +342,10 @@ func (control Control) Command(ctx context.Context, args []string, stdin io.Read
 	switch action {
 	case "status":
 		return control.Status(ctx)
+	case "review-data":
+		return control.reviewData(ctx, args[1:])
+	case "restore-data":
+		return control.restoreData(ctx, args[1], args[2], len(args) == 4)
 	case "document":
 		return editor.Inspect(control.Options.Spec, control.Options.Schema)
 	case "reconcile", "apply":
@@ -385,4 +408,5 @@ var Commands = map[string]struct {
 	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
 	"review-document": {3, 4, 2, false}, "review-json-document": {3, 4, 2, false},
 	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
+	"review-data": {1, 3, 0, false}, "restore-data": {3, 4, 0, true},
 }

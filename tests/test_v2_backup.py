@@ -91,6 +91,7 @@ class V2BackupTests(unittest.TestCase):
                     "resticSource": "/tank/data",
                     "scope": "system",
                     "stateClass": "authoritative",
+                    "writers": [],
                 }
             ],
         )

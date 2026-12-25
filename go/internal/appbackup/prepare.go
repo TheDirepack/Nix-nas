@@ -21,6 +21,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -228,26 +230,22 @@ func (runtime Runtime) prepareDump(ctx context.Context, resource backupResource,
 	return nil
 }
 
-func (runtime Runtime) destroySnapshot(ctx context.Context, reference string) error {
-	_, err := runBackupCommand(ctx, runtime.ZFS, "destroy", reference)
-	if err == nil {
-		return nil
-	}
-	_, probe := runBackupCommand(ctx, runtime.ZFS, "list", reference)
-	if probe == nil {
-		return fmt.Errorf("%s: %w", reference, err)
-	}
-	var failure *backupCommandFailure
-	var status *exec.ExitError
-	if errors.As(probe, &failure) && errors.As(probe, &status) {
-		detail := strings.ToLower(failure.detail)
-		for _, absent := range []string{"does not exist", "no such", "not found", "no dataset"} {
-			if strings.Contains(detail, absent) {
-				return nil
-			}
+// storage is the backend of the consistency "zfs-snapshot". Its snapshots need
+// only the pinned zfs. A command that fails with a status is an answer.
+func (runtime Runtime) storage(ctx context.Context) storage.Backend {
+	return openStorage(ctx, runtime.ZFS)
+}
+
+func openStorage(ctx context.Context, zfs string) storage.Backend {
+	return storage.Open(storageplanrule.ZFS, func(argv ...string) (storage.Result, error) {
+		output, err := runBackupCommand(ctx, zfs, argv[1:]...)
+		var failure *backupCommandFailure
+		var status *exec.ExitError
+		if errors.As(err, &failure) && errors.As(err, &status) {
+			return storage.Result{Code: status.ExitCode(), Stderr: failure.detail}, nil
 		}
-	}
-	return fmt.Errorf("%s: %w; absence probe failed: %w", reference, err, probe)
+		return storage.Result{Stdout: output}, err
+	})
 }
 
 func (runtime Runtime) removeDump(ctx context.Context, dump stagedNativeDump) (err error) {
@@ -281,9 +279,10 @@ func (runtime Runtime) cleanObligations(ctx context.Context, state *runtimeState
 	destroyed := []string{}
 	var failures []error
 	for i := len(state.Snapshots) - 1; i >= 0; i-- {
-		reference, err := state.Snapshots[i].reference()
+		snapshot := state.Snapshots[i]
+		reference, err := snapshot.reference()
 		if err == nil {
-			err = runtime.destroySnapshot(ctx, reference)
+			err = runtime.storage(ctx).DestroySnapshot(snapshot.Dataset, snapshot.Name)
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -333,7 +332,7 @@ func (runtime Runtime) clean(ctx context.Context) (map[string][]string, error) {
 // sweepSnapshots destroys what a run left behind when its state was lost, for
 // example with the system disk. The caller holds the lock and every snapshot of
 // a run is in the state before it exists, so one that is not listed belongs to
-// no run. zfs destroy without a flag refuses a snapshot with a hold or a clone.
+// no run.
 func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInventory, state runtimeState) (failures []string) {
 	datasets := map[string]bool{}
 	for _, resource := range inventory.Resources {
@@ -342,17 +341,17 @@ func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInven
 		}
 	}
 	for _, dataset := range slices.Sorted(maps.Keys(datasets)) {
-		listed, err := runBackupCommand(ctx, runtime.ZFS, "list", "-H", "-o", "name", "-t", "snapshot", "-d", "1", dataset)
+		listed, err := runtime.storage(ctx).Snapshots(dataset)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("the old backup snapshots of %s cannot be listed: %v", dataset, err))
 			continue
 		}
-		for reference := range strings.Lines(listed) {
-			name, own := backuprule.OwnSnapshot(strings.TrimSuffix(reference, "\n"), dataset)
+		for _, reference := range listed {
+			name, own := backuprule.OwnSnapshot(reference, dataset)
 			if !own || slices.Contains(state.Snapshots, backupSnapshot{Dataset: dataset, Name: name}) {
 				continue
 			}
-			if err := runtime.destroySnapshot(ctx, dataset+"@"+name); err != nil {
+			if err := runtime.storage(ctx).DestroySnapshot(dataset, name); err != nil {
 				failures = append(failures, fmt.Sprintf("an old backup snapshot remains; release its hold or remove its clone: %v", err))
 			}
 		}
@@ -365,7 +364,7 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
 	}
 	dataset := *resource.Dataset
-	mountpoint, err := runBackupCommand(ctx, runtime.ZFS, "get", "-H", "-o", "value", "mountpoint", dataset)
+	mountpoint, err := runtime.storage(ctx).Mountpoint(dataset)
 	if err != nil {
 		return "", err
 	}
@@ -381,10 +380,10 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 	if err := runtime.persist(*state); err != nil {
 		return "", err
 	}
-	if _, err := runBackupCommand(ctx, runtime.ZFS, "snapshot", dataset+"@"+name); err != nil {
+	if err := runtime.storage(ctx).CreateSnapshot(dataset, name); err != nil {
 		return "", err
 	}
-	path := filepath.Join(resource.Path, ".zfs", "snapshot", name)
+	path := storage.SnapshotPath(resource.Path, name)
 	snapshotPaths[dataset] = path
 	return path, nil
 }

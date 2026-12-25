@@ -323,12 +323,7 @@ func createPlan(t *testing.T, s *Setup, path, body string) (int, string, string)
 func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 	s, runner, path := planFixture(t)
 	root := filepath.Dir(path)
-	sysDisk := filepath.Join(root, "sys/devices/disk0")
-	mustOK(t, os.MkdirAll(sysDisk, 0o755))
-	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
-	mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, "8:16")))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte("1\n"), 0o644))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("8\n"), 0o644))
+	sysDisk(t, s, root, unix.Mkdev(8, 16), "1", "8")
 	s.Stat = func(string) (FileStat, error) { return FileStat{IsBlock: true, Rdev: unix.Mkdev(8, 16)}, nil }
 	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
 		switch {

@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // Status is the outcome of one check.
@@ -53,6 +54,7 @@ type Config struct {
 	Update           osupdate.Paths
 	Ready            string
 	TokenWarning     string
+	StorageBackend   storageplanrule.Backend
 	Pool             string
 	Dataset          string
 	SetupJournal     string
@@ -90,6 +92,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		Update:           osupdate.DefaultPaths(),
 		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
+		StorageBackend:   storageplanrule.Backend(pick("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
@@ -115,6 +118,7 @@ type Doctor struct {
 	operationRoot  func() string
 	backup         func() backupstatus.Status
 	freePercent    func(path string) (uint64, error)
+	zones          func(path string) (storageplanrule.Zones, error)
 	now            func() time.Time
 }
 
@@ -127,6 +131,7 @@ func New(cfg Config) *Doctor {
 		operationRoot:  func() string { return oplock.OperationRoot },
 		backup:         backupstatus.StatusFromEnvironment,
 		freePercent:    freePercent,
+		zones:          deviceZones,
 		now:            time.Now,
 	}
 }
@@ -163,6 +168,7 @@ type Report struct {
 	GeneratedAt    int64           `json:"generatedAt"`
 	Status         string          `json:"status"`
 	RegistryDigest *string         `json:"registryDigest"`
+	Pool           *PoolRecord     `json:"pool"`
 	Summary        Summary         `json:"summary"`
 	Areas          []Area          `json:"areas"`
 	Checks         []Check         `json:"checks"`
@@ -186,6 +192,8 @@ func (d *Doctor) Build(deep bool) Report {
 	add("configuration", d.managedServicesCheck())
 	add("secrets", d.secretsChecks(seen)...)
 	add("storage", d.storageChecks()...)
+	pool, layout := d.poolRecord()
+	add("storage", layout...)
 	applications, access := d.applicationChecks()
 	checks = append(checks, d.unitChecks(seen)...)
 	add("services", d.unitCheck(), applications)
@@ -231,7 +239,7 @@ func (d *Doctor) Build(deep bool) Report {
 		}
 	}
 	report := Report{
-		SchemaVersion: 1, GeneratedAt: d.now().Unix(), Status: []string{"healthy", "degraded", "critical"}[level],
+		SchemaVersion: 1, GeneratedAt: d.now().Unix(), Pool: pool, Status: []string{"healthy", "degraded", "critical"}[level],
 		Summary: summary, Areas: summarizeAreas(checks), Checks: checks, Operations: encodedOperations,
 	}
 	if digest != nil {

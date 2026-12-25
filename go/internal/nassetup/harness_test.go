@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 type recordedCall struct {
@@ -154,6 +155,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		AdminStatePath:         filepath.Join(root, "local-administrator.json"),
 		ControlPlaneRoot:       filepath.Join(root, "control-plane"),
 		KeepassDatabase:        filepath.Join(root, "control-plane/nas-secrets/NAS.kdbx"),
+		StorageBackend:         storageplanrule.ZFS,
 		ZFSPool:                testPool,
 		ZFSDataset:             testDataset,
 		ZFSRoot:                filepath.Join(root, "tank"),

@@ -288,6 +288,12 @@ func projectSession(state appmodel.State, network appmodel.Network, projection *
 		Command: slices.Clone(service.Runtime.Command), VolumeTemplates: volumes,
 		RunArgs: slices.Concat([]string{"--pull=" + pull, "--network=" + networkName}, storage, credentials, resources, sandbox),
 	}
+	for _, credential := range credentialBindings {
+		if description.Credentials == nil {
+			description.Credentials = map[string]string{}
+		}
+		description.Credentials[credential.Name] = credential.Path
+	}
 	if description.Command == nil {
 		description.Command = []string{}
 	}

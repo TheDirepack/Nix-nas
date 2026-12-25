@@ -82,6 +82,7 @@ let
       export NAS_SETUP_STORAGE_BIN=${nasSetupStorage}
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
@@ -190,6 +191,7 @@ let
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json

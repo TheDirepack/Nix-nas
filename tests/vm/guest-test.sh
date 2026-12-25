@@ -1278,6 +1278,11 @@ doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
 (( doctor_status <= 1 )) || { cat /tmp/nas-doctor.json >&2; fail "nas-doctor reports a critical finding"; }
 jq -e '.schemaVersion >= 1 and (.checks | type == "array")' /tmp/nas-doctor.json >/dev/null
+jq -e '.pool | .backend == "zfs" and .capabilities.snapshots == "zfs-snapshot" and .redundancy == "none" and
+  (.disks | length == 1 and .[0].zones == "conventional")' /tmp/nas-doctor.json >/dev/null || {
+  jq .pool /tmp/nas-doctor.json >&2
+  fail "nas-doctor does not describe the pool"
+}
 nas-state authorities >/tmp/nas-state-authorities.json
 jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-authorities.json >/dev/null
 rm -f /tmp/nas-qemu-state.tar.gz
@@ -1308,13 +1313,13 @@ pass "all custom command surfaces succeeded"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state
-oci_restore_dataset=tank/nas/vm-oci-restored
 oci_state=/tank/vm-oci-state
 oci_retained_db=/tank/vm-oci-state/app.db
 oci_container=systemd-nas-v2-vm-oci-probe
 oci_credential=/run/nas-secrets/vm-oci-probe/token
-if zfs list "$oci_dataset" >/dev/null 2>&1 || zfs list "$oci_restore_dataset" >/dev/null 2>&1 ||
-  [[ -e "$oci_state" || -e /tank/vm-oci-restored || -e /run/nas-secrets/vm-oci-probe ]]; then
+oci_backup_tree=/var/lib/nas-backup/vm-oci-restore
+if zfs list -H -o name | grep "^$oci_dataset" >/dev/null ||
+  [[ -e "$oci_state" || -e "$oci_backup_tree" || -e /run/nas-secrets/vm-oci-probe ]]; then
   fail "OCI durability fixture paths already exist; preserve and inspect the previous run"
 fi
 zfs create -o mountpoint="$oci_state" "$oci_dataset"
@@ -1619,6 +1624,98 @@ wait_active nas-v2-vm-oci-probe.service
 assert_oci_durable_state "task-1"
 pass "OCI container recreation retained identity, SQLite state, ownership, and credential binding"
 
+# Kill the container while a client writes to the live database. The client
+# reports each commit after SQLite confirmed it, so the last line on the host is
+# a write that may not be lost. This is a crash of the processes, not of the host.
+oci_sql 'CREATE TABLE writes(n INTEGER PRIMARY KEY, data BLOB);'
+oci_acknowledged=/tmp/nas-v2-oci-acknowledged
+: >"$oci_acknowledged"
+(
+  # The crash ends both sides of the pipe with an error.
+  trap - ERR
+  set +e
+  {
+    printf 'PRAGMA synchronous=FULL;\n'
+    oci_write=0
+    while oci_write=$((oci_write + 1)); echo "INSERT INTO writes VALUES($oci_write, randomblob(512)); SELECT $oci_write;"; do :; done
+  } 2>/dev/null | podman exec -i "$oci_container" /bin/sqlite3 -batch -bail /state/app.db
+) >"$oci_acknowledged" 2>/tmp/nas-v2-oci-writer.log &
+oci_writer=$!
+deadline=$((SECONDS + 60))
+until (( $(wc -l <"$oci_acknowledged") >= 100 )); do
+  ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-writer.log >&2; fail "the OCI database writer acknowledged no writes"; }
+  sleep 0.2
+done
+oci_first_container="$(podman inspect --format '{{.Id}}' "$oci_container")"
+podman kill --signal KILL "$oci_container" >/dev/null
+wait "$oci_writer" || true
+[[ -s "$oci_state/app.db-wal" ]] || fail "the crash left no write-ahead log, so it did not interrupt a live database"
+oci_last_write="$(tail -n 1 "$oci_acknowledged")"
+[[ "$oci_last_write" =~ ^[0-9]+$ ]] || fail "the OCI database writer reported an unexpected line: $oci_last_write"
+deadline=$((SECONDS + 120))
+until oci_next_container="$(podman inspect --format '{{.Id}}' "$oci_container" 2>/dev/null)" &&
+  [[ "$oci_next_container" != "$oci_first_container" ]] && systemctl is-active --quiet nas-v2-vm-oci-probe.service; do
+  ((SECONDS < deadline)) || fail "the killed OCI container did not start again"
+  sleep 1
+done
+assert_oci_durable_state "task-1"
+[[ "$(oci_sql "SELECT min(n) = 1 AND max(n) = count(*) AND max(n) >= $oci_last_write FROM writes;")" == 1 ]] ||
+  fail "the database lost an acknowledged write or holds a gap after the crash (last acknowledged: $oci_last_write)"
+pass "a container killed during live WAL writes came back with an intact database and all $oci_last_write acknowledged writes"
+
+# An application may not start with an empty or old credential, and each place
+# that reports its state names the credential, never the value.
+assert_oci_credential_refused() {
+  local want=$1 doctor_status=0
+  ! systemctl restart nas-v2-vm-oci-probe.service 2>/tmp/nas-v2-oci-credential.log ||
+    fail "the OCI application started although its credential is $want"
+  ! podman container exists "$oci_container" || fail "an OCI container runs although its credential is $want"
+  nas-managed-services-control status >/tmp/nas-v2-oci-credential-status.json
+  nas-cockpit-api overview >/tmp/nas-v2-oci-credential-cockpit.json
+  nas-doctor --json >/tmp/nas-v2-oci-credential-doctor.json || doctor_status=$?
+  (( doctor_status <= 1 )) || fail "nas-doctor reports a critical finding for a credential that is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .services[] | select(.id == "vm-oci-probe") | .problems[0] | startswith($want)
+  ' /tmp/nas-v2-oci-credential-status.json >/dev/null || fail "the status does not say that the credential is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .managedServices.services[] | select(.id == "vm-oci-probe") | .problems[0] | startswith($want)
+  ' /tmp/nas-v2-oci-credential-cockpit.json >/dev/null || fail "Cockpit does not say that the credential is $want"
+  jq -e --arg want "The credential \"vm-oci-token\" is $want" '
+    .checks[] | select(.id == "services.applications") | .detail | contains($want)
+  ' /tmp/nas-v2-oci-credential-doctor.json >/dev/null || fail "nas-doctor does not say that the credential is $want"
+}
+mv "$oci_credential" "$oci_credential.saved"
+assert_oci_credential_refused missing
+install -m 0600 /dev/null "$oci_credential"
+assert_oci_credential_refused empty
+printf '%s\n' 'vm-oci-rotated-credential' >"$oci_credential"
+systemctl start nas-v2-vm-oci-probe.service
+wait_active nas-v2-vm-oci-probe.service
+[[ "$(podman exec "$oci_container" cat /run/secrets/token)" == vm-oci-rotated-credential ]] ||
+  fail "the OCI application did not get the new value of its credential"
+nas-managed-services-control status >/tmp/nas-v2-oci-credential-status.json
+jq -e '.services[] | select(.id == "vm-oci-probe") | (.problems // []) | all(contains("vm-oci-token") | not)' \
+  /tmp/nas-v2-oci-credential-status.json >/dev/null || fail "the status still reports the repaired credential"
+! grep -rF 'vm-oci-rotated-credential' /tmp/nas-v2-oci-credential-status.json /run/nas-control >/dev/null ||
+  fail "the value of a credential is in the managed state"
+mv "$oci_credential.saved" "$oci_credential"
+systemctl restart nas-v2-vm-oci-probe.service
+wait_active nas-v2-vm-oci-probe.service
+pass "an OCI application without a usable credential stays stopped, and the status, Cockpit and nas-doctor name it"
+
+# The later restore needs data that another version of the application wrote.
+systemctl start restic-backups-nas-boot-system.service || {
+  journalctl --no-pager -b -u restic-backups-nas-boot-system.service >&2 || true
+  fail "the backup with a live OCI database failed"
+}
+install -d -m 0700 "$oci_backup_tree"
+restic-nas-boot-system restore latest --target "$oci_backup_tree" \
+  --include "$oci_state" --include /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-v2-oci-restic-restore.log
+jq -e '.applications[] | select(.id == "vm-oci-state") | .writers
+  | length == 1 and .[0].application == "vm-oci-probe" and .[0].image == "localhost/nas-v2-vm-probe:v1" and (.[0].imageId | length == 64)
+' "$oci_backup_tree/var/lib/nas-backup/staging/recovery-set.json" >/dev/null ||
+  fail "the backup does not record which image wrote the OCI data"
+
 # All database connections below are finite execs; stop the app as well before
 # capturing its dedicated dataset. Never copy a live SQLite/WAL tree as backup.
 systemctl stop nas-v2-vm-oci-probe.service
@@ -1696,17 +1793,69 @@ cleanup_authz_secrets
 authz_secret_dir=""
 pass "dynamic OCI route enforces administrator access, capability grants, unrelated denial and fresh-login revocation"
 
-systemctl stop nas-v2-vm-oci-probe.service
-! podman container exists "$oci_container" || fail "OCI writer container survived stop before restore"
-zfs snapshot "$oci_dataset@before-restore"
-zfs clone -o mountpoint=/tank/vm-oci-restored "$oci_dataset@consistent" "$oci_restore_dataset"
-oci_revision="$(nas-managed-services-control document | jq -er .revision)"
-jq '.storageResources["vm-oci-state"].path = "/tank/vm-oci-restored"
-  | .storageResources["vm-oci-state"].dataset = "tank/nas/vm-oci-restored"' \
-  /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-restored.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
-  </tmp/nas-v2-oci-restored.json >/tmp/nas-v2-oci-restored-result.json
-oci_state=/tank/vm-oci-restored
+oci_restored_datasets() {
+  zfs list -H -o name | grep "^$oci_dataset\.restored-" || true
+}
+! nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
+  fail "data of another application version was restored without a warning"
+for oci_text in nas-v2-vm-probe:v1 nas-v2-vm-probe:v2 'belongs to another version' 'Nothing was replaced'; do
+  grep -F "$oci_text" /tmp/nas-v2-oci-mismatch.log >/dev/null ||
+    { cat /tmp/nas-v2-oci-mismatch.log >&2; fail "the refused restore does not say: $oci_text"; }
+done
+[[ -z "$(oci_restored_datasets)" ]] || fail "a refused restore made a dataset"
+assert_oci_durable_state "task-1,task-2"
+pass "a restore names the image of the backup and of the application before it replaces data"
+
+# Kill a restore after it copied the files and before it finished.
+cat >/run/nas-v2-slow-cp <<'OCI_SLOW_COPY'
+#!/bin/sh
+cp "$@"
+exec sleep 600
+OCI_SLOW_COPY
+chmod 0700 /run/nas-v2-slow-cp
+sed 's|^export NAS_V2_CP=.*|export NAS_V2_CP=/run/nas-v2-slow-cp|' \
+  "$(readlink -f "$(command -v nas-managed-services-control)")" >/run/nas-v2-slow-control
+grep -Fx 'export NAS_V2_CP=/run/nas-v2-slow-cp' /run/nas-v2-slow-control >/dev/null || fail "the restore has no slow copy"
+bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+  >/tmp/nas-v2-oci-interrupted.log 2>&1 &
+oci_restore=$!
+deadline=$((SECONDS + 120))
+until ls /tank/vm-oci-state.restored-*/app.db >/dev/null 2>&1; do
+  ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-interrupted.log >&2; fail "the restore copied nothing"; }
+  sleep 0.5
+done
+kill -KILL "$oci_restore"
+wait "$oci_restore" || true
+rm -f /run/nas-v2-slow-cp /run/nas-v2-slow-control
+assert_oci_durable_state "task-1,task-2"
+nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
+  .last | .inUse == "previous" and .applied and .previous.path == $path and (.message | contains("did not take effect"))
+' >/dev/null || fail "the NAS does not say which data is in use after an interrupted restore"
+pass "an interrupted restore left the previous data in use, and the NAS says so"
+
+nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+  >/tmp/nas-v2-oci-restored-result.json || fail "the accepted restore failed"
+jq -e '.earlier.inUse == "previous" and (.earlier.message | contains("unused copy was removed"))' \
+  /tmp/nas-v2-oci-restored-result.json >/dev/null || fail "the restore does not report the interrupted one"
+[[ "$(oci_restored_datasets | wc -l)" == 1 ]] || fail "the copy of the interrupted restore remains"
+oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-restored-result.json)"
+wait_active nas-v2-vm-oci-probe.service
+assert_oci_durable_state "task-1"
+[[ "$(oci_sql "SELECT max(n) >= $oci_last_write FROM writes;")" == 1 ]] ||
+  fail "the backup of a live database lacks writes that were acknowledged before it"
+nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
+  .last | .inUse == "restored" and .applied and .restored.path == $path
+' >/dev/null || fail "the NAS does not say that the restored data is in use"
+pass "a snapshot backup of a live WAL database was restored beside the present data"
+
+# A directory that is no backup says nothing about its origin.
+oci_quiesced=/tank/vm-oci-state/.zfs/snapshot/consistent
+! nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
+  fail "data of an unknown origin was restored without a warning"
+grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null || fail "the refused restore does not say that the origin is unknown"
+nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
+  >/tmp/nas-v2-oci-quiesced-result.json || fail "the restore of the quiesced snapshot failed"
+oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-quiesced-result.json)"
 wait_active nas-v2-vm-oci-probe.service
 assert_oci_durable_state "task-1"
 nas-managed-services-control document | jq -e '
@@ -1748,9 +1897,11 @@ assert_oci_retained_state
 pass "OCI definition removal retained authoritative data and credential source"
 # Sanoid may snapshot either fixture during the drill. Exercise that case even
 # when no timer fires; -r stays within these test-owned datasets, unlike -R.
-zfs snapshot "$oci_restore_dataset@cleanup-probe" "$oci_dataset@cleanup-probe"
-zfs destroy -r "$oci_restore_dataset"
-zfs destroy -r "$oci_dataset"
+while read -r oci_owned; do
+  zfs snapshot "$oci_owned@cleanup-probe"
+  zfs destroy -r "$oci_owned"
+done < <(oci_restored_datasets; echo "$oci_dataset")
+rm -rf -- "$oci_backup_tree" /var/lib/nas-backup/data-restore.json
 rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 

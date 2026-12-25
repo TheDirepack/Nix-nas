@@ -79,6 +79,9 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 			if err != nil {
 				return canonicalPlan{}, err
 			}
+			if err := s.requireUsableDisks(config.Storage.Topology, captured); err != nil {
+				return canonicalPlan{}, err
+			}
 			devices = captured
 		}
 	}

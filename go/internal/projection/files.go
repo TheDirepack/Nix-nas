@@ -101,7 +101,7 @@ func PortalFile(raw []byte, path string) (rootedfs.File, error) {
 	return JSONFile(path, 0o644, portal)
 }
 
-func BackupFiles(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
+func BackupFiles(raw []byte, appRoot, inventory, paths string) ([]rootedfs.File, error) {
 	effective, err := appbackup.Decode(raw)
 	if err != nil {
 		return nil, err
@@ -110,6 +110,7 @@ func BackupFiles(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	projection.Inventory.NameWriters(effective, appRoot)
 	inventoryFile, err := JSONFile(inventory, 0o640, projection.Inventory)
 	if err != nil {
 		return nil, err

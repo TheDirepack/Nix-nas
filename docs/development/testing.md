@@ -29,7 +29,7 @@ go -C go test ./...
 ### Go
 
 - `scripts/go-check.sh`: formatting, vet, Staticcheck, gosec, exhaustive switches and unit tests. `--static-only` leaves out the tests.
-- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. Raise a floor after adding tests; do not exclude branches.
+- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. The `*rule` packages have none: Gobra proves them for every input, so do not write a test only to reach a line there. The proof job and its negative controls are their check.
 - `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
   ```bash
@@ -88,6 +88,8 @@ The same run checks the unit graph of each configuration with `tests/nixos/unit-
 A failed browser run leaves its report, traces, serial console and `guest-diagnostics.log` in `NAS_FINAL_VM_EVIDENCE_DIR`. Traces and journals can contain credentials; read them before you pass them on.
 
 The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running.
+
+The fixture `vm-oci-probe` in `guest-test.sh` covers what can go wrong with the data of an application: a container killed during WAL writes, a missing and an empty credential, a backup of the live database that another image wrote, a restore killed after its copy, and a failed update. A killed container is a crash of processes. No test cuts the power.
 
 ## Hardware
 

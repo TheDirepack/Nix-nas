@@ -82,11 +82,15 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - KeePassXC, Authentik, and PostgreSQL are unlock/control-plane authorities and remain on the system partition under `/var/lib/nas-control-plane`; they must never be promoted into the managed ZFS data root.
 - Permanent human home directories and user/application data belong on the managed ZFS partition. Temporary first-start Linux home data is retired with the bootstrap identity.
 - New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation.
+- A disk or layout that the backend cannot use is refused before anything is erased, and again directly before each erasure. `storageplanrule` decides it from what the kernel reports; an unknown zone model is refused.
+- No file stores what a pool can do or how it is built. The Nix options, `storageplanrule`, the kernel and the backend own these facts.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
 - The backup destroys only snapshots that its runtime state lists, or that have the exact generated name on a dataset of the compiled backup inventory. It holds the backup lock and never uses a recursive or deferred `zfs destroy`.
 - A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
 - The backup status answers configured, successful, current, independent, restore-verified and replacement-host-verified one by one. A missing observation is unknown, and no observation on this host may answer the last one.
 - `recovery-set.json` describes the backup that contains it. A part that could not be made is recorded without a digest, fails the backup unit and never passes the restore check. Its digests detect damage, not an author.
+- A restore of application data never writes into the present data. `restore-data` copies to a new place, syncs it, and then names that place in the desired state with one edit; the apply guard returns to the previous place. Data of another or an unproven version needs `--accept-mismatch`. The NAS never migrates a database.
+- `restore-data` removes only a copy that its own record names, with the exact generated suffix, and only when neither the desired nor the applied state names it. It uses `zfs destroy -r` on that dataset, because a snapshot schedule can have added snapshots, and never `-R`. The previous data stays for the administrator.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 

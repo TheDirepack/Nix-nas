@@ -27,7 +27,7 @@ type backupStorageResource struct {
 	Backup              *backupPolicy
 }
 
-type backupAttachment struct{ Resource, Access string }
+type backupAttachment struct{ Resource, Access, Target string }
 
 type State struct {
 	SchemaVersion    int
@@ -35,6 +35,7 @@ type State struct {
 	Services         map[string]struct {
 		Enabled, Managed *bool
 		Workload         struct{ Kind string }
+		Runtime          struct{ Type, Image, Source string }
 		Storage          []backupAttachment
 	}
 	Derived struct {
@@ -59,6 +60,7 @@ type backupResource struct {
 	Consistency  string      `json:"consistency"`
 	ResticSource *string     `json:"resticSource"`
 	NativeDump   *NativeDump `json:"nativeDump,omitempty"`
+	Writers      []Writer    `json:"writers"`
 }
 
 type backupInventory struct {
@@ -191,7 +193,7 @@ func Project(state State) (Projection, error) {
 		}
 		seenPaths[path] = true
 		entry := backupResource{ID: id, Path: resource.Path, Dataset: resource.Dataset, StateClass: resource.StateClass,
-			Scope: cmp.Or(resource.Scope, "system"), Consistency: cmp.Or(resource.Backup.Consistency, "filesystem")}
+			Scope: cmp.Or(resource.Scope, "system"), Consistency: cmp.Or(resource.Backup.Consistency, "filesystem"), Writers: []Writer{}}
 		switch entry.Consistency {
 		case "filesystem", "none":
 			entry.ResticSource = &entry.Path

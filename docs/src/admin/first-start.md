@@ -341,6 +341,24 @@ creation requires the destructive opt-in in the wizard. Before writing, the
 setup backend verifies that each path resolves to a block device and rejects
 traversal paths or multiple aliases for the same underlying disk.
 
+Setup also refuses disks that ZFS cannot use, before it erases anything. The
+wizard shows the reason beside the disk or under the plan, and
+`sudo nas-setup storage-options` lists it as `refusal`:
+
+- a host-managed SMR disk, because ZFS cannot write to it;
+- a disk for which the kernel reports an unknown zone model;
+- in a mirror or RAIDZ, disks whose sizes differ by more than 16 MiB. Use disks of
+  the same size, or partitions of the same size.
+
+Many cheaper SMR disks hide what they are ("drive-managed" or "device-managed").
+Setup cannot detect them. Check the data sheet: they are slow when a pool is
+rebuilt.
+
+After setup, `sudo nas-doctor --json` describes the pool under `pool`: its backend
+and what that can do, the redundancy, the encryption and the disks. The check
+`storage.layout` warns about an unsuitable disk and says when the pool has no
+redundancy.
+
 `wipeDevices` controls whether `wipefs` runs first; the destructive flag is
 required even when wiping is disabled because creating a pool writes ZFS labels.
 Existing pools and datasets are never destroyed or recreated by an idempotent

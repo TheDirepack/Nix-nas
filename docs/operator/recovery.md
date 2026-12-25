@@ -29,7 +29,7 @@ Four parts together rebuild the appliance. None of them replaces another:
 
 Each Restic backup describes itself in two files below the staging directory (`/var/lib/nas-backup/staging`):
 
-- `recovery-set.json` names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application, and what is not included. The digests cover the state bundle, the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
+- `recovery-set.json` names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application with the images that wrote it, and what is not included. The digests cover the state bundle, the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
 - `control-state.tar.gz` is a `nas-state` bundle of the control configuration, made and validated in the same run. It contains secrets.
 
 The digests show that a restored file is the one that was backed up. They do not show who made it: whoever can write to the repository can replace a file and its digest.

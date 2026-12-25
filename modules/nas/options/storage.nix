@@ -2,6 +2,11 @@
 
 {
   options.nas = {
+    storageBackend = lib.mkOption {
+      type = lib.types.enum [ "zfs" ];
+      default = "zfs";
+      description = "What stores the data of the NAS pool. Setup refuses disks and layouts that the backend cannot use.";
+    };
     zfsRoot = lib.mkOption {
       type = lib.types.strMatching "^/[^[:space:]]*$";
       default = "/tank";

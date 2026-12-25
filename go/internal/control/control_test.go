@@ -41,3 +41,39 @@ func TestStatusShowsTheContainersOfAComposeApplication(t *testing.T) {
 		t.Fatalf("a dead container is hidden: %s", raw)
 	}
 }
+
+func TestStatusNamesACredentialThatIsNotUsable(t *testing.T) {
+	dir := t.TempDir()
+	control := Control{ready: filepath.Join(dir, "ready")}
+	path := filepath.Join(dir, "token")
+	check := func(want string) {
+		t.Helper()
+		row := editor.Object{"requestedMode": "always", "problems": []string{"unit refused"},
+			"credentials": []*editor.Credential{{ID: "app-token", Path: path}}}
+		control.observeCredentials(row)
+		problems := strings.Join(row["problems"].([]string), "\n")
+		if want == "" && problems != "unit refused" || want != "" && !strings.HasPrefix(problems, `The credential "app-token" is `+want) {
+			t.Errorf("want %q, got %q", want, problems)
+		}
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("locked; unlock the NAS")
+	write(control.ready, "")
+	check("missing: there is no file " + path)
+	write(path, "")
+	check("empty: " + path)
+	write(path, "value")
+	check("")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	check("not a file: " + path)
+}

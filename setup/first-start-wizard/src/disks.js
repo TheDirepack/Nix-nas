@@ -26,6 +26,20 @@ export const diskSize = (bytes) => {
   return `${Number((size / 1000 ** unit).toFixed(1))} ${units[unit]}`;
 };
 
+export const diskUsable = (device) => Boolean(device.available && !device.refusal);
+
+export const diskLabel = (device) =>
+  [
+    device.stablePath,
+    device.model,
+    device.serial && `serial ${device.serial}`,
+    diskSize(device.size),
+    !device.available && 'unavailable (in use or read-only)',
+    device.refusal && `cannot be used: ${device.refusal}`,
+  ]
+    .filter(Boolean)
+    .join(' — ');
+
 // The kernel counts sectors of 512 bytes whatever the disk uses.
 export const plannedDevice = (storage, device) => {
   const identity = (storage.deviceIdentities || []).find((item) => item.path === device);

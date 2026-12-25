@@ -2,6 +2,7 @@ package nasdoctor
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -144,9 +145,12 @@ func (d *Doctor) managedServicesCheck() Check {
 type applicationStatus struct {
 	Error    string `json:"error"`
 	Services []struct {
-		ID         string   `json:"id"`
-		Label      string   `json:"label"`
-		Problems   []string `json:"problems"`
+		ID          string   `json:"id"`
+		Label       string   `json:"label"`
+		Problems    []string `json:"problems"`
+		Credentials []struct {
+			Problem string `json:"problem"`
+		} `json:"credentials"`
 		Milestones struct {
 			Converged string `json:"converged"`
 		} `json:"milestones"`
@@ -159,16 +163,7 @@ type applicationStatus struct {
 	} `json:"authentikProjection"`
 }
 
-// applicationChecks reports the applications and their access rules.
-func (d *Doctor) applicationChecks() (applications, access Check) {
-	applications = check("services.applications", OK, "").in("services")
-	access = check("identity.applications", OK, "Authentik has the access rules of the applications").in("identity")
-	if d.lifecycle() != unlocked {
-		applications.Status, applications.Summary = Info, "Applications run while the NAS is unlocked"
-		access.Status, access.Summary = Info, "The access rules of the applications are written while the NAS is unlocked"
-		return applications.observed(MissingObservation), access.observed(MissingObservation)
-	}
-	var status applicationStatus
+func (d *Doctor) applicationStatus() (status applicationStatus, err error) {
 	result, err := d.run([]string{d.cfg.CompilerPath, "control", "status"}, time.Minute)
 	if err == nil && result.ReturnCode != 0 {
 		err = errors.New(strings.TrimSpace(result.Stderr))
@@ -176,6 +171,40 @@ func (d *Doctor) applicationChecks() (applications, access Check) {
 	if err == nil {
 		err = json.Unmarshal([]byte(result.Stdout), &status)
 	}
+	return status, err
+}
+
+// lockedCredentials names what the applications wait for on a locked NAS. An
+// encrypted NAS cannot read its applications then, so there may be no answer.
+func (d *Doctor) lockedCredentials() string {
+	status, err := d.applicationStatus()
+	if err != nil {
+		return ""
+	}
+	var found []string
+	for _, service := range status.Services {
+		for _, credential := range service.Credentials {
+			if credential.Problem != "" {
+				found = append(found, cmp.Or(service.Label, service.ID)+": "+credential.Problem)
+			}
+		}
+	}
+	return strings.Join(found, "; ")
+}
+
+// applicationChecks reports the applications and their access rules.
+func (d *Doctor) applicationChecks() (applications, access Check) {
+	applications = check("services.applications", OK, "").in("services")
+	access = check("identity.applications", OK, "Authentik has the access rules of the applications").in("identity")
+	if d.lifecycle() != unlocked {
+		applications.Status, applications.Summary = Info, "Applications run while the NAS is unlocked"
+		if d.lifecycle() == locked {
+			applications = applications.detail(d.lockedCredentials())
+		}
+		access.Status, access.Summary = Info, "The access rules of the applications are written while the NAS is unlocked"
+		return applications.observed(MissingObservation), access.observed(MissingObservation)
+	}
+	status, err := d.applicationStatus()
 	if err != nil {
 		applications.Status, applications.Summary = Indeterminate, "The state of the applications is unknown"
 		access.Status, access.Summary = Indeterminate, "The state of the access rules is unknown"
@@ -187,10 +216,7 @@ func (d *Doctor) applicationChecks() (applications, access Check) {
 		problems = append(problems, status.Error)
 	}
 	for _, service := range status.Services {
-		name := service.Label
-		if name == "" {
-			name = service.ID
-		}
+		name := cmp.Or(service.Label, service.ID)
 		if len(service.Problems) != 0 {
 			problems = append(problems, name+": "+strings.Join(service.Problems, ", "))
 		} else if service.Milestones.Converged != "yes" {

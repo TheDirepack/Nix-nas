@@ -97,7 +97,7 @@ A container is no safe place for a program that you do not trust: `root` in a co
 
 ## Back up the data of an application
 
-A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied while it writes. Set `consistency: native-dump` for its resource, and add two things:
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: zfs-snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.
@@ -112,3 +112,10 @@ A card under **Managed services** in Cockpit answers four questions separately:
 - **Health**: *Healthy* only after a readiness check passed, or after the last run of a job succeeded. *Not checked* is no fault: the application has no readiness check, or it is idle.
 
 Below them stands one sentence for each problem, for example a unit that used up its start attempts. Such a unit does not start again by itself: repair the cause, run `sudo systemctl reset-failed UNIT`, and start the application again.
+
+An application does not start without its credentials, and not with an empty one. The sentence then names the credential, never its value, and what to do:
+
+- *is locked*: unlock the NAS.
+- *is missing*, *is empty* or *is not a file*: correct the path in the application, or run `sudo nas-secrets activate` to write the credentials again.
+
+`nas-doctor` and `nas-managed-services-control status` say the same. A running application gets a new value of a credential at its next start.
