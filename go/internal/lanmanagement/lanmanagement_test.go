@@ -146,3 +146,32 @@ func TestCloseNeedsAWayBack(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusFollowsTheClosure(t *testing.T) {
+	h := newHost(t)
+	var output strings.Builder
+	h.stdout = &output
+	for _, action := range []func([]string) error{h.close, h.open} {
+		h.must(action)
+		output.Reset()
+		if err := h.status(); err != nil {
+			t.Fatal(err)
+		}
+		if closed := strings.HasPrefix(output.String(), "closed:"); closed != (h.nft != "") {
+			t.Fatal(output.String())
+		}
+	}
+}
+
+func TestCommandLine(t *testing.T) {
+	var output strings.Builder
+	if Main([]string{"close", "now"}, io.Discard, &output) != 2 || output.String() != usage {
+		t.Fatal(output.String())
+	}
+	if text, err := run("rules", "cat"); err != nil || text != "rules" {
+		t.Fatal(text, err)
+	}
+	if _, err := run("", "sh", "-c", "echo reason >&2; exit 3"); err == nil || !strings.Contains(err.Error(), "reason") {
+		t.Fatal(err)
+	}
+}

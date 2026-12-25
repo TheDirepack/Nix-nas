@@ -93,6 +93,7 @@ FLOORS = {
     "internal/identityplan": 100.0,
     "internal/installer": 60.0,
     "internal/keepass": 83.0,
+    "internal/lanmanagement": 75.0,
     "internal/libvirt": 86.0,
     "internal/lineio": 80.0,
     "internal/nascommon": 80.0,
