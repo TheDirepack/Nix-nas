@@ -345,9 +345,11 @@ let
         done < <(jq -j '.env | to_entries[] | "\(.key)=\(.value)\u0000"' <<< "$plan")
         available=$(df --output=avail -B1 "$verify_root" | tail -n 1 | tr -d "[:space:]")
         needed=$(restic --retry-lock 6h stats latest --host "$host" --path "$tree" --mode restore-size --json | jq -er .total_size)
-        [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \
-          && (( available >= needed + ${toString cfg.backup.stagingMinFreeBytes} )) \
-          || { echo "Insufficient free space in $verify_root: $available bytes are free, the backup needs $needed" >&2; exit 1; }
+        if ! [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \
+          || (( available < needed + ${toString cfg.backup.stagingMinFreeBytes} )); then
+          echo "Insufficient free space in $verify_root: $available bytes are free, the backup needs $needed" >&2
+          exit 1
+        fi
         restic --retry-lock 6h restore "latest:$tree" --host "$host" --path "$tree" --target "$restore_root"
         [[ -d "$restore_root"${lib.escapeShellArg controlPlaneAuthentikDir} ]]
         [[ -s "$restore_root"${lib.escapeShellArg cfg.secrets.keepassDatabase} ]]
