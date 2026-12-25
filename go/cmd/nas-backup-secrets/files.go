@@ -281,6 +281,11 @@ func (f *file) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) sy
 func (f *file) Setattr(_ context.Context, _ fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
 	f.tree.mu.Lock()
 	defer f.tree.mu.Unlock()
+	if !f.published {
+		// Cockpit derives the mode of a new version from its umask. The file
+		// keeps 0600, so ignoring that never shows a secret to anybody.
+		in.Valid &^= fuse.FATTR_MODE
+	}
 	if errno := f.tree.unchanged(in, fileMode); errno != 0 {
 		return errno
 	}

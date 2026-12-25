@@ -92,7 +92,7 @@ func replaceLikeCockpit(path, content string, absent bool) error {
 	if _, err := file.WriteString(content); err != nil {
 		return err
 	}
-	if err := errors.Join(file.Chmod(0o600), file.Sync()); err != nil {
+	if err := errors.Join(file.Chmod(0o644), file.Sync()); err != nil {
 		return err
 	}
 	if absent {
