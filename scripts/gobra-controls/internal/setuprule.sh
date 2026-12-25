@@ -6,8 +6,10 @@ check_mutation names 's/if !syspath.StartsComponent(s, i+1) {/if false {/' 'sysp
 check_mutation devices 's/return a == b }/return a.Path == b.Path }/' 'res == (a == b)'
 check_mutation devices 's/return a.Path == b.Path || a.MajorMinor == b.MajorMinor$/return a.Path == b.Path/' 'res == (a.Path == b.Path || a.MajorMinor == b.MajorMinor)'
 check_mutation devices 's/if confirmed\[i\] == path {/if confirmed[i] == path || i == 0 {/' 'res == confirms(confirmed, path)'
-check_mutation devices 's/^\tif started {/\tif false {/' '!started'
-check_mutation devices 's/^\tif !destructive {/\tif false {/' 'destructive'
+# The approvals below come before the loops. The solver looks for minutes for a
+# counterexample behind them.
+check_mutation devices '/^func review/,/^}/ s/^\tif !sameDevices(reviewed, captured) {$/\tif started {\n\t\treturn Approved\n\t}\n&/' '!started'
+check_mutation devices '/^func review/,/^}/ s/return NotDestructive$/return Approved/' 'destructive'
 check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
 check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
 check_mutation recovery 's/return p.StorageInterrupted() ||/return/' '"running" ==> res'
@@ -15,5 +17,5 @@ check_mutation topology 's/^\t\treturn 4$/\t\treturn 3/' 'res == minimumSpec(top
 check_mutation topology 's/case !create \&\& (devices != 0 || wipe):/case !create \&\& devices != 0:/' 'devices == 0 && !wipe'
 check_mutation topology 's/case devices < least:/case devices < 1:/' 'devices >= minimumSpec(topology)'
 check_mutation topology 's/ \&\& ashift <= 16 }/ \&\& ashift <= 17 }/' 'res == (9 <= ashift'
-check_mutation devices 's/if len(confirmed) != len(captured) {/if false {/' 'len(captured) == len(confirmed)'
+check_mutation devices '/^\tif len(confirmed) != len(captured) {$/{s/if /if destructive \&\& !started \&\& /;n;s/Unconfirmed/Approved/}' 'len(captured) == len(confirmed)'
 check_mutation recovery '/StorageInterrupted() (res bool) {/,/^}/ s/ || p.Status == "manual-recovery-required"//' 'p.Status == "manual-recovery-required"'

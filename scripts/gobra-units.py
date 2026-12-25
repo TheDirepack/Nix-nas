@@ -58,7 +58,8 @@ def functions(lines: list[str]) -> list[tuple[int, int, int]]:
         if not line.startswith("func "):
             continue
         end = start
-        if not line.endswith("}"):
+        # A ghost function without a body ends with its signature.
+        if line.endswith(("{", "(", ",")):
             while end < len(lines) and lines[end] != "}":
                 end += 1
         first = start
@@ -214,9 +215,10 @@ def batch(root: pathlib.Path, package: str, controls: pathlib.Path) -> tuple[lis
         name = re.match(r"func (?:\([^)]*\) )?(\w+)", after[start])
         if name is None:
             continue
-        # A function can name itself in its contract and its body.
+        # A function can name itself in its contract and its body. A name behind
+        # a point belongs to another package or is a method.
         renamed = [
-            re.sub(rf"\b{name[1]}\b", f"{name[1]}Mutant{index}", line)
+            re.sub(rf"(?<!\.)\b{name[1]}\b", f"{name[1]}Mutant{index}", line)
             if not line.startswith("//") or ANNOTATION.match(line)
             else line
             for line in after[first : end + 1]

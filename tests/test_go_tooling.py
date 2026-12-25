@@ -591,7 +591,13 @@ func second(n int) (res int) {
 }
 
 // @ ensures res == 0
-func first() (res int) { return 0 }
+func first() (res int) { return other.first() }
+
+// @ ghost
+// @ ensures false
+func axiom(n int)
+
+func last() int { return 1 }
 """
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
@@ -602,7 +608,7 @@ func first() (res int) { return 0 }
             (root / "internal/p.sh").write_text(
                 "check_mutation p 's/n == 0/n == 1/' 'res == n'\n"
                 "check_mutation p 's/^package p$/package q/' 'res == n'\n"
-                "check_mutation p 's/return 0 }/return 2 }/' 'res == 0' 'Assert might fail'\n"
+                "check_mutation p 's/other.first() }/other.first() + 2 }/' 'res == 0' 'Assert might fail'\n"
             )
             plan, arguments = units.batch(root, "internal/p", root)
             text = (root / "internal/p/p.go").read_text(encoding="utf-8")
@@ -610,23 +616,26 @@ func first() (res int) { return 0 }
             self.assertTrue(text.startswith(source), "the original functions stay")
             # The change outside of a function needs a run of its own.
             self.assertEqual([control["index"] for control in plan], [0, 2])
-            self.assertEqual(arguments[:2], ["--input", "@SRC@/internal/p/p.go@19,27"])
-            self.assertEqual(lines[18], "func secondMutant0(n int) (res int) {")
-            self.assertEqual(lines[19], "\tif n == 1 {")
-            self.assertEqual(lines[22], "\treturn secondMutant0(n-1) + 1")
-            self.assertEqual(lines[26], "func firstMutant2() (res int) { return 2 }")
+            self.assertEqual(arguments[:2], ["--input", "@SRC@/internal/p/p.go@25,33"])
+            self.assertEqual(lines[24], "func secondMutant0(n int) (res int) {")
+            self.assertEqual(lines[25], "\tif n == 1 {")
+            self.assertEqual(lines[28], "\treturn secondMutant0(n-1) + 1")
+            self.assertEqual(
+                units.functions(["func axiom(n int)", "", "func last() int {", "}"]), [(0, 0, 0), (2, 2, 3)]
+            )
+            self.assertEqual(lines[32], "func firstMutant2() (res int) { return other.first() + 2 }")
 
         wanted = (
-            "Error at: </src/internal/p/p.go:23:2> Postcondition might not hold. \nAssertion res == n might not hold.\n"
+            "Error at: </src/internal/p/p.go:29:2> Postcondition might not hold. \nAssertion res == n might not hold.\n"
         )
-        other = "Error at: </src/internal/p/p.go:27:2> Assert might fail. \nAssertion res == 0 might not hold.\n"
+        other = "Error at: </src/internal/p/p.go:33:2> Assert might fail. \nAssertion res == 0 might not hold.\n"
         for log, expected in (
             (wanted, [0]),
             (wanted + other, [0, 2]),
             (wanted + wanted, []),
             (wanted.replace("res == n", "res == 0"), []),
             (wanted.replace("Postcondition", "Precondition"), []),
-            (wanted.replace(":23:", ":9:"), []),
+            (wanted.replace(":29:", ":9:"), []),
             (wanted.replace("p.go", "o.go"), []),
             (wanted.replace("\nAssertion", "\n06:11:09.015 [main] INFO\nAssertion"), []),
         ):

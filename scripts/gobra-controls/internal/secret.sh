@@ -22,7 +22,7 @@ check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(valu
 check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
 check_mutation hash 's/return hex.EncodeToString(sum\[:\])/return hex.EncodeToString(sum[:31])/' 'len(res) == 64'
 check_mutation hash 's/return PHC{s: FromBytes(out)}, nil/return PHC{}, nil/' 'res.Inner().Mem()'
-check_mutation sink '/^func Lines/,/^}/ s/grow(out, 1), '"'"'\\n'"'"')/grow(out, 1), '"'"'\\r'"'"')/' 'seq(out) == linesView(seq(hs)[:i], all)' 'Loop invariant might not be preserved'
+check_mutation sink '/^func Lines/,/^}/ s/^\tvar out \[\]byte$/\tout := []byte{0}/' 'seq(out) == linesView(seq(hs)[:i], all)' 'Loop invariant might not be established'
 check_mutation sink '/^func DiscloseToStdout/,/^}/ s/^\tzero(out)$//' 'out[i] == 0' 'Assert might fail'
 check_mutation sink '/^func InstallPrivateFile/,/^}/ s/unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
 check_mutation sink 's/if stat.Mode\&0o777 != 0o700 || int(stat.Uid) != uid {/if int(stat.Uid) != uid {/' 'stat.Mode&0o777 == 0o700' 'Assert might fail'
