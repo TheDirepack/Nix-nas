@@ -1331,7 +1331,7 @@ pass "all custom command surfaces succeeded"
 log "Backups with Hangar"
 hangar_test() { bash "$CONFIG_DIR/tests/vm/hangar.sh" "$1" || fail "the backup test failed in the step $1"; }
 hangar_secret_dir=$(mktemp -d /run/nas-hangar-browser.XXXXXX)
-printf '%s\n' nasadmin-vm-password >"$hangar_secret_dir/administrator"
+(umask 077; printf "%s\n" nasadmin-vm-password >"$hangar_secret_dir/administrator")
 hangar_browser_status=0
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
   "$(nas_vm_timeout_value browserAuthorization)" python3 "$CONFIG_DIR/tests/browser/hangar.py" \
