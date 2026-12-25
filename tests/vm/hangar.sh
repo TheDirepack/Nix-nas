@@ -152,7 +152,7 @@ back-up)
   ;;
 slow)
   # A job that waits in its preparation until the NAS is locked.
-  jq '.hooks.pre = "nas-backup-tree prepare && sleep 600"' "$fixture/jobs/nas.json" >/etc/hangar/jobs/nas.json
+  jq '.hooks.pre = "/run/current-system/sw/bin/nas-backup-tree prepare && sleep 600"' "$fixture/jobs/nas.json" >/etc/hangar/jobs/nas.json
   systemctl start --no-block hangar-backup@nas.service
   wait_until "the job does not prepare its data" test -e "$tree/etc/machine-id"
   ;;
