@@ -76,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Cloud sync tasks: `nas.cloudSync.tasks` copies a folder of the shares to a cloud, or from one, with rclone and on a schedule. The credentials stay in KeePassXC (`nas-secrets set-cloud-sync-config`). A mirror refuses to run when the folder is empty or on the wrong dataset, or when it would delete more files than permitted. It is not a backup; the manual has a page on it (#334).
 - An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).
 - The capability class `nested-sandbox` is for programs such as Chromium that bring their own sandbox (#141).
 - Setup refuses disks that ZFS cannot use (host-managed SMR, or different sizes in a mirror or RAIDZ) before it erases anything, and says why. `nas-doctor` describes the pool: backend, capabilities, redundancy, encryption and disks (#311).

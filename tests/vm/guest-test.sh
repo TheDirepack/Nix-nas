@@ -391,6 +391,7 @@ pass "first-start oneshot remains active and republishes readiness across restar
 [[ ! -e /run/nas-secrets/ready ]] || fail "runtime secrets were unexpectedly active at boot"
 wait_active caddy.service
 ! systemctl is-active --quiet copyparty.service || fail "CopyParty must remain stopped while locked"
+! systemctl start nas-cloud-sync-push.service 2>/dev/null || fail "a cloud sync task ran while the NAS was locked"
 wait_active authentik.service
 [[ "$(systemctl show nas-identity-bootstrap.service --property=NRestarts --value)" == 0 ]] || \
   fail "identity bootstrap retried before Authentik's default flows were ready"
@@ -1273,6 +1274,14 @@ jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVeri
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
 pass "the recovery backup runs, restores in isolation, and is reported"
+
+cloud_sync_test=/var/lib/nas-test/repo/tests/vm/cloud-sync.sh
+cloud_sync_config="$(bash "$cloud_sync_test" prepare)" || fail "the cloud sync test server is unavailable"
+printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$cloud_sync_config" | run_as_admin nas-secrets set-cloud-sync-config \
+  >/tmp/nas-cloud-sync-config.log 2>&1 || { cat /tmp/nas-cloud-sync-config.log >&2; fail "the cloud sync configuration was not stored"; }
+activate_secrets >/tmp/nas-cloud-sync-activation.log 2>&1 || { cat /tmp/nas-cloud-sync-activation.log >&2; fail "activation with a cloud sync configuration failed"; }
+bash "$cloud_sync_test" check || fail "a cloud sync task does not behave as documented"
+pass "cloud sync pushes, pulls, mirrors to an encrypted remote, and refuses a harmful mirror"
 
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?

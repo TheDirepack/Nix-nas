@@ -99,8 +99,10 @@
       "id": "commands",
       "label": "Custom command surfaces and generated configuration",
       "ordinaryWaits": 0,
-      "fixedSeconds": 120,
-      "timeoutKeys": []
+      "fixedSeconds": 420,
+      "timeoutKeys": [
+        "secretActivation"
+      ]
     },
     {
       "id": "oci-lifecycle",

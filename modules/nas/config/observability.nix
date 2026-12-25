@@ -196,10 +196,11 @@ let
   ];
   # These timers run while the NAS is unlocked. One that stopped, or that never
   # started, raises no failure of its own.
-  backupTimers = lib.optional cfg.backup.enable "restic-backups-nas-boot-system.timer"
+  scheduleTimers = lib.optional cfg.backup.enable "restic-backups-nas-boot-system.timer"
     ++ lib.optional (cfg.backup.enable && cfg.backup.restoreVerification.enable) "nas-backup-restore-verify.timer"
-    ++ lib.optional cfg.zfsReplication.enable "nas-syncoid.timer";
-  backupScheduleRules = lib.concatMapStrings (timer: lib.concatLines [
+    ++ lib.optional cfg.zfsReplication.enable "nas-syncoid.timer"
+    ++ map (name: "${nasInternal.cloudSyncUnit name}.timer") (lib.attrNames cfg.cloudSync.tasks);
+  scheduleRules = lib.concatMapStrings (timer: lib.concatLines [
     "      - alert: NasBackupScheduleStopped"
     "        expr: absent(systemd_units_active_code{name=\"${timer}\"} == 0)"
     "        for: 1h"
@@ -207,8 +208,8 @@ let
     "          severity: critical"
     "        annotations:"
     "          summary: \"${timer} does not run\""
-    "          description: \"No run is scheduled. Start it with systemctl start ${timer}, then read systemctl status ${timer} and the Backup card in Cockpit.\""
-  ]) backupTimers;
+    "          description: \"No run is scheduled. Start it with systemctl start ${timer}, then read systemctl status ${timer} and nas-doctor.\""
+  ]) scheduleTimers;
   rules = pkgs.writeText "nas-vmalert-rules.yml" ''
     groups:
       - name: nas-host
@@ -264,7 +265,7 @@ let
               summary: "Disk temperature is high"
               description: "{{ $labels.device }} is above ${toString obs.thresholds.diskTemperatureCelsius}°C."
     ${lib.optionalString cfg.power.ups.enable upsRules}
-    ${backupScheduleRules}
+    ${scheduleRules}
   '';
 in
 {
@@ -333,8 +334,8 @@ in
                 details = false;
                 timeout = "5s";
               }
-            ] ++ lib.optional (backupTimers != [ ]) {
-              pattern = lib.concatStringsSep " " backupTimers;
+            ] ++ lib.optional (scheduleTimers != [ ]) {
+              pattern = lib.concatStringsSep " " scheduleTimers;
               unittype = "timer";
               scope = "system";
               timeout = "5s";

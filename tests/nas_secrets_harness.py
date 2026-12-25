@@ -270,6 +270,7 @@ class Appliance:
                         "nutWeb": False,
                         "zfsEncryption": True,
                         "vaultwarden": False,
+                        "cloudSync": False,
                         **(features or {}),
                     },
                 }

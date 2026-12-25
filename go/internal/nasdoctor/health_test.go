@@ -1,12 +1,17 @@
 package nasdoctor
 
 import (
+	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
@@ -109,4 +114,42 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	d.now = func() time.Time { return time.Now().Add(firstBackupDeadline + time.Hour) }
 	expect("never ran", never, Critical)
 	expect("running now", running, Info)
+}
+
+func TestCloudSyncChecks(t *testing.T) {
+	d, root := fixture(t)
+	d.cfg.CloudSync = filepath.Join(root, "cloud-sync.json")
+	if got := d.cloudSyncChecks(); got != nil {
+		t.Fatalf("no task: %+v", got)
+	}
+	write(t, d.cfg.CloudSync, "{")
+	expect := func(want Status, how Observation, detail string) {
+		t.Helper()
+		got := d.cloudSyncChecks()
+		if len(got) != 1 || got[0].Status != want || got[0].Observation != how || !strings.Contains(text(got[0].Detail), detail) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	expect(Indeterminate, "", "cloud-sync.json")
+	write(t, d.cfg.CloudSync, `{"schemaVersion":1,"shareRoot":"/tank/shares","recordDirectory":"`+root+`","tasks":{"photos":{
+		"direction":"push","folder":"photos","dataset":"tank/nas","remote":"b2:photos","maxDelete":1,"maxDeletePercent":1,"maxAgeDays":1}}}`)
+	expect(Info, MissingObservation, "photos: no run has ended yet")
+	record := func(status, exit string) {
+		t.Helper()
+		environ := []string{cloudsync.PolicyEnv + "=" + d.cfg.CloudSync, "SERVICE_RESULT=" + status, "EXIT_CODE=exited", "EXIT_STATUS=" + exit}
+		if got := cloudsync.Main(context.Background(), []string{"record", "photos"}, environ, io.Discard); got != 0 {
+			t.Fatal(got)
+		}
+	}
+	record("success", "0")
+	expect(OK, "", "succeeded at")
+	path := filepath.Join(root, "photos.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, strings.ReplaceAll(string(raw), time.Now().UTC().Format("2006-"), "2020-"))
+	expect(Critical, StaleObservation, "more than 1 days ago")
+	record("exit-code", "25")
+	expect(Critical, "", "The folder is empty")
 }

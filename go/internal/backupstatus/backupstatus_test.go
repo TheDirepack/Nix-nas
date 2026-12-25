@@ -459,9 +459,9 @@ func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 			previous := mustRecord(t, policy, name, success(), time.Time{})
 			original := readAttemptFunc
 			defer func() { readAttemptFunc = original }()
-			readAttemptFunc = func(p *Policy, recordName string) (*Attempt, error) {
-				if recordName == name {
-					attempt := mustAttempt(t, p, recordName, time.Time{})
+			readAttemptFunc = func(runs Runs) *Attempt {
+				if runs.Name == name {
+					attempt := mustAttempt(t, policy, name, time.Time{})
 					merged := *previous
 					merged.RunID, merged.StartedAt, merged.Repository = attempt.RunID, &attempt.StartedAt, attempt.Repository
 					merged.Result = "exit-code"
@@ -469,7 +469,7 @@ func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return original(p, recordName)
+				return original(runs)
 			}
 			value := f.status()
 			if rowsOf(value)[rowID]["summary"] != "Failed" || value[key].(map[string]any)["result"] != "exit-code" || (name == "backup" && value["ok"] != false) {

@@ -253,6 +253,7 @@ let
     pname = "nas-control";
     subPackages = [
       "cmd/nas-backup-status"
+      "cmd/nas-cloud-sync"
       "cmd/nas-operation-run"
     ];
     meta.mainProgram = "nas-operation-run";
