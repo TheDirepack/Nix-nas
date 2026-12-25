@@ -18,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
@@ -303,6 +304,47 @@ func EditModes(modes map[string]string, options compiler.Options) (map[string]an
 	}
 	result["effectiveModes"] = modes
 	return result, nil
+}
+
+// MoveStorage names another place for the data of a resource. The resource must
+// still name the previous one.
+func MoveStorage(options compiler.Options, id string, previous, next appbackup.Place) (map[string]any, error) {
+	current, err := desiredstate.Read(options.Spec)
+	if err != nil {
+		return nil, err
+	}
+	return changeDesiredState(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+		for name, raw := range current.Files {
+			document, err := appspec.Parse(raw)
+			if err != nil {
+				return nil, err
+			}
+			resource := statusMap(statusMap(document["storageResources"])[id])
+			if resource == nil {
+				continue
+			}
+			if StoragePlace(resource) != previous {
+				break
+			}
+			resource["path"] = next.Path
+			if next.Dataset != "" {
+				resource["dataset"] = next.Dataset
+			}
+			edited, ok := desiredstate.Edit(raw, document)
+			if !ok {
+				return nil, fmt.Errorf("the YAML of storage resource %q shares its place through an anchor; write the place out first", id)
+			}
+			files := maps.Clone(current.Files)
+			files[name] = edited
+			return files, nil
+		}
+		return nil, fmt.Errorf("the place of storage resource %q was changed meanwhile", id)
+	})
+}
+
+// StoragePlace is where a resource of the desired state keeps its data.
+func StoragePlace(resource Object) appbackup.Place {
+	return appbackup.Place{Path: String(resource["path"], ""), Dataset: String(resource["dataset"], "")}
 }
 
 func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {

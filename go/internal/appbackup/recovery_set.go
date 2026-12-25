@@ -1,6 +1,7 @@
 package appbackup
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +60,10 @@ type recoveryResource struct {
 	ID          string `json:"id"`
 	Consistency string `json:"consistency"`
 	Path        string `json:"path"`
+	// Data is the directory in the backup. It is empty when the backup does not
+	// hold the resource.
+	Data    string   `json:"data"`
+	Writers []Writer `json:"writers"`
 }
 
 var notIncluded = []string{
@@ -78,19 +83,26 @@ func (part *recoveryPart) measure(root string) error {
 	return nil
 }
 
+func readRecoverySet(path string) (set RecoverySet, err error) {
+	raw, err := statefile.Read(path, true)
+	if err == nil {
+		err = json.Unmarshal(raw, &set)
+	}
+	if err != nil {
+		return set, fmt.Errorf("unable to read the recovery set: %w", err)
+	}
+	if set.SchemaVersion != 1 || len(set.Parts) == 0 {
+		return set, errors.New("the recovery set has an unsupported schema")
+	}
+	return set, nil
+}
+
 // verifyRecoverySet compares the restored parts with the set. A live part that
 // changed during the backup is returned as a note.
 func (verifier restoreVerifier) verifyRecoverySet(path string) (notes []string, err error) {
-	raw, err := statefile.Read(path, true)
+	set, err := readRecoverySet(path)
 	if err != nil {
-		return nil, fmt.Errorf("unable to read the recovery set: %w", err)
-	}
-	var set RecoverySet
-	if err := json.Unmarshal(raw, &set); err != nil {
-		return nil, fmt.Errorf("unable to read the recovery set: %w", err)
-	}
-	if set.SchemaVersion != 1 || len(set.Parts) == 0 {
-		return nil, errors.New("the recovery set has an unsupported schema")
+		return nil, err
 	}
 	var failures []error
 	for _, part := range set.Parts {
@@ -115,8 +127,8 @@ func (verifier restoreVerifier) verifyRecoverySet(path string) (notes []string, 
 }
 
 // describe adds what the current run prepared for the applications.
-func (set *RecoverySet) describe(inventoryPath string, state runtimeState) error {
-	inventory, err := loadInventory(inventoryPath)
+func (set *RecoverySet) describe(ctx context.Context, sources RecoverySources, state runtimeState) error {
+	inventory, err := loadInventory(sources.Inventory)
 	if err != nil {
 		return err
 	}
@@ -125,15 +137,18 @@ func (set *RecoverySet) describe(inventoryPath string, state runtimeState) error
 		snapshots[snapshot.Dataset] = snapshot.Name
 	}
 	for _, resource := range inventory.Resources {
-		entry := recoveryResource{ID: resource.ID, Consistency: resource.Consistency, Path: resource.Path}
+		entry := recoveryResource{ID: resource.ID, Consistency: resource.Consistency, Path: resource.Path,
+			Data: resource.Path, Writers: identify(ctx, sources.Podman, resource.Writers)}
 		switch {
 		case resource.NativeDump != nil:
 			entry.Path = resource.NativeDump.ArtifactPath
+			entry.Data = entry.Path
 		case resource.Consistency == "zfs-snapshot" && resource.Dataset != nil:
 			// Without its snapshot the resource is not in this backup.
-			entry.Path = ""
+			entry.Path, entry.Data = "", ""
 			if name := snapshots[*resource.Dataset]; name != "" {
 				entry.Path = *resource.Dataset + "@" + name
+				entry.Data = snapshotDirectory(resource.Path, name)
 			}
 		}
 		set.Applications = append(set.Applications, entry)
@@ -142,7 +157,19 @@ func (set *RecoverySet) describe(inventoryPath string, state runtimeState) error
 }
 
 // RecoverySources are the files that describe the running appliance.
-type RecoverySources struct{ System, Plan, Inventory, State string }
+type RecoverySources struct{ System, Plan, Inventory, State, Podman string }
+
+func appliedRevision(plan string) (string, error) {
+	raw, err := os.ReadFile(plan) // #nosec G304 -- fixed by the unit
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil // Nothing was applied since the start.
+	}
+	var applied struct{ DesiredRevision string }
+	if err == nil {
+		err = json.Unmarshal(raw, &applied)
+	}
+	return applied.DesiredRevision, err
+}
 
 func NewRecoverySet() *RecoverySet {
 	return &RecoverySet{SchemaVersion: 1, CreatedAt: time.Now().UTC().Format(time.RFC3339),
@@ -162,20 +189,14 @@ func (set *RecoverySet) AddPart(value string, live bool) error {
 
 // Write measures the parts and writes the set. It writes an incomplete set too
 // and returns what is missing.
-func (set *RecoverySet) Write(output string, sources RecoverySources) error {
+func (set *RecoverySet) Write(ctx context.Context, output string, sources RecoverySources) error {
 	var failures []error
 	generation, err := filepath.EvalSymlinks(sources.System)
 	set.System.Generation, failures = generation, append(failures, err)
-	if raw, err := os.ReadFile(sources.Plan); err == nil { // #nosec G304 -- fixed by the unit
-		var applied struct{ DesiredRevision string }
-		failures = append(failures, json.Unmarshal(raw, &applied))
-		set.System.DesiredRevision = applied.DesiredRevision
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		// Without an applied state there is no plan. Any other error hides one.
-		failures = append(failures, err)
-	}
+	revision, err := appliedRevision(sources.Plan)
+	set.System.DesiredRevision, failures = revision, append(failures, err)
 	prepared, _, err := Runtime{State: sources.State}.readState()
-	failures = append(failures, err, set.describe(sources.Inventory, prepared))
+	failures = append(failures, err, set.describe(ctx, sources, prepared))
 	for i := range set.Parts {
 		// Restic also stores the target of a configured link.
 		if resolved, err := filepath.EvalSymlinks(set.Parts[i].Path); err == nil && set.Parts[i].Live {

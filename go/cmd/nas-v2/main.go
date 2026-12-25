@@ -53,7 +53,7 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 			case "backup-prepare", "backup-cleanup":
 				return runBackupRuntime(ctx, args[0], args[1:], stdout, stderr)
 			case "backup-recovery-set":
-				return runBackupRecoverySet(args[1:], stderr)
+				return runBackupRecoverySet(ctx, args[1:], stderr)
 			case "backup-verify":
 				return runBackupVerify(ctx, args[1:], stdout, stderr)
 			case "apply-budget":
@@ -103,7 +103,7 @@ func main() {
 	needsCancellation := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "caddy-validate", "vm-validate", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-verify":
+		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "caddy-validate", "vm-validate", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-recovery-set", "backup-verify":
 			needsCancellation = true
 		}
 	}

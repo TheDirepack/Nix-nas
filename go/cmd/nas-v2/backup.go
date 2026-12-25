@@ -45,7 +45,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 	return 0
 }
 
-func runBackupRecoverySet(argv []string, stderr io.Writer) int {
+func runBackupRecoverySet(ctx context.Context, argv []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("backup-recovery-set", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	set := appbackup.NewRecoverySet()
@@ -55,6 +55,7 @@ func runBackupRecoverySet(argv []string, stderr io.Writer) int {
 	flags.StringVar(&sources.Plan, "plan", "/run/nas-control/plan.json", "plan of the applied desired state")
 	flags.StringVar(&sources.Inventory, "inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
 	flags.StringVar(&sources.State, "state", "/var/lib/nas-backup/runtime-state.json", "what this backup run prepared")
+	flags.StringVar(&sources.Podman, "podman", "", "pinned Podman executable, which names the image builds")
 	flags.StringVar(&set.Host.Name, "host-name", "", "name of this host")
 	flags.StringVar(&set.Host.ID, "host-id", "", "networking.hostId of this host")
 	flags.StringVar(&set.System.Version, "version", "", "version of the appliance")
@@ -70,7 +71,7 @@ func runBackupRecoverySet(argv []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "nas-v2-backup-recovery-set: --output and at least one --part or --live are required, without other arguments")
 		return 2
 	}
-	if err := set.Write(*output, sources); err != nil {
+	if err := set.Write(ctx, *output, sources); err != nil {
 		fmt.Fprintf(stderr, "nas-v2-backup-recovery-set: %v\n", err)
 		return 1
 	}
