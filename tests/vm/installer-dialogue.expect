@@ -2,6 +2,7 @@
 # Answers the dialogue of the installer image on the serial console, with a few
 # wrong answers on the way.
 set timeout 300
+match_max 100000
 log_user 1
 proc fail {message} {
   puts stderr "\ninstaller dialogue: $message"
@@ -25,11 +26,11 @@ spawn -noecho {*}$argv
 
 answer "the start" {Press Enter to begin[^\r\n]*: } ""
 
-# Entries look like "  1  68.7 GB  unknown  serial NASQEMUOS".
+# Two terminals each add a carriage return to a line end. Entries look like "  1  68.7 GB  unknown  serial NASQEMUOS".
 set system ""
 set stick ""
 expect {
-  -re {\n  ([0-9]+)  [^\r\n]* serial ([^\r\n]*)\r\n[^\r\n]*\r\n     ([^\r\n]*)\r\n} {
+  -re {  ([0-9]+)  [0-9.]+ GB  [^\r\n]* serial ([^\r\n]*)\r+\n[^\r\n]*\r+\n     ([^\r\n]*)\r+\n} {
     if {$expect_out(2,string) eq $serial} { set system $expect_out(1,string) }
     if {[string match "*installer image*" $expect_out(3,string)]} { set stick $expect_out(1,string) }
     exp_continue
@@ -61,10 +62,10 @@ set timeout $env(NAS_INSTALL_TIMEOUT)
 await "the end of the installation" {The NAS is installed}
 set timeout 120
 answer "the restart" {Press Enter to restart[^\r\n]*: } q
-await "the shell" {root@nas-installer[^\r\n]*# }
+await "the shell" {root@nas-installer[^\r\n]*#}
 # Nothing on the image may accept a connection from the network.
 send -- "ss --no-header --listening --tcp --numeric | grep -vcE '(127\\.0\\.0\\.\[0-9\]+|\\\[::1\\\])(%lo)?:'\r"
-await "the open ports" {\n0\r\n}
+await "the open ports" {\n0\r+\n}
 send -- "systemctl reboot\r"
 expect {
   eof { }
