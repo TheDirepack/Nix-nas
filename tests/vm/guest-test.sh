@@ -1870,7 +1870,7 @@ bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --acc
   >/tmp/nas-v2-oci-interrupted.log 2>&1 &
 oci_restore=$!
 deadline=$((SECONDS + 120))
-until compgen -G '/tank/vm-oci-state.restored-*/app.db' >/dev/null; do
+until ls /tank/vm-oci-state.restored-*/app.db >/dev/null 2>&1; do
   ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-interrupted.log >&2; fail "the restore copied nothing"; }
   sleep 0.5
 done
