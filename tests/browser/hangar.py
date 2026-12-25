@@ -86,19 +86,21 @@ def add_repository(page: Page) -> None:
     page.shows(f"Repository {REPOSITORY} is ready.")
 
 
-def save_job(page: Page) -> None:
+def save_job(page: Page, job: str) -> None:
     Select(page.visible("#hangar-job-repo")).select_by_value(REPOSITORY)
     enabled = page.driver.find_element(By.ID, "hangar-job-enabled")
     if not enabled.is_selected():
         enabled.click()
     page.click("#hangar-job-edit button[type=submit]")
     page.gone("#hangar-job-edit")
+    # The list is read again only after the timer runs.
+    page.visible(f'[aria-label="Disable job {job}"]')
 
 
 def choose_repository(page: Page) -> None:
     page.tab("Jobs")
     page.click("#hangar-jobs button", "Edit")
-    save_job(page)
+    save_job(page, "nas")
 
 
 def add_job(page: Page) -> None:
@@ -106,8 +108,7 @@ def add_job(page: Page) -> None:
     page.click("button", "Create job")
     page.fill("#hangar-job-id", "browser")
     page.fill("#hangar-job-paths", "/etc/machine-id")
-    save_job(page)
-    page.shows("browser")
+    save_job(page, "browser")
 
 
 def main() -> int:
