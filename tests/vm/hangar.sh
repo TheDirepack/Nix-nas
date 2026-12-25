@@ -104,7 +104,7 @@ set-up)
   done
   systemctl daemon-reload
   for name in nas offsite; do
-    [[ "$(property "hangar-backup@$name.timer" UnitFileState)" == enabled ]] || fail "the page would show the job $name as disabled"
+    [[ "$(property "hangar-backup@$name.timer" WantedBy)" == nas-protected-services.target ]] || fail "the page would show the job $name as disabled"
     systemctl start "hangar-backup@$name.timer"
   done
   nas-backup-status jobs | diff - <(printf '%s\n' nas offsite) || fail "the jobs of the NAS are not known"

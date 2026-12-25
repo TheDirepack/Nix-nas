@@ -10,16 +10,16 @@ on the unit search path of systemd. The timers belong to the target that is
 reached after the repository passwords are readable, instead of
 timers.target.
 ---
- js/core/schedule.js                           | 26 ++++++++++++++---
+ js/core/schedule.js                           | 30 +++++++++++++---
  js/features/jobs-ui.js                        |  4 ++-
  .../golden/hangar-backup@nightly.timer        |  2 +-
  .../golden/hangar-backup@offsite.timer        |  2 +-
- tests/unit/jobs-ui.test.js                    | 10 +++----
- tests/unit/schedule.test.js                   | 29 +++++++++++++++++--
- 6 files changed, 58 insertions(+), 15 deletions(-)
+ tests/unit/jobs-ui.test.js                    | 10 +++---
+ tests/unit/schedule.test.js                   | 35 +++++++++++++++++--
+ 6 files changed, 67 insertions(+), 16 deletions(-)
 
 diff --git a/js/core/schedule.js b/js/core/schedule.js
-index 2426f76..41620b5 100644
+index 2426f76..7b4b8ae 100644
 --- a/js/core/schedule.js
 +++ b/js/core/schedule.js
 @@ -22,6 +22,13 @@
@@ -45,7 +45,18 @@ index 2426f76..41620b5 100644
          );
          return lines.join('\n') + '\n';
      }
-@@ -649,16 +656,27 @@
+@@ -568,7 +575,9 @@
+             activeState: u.ActiveState || 'inactive',
+             subState: u.SubState || 'dead',
+             unitFileState: fileState,
+-            enabled: fileState === 'enabled' || fileState === 'enabled-runtime' || fileState === 'static',
++            enabled: fileState === 'enabled' || fileState === 'enabled-runtime' || fileState === 'static'
++                // systemd reports only links in its own directories as enabled.
++                || (Array.isArray(u.WantedBy) && u.WantedBy.includes(WANTED_BY)),
+             active: u.ActiveState === 'active' || u.ActiveState === 'activating',
+             failed: u.ActiveState === 'failed' || (u.Result !== undefined && u.Result !== 'success'),
+             result: u.Result === undefined ? null : u.Result,
+@@ -649,16 +658,27 @@
          return Promise.all([propsFor(timer), propsFor(service)]).then((r) => ({ timer: r[0], service: r[1] }));
      }
  
@@ -75,7 +86,7 @@ index 2426f76..41620b5 100644
      }
  
      function start(jobId) {
-@@ -685,7 +703,7 @@
+@@ -685,7 +705,7 @@
      }
  
      const HangarSchedule = {
@@ -155,7 +166,7 @@ index 2efd6c7..6e99b5e 100644
          })
      };
 diff --git a/tests/unit/schedule.test.js b/tests/unit/schedule.test.js
-index 13eebe1..a34c0c8 100644
+index 13eebe1..7ab6565 100644
 --- a/tests/unit/schedule.test.js
 +++ b/tests/unit/schedule.test.js
 @@ -456,8 +456,8 @@ test('renderTimer sets Persistent=true by default so a missed run still fires',
@@ -179,7 +190,7 @@ index 13eebe1..a34c0c8 100644
      ]);
  });
  
-@@ -1232,3 +1233,25 @@ test('the hardening that does not touch the filesystem is still there', () => {
+@@ -1232,3 +1233,31 @@ test('the hardening that does not touch the filesystem is still there', () => {
          'RestrictRealtime=yes', 'LockPersonality=yes']
          .forEach((d) => assert.ok(unit.includes(d), 'lost: ' + d));
  });
@@ -204,4 +215,10 @@ index 13eebe1..a34c0c8 100644
 +        await S.disable('nightly');
 +        assert.deepEqual(calls, [['rm', '-f', '--', wants + '/hangar-backup@nightly.timer'], ['Reload']]);
 +    } finally { delete globalThis.cockpit; }
++});
++
++test('a unit that the target wants is enabled, whatever its file state', () => {
++    const state = (wantedBy) => S.normalizeUnitState({ UnitFileState: 'disabled', WantedBy: { t: 'as', v: wantedBy } }, {}).enabled;
++    assert.equal(state([S.WANTED_BY]), true);
++    assert.equal(state([]), false);
 +});
