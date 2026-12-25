@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -180,7 +178,7 @@ func (s *Setup) validateStorageRequest(request setupconfig.Storage, confirmed []
 	}
 	snapshot := make([]setuprule.DeviceIdentity, 0, len(order))
 	for _, number := range order {
-		identity, err := s.storageDeviceIdentity(underlying[number], number)
+		identity, err := storage.ReadIdentity(s.Cfg.SysBlockRoot, underlying[number], storage.FormatNumber(number))
 		if err != nil {
 			return storageCheck{}, setupErrorf("Unable to capture storage device identity: %v", err)
 		}
@@ -216,43 +214,6 @@ func (s *Setup) requireUsableDisks(topology string, devices []setuprule.DeviceId
 	case storageplanrule.BackendUnknown, storageplanrule.LayoutRefused:
 	}
 	return setupErrorf("The pool cannot be created: %s", storage.Explain(verdict))
-}
-
-func majorMinor(number uint64) string {
-	return fmt.Sprintf("%d:%d", unix.Major(number), unix.Minor(number))
-}
-
-func readTrimmed(path string) (string, error) {
-	// #nosec G304 -- reads kernel device metadata selected by the storage inventory.
-	raw, err := os.ReadFile(path)
-	return strings.TrimSpace(string(raw)), err
-}
-
-func (s *Setup) storageDeviceIdentity(device string, number uint64) (setuprule.DeviceIdentity, error) {
-	identity := majorMinor(number)
-	sysPath, err := filepath.EvalSymlinks(filepath.Join(s.Cfg.SysBlockRoot, identity))
-	if err != nil {
-		return setuprule.DeviceIdentity{}, err
-	}
-	start, disk := "", sysPath
-	if _, err := os.Stat(filepath.Join(sysPath, "partition")); err == nil {
-		if start, err = readTrimmed(filepath.Join(sysPath, "start")); err != nil {
-			return setuprule.DeviceIdentity{}, err
-		}
-		disk = filepath.Dir(sysPath)
-	}
-	diskSeq, err := readTrimmed(filepath.Join(disk, "diskseq"))
-	if err != nil {
-		return setuprule.DeviceIdentity{}, err
-	}
-	size, err := readTrimmed(filepath.Join(sysPath, "size"))
-	if err != nil {
-		return setuprule.DeviceIdentity{}, err
-	}
-	return setuprule.DeviceIdentity{
-		Path: device, MajorMinor: identity, SysPath: sysPath,
-		DiskSeq: diskSeq, Start: start, Size: size,
-	}, nil
 }
 
 type lsblkNode struct {
@@ -346,7 +307,7 @@ func (s *Setup) inventory() ([]blockDevice, error) {
 			return nil, err
 		}
 		if info.IsBlock {
-			swapDevices[majorMinor(info.Rdev)] = true
+			swapDevices[storage.FormatNumber(info.Rdev)] = true
 		}
 	}
 	unsafe := map[string]bool{}
@@ -413,7 +374,7 @@ func (s *Setup) validateUnusedDevices(devices map[uint64]string, order []uint64)
 		inventory[row.Identity] = row
 	}
 	for _, number := range order {
-		identity := majorMinor(number)
+		identity := storage.FormatNumber(number)
 		row, ok := inventory[identity]
 		if !ok {
 			return setupErrorf("Storage device missing from inventory: %s", devices[number])

@@ -60,6 +60,8 @@ internal/inputrule names Binary Capability Dataset FileName Generated Hostname I
 internal/inputrule number Integer Version exponent
 internal/inputrule source Image NamedVolume UnknownKey skipGap
 internal/inputrule word Between Exact HexTail Revision UUID run
+internal/installrule disk Authorize Judge PoolMember stable
+internal/installrule settings Accept Host Quote
 internal/keepass keepass Database.Unlock Entry.Key NewGroup Session.EnsureGroup
 internal/lineio lineio Stdin.PlainLine Stdin.ReadByte requireEOF
 internal/nassecrets activate App.report

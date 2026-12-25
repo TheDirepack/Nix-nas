@@ -2,7 +2,9 @@
 """Write a CycloneDX SBOM of a source tree from its lock files.
 
 It lists what the committed locks fix: Go modules, npm packages and flake
-inputs. The packages of the installed system come from the nixpkgs input.
+inputs. The packages of the installed system come from the nixpkgs input. With
+--store-paths it describes the installer image: the same components and every Nix
+package that the image holds.
 """
 
 from __future__ import annotations
@@ -77,12 +79,34 @@ def flake_inputs(root: pathlib.Path) -> list[dict[str, Any]]:
     return result
 
 
-def document(root: pathlib.Path) -> dict[str, Any]:
+def store_packages(listing: pathlib.Path) -> list[dict[str, Any]]:
+    """Read the paths of a closure, one /nix/store/HASH-NAME-VERSION per line."""
+    result = []
+    for path in listing.read_text(encoding="utf-8").split():
+        entry = re.fullmatch(r"/nix/store/([0-9a-z]{32}-(.+?)(?:-(\d.*))?)", path)
+        if entry is None:
+            raise ValueError(f"{listing}: not a store path: {path}")
+        reference, name, version = entry.groups()
+        result.append(
+            {
+                "type": "library",
+                "bom-ref": reference,
+                "name": name,
+                **({"version": version} if version else {}),
+                "properties": [{"name": "nix:storePath", "value": path}],
+            }
+        )
+    return result
+
+
+def document(root: pathlib.Path, store_paths: pathlib.Path | None = None) -> dict[str, Any]:
     components: dict[str, dict[str, Any]] = {}
     for item in [*go_modules(root), *(p for lock in NPM_LOCKS for p in npm_packages(root / lock)), *flake_inputs(root)]:
         known = components.setdefault(item["bom-ref"], item)
         if item.get("scope") == "required":
             known["scope"] = "required"
+    if store_paths is not None:
+        components.update((item["bom-ref"], item) for item in store_packages(store_paths))
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
@@ -90,7 +114,7 @@ def document(root: pathlib.Path) -> dict[str, Any]:
         "metadata": {
             "component": {
                 "type": "application",
-                "name": "nixos-nas",
+                "name": "nixos-nas" if store_paths is None else "nixos-nas-installer",
                 "version": (root / "VERSION").read_text(encoding="utf-8").strip(),
             }
         },
@@ -101,7 +125,9 @@ def document(root: pathlib.Path) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=pathlib.Path, required=True)
-    json.dump(document(parser.parse_args().root), sys.stdout, indent=2)
+    parser.add_argument("--store-paths", type=pathlib.Path)
+    options = parser.parse_args()
+    json.dump(document(options.root, options.store_paths), sys.stdout, indent=2)
     print()
 
 

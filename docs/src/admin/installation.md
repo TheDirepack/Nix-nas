@@ -1,37 +1,138 @@
 # Install and set up your NAS
 
-This walkthrough takes a competent Linux administrator from a blank machine to a working NAS without assuming prior NixOS or ZFS fluency. Jargon is explained where it first appears, and deep mechanics stay in the linked pages.
+This guide leads from an empty machine to a working NAS. You write the installer image to a USB stick, answer a few questions on the machine, and finish the setup in a browser. You do not need to know NixOS or ZFS.
 
 ## What you will end up with
 
-A NAS that boots **locked** and stays that way until you enter a KeePass database password. Unlocking starts the protected stack (Cockpit for administration, Authentik for sign-in, CopyParty for files), reached through the browser over HTTPS. Your ZFS storage pool is created only during guided setup, so no disk is ever formatted behind your back.
+A NAS that boots **locked** and stays that way until you enter a KeePass database password. Unlocking starts the protected stack (Cockpit for administration, Authentik for sign-in, CopyParty for files), reached through the browser over HTTPS. Your ZFS storage pool is created only during guided setup, so no data disk is formatted before you confirm it there.
 
 ## Before you begin
 
 Have everything on this list before starting:
 
-- An `x86_64-linux` machine (the only architecture this release supports) with a network cable to your LAN. The QEMU-tested install used 8 GiB of RAM and an 8 GiB swap file on the new root; with less memory, create the swap file from [Phase 4](#phase-4-install-nixos) before installing.
-- One boot disk for the operating system, plus separate, empty data disks for storage. Setup erases the data disks you select and never touches the others.
-- A second computer on the same LAN with a web browser.
-- The release source archive (`Nix OS NAS <version> source.zip`) or a `git clone` of the repository at the release tag, reachable from the installer environment (for example by `scp` from the second computer, or by downloading it on the installer).
-- The NixOS **26.11** minimal installer image for `x86_64-linux`, from [nixos.org/download](https://nixos.org/download/) (the tested image is `https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso`; verify it against the `.sha256` file published next to it), written to a USB stick. Boot it in the same firmware mode you want to install: UEFI uses systemd-boot, legacy BIOS uses GRUB.
-- Internet access from the installer. The install downloads the whole appliance from the NixOS binary cache and the flake inputs from GitHub.
-- An administrator SSH public key (for recovery access while the NAS is locked).
+- An `x86_64-linux` machine with a network cable to your home network and at least 8 GiB of RAM. The tested machine has 8 GiB. Wi-Fi is not supported by the installer.
+- One system disk of at least 32 GiB, plus separate, empty data disks for storage.
+- A screen and a keyboard on that machine, or its first serial port (115200 baud).
+- Internet access for that machine. The image holds only the parts that this project builds. The installer downloads the rest from the NixOS binary cache.
+- A USB stick of at least 4 GB. Everything on it will be lost.
+- A second computer on the same network with a web browser.
 - Somewhere offline, such as paper or an encrypted note, to record recovery material.
+- Recommended: a public SSH key, for access to the NAS while it is locked.
 
 ## The process at a glance
 
-1. [Boot the installer and prepare the source](#phase-1-boot-the-installer-and-prepare-the-source).
-2. [Partition the OS disk and generate the hardware configuration](#phase-2-partition-the-os-disk).
-3. [Edit `local.nix`](#phase-3-edit-localnix).
-4. [Install NixOS and reboot](#phase-4-install-nixos).
-5. [Complete guided setup in the browser](#phase-5-complete-guided-setup).
-6. [Reboot, unlock, and finish](#phase-6-reboot-and-unlock).
-7. [Optional: harden and mark the installation ready](#phase-7-harden-and-mark-the-installation-ready).
+1. [Write the installer to a USB stick](#step-1-write-the-installer-to-a-usb-stick).
+2. [Install the NAS on the system disk](#step-2-install-the-nas).
+3. [Complete guided setup in the browser](#step-3-complete-guided-setup).
+4. [Reboot, unlock, and finish](#step-4-reboot-and-unlock).
+5. [Optional: harden and mark the installation ready](#step-5-harden-and-mark-the-installation-ready).
 
-The installation is deliberately two-pass. The first pass installs with `nas.installationReady = false` and `nas.zfsImportAtBoot = false`, because the data pool and the KeePass database do not exist until the wizard creates them. The strict readiness checks are switched on in the second pass, after setup.
+If the installer does not fit your machine, use the [manual installation](#manual-installation-for-advanced-users) instead of steps 1 and 2.
 
-## Phase 1: Boot the installer and prepare the source
+## Step 1: Write the installer to a USB stick
+
+1. Download `nixos-nas-<version>-installer.iso` and the file with the same name and `.sha256` from the [newest release](https://github.com/TheDirepack/Nix-nas/releases).
+
+2. Check the download. On Linux:
+
+   ```console
+   sha256sum --check nixos-nas-<version>-installer.iso.sha256
+   ```
+
+   On macOS use `shasum -a 256`, on Windows `Get-FileHash` in PowerShell, and compare the result with the `.sha256` file. The checksum finds a damaged download. To check that this project built the image, run `gh attestation verify nixos-nas-<version>-installer.iso --repo TheDirepack/Nix-nas`.
+
+3. Write the image to the stick, not to a partition of it. On Windows and macOS use a program that writes raw images, such as balenaEtcher, or Rufus in its "DD image" mode. On Linux find the stick with `lsblk` and write to the whole device:
+
+   ```console
+   sudo dd if=nixos-nas-<version>-installer.iso of=/dev/REPLACE_WITH_THE_STICK bs=4M conv=fsync status=progress
+   ```
+
+## Step 2: Install the NAS
+
+1. Put the stick into the machine and start from it. The image starts with UEFI and with legacy BIOS; the NAS is installed for the mode in which the stick was started. Turn Secure Boot off: the image is not signed for it.
+
+2. The installer starts by itself on the screen and on the first serial port. It opens no network port. Type `q` at a question to stop and get a shell; `nas-installer` starts it again. For a fixed network address, set the address with `nmtui` in that shell.
+
+3. Answer the questions:
+
+   | Question | Answer |
+   |---|---|
+   | System disk | The number of the disk for the operating system. The list shows size, model, serial number and present contents. The installer refuses its own stick, a disk in use, a read-only disk, a disk below 32 GiB, a host-managed SMR disk, and a disk without a stable name. |
+   | Network interface | The interface with the cable to your home network. Only this interface may reach the pages, SSH and the file shares. |
+   | Name of the NAS | The browser address becomes `https://<name>.local/`. |
+   | Recovery administrator | A Linux account that can repair the NAS while it is locked. Use **another name** than for the administrator that you create in the browser in step 3. |
+   | Password | At least 12 characters. `sudo` and the console ask for it. |
+   | SSH key | A public key, for example `ssh-ed25519 AAAA...`. Without one, the recovery account works only at the console. |
+
+4. The installer now checks the whole configuration. Nothing is erased yet.
+
+5. Read the review. Compare the serial number with the label of the disk, then type `ERASE` and that serial number. For a disk that belongs to a storage pool, an array or a volume group, type a second confirmation as well: other disks of that group may lose their data. The installer reads the disk again before it writes. If anything about the disk changed, it stops.
+
+6. Wait. The installer creates the partitions, downloads the system and installs it. This takes from 10 minutes to an hour, depending on your connection. If it fails after the disk was erased, correct the problem and run `nas-installer` again.
+
+7. Record the host ID from the review with your recovery material. Remove the stick and press Enter to restart.
+
+The system disk has no redundancy: when it fails, the NAS is down until you reinstall it and restore the [system backup](backups.md) and the copy of the KeePassXC database. The configuration is in `/etc/nixos/nixos-nas`; your answers are in the marked part of `local.nix`. The password is not in it: only its hash is stored, in `/var/lib/nas/recovery-password-hash`, which only root can read.
+
+## Step 3: Complete guided setup
+
+On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
+
+1. **Find the address.** At the NAS console sign in as `akadmin`. The console shows the random Linux password above the login prompt. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
+
+2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves and rebuild.
+
+3. **Read the Authentik bootstrap password** at the console (it is random per installation):
+
+   ```console
+   sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
+   ```
+
+   Do not share the whole file; see [First start](first-start.md) for what it contains.
+
+4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
+
+5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
+
+6. **Step 2, Storage.** Tick the data disks, choose the pool layout (single, mirror, raidz1/2/3, stripe), and select **Review storage plan**. Mounted, swap-backed and read-only disks are unavailable. Check the listed devices, keep **encrypt the ZFS data partition** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
+
+7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
+
+The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-start.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-start.example.json` (see [First start](first-start.md)). The wizard still collects the passwords.
+
+Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
+
+## Step 4: Reboot and unlock
+
+After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. With the default `nas.zfsImportAtBoot = false` the ZFS pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
+
+1. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
+
+2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
+
+3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Copy the file over SSH to another computer or a USB stick, and export the raw key as a second way in with `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there. Repeat the copy after every change of a secret.
+
+4. **Record the other recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, the KeePassXC password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
+
+`sudo nas-secrets status` reports the runtime token state. Setup already provisions the scoped Authentik API token and retires the bootstrap credentials, so no token step is required unless the status shows a warning; then follow the [Authentik token procedure](authentik.md#service-token).
+
+## Step 5: Harden and mark the installation ready
+
+`nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`:
+
+- `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
+- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` naming private files that exist at boot, by default in `/var/lib/nas-backup`) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
+- Recovery access exists: an administrator SSH key in Nix, or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
+- You know what the chosen [protection profile](protection.md) does not cover, above all the system disk.
+- If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
+
+Then see [Maintenance](maintenance.md#updates) before enabling automatic updates.
+
+## Manual installation for advanced users
+
+These steps replace steps 1 and 2 for another partition layout, a system disk that the installer refuses, or a start from a Git checkout. They need the official NixOS **26.11** minimal image for `x86_64-linux` from [nixos.org/download](https://nixos.org/download/), checked against the `.sha256` file next to it, and the source archive of the release or a `git clone` at its tag. Start the image in the firmware mode that you want to install. Afterwards go on with [step 3](#step-3-complete-guided-setup).
+
+### Manual step 1: Boot the installer and prepare the source
 
 1. Boot the NixOS installer USB, log in (the minimal image logs in as `nixos` without a password), and become root:
 
@@ -61,11 +162,11 @@ The installation is deliberately two-pass. The first pass installs with `nas.ins
 
    Use `/dev/disk/by-id/...` paths, never `/dev/sdX`, for anything destructive.
 
-## Phase 2: Partition the OS disk
+### Manual step 2: Partition the OS disk
 
 Format **only the OS disk**. This step erases it. Confirm the `by-id` path resolves to the disk you intend (`lsblk`) before running anything. The data disks stay untouched; the wizard creates the pool on them later. This layout has no redundancy: when the OS disk fails, the NAS is down until you reinstall it and restore the [system backup](backups.md) and the copy of the KeePassXC database.
 
-The commands below are the tested layout for a legacy-BIOS install (`tests/vm/install-system.sh`); the UEFI variant follows the standard NixOS manual layout and has not been exercised by this project's QEMU tests. Replace `OS` with your disk's `by-id` path:
+Replace `OS` with your disk's `by-id` path:
 
 ```console
 OS=/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID
@@ -104,7 +205,7 @@ nixos-generate-config --root /mnt --show-hardware-config > hardware-configuratio
 
 Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for UEFI) and no leftover placeholder text.
 
-## Phase 3: Edit `local.nix`
+### Manual step 3: Edit `local.nix`
 
 `local.nix` holds the installation-specific settings. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` and `nas.zfsImportAtBoot = false` for now.
 
@@ -132,7 +233,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    boot.loader.grub.device = "/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID";
    ```
 
-4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password. Declare that password with `hashedPasswordFile`, never an inline `hashedPassword`: Nix store paths are world-readable, so an inline hash of a guessable recovery password can be copied out and cracked offline for `sudo`. Generate a strong, unique hash with `nix run nixpkgs#mkpasswd -- -m sha-512` and store it in the root-only file Phase 4 creates before installing:
+4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password. Declare that password with `hashedPasswordFile`, never an inline `hashedPassword`: Nix store paths are world-readable, so an inline hash of a guessable recovery password can be copied out and cracked offline for `sudo`. Generate a strong, unique hash with `nix run nixpkgs#mkpasswd -- -m sha-512` and store it in the root-only file manual step 4 creates before installing:
 
    ```nix
    users.users.recovery = {
@@ -147,7 +248,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
 
 Other options (`nas.autoUpdate`, backups, UPS, virtualization and so on) can wait until after setup; see [Administrator configuration](configuration.md).
 
-## Phase 4: Install NixOS
+### Manual step 4: Install NixOS
 
 If the machine has less than 8 GiB of RAM, give the install build swap first. The QEMU-tested installer uses the same 8 GiB file, and the appliance needs no swap configuration afterwards:
 
@@ -158,7 +259,7 @@ mkswap /mnt/swapfile
 swapon /mnt/swapfile
 ```
 
-Write the recovery user's password hash into the root-only file its `hashedPasswordFile` names (Phase 3). `nixos-install` activates that file, and it persists as `/var/lib/nas/recovery-password-hash` on the installed system:
+Write the recovery user's password hash into the root-only file its `hashedPasswordFile` names ([manual step 3](#manual-step-3-edit-localnix)). `nixos-install` activates that file, and it persists as `/var/lib/nas/recovery-password-hash` on the installed system:
 
 ```console
 install -d -m 0700 /mnt/var/lib/nas
@@ -180,60 +281,6 @@ bash /mnt/etc/nixos/nixos-nas/scripts/enroll-installation.sh /mnt
 ```console
 reboot
 ```
-
-## Phase 5: Complete guided setup
-
-On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
-
-1. **Find the address.** At the NAS console sign in as `akadmin`. The console shows the random Linux password above the login prompt. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
-
-2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves and rebuild.
-
-3. **Read the Authentik bootstrap password** at the console (it is random per installation):
-
-   ```console
-   sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
-   ```
-
-   Do not share the whole file; see [First start](first-start.md) for what it contains.
-
-4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account from Phase 3, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
-
-5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
-
-6. **Step 2, Storage.** Tick the data disks, choose the pool layout (single, mirror, raidz1/2/3, stripe), and select **Review storage plan**. Mounted, swap-backed and read-only disks are unavailable. Check the listed devices, keep **encrypt the ZFS data partition** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
-
-7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
-
-The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-start.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-start.example.json` (see [First start](first-start.md)). The wizard still collects the passwords.
-
-Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
-
-## Phase 6: Reboot and unlock
-
-After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. With the default `nas.zfsImportAtBoot = false` the ZFS pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
-
-1. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
-
-2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
-
-3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Copy the file over SSH to another computer or a USB stick, and export the raw key as a second way in with `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there. Repeat the copy after every change of a secret.
-
-4. **Record the other recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, the KeePassXC password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
-
-`sudo nas-secrets status` reports the runtime token state. Setup already provisions the scoped Authentik API token and retires the bootstrap credentials, so no token step is required unless the status shows a warning; then follow the [Authentik token procedure](authentik.md#service-token).
-
-## Phase 7: Harden and mark the installation ready
-
-`nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`:
-
-- `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
-- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` naming private files that exist at boot, by default in `/var/lib/nas-backup`) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
-- Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
-- You know what the chosen [protection profile](protection.md) does not cover, above all the system disk.
-- If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
-
-Then see [Maintenance](maintenance.md#updates) before enabling automatic updates.
 
 ## Where to go next
 

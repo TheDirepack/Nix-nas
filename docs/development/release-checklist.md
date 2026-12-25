@@ -6,7 +6,7 @@ The [release workflow](releases.md) publishes **source-only development releases
 
 No checklist item may be satisfied with evidence from a different commit. If code, configuration, generated frontend bytes, lockfiles, or release tooling changes, rerun the affected qualification gates.
 
-Only source archives can be packaged today. An install-ready path must first produce an immutable candidate, qualify those exact bytes, and keep the evidence outside the archive.
+A release also carries the installer image that the CI run of its commit built and installed. That run covers QEMU, not hardware, so the image does not make a release install-ready.
 
 ## Scope of the first install-ready release
 
@@ -64,7 +64,9 @@ Before install-ready qualification, prove the target configuration itself evalua
 
 ## 4. Run installation tests
 
-Run the deterministic official-ISO installation harness through fresh install, first boot, security/browser checks, dry-activate/test/switch, rejected bad candidate, explicit rollback, return to the reviewed generation, and a final reboot. Confirm each installed generation uses the same reviewed source and Cockpit artifact and that unrelated persistence survives every deterministic stage.
+Run the installation harness with the release's own installer image, in legacy BIOS mode through fresh install, first boot, security/browser checks, dry-activate/test/switch, rejected bad candidate, explicit rollback, return to the reviewed generation, and a final reboot. Confirm each installed generation uses the same reviewed source and Cockpit artifact and that unrelated persistence survives every deterministic stage.
+
+Install with the same image in UEFI mode as well, to the first boot and its start page.
 
 ## 5. Exercise recovery and destructive boundaries
 
@@ -95,7 +97,7 @@ Do not remove the source-only/development warning or publish an install-ready re
 - Require `python3 scripts/check-version.py` to pass.
 - Use the [file names](releases.md#files) of a release.
 - Package from a clean, reviewed tree with `./scripts/package-release.sh OUTPUT_DIR`, which generates the manifest, checksum and provenance and runs release preflight.
-- Confirm the archive contains no private or long-lived credentials, local configuration, caches, VM disks, installer ISOs, or unrelated build output.
+- Confirm the archive contains no private or long-lived credentials, local configuration, caches, VM disks, installer images, or unrelated build output.
 - Publish an install-ready GitHub Release only after the installable artifact, checksums/signatures, provenance, changelog, and same-commit qualification evidence are complete. Until then, source archives remain development artifacts rather than installable releases.
 
 ## Evidence rule

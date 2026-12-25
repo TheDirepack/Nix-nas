@@ -133,5 +133,5 @@ let
   '';
 in
 {
-  inherit nasDocumentation cockpitNasPlugin firstStartWizardStatic;
+  inherit nasDocumentation cockpitBundle cockpitNasPlugin firstStartWizardStatic;
 }

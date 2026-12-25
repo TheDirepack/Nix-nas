@@ -305,6 +305,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasCockpitGate nasBackupStatus nasControl
+    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasBackupStatus nasControl nasServiceCommands
   ;
 }

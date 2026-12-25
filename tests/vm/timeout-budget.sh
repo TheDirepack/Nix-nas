@@ -74,7 +74,7 @@ nas_vm_integration_timeout_seconds() {
 nas_vm_installer_timeout_seconds() {
   local guest
   guest=$(nas_vm_guest_watchdog_seconds)
-  printf '%s\n' "$((guest + $(nas_vm_timeout_value setupRebootLifecycle) + $(nas_vm_timeout_value reconfigure) + $(nas_vm_outer_value installerSetup) + $(nas_vm_outer_value installerBoot) + $(nas_vm_outer_value installerReboot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack)))"
+  printf '%s\n' "$((guest + $(nas_vm_timeout_value setupRebootLifecycle) + $(nas_vm_timeout_value reconfigure) + $(nas_vm_outer_value installerDialogue) + $(nas_vm_outer_value installerSetup) + 2 * $(nas_vm_outer_value installerBoot) + $(nas_vm_outer_value installerReboot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack)))"
 }
 
 nas_vm_full_suite_timeout_seconds() {

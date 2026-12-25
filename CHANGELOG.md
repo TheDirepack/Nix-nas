@@ -76,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Each release has an installer image for a USB stick. It asks a few questions and installs the NAS without editing Nix files, with UEFI or legacy BIOS. It erases only the disk whose serial number you type, refuses its own stick, disks in use and unsuitable disks, and asks a second time for a disk that belongs to a storage pool. The manual installation is still described (#322).
 - Cloud sync tasks: `nas.cloudSync.tasks` copies a folder of the shares to a cloud, or from one, with rclone and on a schedule. The credentials stay in KeePassXC (`nas-secrets set-cloud-sync-config`). A mirror refuses to run when the folder is empty or on the wrong dataset, or when it would delete more files than permitted. It is not a backup; the manual has a page on it (#334).
 - An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).
 - The capability class `nested-sandbox` is for programs such as Chromium that bring their own sandbox (#141).

@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -26,9 +27,8 @@ func ReadZones(root, majorMinor string) (storageplanrule.Zones, error) {
 	if _, err := os.Stat(filepath.Join(dir, "partition")); err == nil {
 		dir = filepath.Dir(dir)
 	}
-	// #nosec G304 -- kernel metadata of a block device.
-	raw, err := os.ReadFile(filepath.Join(dir, "queue", "zoned"))
-	return storageplanrule.ParseZones(strings.TrimSpace(string(raw))), err
+	zoned, err := readAttribute(dir, "queue/zoned")
+	return storageplanrule.ParseZones(zoned), err
 }
 
 // DeviceNumber is the number of the block device at path.
@@ -40,7 +40,44 @@ func DeviceNumber(path string) (string, error) {
 	if stat.Mode&unix.S_IFMT != unix.S_IFBLK {
 		return "", &fs.PathError{Op: "stat", Path: path, Err: errors.New("not a block device")}
 	}
-	return fmt.Sprintf("%d:%d", unix.Major(stat.Rdev), unix.Minor(stat.Rdev)), nil
+	return FormatNumber(stat.Rdev), nil
+}
+
+// FormatNumber writes a device number as the kernel and lsblk do, such as 8:16.
+func FormatNumber(number uint64) string {
+	return fmt.Sprintf("%d:%d", unix.Major(number), unix.Minor(number))
+}
+
+// ReadIdentity binds path to the disk with this device number, which the caller
+// found behind path.
+func ReadIdentity(root, path, majorMinor string) (setuprule.DeviceIdentity, error) {
+	dir, err := filepath.EvalSymlinks(filepath.Join(root, majorMinor))
+	if err != nil {
+		return setuprule.DeviceIdentity{}, err
+	}
+	start, disk := "", dir
+	if _, err := os.Stat(filepath.Join(dir, "partition")); err == nil {
+		if start, err = readAttribute(dir, "start"); err != nil {
+			return setuprule.DeviceIdentity{}, err
+		}
+		disk = filepath.Dir(dir)
+	}
+	diskSeq, err := readAttribute(disk, "diskseq")
+	if err != nil {
+		return setuprule.DeviceIdentity{}, err
+	}
+	size, err := readAttribute(dir, "size")
+	if err != nil {
+		return setuprule.DeviceIdentity{}, err
+	}
+	return setuprule.DeviceIdentity{
+		Path: path, MajorMinor: majorMinor, SysPath: dir, DiskSeq: diskSeq, Start: start, Size: size,
+	}, nil
+}
+
+func readAttribute(dir, name string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- kernel metadata of a block device.
+	return strings.TrimSpace(string(raw)), err
 }
 
 // Explain says why the backend refuses a disk, or is empty.
