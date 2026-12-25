@@ -25,10 +25,15 @@ serve() {
   done
 }
 
+# The test starts a task more often than the start limit of systemd permits.
+start() {
+  systemctl reset-failed "nas-cloud-sync-$1.service" 2>/dev/null || true
+  systemctl start "nas-cloud-sync-$1.service"
+}
 # succeeds TASK, refuses STATUS TASK
-succeeds() { systemctl start "nas-cloud-sync-$1.service" || fail "task $1 failed"; }
+succeeds() { start "$1" || fail "task $1 failed"; }
 refuses() {
-  ! systemctl start "nas-cloud-sync-$2.service" 2>/dev/null || fail "task $2 ran: $3"
+  ! start "$2" 2>/dev/null || fail "task $2 ran: $3"
   local status
   status="$(systemctl show --property=ExecMainStatus --value "nas-cloud-sync-$2.service")"
   [[ "$status" == "$1" ]] || fail "$3: status $status instead of $1"
