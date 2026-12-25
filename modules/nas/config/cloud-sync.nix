@@ -61,10 +61,11 @@ let
         # Of the pool, only the share tree exists here, and only the folder of a
         # pull can be written.
         ProtectSystem = "strict";
-        TemporaryFileSystem = [ "${cfg.zfsRoot}:ro" "/var:ro" ];
+        TemporaryFileSystem = "${cfg.zfsRoot}:ro";
         BindReadOnlyPaths = [ shareRoot ];
         ReadWritePaths = lib.optional writes "\"-${lib.replaceStrings [ "%" ] [ "%%" ] "${shareRoot}/${task.folder}"}\"";
-        InaccessiblePaths = [ "-/run/nas-secret-runtime" ];
+        # TemporaryFileSystem would also hide /var from the recording commands.
+        InaccessiblePaths = [ "/var" "-/run/nas-secret-runtime" ];
         CapabilityBoundingSet = "";
         IOSchedulingClass = "idle";
         LockPersonality = true;

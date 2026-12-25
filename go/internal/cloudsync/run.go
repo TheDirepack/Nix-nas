@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -145,21 +146,23 @@ func (r *Runner) writeConfig() (string, error) {
 	return path, os.WriteFile(path, decoded, 0o600)
 }
 
-// checkFolder requires a directory that no link leads to.
+// checkFolder requires a directory that no link leads to. It opens one part of
+// the path after the other, because RestrictSUIDSGID of the unit refuses openat2.
 func checkFolder(shareRoot, folder string) error {
-	root, err := unix.Open(shareRoot, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	const flags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	directory, err := unix.Open(shareRoot, flags, 0)
 	if err != nil {
 		return fmt.Errorf("%s: %w", shareRoot, err)
 	}
-	defer unix.Close(root)
-	opened, err := unix.Openat2(root, folder, &unix.OpenHow{
-		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
-	})
-	if err != nil {
-		return fmt.Errorf("%s/%s: %w", shareRoot, folder, err)
+	for part := range strings.SplitSeq(folder, "/") {
+		next, err := unix.Openat(directory, part, flags, 0)
+		_ = unix.Close(directory)
+		if err != nil {
+			return fmt.Errorf("%s/%s: %w", shareRoot, folder, err)
+		}
+		directory = next
 	}
-	return unix.Close(opened)
+	return unix.Close(directory)
 }
 
 func (r *Runner) onDataset(path, dataset string) bool {
