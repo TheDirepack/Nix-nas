@@ -1360,6 +1360,31 @@ oci_probe() {
   podman exec "$oci_container" /bin/sh -c "$1"
 }
 
+# Restarted target members (for example nas-syncthing-sync) retry with exit 75
+# while the worker holds the lock and take it once released. A launch during
+# that window is correctly refused, so wait for them before each launch.
+wait_operation_lock_idle() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
+    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
+    sleep 2
+  done
+}
+# Changes the desired state or data of applications. A sync timer can hold the
+# operation lock; that refusal comes before standard input is read.
+change_applications() {
+  local status errors=/tmp/nas-v2-change-errors.log deadline=$((SECONDS + TEST_TIMEOUT))
+  while :; do
+    status=0
+    nas-managed-services-control "$@" 2>"$errors" || status=$?
+    ((status != 0 && SECONDS < deadline)) || break
+    grep -qF 'Another privileged operation conflicts' "$errors" || break
+    sleep 2
+  done
+  cat "$errors" >&2
+  return "$status"
+}
+
 # The first host ID of the range that a running container uses for its users
 # and its groups. Podman itself is rootful; root in the container is not root here.
 oci_host_ids() {
@@ -1532,7 +1557,7 @@ jq '.document
         }
       }
     }' /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-create.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-create.json >/tmp/nas-v2-oci-create-result.json
 wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "OCI Quadlet projection is missing"
@@ -1639,6 +1664,7 @@ as_oci_twin test -r /etc/passwd || fail "the user of the second application cann
 for oci_private in "$oci_state/app.db" "$oci_credential" "/proc/$oci_pid/root/state/app.db" "/proc/$oci_pid/environ"; do
   ! as_oci_twin cat "$oci_private" >/dev/null 2>&1 || fail "the user of one application reads $oci_private of another"
 done
+# shellcheck disable=SC2016
 ! as_oci_twin bash -c 'kill -0 "$1"' _ "$oci_pid" 2>/dev/null || fail "the user of one application can signal another"
 ! as_oci_twin curl --silent --max-time 5 --unix-socket /run/podman/podman.sock http://d/_ping >/dev/null 2>&1 ||
   fail "the user of an application reaches the Podman socket"
@@ -1779,7 +1805,7 @@ assert_oci_durable_state "task-1,task-2"
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq '.services["vm-oci-probe"].runtime.image = "localhost/nas-v2-vm-probe:v2"' \
   /tmp/nas-v2-oci-create.json >/tmp/nas-v2-oci-update.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-update-result.json
 wait_active nas-v2-vm-oci-probe.service
 wait_http "http://$oci_backend"
@@ -1791,7 +1817,7 @@ assert_oci_durable_state "task-1,task-2"
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq '.services["vm-oci-probe"].runtime.image = "localhost/nas-v2-vm-probe:missing"' \
   /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-failing.json
-if nas-managed-services-control replace-json-document - "$oci_revision" \
+if change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-failing.json >/tmp/nas-v2-oci-failing-result.log 2>&1; then
   fail "OCI update with a missing offline image unexpectedly succeeded"
 fi
@@ -1811,7 +1837,7 @@ oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 oci_applied_hash="$(cd /var/lib/nas-control/services && sha256sum ./*.yaml)"
 jq '.services["vm-oci-probe"].runtime.command = ["/bin/sh", "-c", "printf started > /state/unhealthy-started; exec /bin/httpd -f -p 8080 -h /tmp"]' \
   /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-unhealthy.json
-if nas-managed-services-control replace-json-document - "$oci_revision" \
+if change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-unhealthy.json >/tmp/nas-v2-oci-unhealthy-result.log 2>&1; then
   fail "running OCI update without a healthy HTTP endpoint unexpectedly succeeded"
 fi
@@ -1846,7 +1872,7 @@ pass "dynamic OCI route enforces administrator access, capability grants, unrela
 oci_restored_datasets() {
   zfs list -H -o name | grep "^$oci_dataset\.restored-" || true
 }
-! nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
+! change_applications restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
   fail "data of another application version was restored without a warning"
 for oci_text in nas-v2-vm-probe:v1 nas-v2-vm-probe:v2 'belongs to another version' 'Nothing was replaced'; do
   grep -F "$oci_text" /tmp/nas-v2-oci-mismatch.log >/dev/null ||
@@ -1866,11 +1892,12 @@ chmod 0700 /run/nas-v2-slow-cp
 sed 's|^export NAS_V2_CP=.*|export NAS_V2_CP=/run/nas-v2-slow-cp|' \
   "$(readlink -f "$(command -v nas-managed-services-control)")" >/run/nas-v2-slow-control
 grep -Fx 'export NAS_V2_CP=/run/nas-v2-slow-cp' /run/nas-v2-slow-control >/dev/null || fail "the restore has no slow copy"
+wait_operation_lock_idle
 bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
   >/tmp/nas-v2-oci-interrupted.log 2>&1 &
 oci_restore=$!
 deadline=$((SECONDS + 120))
-until compgen -G '/tank/vm-oci-state.restored-*/app.db' >/dev/null; do
+until ls /tank/vm-oci-state.restored-*/app.db >/dev/null 2>&1; do
   ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-interrupted.log >&2; fail "the restore copied nothing"; }
   sleep 0.5
 done
@@ -1883,7 +1910,7 @@ nas-managed-services-control review-data | jq -e --arg path "$oci_state" '
 ' >/dev/null || fail "the NAS does not say which data is in use after an interrupted restore"
 pass "an interrupted restore left the previous data in use, and the NAS says so"
 
-nas-managed-services-control restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
+change_applications restore-data vm-oci-state "$oci_backup_tree" --accept-mismatch \
   >/tmp/nas-v2-oci-restored-result.json || fail "the accepted restore failed"
 jq -e '.earlier.inUse == "previous" and (.earlier.message | contains("unused copy was removed"))' \
   /tmp/nas-v2-oci-restored-result.json >/dev/null || fail "the restore does not report the interrupted one"
@@ -1900,10 +1927,11 @@ pass "a snapshot backup of a live WAL database was restored beside the present d
 
 # A directory that is no backup says nothing about its origin.
 oci_quiesced=/tank/vm-oci-state/.zfs/snapshot/consistent
-! nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
+! change_applications restore-data vm-oci-state "$oci_quiesced" >/tmp/nas-v2-oci-unproven.log 2>&1 ||
   fail "data of an unknown origin was restored without a warning"
-grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null || fail "the refused restore does not say that the origin is unknown"
-nas-managed-services-control restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
+grep -F 'is not proven' /tmp/nas-v2-oci-unproven.log >/dev/null ||
+  { cat /tmp/nas-v2-oci-unproven.log >&2; fail "the refused restore does not say that the origin is unknown"; }
+change_applications restore-data vm-oci-state "$oci_quiesced" --accept-mismatch \
   >/tmp/nas-v2-oci-quiesced-result.json || fail "the restore of the quiesced snapshot failed"
 oci_state="$(jq -er .restored.path /tmp/nas-v2-oci-quiesced-result.json)"
 wait_active nas-v2-vm-oci-probe.service
@@ -1919,7 +1947,7 @@ pass "OCI quiesced snapshot restored usable SQLite state without replacing ident
 link_network=nas-v2-ifc-vm-link-tool
 link_document() {
   oci_revision="$(nas-managed-services-control document | jq -er .revision)"
-  nas-managed-services-control replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
+  change_applications replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
 }
 link_get() {
   podman exec "systemd-nas-v2-vm-link-$1" /bin/wget -T 3 -q -O - "$2" 2>/dev/null
@@ -1991,7 +2019,7 @@ pass "a removed connection, and a removed application, leave no rule and no netw
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
-nas-managed-services-control replace-json-document - "$oci_revision" \
+change_applications replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-remove.json >/tmp/nas-v2-oci-remove-result.json
 wait_inactive nas-v2-vm-oci-probe.service
 ! systemctl --failed --no-legend --plain | grep -F 'nas-v2-vm-oci-probe.service' >/dev/null ||
@@ -2139,16 +2167,6 @@ protected_restart_worker_finished() {
   done
   journalctl --after-cursor="$cursor" -u nas-protected-restart.service --no-pager >&2 || true
   fail "timed out waiting for the protected-restart worker"
-}
-# Restarted target members (for example nas-syncthing-sync) retry with exit 75
-# while the worker holds the lock and take it once released. A launch during
-# that window is correctly refused, so wait for them before each launch.
-wait_operation_lock_idle() {
-  local deadline=$((SECONDS + TEST_TIMEOUT))
-  until nas-cockpit-api operations | jq -e '.active == [] and (has("error") | not)' >/dev/null; do
-    ((SECONDS < deadline)) || fail "privileged operations did not go idle: $(nas-cockpit-api operations | jq -c '{active, error}')"
-    sleep 2
-  done
 }
 # Privileged operations refuse a held lock with exit 75 instead of queueing, and
 # recovered sync timers can take it between an idle check and the launch. The
