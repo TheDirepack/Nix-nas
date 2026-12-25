@@ -127,6 +127,9 @@ and a NetBird server inside the VM:
   chains only, where the owner flag protects those of firewalld.
 - NetBird asks firewalld to move its interface into the zone `trusted`. firewalld
   refuses this for a user that is not root.
+- The login scripts of both modules wait for the control server without an end.
+  `enrolment` runs them again through `$0` with a time limit, and the script for
+  Tailscale needs a notification socket although its unit no longer waits for it.
 - Both clients ask the router for a port mapping unless `TS_DISABLE_PORTMAPPER` and
   `NB_DISABLE_NAT_MAPPER` are set.
 

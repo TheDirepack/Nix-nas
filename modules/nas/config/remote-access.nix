@@ -32,21 +32,22 @@ let
       SystemCallArchitectures = "native";
     };
   };
-  # After a power cut the internet can come back later than the NAS.
+  # After a power cut the internet can come back later than the NAS. The unit counts
+  # as started and repeats the attempts itself: a unit that systemd restarts makes a
+  # switch of the system fail, and pulls in the check of the pool while the NAS is
+  # locked.
   enrolment = {
-    startLimitIntervalSec = 0;
-    # A retry pulls in the client and with it the check of the pool, which must
-    # stay stopped while the NAS is locked.
-    unitConfig.ConditionPathExists = "${secretRoot}/ready";
-    serviceConfig = {
-      TimeoutStartSec = "90s";
-      Restart = "on-failure";
-      RestartSec = "10s";
-      RestartSteps = 6;
-      RestartMaxDelaySec = "10min";
-      # The lock stops an attempt that still runs. That is no failure.
-      SuccessExitStatus = "SIGTERM";
-    };
+    script = lib.mkBefore ''
+      if [[ -z "''${NAS_ENROLMENT_ATTEMPT-}" ]]; then
+        export NAS_ENROLMENT_ATTEMPT=1
+        until timeout 90 "$0"; do
+          echo "Not connected yet, the next attempt follows in 30 seconds"
+          sleep 30
+        done
+        exit 0
+      fi
+    '';
+    serviceConfig.Type = lib.mkForce "exec";
   };
 
   tailscaleState = "${stateRoot}/tailscale";
@@ -92,8 +93,19 @@ in
         }
       ];
       # Neither an attempt nor a waiting start may outlive the unlocked state.
-      systemd.services.tailscaled-autoconnect = lib.mkMerge [ enrolment { partOf = [ "tailscaled.service" ]; } ];
-      systemd.services.tailscaled-set = lib.mkMerge [ enrolment { partOf = [ "tailscaled.service" ]; } ];
+      systemd.services.tailscaled-autoconnect = lib.mkMerge [
+        enrolment
+        {
+          partOf = [ "tailscaled.service" ];
+          # The script of the module reports when it is connected, and fails if
+          # nobody listens.
+          serviceConfig.NotifyAccess = "all";
+        }
+      ];
+      systemd.services.tailscaled-set = {
+        partOf = [ "tailscaled.service" ];
+        serviceConfig.SuccessExitStatus = "SIGTERM";
+      };
     })
 
     (lib.mkIf netbird.enable {
