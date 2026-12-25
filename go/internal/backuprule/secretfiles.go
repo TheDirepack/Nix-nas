@@ -54,6 +54,7 @@ pure func repositoryFileSpec(s string, id int) bool {
 
 // @ ensures res == idByteSpec(c)
 // @ decreases
+// @ pure
 func idByte(c byte) (res bool) {
 	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-'
 }
@@ -78,6 +79,7 @@ func repositoryFile(s string) (res bool, id int) {
 //
 // @ ensures res ==> c != '/' && c != 0 && c != '.'
 // @ decreases
+// @ pure
 func suffixByte(c byte) (res bool) {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }

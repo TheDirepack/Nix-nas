@@ -399,7 +399,7 @@ func TestBackupKeepsUpdatesOutUntilTheCommandEnds(t *testing.T) {
 	if err := command.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 3 {
 		t.Fatalf("the status of the command is lost: %v", err)
 	}
-	if code, _, stderr := invokeRun("--action", "nas-update", "--class", "update", "--", "/bin/true"); code != 0 {
+	if code, _, stderr := invokeRun("--action", "nas-update", "--class", "update", "--", "/bin/sh", "-c", ":"); code != 0 {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
 	if code, _, _ := invokeRun("--backup", "--class", "update", "--", "/bin/true"); code != 2 {

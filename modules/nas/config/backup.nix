@@ -252,7 +252,7 @@ let
         while flock 9; do
           other=$(owner)
           if [[ -z "$other" || "$other" == "$job" ]] \
-            || ! systemctl show --property=ActiveState --value "hangar-backup@$other.service" | grep -qx 'activating\|deactivating'; then
+            || [[ "$(systemctl show --property=ActiveState --value "hangar-backup@$other.service")" != *activating ]]; then
             break
           fi
           flock -u 9
