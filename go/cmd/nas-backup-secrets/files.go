@@ -201,14 +201,14 @@ func (d *directory) Rename(_ context.Context, name string, parent fs.InodeEmbedd
 		}
 		return 0
 	case backuprule.InMemory:
-		if existing != nil {
-			return syscall.EEXIST
-		}
-		if d.tree.temporary >= backuprule.MaxTemporary {
-			return syscall.ENOSPC
+		// rclone reserves the new name with an empty file first.
+		if existing == nil {
+			if d.tree.temporary >= backuprule.MaxTemporary {
+				return syscall.ENOSPC
+			}
+			d.tree.temporary++
 		}
 		d.tree.permanent--
-		d.tree.temporary++
 		d.changed = time.Now()
 		return 0
 	case backuprule.RefuseSecret, backuprule.DropSecret:

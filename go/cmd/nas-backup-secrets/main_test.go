@@ -138,7 +138,7 @@ func TestRcloneReplacesItsConfiguration(t *testing.T) {
 	if err := os.WriteFile(config+"123", []byte("[b]"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(config, config+".old456"); err != nil {
+	if err := errors.Join(os.WriteFile(config+".old456", nil, 0o600), os.Rename(config, config+".old456")); err != nil {
 		t.Fatal(err)
 	}
 	if kept.files["rclone.conf"] != "[a]" {
@@ -149,6 +149,30 @@ func TestRcloneReplacesItsConfiguration(t *testing.T) {
 	}
 	if read(t, config) != "[b]" || kept.files["rclone.conf"] != "[b]" {
 		t.Fatalf("%v", kept.files)
+	}
+}
+
+func TestTheRealRcloneKeepsItsRemotes(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("no rclone")
+	}
+	kept := &memory{files: map[string]string{}}
+	_, remotes := mounted(t, kept)
+	config := filepath.Join(remotes, "rclone.conf")
+	for _, name := range []string{"first", "second"} {
+		command := exec.Command("rclone", "--config", config, "config", "create", "--non-interactive", name, "webdav", "url=http://127.0.0.1:9/"+name, "vendor=other")
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+	}
+	for _, name := range []string{"first", "second"} {
+		if content := read(t, config); !strings.Contains(content, "url = http://127.0.0.1:9/"+name) || kept.files["rclone.conf"] != content {
+			t.Fatalf("%q, kept %q", content, kept.files)
+		}
+	}
+	entries, err := os.ReadDir(remotes)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("%v %v", entries, err)
 	}
 }
 
