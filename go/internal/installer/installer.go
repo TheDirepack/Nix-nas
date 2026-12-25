@@ -519,7 +519,7 @@ func (i *Installer) install(target installrule.Target, parts []string, reviewed 
 	if err != nil {
 		return err
 	}
-	if err := i.run.show("mount", made.root, i.Target); err != nil {
+	if err := i.run.show("mount", "-t", "ext4", made.root, i.Target); err != nil {
 		return err
 	}
 	swap := filepath.Join(i.Target, "swapfile")
@@ -537,7 +537,7 @@ func (i *Installer) install(target installrule.Target, parts []string, reviewed 
 		if err := os.Mkdir(boot, 0o755); err != nil {
 			return err
 		}
-		if err := i.run.show("mount", "-o", "umask=0077", made.boot, boot); err != nil {
+		if err := i.run.show("mount", "-t", "vfat", "-o", "umask=0077", made.boot, boot); err != nil {
 			return err
 		}
 	}

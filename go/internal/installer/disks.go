@@ -270,7 +270,11 @@ func (i *Installer) erase(target installrule.Target, parts []string, uefi bool) 
 			return layout{}, err
 		}
 	}
-	return made, i.run.show("mkfs.ext4", "-q", "-F", "-L", "nixos", made.root)
+	if err := i.run.show("mkfs.ext4", "-q", "-F", "-L", "nixos", made.root); err != nil {
+		return layout{}, err
+	}
+	// mount and nixos-generate-config find the new file systems through udev.
+	return made, i.run.show("udevadm", "trigger", "--settle", made.boot, made.root)
 }
 
 // observe reads the chosen disk again. A disk that is gone equals no other.
