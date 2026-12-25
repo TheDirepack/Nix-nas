@@ -48,9 +48,16 @@ go -C go test ./...
 
 The script uses a native `gobra` or runs the pinned image with Podman or Docker, without network and with read-only source. `NAS_GOBRA_RUNTIME` selects `native`, `podman` or `docker`.
 
-A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. `scripts/gobra-controls/required` names the functions that may not lose their last control; add a line for a new critical contract. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
+A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. `scripts/gobra-controls/required` names the functions that may not lose their last control; add a line for a new critical contract. Nearly all the time of a small proof is the start of the verifier and reading the package, so one run checks all controls of a package together: `gobra-units.py` adds each mutated function to a copy of the package under a name of its own. A control that this run does not settle verifies its function alone, and then the whole package. With `NAS_GOBRA_MUTATION_SCOPE=package`, as every night, each control verifies the whole package.
 
-One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
+CI proves a unit again only when something changed that the verifier reads: the package, the contracts of what it imports, the stubs that it uses, its job, or its controls. The body of an imported function is no input, except for a `pure` function. To keep proofs cheap:
+
+- Put a pure rule in a `*rule` package that imports little. Every contract that it imports is read again for each proof.
+- Keep the contract of a widely imported package (`syspath`, `secret`, `inputrule`) stable and small; changing a body there costs one package, changing a contract costs all that import it.
+- Set `only_files_with_header` when only some files of a package are proved, and mark those with `// +gobra`.
+- Write a control that breaks one function. A change of a constant or a type needs a run of its own.
+
+One run may take `NAS_GOBRA_TIMEOUT` seconds (900), and a control of one function 300. A run that does not finish gets one more attempt, because the verifier sometimes hangs at its start. `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
 
 ### Frontend
 
