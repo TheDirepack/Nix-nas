@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, nasInternal, ... }:
 
 let
   sourceTree = lib.cleanSourceWith {
