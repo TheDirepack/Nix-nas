@@ -1,4 +1,4 @@
-// Command nas-zfs implements the four managed ZFS lifecycle entry points.
+// Command nas-zfs implements the managed ZFS lifecycle entry points.
 package main
 
 import (
@@ -142,7 +142,7 @@ func (a *app) runRoot(ctx context.Context, command cmdexec.Privileged) (res cmde
 	return a.runner.RunRoot(ctx, command)
 }
 
-const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
+const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-mount-existing|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
 
 type exitError int
 
@@ -213,7 +213,7 @@ func run(args []string) int {
 		return 0
 	}
 	switch name {
-	case "nas-zfs-lock", "nas-zfs-unlock", "nas-zfs-create-encrypted-dataset", "nas-zfs-export-recovery-key":
+	case "nas-zfs-lock", "nas-zfs-unlock", "nas-zfs-mount-existing", "nas-zfs-create-encrypted-dataset", "nas-zfs-export-recovery-key":
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
@@ -260,7 +260,7 @@ func execute(name string, args []string) error {
 	ctx, cancel, signals := watchSignals()
 	defer releaseSignals(cancel, signals)
 	runner := cmdexec.NewOS()
-	if name == "nas-zfs-unlock" {
+	if name == "nas-zfs-unlock" || name == "nas-zfs-mount-existing" {
 		// The oneshot runs as root. Direct invocations retain the caller's privileges.
 		runner = &cmdexec.OS{}
 		// @ fold runner.Mem()
@@ -272,6 +272,8 @@ func execute(name string, args []string) error {
 		err = a.lock(ctx)
 	case "nas-zfs-unlock":
 		err = a.unlock(ctx)
+	case "nas-zfs-mount-existing":
+		err = a.mountExisting(ctx)
 	case "nas-zfs-create-encrypted-dataset":
 		err = a.create(ctx)
 	case "nas-zfs-export-recovery-key":

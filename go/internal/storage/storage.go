@@ -71,30 +71,6 @@ func (b Backend) PoolPresent(pool string) (bool, error) { return b.exists("zpool
 // VolumePresent reports whether the volume exists in an imported pool.
 func (b Backend) VolumePresent(volume string) (bool, error) { return b.exists("zfs", volume) }
 
-// PoolImportable reports whether disks hold the pool although it is not
-// imported, as after a new installation of the system disk.
-func (b Backend) PoolImportable(pool string) (bool, error) {
-	// zpool import without a name only lists, and exits 1 when nothing is
-	// available.
-	listed, err := b.run("zpool", "import")
-	if err != nil {
-		return false, err
-	}
-	if listed.Code > 1 {
-		return false, fmt.Errorf("Unable to list importable ZFS pools: %s", strings.TrimSpace(listed.Stderr))
-	}
-	return slices.ContainsFunc(strings.Split(listed.Stdout, "\n"), func(line string) bool {
-		fields := strings.Fields(line)
-		return len(fields) >= 2 && fields[0] == "pool:" && fields[1] == pool
-	}), nil
-}
-
-// ImportPool imports the pool and mounts nothing.
-func (b Backend) ImportPool(pool string) error {
-	_, err := b.answer("zpool", "import", "-N", pool)
-	return err
-}
-
 // VolumeEncryption is the cipher of the volume, or empty for a plain one.
 func (b Backend) VolumeEncryption(volume string) (string, error) {
 	cipher, err := b.answer("zfs", "get", "-H", "-o", "value", "encryption", volume)

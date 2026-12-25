@@ -54,6 +54,31 @@
         description = "ZFS native-encryption algorithm used when creating the managed encryption root.";
       };
     };
+    existingDatasets = lib.mkOption {
+      default = { };
+      example = lib.literalExpression ''{ media.dataset = "tank/media"; }'';
+      description = ''
+        Datasets of nas.zfsPool that another system made, by the name of the
+        folder that shows them in <nas.zfsRoot>/shares. The NAS mounts them and
+        the datasets below them there and changes neither their data nor their
+        properties. It mounts no other dataset. One whose key is not loaded stays
+        away until you run `zfs load-key` and restart nas-existing-datasets.service.
+      '';
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          dataset = lib.mkOption {
+            type = lib.types.strMatching "^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)*$";
+            example = "tank/media";
+            description = "Dataset in nas.zfsPool, outside nas.zfsDataset.";
+          };
+          snapshots = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Take and expire snapshots on the schedule of nas.zfsDataset. Snapshots of another program stay.";
+          };
+        };
+      });
+    };
     zfsReplication = {
       enable = lib.mkOption {
         type = lib.types.bool;

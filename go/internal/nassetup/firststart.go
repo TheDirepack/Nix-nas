@@ -211,7 +211,7 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if storageStarted && !poolPresent {
 		// Nothing imports the pool at boot before setup has completed.
 		s.progress("importing the ZFS pool of the interrupted setup")
-		if err := s.storage(true, 0).ImportPool(s.Cfg.ZFSPool.String()); err != nil {
+		if err := s.storage(true, 0).AdoptPool(s.Cfg.ZFSPool.String(), false); err != nil {
 			return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it: %v", s.Cfg.ZFSPool, err)
 		}
 	}

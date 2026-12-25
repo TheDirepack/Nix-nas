@@ -58,25 +58,6 @@ func TestExistenceIsOnlyDecidedByAClearAnswer(t *testing.T) {
 	}
 }
 
-func TestImportablePoolIsFoundByItsWholeName(t *testing.T) {
-	const listing = "   pool: tank2\n     id: 1\n  state: ONLINE\n   pool: tank\n"
-	for _, test := range []struct {
-		pool         string
-		result       Result
-		found, fails bool
-	}{
-		{"tank", Result{Stdout: listing}, true, false},
-		{"tan", Result{Stdout: listing}, false, false},
-		{"tank", Result{Code: 1, Stderr: "no pools available to import"}, false, false},
-		{"tank", Result{Code: 2, Stderr: "boom"}, false, true},
-	} {
-		backend, _ := answering(test.result, nil)
-		if found, err := backend.PoolImportable(test.pool); found != test.found || (err != nil) != test.fails {
-			t.Errorf("%+v: %v, %v", test, found, err)
-		}
-	}
-}
-
 func TestVolumeQuestions(t *testing.T) {
 	for answer, want := range map[string]string{"off\n": "", "aes-256-gcm\n": "aes-256-gcm"} {
 		backend, _ := answering(Result{Stdout: answer}, nil)
@@ -102,9 +83,6 @@ func TestVolumeQuestions(t *testing.T) {
 	}
 	if err := backend.ListVolumes(); err == nil {
 		t.Error("volumes that cannot be listed")
-	}
-	if err := backend.ImportPool("tank"); err == nil {
-		t.Error("a pool that cannot be imported")
 	}
 }
 

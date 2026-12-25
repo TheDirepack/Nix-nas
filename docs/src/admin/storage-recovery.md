@@ -17,7 +17,7 @@ These are examples of what a Disko run will do, not something the NixOS configur
 5. Back up all recoverable data.
 6. Use formatting only for genuinely new storage.
 
-For an existing pool, use import/mount recovery rather than a fresh-format path.
+For an existing pool, follow [Use an existing ZFS pool](existing-pool.md) rather than a fresh-format path.
 
 ## Recovery
 

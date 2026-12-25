@@ -6,6 +6,7 @@ cmd/nas-setup-storage devices verifyDisk
 cmd/nas-setup-storage main createPool number plan.validate
 cmd/nas-unlock-api policy caddyUIDs policy.requireRoot
 cmd/nas-zfs create app.cleanupCreate app.createFrom
+cmd/nas-zfs existing evictions place placements
 cmd/nas-zfs lifecycle app.export app.retryZFS app.unlock
 cmd/nas-zfs main run settings.validate validProperty
 internal/applyrule claim ClaimRollback RollbackExecutionAllowed
@@ -39,6 +40,7 @@ internal/healthrule credential JudgeCredential
 internal/healthrule healthrule Area Worse
 internal/healthrule unit Broken Judge
 internal/hostfs hostfs CheckDir MkdirExisting MoveNoReplace PublishDatabase RemoveAll Unlink linkRegular openDir openParent
+internal/hostfs mount MountZFS
 internal/identityplan approval Approval.Take Read.grant
 internal/identityplan authentik Read.ApproveApplication Read.ApproveBootstrapMember Read.ApproveCreateUser Read.ApproveGroup Read.ApproveOutpost Read.ApprovePassword Read.ApproveProvider Read.ApproveRetireBootstrap Read.ApproveRoleGrant Read.ApproveServiceAccount Read.ApproveToken Read.ApproveUpdateUser
 internal/identityplan syncthing Read.ApproveDeleteDevice Read.ApproveDeleteFolder Read.ApprovePutDevice Read.ApprovePutFolder Read.ApproveRestart

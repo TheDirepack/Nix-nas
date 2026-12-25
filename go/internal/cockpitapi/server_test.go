@@ -546,6 +546,32 @@ func TestPlanCreationUsesTheFixedCommandAndStdin(t *testing.T) {
 	}
 }
 
+func TestAnExistingPoolIsImportedOnlyAsRequested(t *testing.T) {
+	env := newTestEnv(t)
+	env.host.on([]string{"nas-setup", "inspect-pool"}, ok(`{"volumes":[]}`), nil)
+	env.host.on([]string{"nas-setup", "import-pool"}, ok(`{"poolPresent":true}`), nil)
+	_, socket := liveServer(t, env)
+	if got := exchange(t, socket, "POST", "/setup/api/storage/inspect", nil, "{}", ""); got.status != 200 || got.body["volumes"] == nil {
+		t.Fatalf("%+v", got)
+	}
+	for body, want := range map[string]string{
+		"{}":                     "nas-setup import-pool",
+		`{"usedElsewhere":true}`: "nas-setup import-pool --used-elsewhere",
+	} {
+		before := len(env.host.callsFor("nas-setup", "import-pool"))
+		got := exchange(t, socket, "POST", "/setup/api/storage/import", nil, body, "")
+		calls := env.host.callsFor("nas-setup", "import-pool")
+		if got.status != 200 || len(calls) != before+1 || strings.Join(calls[before].argv, " ") != want {
+			t.Fatalf("%s: %+v, %+v", body, got, calls)
+		}
+	}
+	for _, body := range []string{`{"pool":"other"}`, `{"usedElsewhere":"yes"}`} {
+		if got := exchange(t, socket, "POST", "/setup/api/storage/import", nil, body, ""); got.status == 200 {
+			t.Errorf("%s was accepted", body)
+		}
+	}
+}
+
 func TestJobPollingRequiresAHeaderCapability(t *testing.T) {
 	env := newTestEnv(t)
 	_, socket := liveServer(t, env)

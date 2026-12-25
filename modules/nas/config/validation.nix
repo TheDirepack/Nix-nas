@@ -30,6 +30,8 @@ let
         || lib.any (range: overlapsApplications range.startGid range.count) user.subGidRanges)
       config.users.users)
     ++ lib.attrNames (lib.filterAttrs (_: group: overlapsApplications group.gid 1) config.users.groups);
+  within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
+  existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
 in
 {
   config = {
@@ -74,6 +76,20 @@ in
       {
         assertion = !cfg.tftp.enable || !(cfg.tftp.internalPort >= cfg.tftp.responsePortStart && cfg.tftp.internalPort <= cfg.tftp.responsePortEnd);
         message = "nas.tftp.internalPort must not fall inside the TFTP response-port range.";
+      }
+      {
+        assertion = lib.all (name: builtins.match "[A-Za-z0-9][A-Za-z0-9 _.-]*" name != null && !lib.elem (lib.toLower name) [ "admin" "users" "tftp" "s" "dav" ])
+          (lib.attrNames cfg.existingDatasets);
+        message = "A name in nas.existingDatasets is one folder of the share tree, starts with a letter or a digit, and is not admin, users, tftp, s or dav.";
+      }
+      {
+        assertion = lib.all (dataset: within cfg.zfsPool dataset && !within cfg.zfsDataset dataset) existingDatasets;
+        message = "nas.existingDatasets takes datasets of nas.zfsPool outside nas.zfsDataset.";
+      }
+      {
+        assertion = lib.length (lib.filter (pair: within pair.above pair.below)
+          (lib.cartesianProduct { above = existingDatasets; below = existingDatasets; })) == lib.length existingDatasets;
+        message = "A dataset in nas.existingDatasets is listed twice or lies below another one, which already shows it.";
       }
       {
         assertion = cfg.zfsPool != "" && lib.hasPrefix "${cfg.zfsPool}/" cfg.zfsDataset;

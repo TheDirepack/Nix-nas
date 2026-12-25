@@ -23,6 +23,7 @@ let
     nasSetup
     nasUpdate
     nasZfsMountCheck
+    nasZfsMountExisting
     nasZfsUnlock
     observabilitySecretDir
     postgresqlDataDir
@@ -295,6 +296,33 @@ in
           "${pkgs.coreutils}/bin/install -d -m 2770 -o copyparty -g copyparty ${lib.escapeShellArg (shareRoot + "/tftp")}";
       };
     };
+
+    nas-existing-datasets = lib.mkIf (cfg.existingDatasets != { }) {
+      description = "Show the datasets of another system in the share tree";
+      onFailure = failureAlert;
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      requires = [ "nas-copyparty-share-root.service" ];
+      after = [ "nas-copyparty-share-root.service" ];
+      before = [ "copyparty.service" "syncthing.service" "nas-managed-services-reconcile.service" ];
+      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
+      # Without a sandbox, because a mount has to reach the whole system.
+      # nas-zfs-lock unmounts the datasets again.
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${nasZfsMountExisting}/bin/nas-zfs-mount-existing";
+      };
+    };
+
+    # zfs mount -a would also mount every dataset that came with an existing
+    # pool, at a path that another system chose. The NAS mounts its own.
+    zfs-mount =
+      if cfg.zfsEncryption.enable then { enable = lib.mkDefault false; }
+      else {
+        unitConfig.ConditionPathExists = "/var/lib/nas-setup/state.json";
+        serviceConfig.ExecStart = [ "" "${pkgs.zfs}/bin/zfs mount -R ${cfg.zfsDataset}" ];
+      };
 
     copyparty = {
       onFailure = failureAlert;

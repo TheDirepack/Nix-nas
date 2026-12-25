@@ -24,6 +24,24 @@ func (a *App) startFirstStartHTTP(request FirstStartRequest) (StartOutcome, erro
 	return a.StartFirstStart(request)
 }
 
+// poolImportSeconds allows for a pool with many disks or a log to replay.
+const poolImportSeconds = 300
+
+// decodeImportBody returns whether another system may have used the pool last.
+func decodeImportBody(body []byte) (bool, error) {
+	text, err := objectBody(body)
+	if err != nil {
+		return false, err
+	}
+	var wire struct {
+		UsedElsewhere bool `json:"usedElsewhere"`
+	}
+	if !decodeStrict([]byte(text), &wire) {
+		return false, apiErrorf("The import request is invalid")
+	}
+	return wire.UsedElsewhere, nil
+}
+
 const storageHostBusy = "A storage-host operation is still active; retry after it exits"
 
 func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, any, error) {
@@ -35,6 +53,23 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		}
 		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstStartConfig}, false, seconds(60), &input)
 		return 200, plan, err
+	case routeInspect:
+		if err := emptyBody(body); err != nil {
+			return 0, nil, err
+		}
+		found, err := a.commandDocument([]string{a.setupEntry(), "inspect-pool"}, false, seconds(poolImportSeconds), nil)
+		return 200, found, err
+	case routeImport:
+		usedElsewhere, err := decodeImportBody(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		command := []string{a.setupEntry(), "import-pool"}
+		if usedElsewhere {
+			command = append(command, "--used-elsewhere")
+		}
+		options, err := a.commandDocument(command, false, seconds(poolImportSeconds), nil)
+		return 200, options, err
 	case routeRun:
 		request, err := DecodeFirstStartBody(body)
 		if err != nil {

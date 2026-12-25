@@ -9,3 +9,4 @@ check_mutation hostfs '/^func CheckDir/,/^}/ s/return err$/return nil/' 'p.IsZer
 check_mutation hostfs '/^func MkdirExisting/,/^}/ s/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|/' 'unix.OpenFlags(dir) ==' 'Assert might fail'
 check_mutation hostfs '/^func linkRegular/,/^}/ s/if st\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'st.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
 check_mutation hostfs '/^func PublishDatabase/,/^}/ s/if err := linkRegular(dir, live\.Base(), aside\.Base()); err != nil/if err != nil/' 'unix.NonReplacing()'
+check_mutation mount '/^func MountZFS/,/^}/ s/target, err := openDir(p, false)/target, err := unix.Open(p.String(), unix.O_PATH, 0)/' 'unix.OpenFlags(target) == requiredDirectoryFlags' 'Assert might fail'

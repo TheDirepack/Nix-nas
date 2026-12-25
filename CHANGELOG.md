@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
 - **Breaking:** Hangar in Cockpit now manages the backups: repositories, jobs, schedules, retention and restores. The ready job "NAS" needs only a repository and a schedule. The options `nas.backup.repositoryFile`, `localRepository`, `passwordFile`, `rcloneConfigFile`, `prune` and `allowSamePoolRepository` are gone.
 - Repository passwords and rclone remotes are kept in a KeePass database of their own and are readable only while the NAS is unlocked.
 - A backup and an update, a state restore or a rollback of a dataset no longer run at the same time. `nas-update` waits up to two hours for a running backup.
@@ -79,6 +80,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Setup can use a ZFS pool that TrueNAS or another system made. The wizard shows what the pool holds without writing to it and imports it without an upgrade. `nas.existingDatasets` shows its datasets in the share tree. The guide is `docs/src/admin/existing-pool.md` (#332).
 - Each release has an installer image for a USB stick. It asks a few questions and installs the NAS without editing Nix files, with UEFI or legacy BIOS. It erases only the disk whose serial number you type, refuses its own stick, disks in use and unsuitable disks, and asks a second time for a disk that belongs to a storage pool. The manual installation is still described (#322).
 - Cloud sync tasks: `nas.cloudSync.tasks` copies a folder of the shares to a cloud, or from one, with rclone and on a schedule. The credentials stay in KeePassXC (`nas-secrets set-cloud-sync-config`). A mirror refuses to run when the folder is empty or on the wrong dataset, or when it would delete more files than permitted. It is not a backup; the manual has a page on it (#334).
 - An application can offer a port to other applications (`interfaces`) and use one (`connections`), at `<interface>.<application>.internal`. Everything else between applications stays closed (#142).

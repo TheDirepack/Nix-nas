@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,11 +48,13 @@ func (s *Setup) poolExists(timeout time.Duration) (bool, error) {
 	return s.storage(false, timeout).PoolPresent(s.Cfg.ZFSPool.String())
 }
 
+// poolImportable reports whether disks hold the pool although it is not imported.
 func (s *Setup) poolImportable() (bool, error) {
-	return s.storage(true, s.Cfg.CommandTimeout).PoolImportable(s.Cfg.ZFSPool.String())
+	pools, err := s.storage(true, s.Cfg.CommandTimeout).Importable()
+	return slices.ContainsFunc(pools, func(found storage.Importable) bool { return found.Name == s.Cfg.ZFSPool.String() }), err
 }
 
-// poolPresentOrAbsent is poolExists for a caller that may offer the disks for a
+// poolPresentOrAbsent is poolExists for a caller that may use the disks for a
 // new pool: a pool that is only not imported is an error, not an absence.
 func (s *Setup) poolPresentOrAbsent() (bool, error) {
 	present, err := s.poolExists(defaultProbe)
@@ -63,10 +66,75 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 		return false, err
 	}
 	if importable {
-		pool := s.Cfg.ZFSPool.String()
-		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it with `zpool import -N %s` and open this page again. Setup does not erase it; destroy it yourself if it holds nothing you need", pool, pool)
+		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it on the storage page of the setup wizard or with `nas-setup import-pool`. Setup does not erase it; destroy it yourself if it holds nothing you need", s.Cfg.ZFSPool)
 	}
 	return false, nil
+}
+
+// storageOptions is what the storage page of the wizard offers.
+type storageOptions struct {
+	Devices     []blockDevice `json:"devices"`
+	Pool        PoolName      `json:"pool"`
+	Dataset     DatasetName   `json:"dataset"`
+	PoolPresent bool          `json:"poolPresent"`
+	// Importable are the pools on the disks that are not imported. Only the one
+	// with the configured name can become the pool of the appliance.
+	Importable []storage.Importable `json:"importable"`
+}
+
+func (s *Setup) storageOptions() (storageOptions, error) {
+	options := storageOptions{Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset}
+	var err error
+	if options.Devices, err = s.storageDeviceInventory(); err != nil {
+		return storageOptions{}, err
+	}
+	if options.PoolPresent, err = s.poolExists(defaultProbe); err != nil {
+		return storageOptions{}, err
+	}
+	options.Importable, err = s.storage(true, s.Cfg.CommandTimeout).Importable()
+	return options, err
+}
+
+// inspectPool reads a pool that another system made without writing to it.
+func (s *Setup) inspectPool() (found storage.Inspection, err error) {
+	err = s.Acquire("inspect-pool", OperationClasses, false, func() error {
+		if err := s.requireUnstarted(); err != nil {
+			return err
+		}
+		pool := s.Cfg.ZFSPool.String()
+		present, err := s.poolExists(defaultProbe)
+		if err != nil {
+			return err
+		}
+		if present {
+			return setupErrorf("ZFS pool %s is already imported", pool)
+		}
+		found, err = s.storage(true, s.Cfg.CommandTimeout).InspectPool(pool)
+		return err
+	})
+	return found, err
+}
+
+// importPool imports a pool that another system made, so that a plan can use it.
+func (s *Setup) importPool(usedElsewhere bool) error {
+	return s.Acquire("import-pool", OperationClasses, false, func() error {
+		if err := s.requireUnstarted(); err != nil {
+			return err
+		}
+		return s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), usedElsewhere)
+	})
+}
+
+// requireUnstarted refuses to prepare storage once a first start has begun.
+func (s *Setup) requireUnstarted() error {
+	view, _, err := s.loadJournal()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(s.Cfg.StatePath); err == nil || (view != nil && view.Status != "cancelled") {
+		return setupErrorf("First-start already started; recover the original plan instead of creating another")
+	}
+	return nil
 }
 
 func (s *Setup) datasetExists(timeout time.Duration) (bool, error) {

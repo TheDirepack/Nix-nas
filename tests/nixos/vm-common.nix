@@ -180,6 +180,8 @@ in
     }
   ];
 
+  systemd.services.nas-existing-datasets.unitConfig.ConditionPathExists = "/var/lib/nas-test/existing-datasets";
+
   # The NixOS test kernel does not expose the per-service cgroup pressure file
   # that systemd 260 otherwise tries to bind into copyparty's private mount
   # namespace. The production service keeps its normal host accounting policy.
@@ -218,6 +220,8 @@ in
       pull = { direction = "pull"; remote = "cloud:shared"; };
       mirror = { direction = "mirror"; remote = "secret:mirror"; maxDelete = 1; maxDeletePercent = 50; };
     };
+    # The encrypted guest test makes this dataset as another system would.
+    existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
     alerting.enable = lib.mkForce true;

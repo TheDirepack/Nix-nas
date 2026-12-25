@@ -28,6 +28,9 @@ commands:
   check-first-start-admission   Refuse when setup is complete or its evidence is damaged
   prepare-first-login           Create the first-start login and show its password on the console
   storage-options               Inspect storage choices without changing disks
+  inspect-pool                  Show what a pool of another system holds, without writing to it
+  import-pool [--used-elsewhere]
+                                Import a pool of another system before the plan is created
   create-first-start-plan --config FILE
                                 Create the initial plan, or replace its storage until a run
                                 starts, from non-secret stdin JSON
@@ -176,15 +179,22 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
 		}
-		devices, err := s.storageDeviceInventory()
-		if err != nil {
+		return s.storageOptions()
+	case "inspect-pool":
+		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
 		}
-		pool, err := s.poolPresentOrAbsent()
-		if err != nil {
+		return s.inspectPool()
+	case "import-pool":
+		fs := newFlagSet(command, stderr)
+		elsewhere := fs.Bool("used-elsewhere", false, "Import a pool that another system never exported. No other system may still use the disks")
+		if _, err := parseFlags(fs, rest, 0); err != nil {
 			return nil, err
 		}
-		return map[string]any{"devices": devices, "poolPresent": pool}, nil
+		if err := s.importPool(*elsewhere); err != nil {
+			return nil, err
+		}
+		return s.storageOptions()
 	case "create-first-start-plan":
 		fs := newFlagSet(command, stderr)
 		config := fs.String("config", "", "Initial setup JSON destination")
@@ -382,12 +392,8 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 	}
 	var status firstStartStatus
 	err = s.Acquire("create-first-start-plan", OperationClasses, false, func() error {
-		view, _, err := s.loadJournal()
-		if err != nil {
+		if err := s.requireUnstarted(); err != nil {
 			return err
-		}
-		if _, err := os.Lstat(s.Cfg.StatePath); err == nil || (view != nil && view.Status != "cancelled") {
-			return setupErrorf("First-start already started; recover the original plan instead of creating another")
 		}
 		switch info, err := os.Lstat(configPath); {
 		case errors.Is(err, fs.ErrNotExist):
@@ -402,6 +408,16 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 			}
 			existing.Storage = config.Storage
 			config = existing
+		}
+		present, err := s.poolExists(defaultProbe)
+		if err != nil {
+			return err
+		}
+		if present {
+			// This makes a pool writable again whose inspection was cut short.
+			if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), false); err != nil {
+				return err
+			}
 		}
 		if _, err := s.validateStorageRequest(config.Storage, config.Storage.Devices, true); err != nil {
 			return err

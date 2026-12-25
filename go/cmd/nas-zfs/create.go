@@ -101,6 +101,7 @@ func (a *app) createFrom(ctx, rollback context.Context, tmp string, key secret.H
 	if err := a.creationCommand(rollback, a.cfg().ZFS, "create", "-p",
 		"-o", "encryption="+a.cfg().Algorithm, "-o", "keyformat=hex",
 		"-o", "keylocation=file://"+tmp, "-o", "canmount=off",
+		"-o", "atime=off", "-o", "xattr=sa", "-o", "acltype=posixacl",
 		"-o", "mountpoint="+a.cfg().Mountpoint, a.cfg().Dataset); err != nil {
 		return false, err
 	}

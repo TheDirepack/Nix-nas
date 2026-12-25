@@ -305,8 +305,8 @@ The setup wizard is reachable only after signing in with the bootstrap
 Authentik identity. After setup, a locked boot serves Authentik sign-in and the
 `nas_admin`-only `/unlock/` page; see [Locked-state unlock](../locked-unlock.md).
 
-The Storage step links to Cockpit Storage for disk partitioning or pool import,
-and to the Cockpit terminal for advanced ZFS work. Return to the wizard and
+The Storage step can import a [pool of another system](existing-pool.md). It also
+links to Cockpit Storage for disk partitioning and to the Cockpit terminal for advanced ZFS work. Return to the wizard and
 refresh the plan after changing the disk layout; the destructive operation
 still uses the reviewed device list and plan digest.
 
