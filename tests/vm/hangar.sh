@@ -150,7 +150,10 @@ back-up)
   ! systemctl start hangar-backup@offsite.service 2>/dev/null || fail "a backup ran without a password"
   expect_row repository "password of the repository offsite is missing"
   page_writes "$repos/offsite.key" <"$work/offsite-password"
-  systemctl reset-failed hangar-backup@offsite.service
+  # A good run ends the report of the failed one.
+  systemctl start hangar-backup@offsite.service || [[ "$expected" != ok ]] || fail "the job offsite fails with its password back"
+  [[ "$(state offsite .status)" == "$expected" ]] || fail "the job offsite ended with $(state offsite .status)"
+  wait_until "the preparation still runs" finished nas-backup-tree.service
   no_secret_leaked
   ;;
 slow)
