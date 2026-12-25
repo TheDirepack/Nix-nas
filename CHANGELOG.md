@@ -142,6 +142,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.
+- The daily snapshot check first takes the snapshots that are due, and looks at the NAS dataset only. It sent an alert after a time off, and for months after a new application volume, which has no yearly snapshot yet.
 - Cockpit refuses a disabled account at the first request, not up to one minute later.
 - A failed replacement of the secrets puts the live tree back also when its move was interrupted after the rename.
 - `nas-v2 generation prune` keeps the generations that running units use, and stops when it cannot read which ones they are.
