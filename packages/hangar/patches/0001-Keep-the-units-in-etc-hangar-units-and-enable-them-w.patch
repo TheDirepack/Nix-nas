@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nix-nas <nix-nas@localhost>
+Date: Thu, 24 Dec 2026 22:18:34 -0500
+Subject: [PATCH] Keep the units in /etc/hangar/units and enable them with a
+ link
+
+An immutable system generates /etc/systemd/system, so neither a unit nor the
+link of EnableUnitFiles can be written there. The host puts /etc/hangar/units
+on the unit search path of systemd. The timers belong to the target that is
+reached after the repository passwords are readable, instead of
+timers.target.
+---
+ js/core/schedule.js                           | 30 +++++++++++++---
+ js/features/jobs-ui.js                        |  4 ++-
+ .../golden/hangar-backup@nightly.timer        |  2 +-
+ .../golden/hangar-backup@offsite.timer        |  2 +-
+ tests/unit/jobs-ui.test.js                    | 10 +++---
+ tests/unit/schedule.test.js                   | 35 +++++++++++++++++--
+ 6 files changed, 67 insertions(+), 16 deletions(-)
+
+diff --git a/js/core/schedule.js b/js/core/schedule.js
+index 2426f76..7b4b8ae 100644
+--- a/js/core/schedule.js
++++ b/js/core/schedule.js
+@@ -22,6 +22,13 @@
+     const UNIT_PREFIX = 'hangar-backup@';
+     const HELPER = '/usr/libexec/hangar/hangar-run';
+     const REPO_DIR = '/etc/hangar/repos';
++    // An immutable system generates /etc/systemd/system, so nothing can be
++    // written or enabled there. The units live in a directory of hangar's own,
++    // which the host puts on the unit search path of systemd.
++    const UNIT_DIR = '/etc/hangar/units';
++    // Reached only once the repository passwords are readable. timers.target
++    // would start the timers before that.
++    const WANTED_BY = 'nas-protected-services.target';
+     const CRED_PREFIX = Secrets ? Secrets.CRED_PREFIX : 'hangar-repo-';
+     // Retained for callers that referenced it; now derived per repository.
+     function passwordCredentialName(repoId) { return CRED_PREFIX + repoId; }
+@@ -532,7 +539,7 @@
+             'AccuracySec=' + accuracy,
+             '',
+             '[Install]',
+-            'WantedBy=timers.target'
++            'WantedBy=' + WANTED_BY
+         );
+         return lines.join('\n') + '\n';
+     }
+@@ -568,7 +575,9 @@
+             activeState: u.ActiveState || 'inactive',
+             subState: u.SubState || 'dead',
+             unitFileState: fileState,
+-            enabled: fileState === 'enabled' || fileState === 'enabled-runtime' || fileState === 'static',
++            enabled: fileState === 'enabled' || fileState === 'enabled-runtime' || fileState === 'static'
++                // systemd reports only links in its own directories as enabled.
++                || (Array.isArray(u.WantedBy) && u.WantedBy.includes(WANTED_BY)),
+             active: u.ActiveState === 'active' || u.ActiveState === 'activating',
+             failed: u.ActiveState === 'failed' || (u.Result !== undefined && u.Result !== 'success'),
+             result: u.Result === undefined ? null : u.Result,
+@@ -649,16 +658,27 @@
+         return Promise.all([propsFor(timer), propsFor(service)]).then((r) => ({ timer: r[0], service: r[1] }));
+     }
+ 
++    const WANTS_DIR = UNIT_DIR + '/' + WANTED_BY + '.wants';
++
++    // EnableUnitFiles only ever writes below /etc/systemd/system, so the link is
++    // made here. It is the same link that [Install] describes.
++    function privileged(argv) {
++        if (!available()) return noBus();
++        return cockpit.spawn(argv, { superuser: 'require', err: 'message' });
++    }
++
+     function enable(jobId) {
+         let name;
+         try { name = timerUnit(jobId); } catch (e) { return Promise.reject(e); }
+-        return callManager('EnableUnitFiles', [[name], false, true]).then(() => daemonReload());
++        return privileged(['install', '-d', '-m', '0755', WANTS_DIR])
++            .then(() => privileged(['ln', '-sfn', '../' + name, WANTS_DIR + '/' + name]))
++            .then(() => daemonReload());
+     }
+ 
+     function disable(jobId) {
+         let name;
+         try { name = timerUnit(jobId); } catch (e) { return Promise.reject(e); }
+-        return callManager('DisableUnitFiles', [[name], false]).then(() => daemonReload());
++        return privileged(['rm', '-f', '--', WANTS_DIR + '/' + name]).then(() => daemonReload());
+     }
+ 
+     function start(jobId) {
+@@ -685,7 +705,7 @@
+     }
+ 
+     const HangarSchedule = {
+-        UNIT_PREFIX, HELPER, REPO_DIR, CRED_PREFIX, passwordCredentialName,
++        UNIT_PREFIX, HELPER, REPO_DIR, UNIT_DIR, WANTED_BY, CRED_PREFIX, passwordCredentialName,
+         DEFAULT_RANDOMIZED_DELAY_SEC, DEFAULT_ACCURACY_SEC, DEFAULT_TIMEOUT,
+         SHORTHAND,
+         // pure
+diff --git a/js/features/jobs-ui.js b/js/features/jobs-ui.js
+index 5efb844..07e1213 100644
+--- a/js/features/jobs-ui.js
++++ b/js/features/jobs-ui.js
+@@ -68,7 +68,9 @@
+     const MODAL_ID = 'hangar-job-edit';
+     const EDIT_EVENT = 'hangar:job-edit';
+ 
+-    const UNIT_DIR = '/etc/systemd/system';
++    // schedule.js owns the directory, because it also makes the link that enables a unit.
++    const UNIT_DIR = (root.HangarSchedule || (typeof require === 'function'
++        ? require('../core/schedule.js') : {})).UNIT_DIR;
+ 
+     // Shorthands are systemd's own (schedule.js SHORTHAND), so describeSchedule()
+     // explains them without hangar owning a second calendar vocabulary.
+diff --git a/tests/fixtures/golden/hangar-backup@nightly.timer b/tests/fixtures/golden/hangar-backup@nightly.timer
+index 6a4eff7..0aa44c9 100644
+--- a/tests/fixtures/golden/hangar-backup@nightly.timer
++++ b/tests/fixtures/golden/hangar-backup@nightly.timer
+@@ -14,4 +14,4 @@ RandomizedDelaySec=300
+ AccuracySec=1min
+ 
+ [Install]
+-WantedBy=timers.target
++WantedBy=nas-protected-services.target
+diff --git a/tests/fixtures/golden/hangar-backup@offsite.timer b/tests/fixtures/golden/hangar-backup@offsite.timer
+index 4c16a06..f12ac91 100644
+--- a/tests/fixtures/golden/hangar-backup@offsite.timer
++++ b/tests/fixtures/golden/hangar-backup@offsite.timer
+@@ -15,4 +15,4 @@ RandomizedDelaySec=0
+ AccuracySec=1s
+ 
+ [Install]
+-WantedBy=timers.target
++WantedBy=nas-protected-services.target
+diff --git a/tests/unit/jobs-ui.test.js b/tests/unit/jobs-ui.test.js
+index 2efd6c7..6e99b5e 100644
+--- a/tests/unit/jobs-ui.test.js
++++ b/tests/unit/jobs-ui.test.js
+@@ -1333,8 +1333,8 @@ test('a saved job writes its definition and both units, then enables the timer',
+         await c.save(jobToFormState(sampleJob()));
+         assert.equal(c.failure, null, c.failure && c.failure.message);
+         assert.deepEqual(writes, [
+-            ['write', '/etc/systemd/system/hangar-backup@nightly.service'],
+-            ['write', '/etc/systemd/system/hangar-backup@nightly.timer']
++            ['write', '/etc/hangar/units/hangar-backup@nightly.service'],
++            ['write', '/etc/hangar/units/hangar-backup@nightly.timer']
+         ]);
+         const names = calls.map((x) => x[0]);
+         assert.ok(names.indexOf('writeJob') >= 0);
+@@ -1417,8 +1417,8 @@ test('deleting removes the job definition before the units, so a stale unit cann
+         assert.equal(c.failure, null, c.failure && c.failure.message);
+         assert.deepEqual(writes, [
+             ['remove', '/etc/hangar/jobs/nightly.json'],
+-            ['remove', '/etc/systemd/system/hangar-backup@nightly.timer'],
+-            ['remove', '/etc/systemd/system/hangar-backup@nightly.service']
++            ['remove', '/etc/hangar/units/hangar-backup@nightly.timer'],
++            ['remove', '/etc/hangar/units/hangar-backup@nightly.service']
+         ]);
+     });
+ });
+@@ -1428,7 +1428,7 @@ test('a delete that half fails says so instead of pretending it worked', async (
+     world.cockpit = {
+         file: (path) => ({
+             replace: async () => {
+-                if (path.indexOf('systemd') >= 0) throw hangarError('GENERIC', 'read-only file system');
++                if (path.indexOf('/units/') >= 0) throw hangarError('GENERIC', 'read-only file system');
+             }
+         })
+     };
+diff --git a/tests/unit/schedule.test.js b/tests/unit/schedule.test.js
+index 13eebe1..7ab6565 100644
+--- a/tests/unit/schedule.test.js
++++ b/tests/unit/schedule.test.js
+@@ -456,8 +456,8 @@ test('renderTimer sets Persistent=true by default so a missed run still fires',
+     assert.ok(S.renderTimer(NIGHTLY).includes('\nPersistent=true\n'));
+ });
+ 
+-test('renderTimer installs into timers.target', () => {
+-    assert.ok(S.renderTimer(NIGHTLY).endsWith('[Install]\nWantedBy=timers.target\n'));
++test('renderTimer installs into the target of the unlocked host', () => {
++    assert.ok(S.renderTimer(NIGHTLY).endsWith('[Install]\nWantedBy=nas-protected-services.target\n'));
+ });
+ 
+ test('renderTimer names the matching service explicitly', () => {
+@@ -594,7 +594,8 @@ test('the module has no ES module syntax and confines cockpit to the guarded lay
+     const lines = src.split('\n').filter((l) => l.indexOf('cockpit') >= 0 && l.trim().indexOf('//') !== 0);
+     assert.deepEqual(lines.map((l) => l.trim()), [
+         "return typeof cockpit !== 'undefined' && !!cockpit && typeof cockpit.dbus === 'function';",
+-        "return available() ? cockpit.dbus(SYSTEMD, { superuser: 'require' }) : null;"
++        "return available() ? cockpit.dbus(SYSTEMD, { superuser: 'require' }) : null;",
++        "return cockpit.spawn(argv, { superuser: 'require', err: 'message' });"
+     ]);
+ });
+ 
+@@ -1232,3 +1233,31 @@ test('the hardening that does not touch the filesystem is still there', () => {
+         'RestrictRealtime=yes', 'LockPersonality=yes']
+         .forEach((d) => assert.ok(unit.includes(d), 'lost: ' + d));
+ });
++
++// ---- enabling without /etc/systemd/system ------------------------------
++
++test('enable and disable make and remove the link that [Install] describes', async () => {
++    const calls = [];
++    globalThis.cockpit = {
++        spawn: (argv, opts) => { calls.push(argv); assert.equal(opts.superuser, 'require'); return Promise.resolve(''); },
++        dbus: () => ({ call: (path, iface, method) => { calls.push([method]); return Promise.resolve([]); } })
++    };
++    try {
++        const wants = S.UNIT_DIR + '/' + S.WANTED_BY + '.wants';
++        await S.enable('nightly');
++        assert.deepEqual(calls, [
++            ['install', '-d', '-m', '0755', wants],
++            ['ln', '-sfn', '../hangar-backup@nightly.timer', wants + '/hangar-backup@nightly.timer'],
++            ['Reload']
++        ]);
++        calls.length = 0;
++        await S.disable('nightly');
++        assert.deepEqual(calls, [['rm', '-f', '--', wants + '/hangar-backup@nightly.timer'], ['Reload']]);
++    } finally { delete globalThis.cockpit; }
++});
++
++test('a unit that the target wants is enabled, whatever its file state', () => {
++    const state = (wantedBy) => S.normalizeUnitState({ UnitFileState: 'disabled', WantedBy: { t: 'as', v: wantedBy } }, {}).enabled;
++    assert.equal(state([S.WANTED_BY]), true);
++    assert.equal(state([]), false);
++});

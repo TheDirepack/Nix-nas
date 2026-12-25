@@ -146,7 +146,7 @@ moves them to ZFS. Permanent Linux homes and user/application data are ZFS-backe
 Mutable application state remains with the owning service, and each kind has one way back:
 
 - `nas-state` moves the small configuration that can be edited at run time: the desired state of the applications, the CopyParty configuration of the administrator, and the NetworkManager profiles. It signs the bundle, validates and compares it before a restore, and keeps rollback material. Databases, caches, secrets and VM disks do not belong in it. Changed network settings need `--allow-network-disconnect`.
-- Restic saves the boot and recovery files and what V2 applications declare.
+- The job NAS of Hangar saves the boot and recovery files and what V2 applications declare ([ADR-0007](adr-0007-hangar.md)).
 - Native dumps save the databases.
 - ZFS snapshots and replication save the datasets.
 

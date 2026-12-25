@@ -17,8 +17,9 @@ internal/applyrule restore RestoreDesired
 internal/applyrule rollback RestoreUnit RollsBack
 internal/applyrule state ObservedState Recover Running Stable
 internal/applyrule units Repeated
-internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Ready Under UnescapeMountField number snapshotName
-internal/backuprule evidence Configured Current Either OffAppliance Successful
+internal/backuprule backuprule Independent LocalLocation NetworkLocation OnPool OwnSnapshot Under UnescapeMountField number snapshotName
+internal/backuprule evidence Both Configured Current Either OffAppliance Successful
+internal/backuprule secretfiles ClassifySecret CreateSecret PermanentName PublishSecret RemoveSecret WriteSecret idByte repositoryFile suffix
 internal/claimrule names Contains Declared
 internal/claimrule path Beneath Contained Path Protected
 internal/claimrule route Appliance DotSegment Outpost Register Route RouteAuth Unsafe unsafeByte
@@ -80,6 +81,7 @@ internal/nativerule systemd SafeSystemdUnitToken
 internal/nativerule unit QuoteUnit
 internal/opjournalrule opjournalrule Decide DecideAcknowledge
 internal/opjournalrule transition Next Parse
+internal/oplockrule backup ExcludesBackup
 internal/oplockrule oplockrule Admit Classes Covers Known Normalize OverrideAllowed TokenValid TrustedRoot presence sortedNames
 internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending

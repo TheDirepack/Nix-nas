@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -136,7 +137,7 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	if len(shows) != 1 {
 		t.Fatalf("systemctl show calls: %v", shows)
 	}
-	if got := shows[0].argv[3:]; len(got) != 16 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 16 {
+	if got := shows[0].argv[3:]; len(got) != 15 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 15 {
 		t.Fatalf("duplicate or missing units: %v", got)
 	}
 	if links := result["links"].(map[string]any); links["docs"] == "" {
@@ -308,7 +309,11 @@ func TestStaticLinksAreSameOriginPaths(t *testing.T) {
 	if _, ok := links["virtualMachines"]; ok {
 		t.Fatal("link to a page that is not installed")
 	}
-	env.app.Cfg.MachinesPage = t.TempDir()
+	pages := t.TempDir()
+	env.app.Cfg.PagesDirectory = pages
+	if err := os.CopyFS(filepath.Join(pages, "machines"), fstest.MapFS{"manifest.json": {}}); err != nil {
+		t.Fatal(err)
+	}
 	if env.app.staticLinks()["virtualMachines"] != "/cockpit/@localhost/machines" {
 		t.Fatal("installed page has no link")
 	}

@@ -24,9 +24,8 @@ func RetireBackupRemote(document map[string]any) (map[string]any, error) {
 	}
 	if !inertBackupBlock(block) {
 		return nil, documentError("retired-field", "$.backup", errors.New(
-			"$.backup.remote was never applied and is retired. Configure an off-pool Restic repository "+
-				"with the Nix option nas.backup.repositoryFile (rclone: and other Restic backends are "+
-				"supported), then remove $.backup from the desired state."))
+			"$.backup.remote was never applied and is retired. Add an off-pool repository "+
+				"in Hangar, the backup page of Cockpit, then remove $.backup from the desired state."))
 	}
 	result := maps.Clone(document)
 	delete(result, "backup")

@@ -77,7 +77,7 @@ Retain evidence for:
 - absence of direct Cockpit or local-PAM browser login on every network interface;
 - firewall access from an independent client;
 - ZFS import, encryption, snapshot, replication, and restore;
-- Restic restore to independent storage;
+- a backup with Hangar outside the NAS, and its restore on a machine that has only the notes of the operator;
 - failed deployment rollback including mutable-state recovery;
 - successful update promotion and post-promotion manageability;
 - out-of-band recovery through NanoKVM or equivalent hardware access.

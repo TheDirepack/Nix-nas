@@ -10,6 +10,7 @@ let
     config
     copypartyUserConfigDir
     lib
+    nasAlert
     nasKeepass
     nasManagedServicesControl
     nasSecrets
@@ -252,12 +253,17 @@ let
   nasControl = buildNasGoModule {
     pname = "nas-control";
     subPackages = [
+      "cmd/nas-backup-secrets"
       "cmd/nas-backup-status"
       "cmd/nas-cloud-sync"
       "cmd/nas-operation-run"
     ];
+    # The database of the backup secrets is tested with the real program.
+    nativeCheckInputs = [ pkgs.keepassxc ];
     meta.mainProgram = "nas-operation-run";
   };
+
+  hangar = pkgs.callPackage ../../../packages/hangar { };
 
   nasBackupStatus = pkgs.writeShellApplication {
     name = "nas-backup-status";
@@ -267,6 +273,17 @@ let
       exec ${nasControl}/bin/nas-backup-status "$@"
     '';
   };
+  # A recording that fails must not change the result of the run, but the status
+  # then knows nothing about that run.
+  recordBackupRun = verb: name: "-${pkgs.writeShellScript "nas-backup-status-${verb}-${name}" ''
+    ${nasBackupStatus}/bin/nas-backup-status ${verb} ${name} && exit 0
+    ${lib.optionalString cfg.alerting.enable ''
+      ${nasAlert}/bin/nas-alert \
+        ${lib.escapeShellArg "The result of a ${name} run is not recorded"} \
+        ${lib.escapeShellArg "The status of the ${name} on ${config.networking.hostName} is unknown until the next recorded run. Check the free space and the permissions of /var/lib/nas-backup/status, read the journal of the unit, then start it again."}
+    ''}
+    exit 1
+  ''}";
 
   nasCockpitDispatch = buildNasGoModule {
     pname = "nas-cockpit-api";
@@ -305,6 +322,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasBackupStatus nasControl nasServiceCommands
+    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasBackupStatus nasControl nasServiceCommands hangar recordBackupRun
   ;
 }

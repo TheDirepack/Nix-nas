@@ -219,11 +219,11 @@ if read -r input; then exit 1; fi
                     pg_restore_bin=self.fake_pg_restore(root, succeeds=False),
                 )
 
-    def test_zfs_snapshot_resource_is_found_beneath_restored_snapshot_tree(self):
+    def test_zfs_snapshot_resource_is_found_at_its_own_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             restore = root / "restore"
-            snapshot = restore / "tank" / "projects" / ".zfs" / "snapshot" / "nas-v2-restic-1-1"
+            snapshot = restore / "tank" / "projects"
             snapshot.mkdir(parents=True)
             (snapshot / "project.txt").write_text("restored\n", encoding="utf-8")
             inventory = self.write_inventory(

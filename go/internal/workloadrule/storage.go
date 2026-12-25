@@ -239,7 +239,7 @@ pure func ReservedUnitSpec(s string) bool {
 		strings.HasPrefix(s, "modprobe@") || strings.HasPrefix(s, "mdmonitor") || strings.HasPrefix(s, "cryptsetup") || strings.HasPrefix(s, "swap.") ||
 		 strings.HasPrefix(s, "authentik") ||
 		strings.HasPrefix(s, "nas-") || strings.HasPrefix(s, "libvirt") || strings.HasPrefix(s, "virt") ||
-		strings.HasPrefix(s, "restic-") || strings.HasPrefix(s, "backup-vaultwarden") || strings.HasPrefix(s, "sanoid") ||
+		strings.HasPrefix(s, "hangar-") || strings.HasPrefix(s, "backup-vaultwarden") || strings.HasPrefix(s, "sanoid") ||
 		strings.HasPrefix(s, "syncoid") || strings.HasPrefix(s, "grafana") || strings.HasPrefix(s, "victoriametrics") ||
 		strings.HasPrefix(s, "telegraf") || strings.HasPrefix(s, "vmalert") || strings.HasPrefix(s, "alertmanager") ||
 		strings.HasPrefix(s, "ntfy") || strings.HasPrefix(s, "smartd") || strings.HasPrefix(s, "ups")
@@ -273,7 +273,7 @@ func ReservedUnit(unit string) (res bool) {
 		strings.HasPrefix(unit, "modprobe@") || strings.HasPrefix(unit, "mdmonitor") || strings.HasPrefix(unit, "cryptsetup") || strings.HasPrefix(unit, "swap.") ||
 		strings.HasPrefix(unit, "authentik") ||
 		strings.HasPrefix(unit, "nas-") || strings.HasPrefix(unit, "libvirt") || strings.HasPrefix(unit, "virt") ||
-		strings.HasPrefix(unit, "restic-") || strings.HasPrefix(unit, "backup-vaultwarden") || strings.HasPrefix(unit, "sanoid") ||
+		strings.HasPrefix(unit, "hangar-") || strings.HasPrefix(unit, "backup-vaultwarden") || strings.HasPrefix(unit, "sanoid") ||
 		strings.HasPrefix(unit, "syncoid") || strings.HasPrefix(unit, "grafana") || strings.HasPrefix(unit, "victoriametrics") ||
 		strings.HasPrefix(unit, "telegraf") || strings.HasPrefix(unit, "vmalert") || strings.HasPrefix(unit, "alertmanager") ||
 		strings.HasPrefix(unit, "ntfy") || strings.HasPrefix(unit, "smartd") || strings.HasPrefix(unit, "ups")

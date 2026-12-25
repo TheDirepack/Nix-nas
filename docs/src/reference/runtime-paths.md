@@ -9,21 +9,26 @@
 | `/run/nas-authentik-outpost/environment` | Outpost token for the forward-auth proxy, read by systemd and passed to the outpost's environment | tmpfs, root-only; rewritten on each outpost start |
 | `/run/caddy/admin.sock` | Caddy admin API, used only by `caddy reload` | tmpfs, caddy-only directory; there is no TCP admin listener |
 | `/run/nas-unlock/unlock.sock` | `nas-unlock-api` socket reachable only by Caddy and root | Proxied only by the locked Caddy configuration |
-| `/var/lib/authentik` | Authentik files | Restic; PostgreSQL also requires database backup/restore |
+| `/var/lib/authentik` | Authentik files | Backup; PostgreSQL also requires database backup/restore |
 | PostgreSQL `authentik` DB | Identities, groups, flows, applications | Consistent database backup required |
-| `/var/lib/copyparty/user.d` | Authoritative mutable CopyParty configuration | Restic |
-| CopyParty databases | Shares, sessions, indexes where configured | SQLite-consistent Restic staging |
-| `<zfsRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; not duplicated by Restic |
-| `/var/lib/syncthing` | Syncthing identity and configuration | Restic |
-| `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Restic |
-| `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each Restic snapshot |
+| `/var/lib/copyparty/user.d` | Authoritative mutable CopyParty configuration | Backup |
+| CopyParty databases | Shares, sessions, indexes where configured | SQLite-consistent dump in the backup |
+| `<zfsRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; in a backup only with a job of your own |
+| `/var/lib/syncthing` | Syncthing identity and configuration | Backup |
+| `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Backup |
+| `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each backup of the NAS |
+| `/etc/hangar`, except `repos` | Jobs, schedules and settings of Hangar; its page writes them | Backup |
+| `/etc/hangar/repos`, `/root/.config/rclone` | Repositories, passwords and cloud sign-ins; shown while the NAS is unlocked, on no disk | In `NAS-backup.kdbx` |
+| `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx` | KeePass database with these secrets | Backup, and your notes outside the NAS |
+| `/var/lib/hangar/state` | Results of the last backups | Not needed |
+| `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
-| `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Restic when enabled |
+| `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled |
 | `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |
-| `/var/lib/ntfy-sh` | Notification state | Restic when enabled |
+| `/var/lib/ntfy-sh` | Notification state | Backup when enabled |
 | `<zfsRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
-| `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | `nas-boot-system` Restic job |
+| `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | Backup |
 
-A Restic repository on the same ZFS pool protects against accidental changes but not against loss of the pool. When the pool is encrypted it also needs the key from the KeePassXC database, so it helps after a failure of the system disk only if a copy of that file exists elsewhere. Syncoid or another independent off-pool copy is required for that failure mode.
+A backup repository on the same ZFS pool protects against accidental changes but not against loss of the pool. When the pool is encrypted it also needs the key from the KeePassXC database, so it helps after a failure of the system disk only if a copy of that file exists elsewhere. Syncoid or another independent off-pool copy is required for that failure mode.

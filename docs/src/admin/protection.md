@@ -15,7 +15,7 @@ It covers **nothing on the system disk**. The appliance does not encrypt that di
 | `/var/lib/nas-control-plane/authentik-credentials/outpost-token` | A token that can only read the outpost configuration |
 | `/etc/ssh`, `/var/lib/caddy`, `/etc/shadow` | SSH host keys, the private key of the internal CA, the password hashes of the Linux accounts |
 | `/etc/NetworkManager/system-connections`, `/var/lib/syncthing` | Wi-Fi and VPN credentials, the Syncthing device key |
-| `/var/lib/nas-backup` | The Restic password and the access data of the backup repository |
+| `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx` | The encrypted database with the passwords and sign-ins of the backups. Its key is random and only in `NAS.kdbx`. |
 | `/var/log`, the configuration in `/etc/nixos` | Names, addresses and times of use |
 
 If this matters, encrypt the system disk with LUKS in a [manual installation](installation.md#manual-installation-for-advanced-users), and accept that somebody must enter its password at each start. The installer and the Disko example do not do this, and it is not part of the tested appliance. A NAS that must start without you cannot protect its system disk from someone who takes the whole machine.
@@ -34,14 +34,14 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 
 ## Credentials
 
-**KeePassXC** means an entry in `NAS.kdbx`. An activation copies the entries it needs to `/run/nas-secrets`, which is in memory and goes away with `sudo nas-secrets stop` or a restart. The Restic system backup contains the KDBX file, and the restore of an entry is the restore of that file, as the [recovery runbook](../reference/project-RECOVERY.md) describes.
+**KeePassXC** means an entry in `NAS.kdbx`. An activation copies the entries it needs to `/run/nas-secrets`, which is in memory and goes away with `sudo nas-secrets stop` or a restart. The backup of the NAS contains the KDBX file, and the restore of an entry is the restore of that file, as the [recovery runbook](../reference/project-RECOVERY.md) describes.
 
 ### Credentials of the owner
 
 | Credential | Kept in | Used for | Change | Retired | Restore |
 |---|---|---|---|---|---|
 | KeePassXC database password | Your memory or an offline record only | Every unlock | Change it in KeePassXC. Old copies of the file still open with the old password. | Never | Impossible. Without it and without an exported ZFS key the pool is lost. |
-| Optional KeePassXC key file | `nas.secrets.keepassKeyFile` | With the password | In KeePassXC, then replace the file | Never | From its own copy; the Restic backup has one too |
+| Optional KeePassXC key file | `nas.secrets.keepassKeyFile` | With the password | In KeePassXC, then replace the file | Never | From its own copy; the backup has one too |
 | Administrator password in Authentik | Authentik (hash) | Browser sign-in, Cockpit | In Authentik | Disable the account | Another `nas_admin`, or the Authentik database |
 | Administrator password in Linux | `/etc/shadow` (hash) | Console, `sudo` | `passwd` | With the account | From the recovery login |
 | Recovery login | `/var/lib/nas/recovery-password-hash` or your SSH key in the configuration | Console or SSH when Authentik is down | Replace the file or the key, then rebuild | Remove it from the configuration | From the backup or your key |
@@ -65,6 +65,7 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | `authentik-secret-key` | Authentik | Automatic, once, after setup | All sessions end |
 | `authentik-api-token` | `nas-identity-sync` | `sudo nas-secrets set-authentik-token`; see [service token](authentik.md#service-token) | Revoke the old token in Authentik |
 | `authentik-outpost-token` | The sign-in check of Caddy, also while locked | Follow [service token](authentik.md#service-token) | Nobody can sign in until it matches Authentik again |
+| `backup-secrets-key` | The database with the passwords of the backups | Do not replace it; see [Backups](backups.md#where-the-passwords-are) | The repositories must be entered again in Hangar |
 | `state-bundle-signing-key` | `nas-state` | New entry | Bundles that the old key signed are refused |
 | `grafana-secret-key` | Grafana | New entry | Passwords of data sources stored in Grafana must be entered again |
 | `ntfy-admin-password`, `ntfy-alert-topic` | ntfy and the alerts | New entry | Subscribe your devices again |
@@ -77,9 +78,12 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 
 | Credential | Used by | Change | Restore |
 |---|---|---|---|
-| Restic password and repository file in `/var/lib/nas-backup` | The backup job | `restic key passwd`, then the file; see [Backups](backups.md#off-pool-repository) | **Not from the backup**, because you need them to open it. Keep a copy elsewhere. |
 | `nas.power.ups.passwordFile` | The UPS service | Replace the file and restart | Create a new one |
-| `/etc/ssh` host keys | SSH | Delete them and restart; clients warn once | Restic |
-| Internal CA in `/var/lib/caddy` | HTTPS | Delete it; every device must trust the new certificate | Restic |
+| `/etc/ssh` host keys | SSH | Delete them and restart; clients warn once | Backup |
+| Internal CA in `/var/lib/caddy` | HTTPS | Delete it; every device must trust the new certificate | Backup |
+
+### Credentials of the backups
+
+The passwords of the repositories and the sign-ins of cloud services are in `NAS-backup.kdbx`. Change a password with **Hangar**, and the access key at the service that issued it. **You cannot restore them from the backup**, because you need them to open it. [Keep them outside the NAS](backups.md#what-to-keep-outside-the-nas).
 
 After a disk or a backup gets into other hands, treat everything it contained as known: change the KeePassXC password **and** the entries it protected, because the old file still opens with the old password.

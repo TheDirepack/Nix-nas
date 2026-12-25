@@ -1,0 +1,340 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nix-nas <nix-nas@localhost>
+Date: Thu, 24 Dec 2026 22:18:34 -0500
+Subject: [PATCH] Record a failed hook, a stopped run and the last complete
+ backup
+
+A pre hook that failed left no record, and a post hook that failed came after
+the record said ok. Both are recorded now. A run stopped by a signal exits
+with 130, also before the backup starts or while old snapshots are removed.
+The record names the repository and keeps the last complete backup, so a
+failure does not hide how old it is and a success in another repository does
+not count.
+---
+ js/features/jobs-ui.js               |  5 +-
+ js/features/overview.js              |  6 ++
+ libexec/hangar-run                   | 88 +++++++++++++++++++++++++---
+ tests/integration/hangar-run.test.js | 59 ++++++++++++++++++-
+ 4 files changed, 148 insertions(+), 10 deletions(-)
+
+diff --git a/js/features/jobs-ui.js b/js/features/jobs-ui.js
+index 07e1213..283e6c6 100644
+--- a/js/features/jobs-ui.js
++++ b/js/features/jobs-ui.js
+@@ -993,7 +993,8 @@
+         NO_SPACE: 'the destination is out of space',
+         NETWORK: 'the repository could not be reached',
+         AUTH_EXPIRED: 'the destination\'s sign-in has expired',
+-        CANCELLED: 'cancelled'
++        CANCELLED: 'cancelled',
++        HOOK_FAILED: 'the command before the backup failed'
+     };
+ 
+     function lastResultLabel(state) {
+@@ -1008,6 +1009,8 @@
+             };
+         case 'prune-failed':
+             return { tone: 'partial', text: 'Backed up, but thinning failed' };
++        case 'hook-failed':
++            return { tone: 'partial', text: 'Backed up, but the command after it reported a problem' };
+         case 'failed': {
+             // The kind is an internal enum: "Failed (AUTH_EXPIRED)" tells a user
+             // nothing they can act on, and the Overview already knows how to say
+diff --git a/js/features/overview.js b/js/features/overview.js
+index af54161..25bad15 100644
+--- a/js/features/overview.js
++++ b/js/features/overview.js
+@@ -89,6 +89,7 @@
+         NETWORK: 'The repository could not be reached.',
+         AUTH_EXPIRED: 'The cloud destination\'s sign-in has expired.',
+         CANCELLED: 'The last run was cancelled.',
++        HOOK_FAILED: 'The command before the backup failed, so nothing was backed up.',
+         UNKNOWN: 'The backup did not complete.'
+     };
+ 
+@@ -389,6 +390,11 @@
+             return out(STATUS.PARTIAL, 'Backed up, retention failed',
+                 'The snapshot was written, but removing old snapshots failed.', 'retry');
+ 
++        case 'hook-failed':
++            return out(STATUS.PARTIAL, 'Backed up, but incomplete',
++                'The snapshot was written, but the command after the backup reported a problem. ' +
++                'The journal of the job names it.', 'retry');
++
+         case 'failed':
+             if (s.kind === 'CANCELLED')
+                 return out(STATUS.CANCELLED, 'Cancelled', KIND_DETAIL.CANCELLED, null);
+diff --git a/libexec/hangar-run b/libexec/hangar-run
+index a681b63..600a7db 100755
+--- a/libexec/hangar-run
++++ b/libexec/hangar-run
+@@ -15,6 +15,7 @@
+ #   2  backup failed
+ #   3  retention/prune failed after a successful backup
+ #   4  a hook failed
++# 130  the run was stopped by a signal
+ #
+ # NOTE on restic exit 3: the snapshot IS written; some files could not be read.
+ # Reporting that as a unit failure trains users to ignore real failures, so the unit
+@@ -27,6 +28,7 @@
+ # and a journal warning naming the shortfall instead.
+ 
+ import datetime
++import hashlib
+ import json
+ import math
+ import os
+@@ -1399,6 +1401,15 @@ def build_plan(job, repo):
+     return plan
+ 
+ 
++class HookFailed(Exception):
++    """A shell hook of the job did not exit with 0."""
++
++    def __init__(self, name, code):
++        super().__init__("hook %s failed" % name)
++        self.name = name
++        self.code = code
++
++
+ def run_hook(name, command, env):
+     if not command:
+         return
+@@ -1408,7 +1419,7 @@ def run_hook(name, command, env):
+     # /etc, so writing it already requires root.
+     res = subprocess.run(command, shell=True, env=env)
+     if res.returncode != 0:
+-        die(4, "hook failed", hook=name, exit_code=res.returncode)
++        raise HookFailed(name, res.returncode)
+ 
+ 
+ def run_step(st, env):
+@@ -2014,10 +2025,34 @@ def run_size_guard(guard, env, repo_id=None):
+     return record
+ 
+ 
++# The snapshot of the job is complete, whatever happened afterwards.
++COMPLETE_STATES = ("ok", "prune-failed", "size-limit-exceeded")
++
++
++def repository_identity(repo_id, url):
++    """Which repository a run wrote to, without its URL, which can hold a password."""
++    return "%s:%s" % (repo_id, hashlib.sha256(url.encode("utf-8")).hexdigest())
++
++
++def read_previous(path):
++    try:
++        with open(path, "r", encoding="utf-8") as fh:
++            previous = json.load(fh)
++    except (OSError, ValueError):
++        return {}
++    return previous if isinstance(previous, dict) else {}
++
++
+ def write_state(job_id, record):
+     try:
+         os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+         path = os.path.join(STATE_DIR, "%s.json" % job_id)
++        # A failed run must not hide when the last complete one was.
++        if record.get("status") in COMPLETE_STATES:
++            record["last_complete"] = {
++                key: record.get(key) for key in ("finished", "snapshot", "repository")}
++        else:
++            record["last_complete"] = read_previous(path).get("last_complete")
+         tmp = path + ".tmp"
+         with open(tmp, "w", encoding="utf-8") as fh:
+             json.dump(record, fh, sort_keys=True, indent=2)
+@@ -2029,6 +2064,35 @@ def write_state(job_id, record):
+ 
+ 
+ def main(argv):
++    """Run the job and turn a hook failure or a signal into a recorded result."""
++    run = {}
++    try:
++        return run_job(argv, run)
++    except HookFailed as e:
++        # After the backup the snapshot exists, so this is not a failed backup.
++        # It is not a clean run either: the hook may have reported missing data.
++        record = run.get("record")
++        if record is None:
++            record = dict(run["failure"], status="failed", kind="HOOK_FAILED")
++        else:
++            record["status"] = "hook-failed"
++        record.update(hook=e.name, hook_exit_code=e.code, finished=time.time())
++        write_state(run["job"], record)
++        die(4, "hook failed", hook=e.name, exit_code=e.code)
++    except Interrupted as e:
++        record = run.get("record")
++        if record is None:
++            record = dict(run["failure"], status="failed", kind="CANCELLED")
++        elif run.get("post"):
++            record.update(status="hook-failed", hook="post")
++        else:
++            record.update(status="prune-failed", prune_kind="CANCELLED")
++        record.update(exit_code=EXIT_CANCELLED, finished=time.time())
++        write_state(run["job"], record)
++        die(EXIT_CANCELLED, "backup was interrupted", signal=e.signum, kind="CANCELLED")
++
++
++def run_job(argv, run):
+     if len(argv) < 2:
+         die(1, "usage: hangar-run <job-id> [--print-plan]")
+     job_id = argv[1]
+@@ -2066,12 +2130,17 @@ def main(argv):
+     env.update(plan["env"])
+ 
+     started = time.time()
++    repository = repository_identity(repo_id, repo_url(repo))
++    run["job"] = job_id
++    run["failure"] = {"job": job_id, "started": started, "repository": repository}
+     hooks = job.get("hooks") or {}
+-    run_hook("pre", hooks.get("pre"), env)
+ 
+     # Installed here rather than at import: --print-plan must stay a pure dry run,
+     # and nothing before this point has changed the state of a container or a VM.
++    # Before the pre hook: a dump can take long, and a run stopped then must be
++    # recorded as stopped.
+     install_signal_handlers()
++    run_hook("pre", hooks.get("pre"), env)
+ 
+     # try/finally, not sequence: whether the pre steps fail, the backup fails or
+     # restic is killed outright, the containers still have to be started again
+@@ -2094,14 +2163,16 @@ def main(argv):
+ 
+     if code not in (0, EXIT_READ_ERRORS):
+         write_state(job_id, {
+-            "job": job_id, "status": "failed", "kind": kind,
++            "job": job_id, "status": "failed", "kind": kind, "repository": repository,
+             "started": started, "finished": time.time(), "exit_code": code,
+             "post_failures": post_failures,
+         })
+         if interrupted is not None:
+             # Said as what it was. "backup failed" for a run an operator stopped
+             # is the kind of wrong report that teaches people to ignore the log.
+-            die(2, "backup was interrupted", exit_code=code, kind=kind,
++            # A status of its own: the unit of the host does not count a run that
++            # an operator, or the lock of the host, stopped as a failure.
++            die(EXIT_CANCELLED, "backup was interrupted", exit_code=code, kind=kind,
+                 signal=interrupted.signum, post_failures=post_failures)
+         if kind == "AUTH_EXPIRED":
+             # The state file above is what the UI reads in the morning, and it
+@@ -2119,7 +2190,7 @@ def main(argv):
+             error_count=len(errors))
+ 
+     record = {
+-        "job": job_id, "status": status, "kind": kind,
++        "job": job_id, "status": status, "kind": kind, "repository": repository,
+         "started": started, "finished": time.time(), "exit_code": code,
+         "snapshot": (summary or {}).get("snapshot_id"),
+         "files_new": (summary or {}).get("files_new"),
+@@ -2128,6 +2199,7 @@ def main(argv):
+         "unreadable": len(errors),
+         "post_failures": post_failures,
+     }
++    run["record"] = record
+ 
+     if plan["forget"]:
+         fcode, _fsummary, _ferrors, fstderr = forget_with_lock_retry(plan["forget"], env, repo_id)
+@@ -2138,8 +2210,9 @@ def main(argv):
+             # was. The prune's own kind is recorded beside it: an authorisation
+             # that lapsed between the two calls is still worth a button.
+             record["prune_kind"] = classify_run(fcode, fstderr)
+-            write_state(job_id, record)
++            run["post"] = True
+             run_hook("post", hooks.get("post"), env)
++            write_state(job_id, record)
+             die(3, "retention/prune failed after a successful backup", exit_code=fcode)
+ 
+     # After the retention forget, deliberately: retention is the policy the user
+@@ -2158,8 +2231,9 @@ def main(argv):
+             # `unreadable`, while the shortfall has no other field the UI reads.
+             record["status"] = "size-limit-exceeded"
+ 
+-    write_state(job_id, record)
++    run["post"] = True
+     run_hook("post", hooks.get("post"), env)
++    write_state(job_id, record)
+     if post_failures:
+         # The snapshot is written and recorded, so this is not a backup failure —
+         # but a container that did not come back up must not be reported as a
+diff --git a/tests/integration/hangar-run.test.js b/tests/integration/hangar-run.test.js
+index 05dc958..79c22b5 100644
+--- a/tests/integration/hangar-run.test.js
++++ b/tests/integration/hangar-run.test.js
+@@ -416,7 +416,7 @@ test('a container stopped for the backup is started again when the run is killed
+ 
+             // Reported as what it was, and by exiting rather than by dying.
+             assert.equal(result.signal, null, 'the helper was killed instead of unwinding');
+-            assert.equal(result.code, 2);
++            assert.equal(result.code, 130);
+             assert.match(result.stderr, /backup was interrupted/);
+             assert.match(result.stderr, /"kind": "CANCELLED"/);
+ 
+@@ -436,7 +436,7 @@ test('the same holds for SIGINT, which is what a hand-run helper gets', async ()
+             assert.ok(host.commands().includes('podman start postgres'),
+                 'Ctrl-C left the container stopped');
+             assert.equal(result.signal, null);
+-            assert.equal(result.code, 2);
++            assert.equal(result.code, 130);
+         });
+ });
+ 
+@@ -1039,3 +1039,58 @@ test('an unblocked run never unlocks anything', async () => {
+             'nothing was blocked, so nothing is unlocked');
+     });
+ });
++
++// ---- hooks and interruptions leave a record ------------------------------
++
++const HOOK_JOB = (hooks) => ({ id: 'vols', repo: 'main', hooks,
++    sources: [{ id: 'src', kind: 'filesystem', paths: ['/etc'] }] });
++
++function runToEnd(host) {
++    return require('node:child_process').spawnSync('python3', [HELPER, 'vols'], { env: host.env, encoding: 'utf8' });
++}
++
++test('a pre hook that fails is recorded and stops the backup', async () => {
++    await withStubHost(HOOK_JOB({ pre: 'exit 7' }), { restic: RESTIC_STUB_OK }, async (host) => {
++        assert.equal(runToEnd(host).status, 4);
++        assert.deepEqual(host.commands(), []);
++        const state = host.state();
++        assert.equal(state.status, 'failed');
++        assert.equal(state.kind, 'HOOK_FAILED');
++        assert.equal(state.hook, 'pre');
++        assert.equal(state.hook_exit_code, 7);
++    });
++});
++
++test('a post hook that fails is recorded beside the snapshot', async () => {
++    await withStubHost(HOOK_JOB({ post: 'exit 7' }), { restic: RESTIC_STUB_OK }, async (host) => {
++        assert.equal(runToEnd(host).status, 4);
++        const state = host.state();
++        assert.equal(state.status, 'hook-failed');
++        assert.equal(state.snapshot, 'deadbeef');
++        assert.equal(state.last_complete, null);
++    });
++});
++
++test('the last complete backup and its repository survive a later failure', async () => {
++    const flag = '[ ! -e "$HANGAR_CONF_DIR/broken" ]';
++    await withStubHost(HOOK_JOB({ pre: flag }), { restic: RESTIC_STUB_OK }, async (host) => {
++        assert.equal(runToEnd(host).status, 0);
++        const good = host.state();
++        assert.match(good.repository, /^main:[0-9a-f]{64}$/);
++        assert.deepEqual(good.last_complete,
++            { finished: good.finished, snapshot: 'deadbeef', repository: good.repository });
++        fs.writeFileSync(path.join(host.dir, 'broken'), '');
++        assert.equal(runToEnd(host).status, 4);
++        assert.deepEqual(host.state().last_complete, good.last_complete);
++    });
++});
++
++test('a run stopped during its pre hook is recorded as cancelled', async () => {
++    const pre = 'echo "restic is not reached" >> "$HANGAR_TEST_CMD_LOG"; exec sleep 60';
++    await withStubHost(HOOK_JOB({ pre }), { restic: RESTIC_STUB_OK }, async (host) => {
++        const result = await runAndSignal(host, 'SIGTERM');
++        assert.equal(result.code, 130);
++        assert.equal(host.state().kind, 'CANCELLED');
++        assert.equal(host.commands().length, 1);
++    });
++});

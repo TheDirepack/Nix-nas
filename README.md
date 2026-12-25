@@ -4,7 +4,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 ## Features
 
-- ZFS pool management with snapshots and replication (Sanoid/Syncoid), plus Restic backups.
+- ZFS pool management with snapshots and replication (Sanoid/Syncoid), plus backups with Hangar, a Cockpit page for Restic.
 - Single sign-on through Authentik, which supports MFA. Turn MFA on for administrators after setup.
 - File sharing with volumes, ACLs, quotas, share links, and WebDAV through CopyParty.
 - Web administration through Cockpit and guided browser first-start setup.

@@ -604,16 +604,6 @@ in
     zfs-scrub.onFailure = failureAlert;
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
-    restic-backups-nas-boot-system = lib.mkIf cfg.backup.enable {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
-      after = [ "postgresql.service" ];
-      wants = [ "postgresql.service" ];
-      # A stop or shutdown must let restic finish its upload instead of killing
-      # it mid-write and leaving an incomplete snapshot.
-      serviceConfig.TimeoutStopSec = lib.mkDefault "15min";
-    };
-
     nas-zfs-manual-snapshot = {
       description = "Take an administrator-requested ZFS snapshot";
       after = [ "zfs.target" ];

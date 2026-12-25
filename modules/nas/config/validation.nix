@@ -258,8 +258,6 @@ in
         "NAS alerting is disabled; disk, pool, snapshot, update, and service failures will only appear in Cockpit/journald."
       ++ lib.optional (cfg.installationReady && !cfg.backup.enable)
         "Boot/system recovery backup is disabled. ZFS snapshots do not protect the boot device or appliance configuration."
-      ++ lib.optional (cfg.backup.enable && cfg.backup.repositoryFile == "")
-        "The explicitly permitted same-pool Restic repository is local rollback only and does not protect against pool loss."
       ++ lib.optional (cfg.autoUpdate.enable && !cfg.installationReady)
         "nas.autoUpdate.enable has no effect until nas.installationReady is true."
       ++ lib.optional cfg.tftp.writable

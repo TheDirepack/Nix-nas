@@ -31,6 +31,7 @@ pure func inTable(f staged) bool {
 		(f.dir == "observability" && (f.name == "ntfy-topic" || f.name == "ntfy-admin-password") && f.owner == accObservability && f.group == accObservability) ||
 		(f.dir == "power" && f.name == "nut-webgui-server-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "zfs" && f.name == "dataset-key" && f.owner == accRoot && f.group == accRoot) ||
+		(f.dir == "backup" && f.name == "secrets-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "vaultwarden" && f.name == "environment" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "cloud-sync" && f.name == "rclone-config" && f.owner == accRoot && f.group == accRoot)
 }
@@ -117,7 +118,7 @@ func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.
 func (v *activation) initStagingDirs(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
-	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync"}
+	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync", "backup"}
 	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
@@ -518,6 +519,23 @@ func (v *activation) prepareCloudSync(ctx context.Context) error {
 
 // @ requires ctx != nil
 // @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+func (v *activation) prepareBackup(ctx context.Context) error {
+	raw, err := v.fetch(ctx, keepass.BackupSecretsKey)
+	if err != nil {
+		return err
+	}
+	// @ unfold acc(v.heldMem(), 1/8)
+	key, err := secret.NewHexKey(raw, 64, "Backup secrets key")
+	// @ fold acc(v.heldMem(), 1/8)
+	if err != nil {
+		return formatFail(err)
+	}
+	// @ assert reveal inTable(staged{dir: "backup", name: "secrets-key", owner: accRoot, group: accRoot})
+	return v.stage("backup", "secrets-key", key, accRoot, accRoot)
+}
+
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) prepareOptional(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	if err := v.a.createApplicationSecrets(ctx, v.sess); err != nil {
@@ -542,6 +560,11 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 	}
 	if f.ZFSEncryption {
 		if err := v.prepareZFS(ctx); err != nil {
+			return err
+		}
+	}
+	if f.Backup {
+		if err := v.prepareBackup(ctx); err != nil {
 			return err
 		}
 	}

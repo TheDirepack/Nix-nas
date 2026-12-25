@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 type locationText struct{ state, summary, detail string }
 
 var locationTexts = map[backuprule.Location]locationText{
-	backuprule.Network: {"ok", "Off-pool", "Network {backend} repository named by nas.backup.repositoryFile."},
+	backuprule.Network: {"ok", "Off-pool", "Network {backend} repository."},
 	backuprule.OffPool: {"ok", "Off-pool", "Local repository on a filesystem outside the managed pool."},
 	backuprule.SamePool: {
 		"attention", "Same pool",
@@ -36,13 +37,13 @@ var locationTexts = map[backuprule.Location]locationText{
 	},
 	backuprule.Invalid: {
 		"attention", "Invalid",
-		"The repository is a relative path, an unknown Restic backend, or a backend without a destination.",
+		"The repository is a relative path or has no destination.",
 	},
 	backuprule.ThisHost: {
 		"attention", "This host",
 		"The repository endpoint is this machine. It shares its fate with the appliance, so it is not an independent backup.",
 	},
-	backuprule.Unavailable: {"unavailable", "Unavailable", "{error}"},
+	backuprule.Unavailable: {"unavailable", "Unavailable", "The repository cannot be read."},
 }
 
 // Row is one observation of the Cockpit backup card.
@@ -56,7 +57,8 @@ type Row struct {
 
 // RepositoryReport is the repository classification without its string.
 type RepositoryReport struct {
-	Source   string `json:"source"`
+	// Name is its ID in Hangar.
+	Name     string `json:"name"`
 	Backend  string `json:"backend"`
 	Location string `json:"location"`
 	Error    string `json:"error,omitempty"`
@@ -64,17 +66,16 @@ type RepositoryReport struct {
 
 // Status is the backup status report.
 type Status struct {
-	OK                        bool              `json:"ok"`
-	Error                     string            `json:"error,omitempty"`
-	Enabled                   bool              `json:"enabled"`
-	IndependentCopyConfigured bool              `json:"independentCopyConfigured"`
-	Repository                *RepositoryReport `json:"repository"`
-	LastBackup                *Record           `json:"lastBackup"`
-	LastReplication           *Record           `json:"lastReplication"`
-	LastRestoreVerification   *Record           `json:"lastRestoreVerification"`
-	IndependentRestoreProven  bool              `json:"independentRestoreProven"`
-	Evidence                  Evidence          `json:"evidence"`
-	Rows                      []Row             `json:"rows"`
+	OK                        bool        `json:"ok"`
+	Error                     string      `json:"error,omitempty"`
+	Enabled                   bool        `json:"enabled"`
+	IndependentCopyConfigured bool        `json:"independentCopyConfigured"`
+	Jobs                      []JobReport `json:"jobs"`
+	LastReplication           *Record     `json:"lastReplication"`
+	LastRestoreVerification   *Record     `json:"lastRestoreVerification"`
+	IndependentRestoreProven  bool        `json:"independentRestoreProven"`
+	Evidence                  Evidence    `json:"evidence"`
+	Rows                      []Row       `json:"rows"`
 }
 
 // Evidence answers each question about the system backup on its own: "yes",
@@ -104,8 +105,6 @@ func (a answer) MarshalText() ([]byte, error) {
 }
 
 const (
-	// The backup runs daily. Three missed runs mean that nothing starts it.
-	maxBackupAge = 72 * time.Hour
 	// The operator sets the replication schedule; this accepts a weekly one.
 	maxReplicationAge = 8 * 24 * time.Hour
 	// A hung upload never fails and blocks the runs after it.
@@ -160,7 +159,8 @@ func (r Runs) Last() (*Record, *Attempt) {
 	attempt := readAttemptFunc(r)
 	record := r.record()
 	pending := unrecordedAttempt(attempt, record)
-	if record == nil || r.Destination == "" || record.Repository == nil || *record.Repository != r.Destination {
+	if record == nil || record.Repository == nil ||
+		!r.Hidden && (r.Destination == "" || *record.Repository != r.Destination) {
 		return nil, pending
 	}
 	return record, pending
@@ -204,20 +204,6 @@ func outOfDate(row Row, record *Record, maxAge time.Duration, detail string) Row
 	return row
 }
 
-func ageRow(state backuprule.Evidence) Row {
-	const id, label = "backup-age", "Recent backup"
-	switch state {
-	case backuprule.Yes:
-		return Row{id, label, "ok", "Yes", "The last run succeeded within three days. Backups are scheduled daily."}
-	case backuprule.No:
-		return Row{id, label, "attention", "No", "No run succeeded within three days, or the last one failed. " +
-			"Check that restic-backups-nas-boot-system.timer is active, then inspect the journal of the service and run the backup again. " +
-			"The timer runs only while the NAS is unlocked."}
-	case backuprule.Unknown:
-	}
-	return Row{id, label, "unavailable", "Unknown", "The last run has no usable result or finish time."}
-}
-
 func independentRow(state backuprule.Evidence) Row {
 	const id, label = "independent-copy", "Independent copy"
 	switch state {
@@ -225,18 +211,22 @@ func independentRow(state backuprule.Evidence) Row {
 		return Row{id, label, "ok", "Yes", "The repository or a current replica survives the loss of the managed pool and of the boot disk."}
 	case backuprule.No:
 		return Row{id, label, "attention", "No", "Neither the repository nor a current replica is outside the managed pool and the boot disk. " +
-			"Name an off-pool repository in nas.backup.repositoryFile, or repair the replication."}
+			"Add a repository on another machine or disk in Hangar, or repair the replication."}
 	case backuprule.Unknown:
 	}
 	return Row{id, label, "unavailable", "Unknown", "It could not be determined where the copies are."}
 }
 
 // cleanupRow reports what an earlier run did not remove. A run that is still
-// open has such entries by design, and no file means that nothing remains.
-func cleanupRow(policy *Policy, pending *Attempt) *Row {
+// open has such entries by design and shows its tree. No file means that nothing
+// remains.
+func cleanupRow(policy *Policy) *Row {
 	const id, label = "cleanup", "Backup clean-up"
 	path := policy.RuntimeState.String()
-	if _, err := os.Lstat(path); pending != nil || errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Lstat(policy.SourceTree.String()); err == nil {
 		return nil
 	}
 	var state struct {
@@ -265,24 +255,76 @@ func cleanupRow(policy *Policy, pending *Attempt) *Row {
 			"release the hold or remove the clone of the snapshot (zfs holds, zfs get clones), or look at the journal of the dump unit."}
 }
 
+// systemEvidence combines the jobs that store the data of the appliance.
+type systemEvidence struct{ configured, successful, current, independent backuprule.Evidence }
+
+// jobStatus adds the rows of all jobs.
+func (status *Status) jobStatus(policy *Policy, mounts []Mount) systemEvidence {
+	absent := systemEvidence{backuprule.No, backuprule.Unknown, backuprule.Unknown, backuprule.No}
+	if !policy.Enabled {
+		status.Rows = append(status.Rows, Row{"repository", "Backup repository", "attention", "Not configured",
+			"The backup of the appliance is disabled (nas.backup.enable = false)."})
+		return absent
+	}
+	jobs, unreadable := readJobs(policy)
+	system := 0
+	for _, job := range jobs {
+		report := policy.report(job, mounts)
+		if report.System {
+			system++
+		}
+		status.Jobs = append(status.Jobs, report)
+	}
+	total := absent
+	first := true
+	for _, report := range status.Jobs {
+		if !report.System {
+			status.Rows = append(status.Rows, report.otherRow())
+			continue
+		}
+		status.Rows = append(status.Rows, report.rows(system > 1)...)
+		location := report.destination.location
+		one := systemEvidence{backuprule.Configured(true, location), report.successful(), report.current(), backuprule.OffAppliance(location)}
+		if first {
+			total, first = one, false
+			continue
+		}
+		total = systemEvidence{backuprule.Either(total.configured, one.configured), backuprule.Both(total.successful, one.successful),
+			backuprule.Both(total.current, one.current), backuprule.Either(total.independent, one.independent)}
+	}
+	if system == 0 {
+		status.Rows = append(status.Rows, Row{"repository", "Backup repository", "attention", "Not configured",
+			"No enabled job stores the data of the appliance. Open Hangar in Cockpit, add a repository, choose it in the job " +
+				"NAS and enable that job."})
+	}
+	if len(unreadable) != 0 {
+		status.Rows = append(status.Rows, Row{"backup-jobs", "Backup jobs", "attention", "Unreadable",
+			"These jobs of Hangar cannot be read: " + strings.Join(unreadable, ", ") + "."})
+	}
+	if row := cleanupRow(policy); row != nil {
+		status.Rows = append(status.Rows, *row)
+	}
+	return total
+}
+
+func userFilesRow(policy *Policy) Row {
+	const id, label = "user-files", "User files"
+	jobs, _ := readJobs(policy)
+	for _, job := range jobs {
+		if job.reads(policy.ZFSRoot.String()) {
+			return Row{id, label, "ok", "Own job", "The job " + job.Name + " stores directories of " + policy.ZFSRoot.String() +
+				". Compare its list with your shares."}
+		}
+	}
+	return Row{id, label, "attention", "No second copy", "The shares and personal folders are not in the backup of the appliance. " +
+		"Add a job for them in Hangar, or copy them with nas.zfsReplication."}
+}
+
 // BackupStatus returns separate configured, completed and restore-verified
 // observations.
 func BackupStatus(policy *Policy, mounts []Mount) Status {
-	status := Status{Enabled: policy.Enabled}
-	location := backuprule.Unavailable
-	restic := backuprule.No
-	if policy.Enabled {
-		repository := ConfiguredRepository(policy, mounts)
-		location = repository.Location
-		restic = backuprule.OffAppliance(location)
-		text := locationTexts[location]
-		detail := strings.NewReplacer("{backend}", repository.Backend, "{error}", repository.Error).Replace(text.detail)
-		status.Rows = append(status.Rows, Row{"repository", "Restic repository", text.state, text.summary, detail})
-		status.Repository = &RepositoryReport{repository.Source, repository.Backend, locationNames[location], repository.Error}
-	} else {
-		status.Rows = append(status.Rows, Row{"repository", "Restic repository", "attention", "Not configured",
-			"Restic recovery backup is disabled (nas.backup.enable = false)."})
-	}
+	status := Status{Enabled: policy.Enabled, Jobs: []JobReport{}}
+	system := status.jobStatus(policy, mounts)
 	replica := backuprule.No
 	if policy.ReplicationTarget != "" {
 		var pending *Attempt
@@ -293,22 +335,10 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
 			" Check why no later replication succeeded."))
 	} else {
-		status.Rows = append(status.Rows, Row{"user-files", "User files", "attention", "No second copy",
-			"The shares and personal folders are not in the Restic backup. Only nas.zfsReplication copies them."})
+		status.Rows = append(status.Rows, userFilesRow(policy))
 	}
-	status.IndependentCopyConfigured = restic == backuprule.Yes || policy.ReplicationTarget != ""
-	independent := backuprule.Either(restic, replica)
-	run, recent := backuprule.Unknown, backuprule.Unknown
-	if policy.Enabled {
-		var pending *Attempt
-		status.LastBackup, pending = runStatus(policy, "backup")
-		run, recent = successful(status.LastBackup, pending), Current(status.LastBackup, pending, now(), maxBackupAge)
-		status.Rows = append(status.Rows,
-			runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", pending), ageRow(recent))
-		if row := cleanupRow(policy, pending); row != nil {
-			status.Rows = append(status.Rows, *row)
-		}
-	}
+	status.IndependentCopyConfigured = system.independent == backuprule.Yes || policy.ReplicationTarget != ""
+	independent := backuprule.Either(system.independent, replica)
 	status.Rows = append(status.Rows, independentRow(independent))
 	verified := backuprule.Unknown
 	if policy.RestoreVerification {
@@ -316,10 +346,9 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 		status.LastRestoreVerification, pending = runStatus(policy, "restore-verify")
 		verified = successful(status.LastRestoreVerification, pending)
 		caveat := ""
-		if verify, backup := status.LastRestoreVerification, status.LastBackup; verify != nil && backup != nil && backup.Result == "success" {
-			backupTime, backupOK := finishedAt(backup)
-			verifyTime, verifyOK := finishedAt(verify)
-			if backupOK && verifyOK && backupTime.After(verifyTime) {
+		if verify := status.LastRestoreVerification; verify != nil {
+			verified, ok := finishedAt(verify)
+			if ok && slices.ContainsFunc(status.Jobs, func(job JobReport) bool { return job.System && job.completed.After(verified) }) {
 				caveat = " Snapshots from later backups have not been restore-verified yet."
 			}
 		}
@@ -331,11 +360,12 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 			"Scheduled restore verification is disabled (nas.backup.restoreVerification.enable = false)."})
 	}
 	status.Rows = append(status.Rows, Row{"independent-restore", "Restore on another host", "unavailable", "Not proven",
-		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill with " +
-			"independently stored KeePass material."})
-	status.OK = recent == backuprule.Yes && independent == backuprule.Yes
+		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill. " +
+			"Keep outside this NAS: the KeePass database and its master password, the password of each repository, and the " +
+			"address and sign-in of its destination. Without them no backup can be opened on a new machine."})
+	status.OK = system.current == backuprule.Yes && independent == backuprule.Yes
 	status.Evidence = Evidence{
-		Configured: answer(backuprule.Configured(policy.Enabled, location)), Successful: answer(run), Current: answer(recent),
+		Configured: answer(system.configured), Successful: answer(system.successful), Current: answer(system.current),
 		Independent: answer(independent), RestoreVerified: answer(verified), ReplacementHostVerified: answer(backuprule.Unknown),
 	}
 	return status

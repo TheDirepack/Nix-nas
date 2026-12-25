@@ -72,7 +72,7 @@ esac
 
 	t.Setenv("NAS_TEST_BACKUP_FAIL", "no")
 	result, err := runtime.prepare(t.Context())
-	if err != nil || len(result.Paths) != 1 || result.Paths[0] != artifact {
+	if err != nil || len(result.Paths) != 1 || result.Paths[0] != (preparedPath{Source: artifact, Target: artifact}) {
 		t.Fatalf("unexpected native dump result: %+v, %v", result, err)
 	}
 	// A cleanup that did not happen must not stop the next backup.
@@ -632,10 +632,12 @@ fi
 	if len(result.Failures) != 1 || !strings.Contains(result.Failures[0], `"moved"`) {
 		t.Fatalf("failures = %q", result.Failures)
 	}
-	listed, err := os.ReadFile(runtime.Paths)
-	if err != nil || !strings.Contains(string(listed), files+"\n") || !strings.Contains(string(listed), "/tank/good/.zfs/snapshot/") ||
-		strings.Contains(string(listed), "moved") {
-		t.Fatalf("list = %q: %v", listed, err)
+	listed, err := readPrepared(runtime.Paths)
+	if err != nil || len(listed) != 2 || !slices.Contains(listed, preparedPath{Source: files, Target: files}) ||
+		!slices.ContainsFunc(listed, func(entry preparedPath) bool {
+			return entry.Target == "/tank/good" && strings.HasPrefix(entry.Source, "/tank/good/.zfs/snapshot/")
+		}) {
+		t.Fatalf("list = %+v: %v", listed, err)
 	}
 }
 

@@ -1,0 +1,249 @@
+package backupstatus
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+)
+
+func TestAJobWithoutARepositoryNeedsAttention(t *testing.T) {
+	f := newFixture(t, "", nil)
+	if row := rowsOf(f.status())["repository"]; row["summary"] != "Not configured" || row["state"] != "attention" {
+		t.Errorf("no job: %v", row)
+	}
+	f.job("nas", "", filepath.Join(f.root, "tree"))
+	if row := rowsOf(f.status())["repository"]; row["state"] != "attention" || !strings.Contains(row["detail"].(string), "no repository") {
+		t.Errorf("no repository: %v", row)
+	}
+	f.job("nas", "main", filepath.Join(f.root, "tree"))
+	if row := rowsOf(f.status())["repository"]; row["state"] != "attention" || !strings.Contains(row["detail"].(string), "does not exist") {
+		t.Errorf("missing repository: %v", row)
+	}
+	f.place("hangar/repos/main.json", definition("b2:bucket:nas"))
+	if row := rowsOf(f.status())["repository"]; row["state"] != "attention" || !strings.Contains(row["detail"].(string), "password") {
+		t.Errorf("missing password: %v", row)
+	}
+	f.evidence(map[string]string{"configured": "no", "successful": "unknown", "current": "unknown", "independent": "no"})
+	f.setRepository("b2:bucket:nas")
+	f.evidence(map[string]string{"configured": "yes", "successful": "unknown", "current": "unknown", "independent": "yes"})
+
+	disabled := newFixture(t, "", map[string]any{"enabled": false, "restoreVerification": false})
+	disabled.setRepository("b2:bucket:nas")
+	value := disabled.status()
+	if rows := rowsOf(value); rows["repository"]["summary"] != "Not configured" || value["ok"] != false || rows["last-backup"] != nil {
+		t.Errorf("disabled: %v", value)
+	}
+}
+
+// Every outcome that hangar-run records, with the time of an earlier complete run.
+func TestEveryRecordedResultIsReported(t *testing.T) {
+	early, late := utc(2026, 11, 9, 1, 0, 0, 0), utc(2026, 11, 9, 3, 0, 0, 0)
+	for _, tc := range []struct{ status, kind, summary, state, successful, extra string }{
+		{"ok", "OK", "Succeeded", "ok", "yes", ""},
+		{"partial", "READ_ERRORS", "Incomplete", "attention", "no", ""},
+		{"hook-failed", "OK", "Incomplete", "attention", "no", ""},
+		{"failed", "WRONG_PASSWORD", "Failed", "attention", "no", ""},
+		{"failed", "HOOK_FAILED", "Failed", "attention", "no", ""},
+		{"failed", "CANCELLED", "Stopped", "ok", "yes", ""},
+		{"prune-failed", "OK", "Succeeded", "ok", "yes", "backup-retention"},
+		{"size-limit-exceeded", "OK", "Succeeded", "ok", "yes", "backup-retention"},
+		{"a new state", "OK", "Failed", "attention", "no", ""},
+	} {
+		f := newFixture(t, "", nil)
+		f.setRepository("b2:bucket:nas")
+		f.ran("ok", "OK", early)
+		f.ran(tc.status, tc.kind, late)
+		rows := f.evidence(map[string]string{"successful": tc.successful, "current": tc.successful})
+		if row := rows["last-backup"]; row["summary"] != tc.summary || row["state"] != tc.state {
+			t.Errorf("%s %s: %v", tc.status, tc.kind, row)
+		}
+		if cause := failureCauses[tc.kind]; !strings.Contains(rows["last-backup"]["detail"].(string), cause) {
+			t.Errorf("%s: %v", tc.kind, rows["last-backup"])
+		}
+		if tc.extra != "" && rows[tc.extra]["state"] != "attention" {
+			t.Errorf("%s: %v", tc.status, rows)
+		}
+	}
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	f.ran("failed", "CANCELLED", late)
+	if row := f.evidence(map[string]string{"successful": "unknown", "current": "unknown"})["last-backup"]; row["state"] != "unavailable" {
+		t.Errorf("only a stopped run: %v", row)
+	}
+}
+
+func TestARunIntoAnotherRepositoryDoesNotCount(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("rclone:old:nas")
+	f.ran("ok", "OK", now())
+	f.mustRun(success(), "record", "restore-verify")
+	if value := f.status(); value["ok"] != true {
+		t.Fatalf("%v", value)
+	}
+	f.setRepository("rclone:new:nas")
+	value := f.status()
+	rows := rowsOf(value)
+	if value["ok"] != false || rows["last-backup"]["summary"] != "No run recorded" || rows["restore-verification"]["summary"] != "No run recorded" {
+		t.Errorf("%v", rows)
+	}
+}
+
+func TestALockedNASReportsItsRecordsAndNoRepository(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	f.ran("ok", "OK", now())
+	f.mustRun(success(), "record", "restore-verify")
+	secretsShown = func(string) bool { return false }
+	defer func() { secretsShown = func(string) bool { return true } }()
+	rows := f.evidence(map[string]string{"configured": "unknown", "successful": "yes", "current": "yes", "independent": "unknown", "restoreVerified": "yes"})
+	if rows["repository"]["summary"] != "Locked" || rows["repository"]["state"] != "unavailable" {
+		t.Errorf("%v", rows["repository"])
+	}
+}
+
+func TestWhereTheRepositoryLives(t *testing.T) {
+	for _, tc := range []struct{ repository, location, independent string }{
+		{"b2:bucket:nas", "network", "yes"},
+		{"/mnt/usb disk/restic", "off-pool", "yes"},
+		{"rest:http://127.0.0.1:8000/nas", "this-host", "no"},
+		{"/var/lib/restic", "system-disk", "no"},
+		{"/tank/backups/restic", "same-pool", "no"},
+		{"rclone:cloud:nas", "network", "yes"},
+		{"rclone:disk:nas", "this-host", "no"},
+		{"rclone:loop:nas", "this-host", "no"},
+	} {
+		f := newFixture(t, "", nil)
+		f.write(filepath.Join(f.root, "rclone.conf"), "[cloud]\ntype = drive\n\n[disk]\ntype = local\n\n[loop]\ntype = sftp\nhost = 127.0.0.1\n")
+		f.setRepository(tc.repository)
+		f.ran("ok", "OK", now())
+		rows := f.evidence(map[string]string{"configured": "yes", "successful": "yes", "current": "yes", "independent": tc.independent})
+		value := f.status()
+		if value["ok"] != (tc.independent == "yes") || rows["independent-copy"]["state"] != map[string]string{"yes": "ok", "no": "attention"}[tc.independent] {
+			t.Errorf("%s: %v", tc.repository, rows["independent-copy"])
+		}
+		if location := value["jobs"].([]any)[0].(map[string]any)["repository"].(map[string]any)["location"]; location != tc.location {
+			t.Errorf("%s = %v", tc.repository, location)
+		}
+	}
+}
+
+func TestSeveralJobsMustAllSucceedAndOneMustBeElsewhere(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("/tank/backups/restic")
+	f.ran("ok", "OK", now())
+	f.job("cloud", "cloud", filepath.Join(f.root, "tree"))
+	f.place("hangar/repos/cloud.json", definition("b2:bucket:nas"))
+	f.place("hangar/repos/cloud.key", "secret")
+	f.job("photos", "main", "/tank/shares/photos")
+	f.evidence(map[string]string{"configured": "yes", "successful": "unknown", "current": "unknown", "independent": "yes"})
+	identity := f.loaded().destination("cloud", nil).identity
+	complete := map[string]any{"finished": now().Unix(), "repository": identity}
+	f.place("state/cloud.json", map[string]any{"status": "ok", "kind": "OK", "finished": now().Unix(), "repository": identity, "last_complete": complete})
+	if value := f.status(); value["ok"] != true {
+		t.Errorf("%v", value)
+	}
+	rows := rowsOf(f.status())
+	if rows["user-files"]["state"] != "ok" || rows["other-backup"]["state"] != "unavailable" || !strings.Contains(rows["last-backup"]["label"].(string), "NAS") {
+		t.Errorf("%v", rows)
+	}
+	if _, out, _ := f.run(nil, "jobs"); out != "cloud\nnas\n" {
+		t.Errorf("jobs = %q", out)
+	}
+	f.ran("failed", "NO_SPACE", now())
+	f.evidence(map[string]string{"successful": "no", "current": "no"})
+	f.place("hangar/jobs/broken.json", []string{})
+	if row := rowsOf(f.status())["backup-jobs"]; row["state"] != "attention" {
+		t.Errorf("%v", row)
+	}
+}
+
+func TestAgeFollowsTheSchedule(t *testing.T) {
+	for expression, days := range map[string]int{
+		"daily": 3, "hourly": 3, "": 3, "*-*-* 02:00": 3, "02:00": 3, "weekly": 8, "Mon 03:00": 8, "Mon,Thu *-*-* 03:00": 8,
+		"monthly": 32, "*-*-01 04:00": 32, "Sun *-*-1..7 04:00": 8, "quarterly": 93, "yearly": 367, "semi-annually": 185,
+	} {
+		if got := maxAge(calendars{expression}); got != time.Duration(days)*day {
+			t.Errorf("%q = %v", expression, got)
+		}
+	}
+	if maxAge(calendars{"monthly", "daily"}) != 3*day || maxAge(nil) != 3*day {
+		t.Error("the most frequent schedule counts")
+	}
+	for finished, want := range map[time.Time]string{
+		utc(2026, 11, 9, 3, 0, 0, 0): "yes", utc(2026, 11, 5, 3, 0, 0, 0): "no", utc(2026, 11, 20, 3, 0, 0, 0): "unknown",
+	} {
+		f := newFixture(t, "", nil)
+		f.setRepository("b2:bucket:nas")
+		f.ran("ok", "OK", finished)
+		f.evidence(map[string]string{"successful": "yes", "current": want})
+	}
+}
+
+func TestCleanupThatAnEarlierRunLeftIsReported(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	state, tree := filepath.Join(f.root, "runtime-state.json"), filepath.Join(f.root, "tree")
+	if row := rowsOf(f.status())["cleanup"]; row != nil {
+		t.Fatalf("nothing remains, but: %v", row)
+	}
+	f.write(state, `{"schemaVersion":1,"snapshots":[{"dataset":"tank/a","name":"nas-v2-restic-1-1"}],"nativeDumps":[]}`)
+	row := rowsOf(f.status())["cleanup"]
+	if row["summary"] != "Incomplete" || !strings.Contains(row["detail"].(string), "tank/a@nas-v2-restic-1-1") {
+		t.Fatalf("row = %v", row)
+	}
+	f.write(state, "{broken")
+	if row := rowsOf(f.status())["cleanup"]; row["summary"] != "Blocked" || row["state"] != "attention" {
+		t.Fatalf("row = %v", row)
+	}
+	f.write(tree, "")
+	if row := rowsOf(f.status())["cleanup"]; row != nil {
+		t.Fatalf("a running backup owns its snapshots: %v", row)
+	}
+}
+
+// The names that hangar-run builds for the same definitions; its own tests
+// compare them with the ones of the page.
+func TestRepositoryReferenceMatchesTheRunner(t *testing.T) {
+	for _, tc := range []struct {
+		file repositoryFile
+		want string
+	}{
+		{repositoryFile{Kind: "local", Path: "/mnt/a"}, "/mnt/a"},
+		{repositoryFile{Kind: "sftp", User: "u", Host: "h", Path: "/p"}, "sftp:u@h:/p"},
+		{repositoryFile{Kind: "sftp", Host: "h", Path: "p"}, "sftp:h:p"},
+		{repositoryFile{Kind: "rest", URL: "https://h/x"}, "rest:https://h/x"},
+		{repositoryFile{Kind: "s3", Endpoint: "h", Bucket: "b", Prefix: "p"}, "s3:h/b/p"},
+		{repositoryFile{Kind: "s3", Endpoint: "h", Bucket: "b"}, "s3:h/b"},
+		{repositoryFile{Kind: "b2", Bucket: "b", Prefix: "p"}, "b2:b:p"},
+		{repositoryFile{Kind: "gs", Bucket: "b"}, "gs:b"},
+		{repositoryFile{Kind: "azure", Container: "c", Prefix: "p"}, "azure:c:p"},
+		{repositoryFile{Kind: "rclone", Remote: "r"}, "rclone:r:"},
+		{repositoryFile{Kind: "rclone", Remote: "r", Prefix: "p"}, "rclone:r:p"},
+	} {
+		if got, ok := tc.file.reference(); !ok || got != tc.want {
+			t.Errorf("%+v = %q, %v", tc.file, got, ok)
+		}
+	}
+	for _, kind := range []string{"local", "sftp", "rest", "s3", "b2", "gs", "azure", "rclone", "tape"} {
+		if got, ok := (repositoryFile{Kind: kind}).reference(); ok {
+			t.Errorf("an empty %s repository is %q", kind, got)
+		}
+	}
+}
+
+func TestJobsReadAlsoAboveAndBelow(t *testing.T) {
+	job := backupJob{Sources: []backupSource{{Paths: []string{"/tank/shares/"}}}}
+	if !job.reads("/tank") || !job.reads("/tank/shares/x") || job.reads("/tankfoo") || job.holdsSystem("/tank/shares/x") {
+		t.Error("reads")
+	}
+	if slices.ContainsFunc([]string{"", "../x", "A", ".x"}, hangarID) || !hangarID("nas-2") {
+		t.Error("hangarID")
+	}
+	if backuprule.Both(backuprule.Yes, backuprule.Unknown) != backuprule.Unknown {
+		t.Error("Both")
+	}
+}

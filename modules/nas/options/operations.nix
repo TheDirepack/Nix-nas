@@ -12,61 +12,16 @@
       enable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Enable Restic recovery backups for the boot filesystem, appliance configuration, and mutable service state.";
-      };
-      localRepository = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        example = "/tank/backups/restic-system";
         description = ''
-          Local Restic repository used when repositoryFile is empty. An empty
-          value selects <nas.zfsRoot>/backups/restic-system. This protects the
-          boot device and is replicated with the ZFS dataset when Syncoid is
-          enabled; by itself, a repository on the same pool is not protection
-          against whole-pool loss.
+          Install Hangar, the backup page of Cockpit, with a ready job for the
+          boot files, the configuration and the state of the services. The job
+          runs after an administrator chose its repository in Hangar.
         '';
-      };
-      repositoryFile = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        example = "/var/lib/nas-backup/restic-repository";
-        description = ''
-          Private file containing the Restic repository (Restic --repository-file).
-          This is the only way to configure an off-pool repository, including any
-          Restic backend such as sftp:, rest:, s3:, b2: or rclone:<remote>:<path>.
-          When set, it overrides localRepository. nas-backup-status rejects a file
-          that names a path on the managed pool as an independent repository.
-        '';
-      };
-      rcloneConfigFile = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        example = "/var/lib/nas-backup/rclone.conf";
-        description = "Private rclone.conf used when nas.backup.repositoryFile names an rclone: repository. Empty uses rclone's default configuration location.";
-      };
-      passwordFile = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        description = "Private file containing the Restic repository password. It must exist when the backup runs, so do not keep it in /run, which is empty after every boot.";
-      };
-      prune = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = ''
-          Remove old snapshots from the repository after each backup. Disable
-          this for an append-only repository, where this appliance may add
-          snapshots but not delete them, and prune from another machine.
-        '';
-      };
-      allowSamePoolRepository = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Explicitly permit a local rollback-only Restic repository on the managed ZFS pool.";
       };
       stagingPath = lib.mkOption {
         type = lib.types.strMatching "^/.*";
         default = "/var/lib/nas-backup/staging";
-        description = "Disk-backed private directory used for consistent database snapshots before Restic runs.";
+        description = "Disk-backed private directory used for consistent copies of the databases while a backup runs.";
       };
       stagingMinFreeBytes = lib.mkOption {
         type = lib.types.ints.positive;

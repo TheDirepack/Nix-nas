@@ -12,7 +12,7 @@ let
   fixtureServices = readyFixture.config.systemd.services;
   productionServices = production.config.systemd.services;
   requiresIndependentBackup = config:
-    lib.any (condition: !condition.assertion && lib.hasInfix "installationReady requires an off-pool Restic" condition.message)
+    lib.any (condition: !condition.assertion && lib.hasInfix "installationReady requires nas.backup.enable" condition.message)
       config.assertions;
   evaluate = {
     users ? { admin = keyedAdministrator; },

@@ -1,6 +1,6 @@
 { config, lib, nasInternal, ... }:
 
-# The appliance's own timers. They run only while the NAS is unlocked and catch
+# The appliance's own timers. Hangar has those of the backups. They run only while the NAS is unlocked and catch
 # up a run that was missed while it was off or locked.
 let
   inherit (nasInternal) cfg cloudSyncUnit protectedServiceUnits;
@@ -38,9 +38,6 @@ in
   }
   // lib.optionalAttrs cfg.syncthing.enable {
     nas-syncthing-sync = every cfg.identity.syncInterval;
-  }
-  // lib.optionalAttrs cfg.backup.enable {
-    restic-backups-nas-boot-system = calendar "daily" "2h";
   }
   // lib.optionalAttrs (cfg.backup.enable && cfg.backup.restoreVerification.enable) {
     nas-backup-restore-verify = calendar cfg.backup.restoreVerification.onCalendar "6h";

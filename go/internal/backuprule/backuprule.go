@@ -125,14 +125,6 @@ func NetworkLocation(thisHost bool) (res Location) {
 // @ decreases
 func Independent(l Location) (res bool) { return l == Network || l == OffPool }
 
-// Ready reports a location that may claim an off-pool copy at install time.
-// A path that currently resolves to the root filesystem is accepted: at boot
-// its intended disk may not be mounted yet, and status reports it.
-//
-// @ ensures res == (l == Network || l == OffPool || l == SystemDisk)
-// @ decreases
-func Ready(l Location) (res bool) { return l == Network || l == OffPool || l == SystemDisk }
-
 // snapshotPrefix starts the name of every snapshot a backup run takes.
 const snapshotPrefix = "nas-v2-restic-"
 
