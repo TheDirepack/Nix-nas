@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
@@ -49,6 +50,10 @@ const (
 
 // lockAction is the name of the operation in the lock.
 const lockAction = "nas-update"
+
+// waitForBackup is how long an update waits for a running backup. A backup that
+// comes due during the update waits for the update.
+const waitForBackup = 2 * time.Hour
 
 // exitError ends the command with a status of its own.
 type exitError struct {
@@ -171,7 +176,10 @@ func (u *updater) locked() error {
 		class = "appliance"
 	}
 	nested := os.Getenv(oplock.CoordinationTokenEnv) != ""
-	operation, err := oplock.Acquire(lockAction, []string{class}, oplock.Options{})
+	operation, err := oplock.Acquire(lockAction, []string{class}, oplock.Options{
+		WaitForBackup: waitForBackup,
+		Notice:        func(message string) { fmt.Fprintln(os.Stderr, message) },
+	})
 	var busy *oplock.OperationBusyError
 	switch {
 	case errors.As(err, &busy) && nested:

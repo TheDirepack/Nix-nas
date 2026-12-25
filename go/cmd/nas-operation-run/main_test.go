@@ -378,3 +378,31 @@ func TestLookPathUsesOnlyTheGivenEnvironment(t *testing.T) {
 		t.Fatalf("lookPath(./relative) = %q, %v", got, err)
 	}
 }
+
+func TestBackupKeepsUpdatesOutUntilTheCommandEnds(t *testing.T) {
+	setup(t)
+	command := exec.Command(os.Args[0], "--backup", "--", "/bin/sh", "-c", "echo $PPID; read line; exit 3")
+	command.Env = append(os.Environ(), "NAS_OPERATION_RUN_TEST_MAIN=1", "NAS_STATE_ALLOW_UNPRIVILEGED=1")
+	input, _ := command.StdinPipe()
+	output, _ := command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(output).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := invokeRun("--action", "nas-update", "--class", "update", "--", "/bin/true"); code != exitBusy || !strings.Contains(stderr, "A backup runs") {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	_ = input.Close()
+	var exit *exec.ExitError
+	if err := command.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("the status of the command is lost: %v", err)
+	}
+	if code, _, stderr := invokeRun("--action", "nas-update", "--class", "update", "--", "/bin/true"); code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if code, _, _ := invokeRun("--backup", "--class", "update", "--", "/bin/true"); code != 2 {
+		t.Fatalf("code %d", code)
+	}
+}

@@ -28,6 +28,7 @@ import (
 
 const (
 	LockPathName         = "operation.lock"
+	backupLockName       = "backup.lock"
 	CoordinationTokenEnv = "NAS_OPERATION_COORDINATION_TOKEN" // #nosec G101 -- environment variable name
 	metadataReadLimit    = 4096
 	bootIDPath           = "/proc/sys/kernel/random/boot_id"
@@ -179,11 +180,13 @@ func requireTrustedRoot(info fs.FileInfo, lookupGroup func(string) (*user.Group,
 	return nil
 }
 
-func openLock() (*os.File, error) {
+func openLock() (*os.File, error) { return openLockFile(LockPathName) }
+
+func openLockFile(name string) (*os.File, error) {
 	if err := EnsureRoot(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(OperationRoot, LockPathName)
+	path := filepath.Join(OperationRoot, name)
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o660) // #nosec G304 G302 -- fixed basename under the validated shared operations directory
 	if err != nil {
 		return nil, err
@@ -405,6 +408,12 @@ func CheckFree(action string) error {
 // Options controls Acquire.
 type Options struct {
 	Blocking bool
+	// OnlyReads marks an operation that is part of a backup and changes nothing.
+	OnlyReads bool
+	// WaitForBackup is how long an operation that excludes a backup waits for a
+	// running one. Notice gets one message when the wait begins.
+	WaitForBackup time.Duration
+	Notice        func(message string)
 }
 
 // Operation is a held lock. Release is idempotent.
@@ -412,6 +421,7 @@ type Operation struct {
 	Active ActiveOperation
 
 	file        *os.File
+	backup      *os.File
 	published   bool
 	previousEnv string
 	hadEnv      bool
@@ -435,24 +445,8 @@ func Acquire(action string, classes []string, options Options) (*Operation, erro
 			Active: ActiveOperation{action, normalized, os.Getpid(), now, bootID(), strconv.FormatInt(now, 10), inherited},
 		}, nil
 	}
-	file, err := openLock()
+	file, backup, err := lockBoth(action, normalized, options)
 	if err != nil {
-		return nil, err
-	}
-	flags := syscall.LOCK_EX | syscall.LOCK_NB
-	if options.Blocking {
-		flags = syscall.LOCK_EX
-	}
-	err = lockFile(file, flags)
-	for attempt := 1; isWouldBlock(err) && attempt < acquireAttempts; attempt++ {
-		time.Sleep(acquireDelay)
-		err = lockFile(file, flags)
-	}
-	if err != nil {
-		_ = file.Close()
-		if isWouldBlock(err) {
-			return nil, busy("Another privileged operation conflicts with %s", action)
-		}
 		return nil, err
 	}
 	token, err := newToken()
@@ -468,12 +462,14 @@ func Acquire(action string, classes []string, options Options) (*Operation, erro
 	if err != nil {
 		unlock(file)
 		_ = file.Close()
+		closeBackup(backup)
 		return nil, err
 	}
 	started := time.Now().Unix()
 	operation := &Operation{
 		Active:    ActiveOperation{action, normalized, os.Getpid(), started, bootID(), strconv.FormatInt(started, 10), token},
 		file:      file,
+		backup:    backup,
 		published: true,
 	}
 	tokenMu.Lock()
@@ -504,6 +500,7 @@ func (o *Operation) Release() {
 	_ = o.file.Truncate(0)
 	unlock(o.file)
 	_ = o.file.Close()
+	closeBackup(o.backup)
 }
 
 // WithOperation runs fn while holding the lock (Python acquire_operation context manager).

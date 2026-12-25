@@ -14,6 +14,7 @@ const prog = "nas-operation-run"
 
 const usageText = `usage: nas-operation-run --action ACTION --class CLASS... -- COMMAND...
        nas-operation-run --class CLASS... --validate-current
+       nas-operation-run --backup -- COMMAND...
 `
 
 type options struct {
@@ -21,6 +22,7 @@ type options struct {
 	classes            []string
 	validateCurrent    bool
 	forwardTermination bool
+	backup             bool
 	command            []string
 }
 
@@ -37,6 +39,7 @@ func newFlags(opts *options) *flag.FlagSet {
 	})
 	flags.BoolVar(&opts.validateCurrent, "validate-current", false, "check the inherited coordination token and run nothing")
 	flags.BoolVar(&opts.forwardTermination, "forward-termination", false, "keep the lock while the child handles termination signals")
+	flags.BoolVar(&opts.backup, "backup", false, "wait for a running update, restore or setup, then become the command and keep them out until it ends")
 	return flags
 }
 
@@ -49,6 +52,15 @@ func parseArgs(args []string) (options, error) {
 		return opts, err
 	}
 	opts.command = flags.Args()
+	if opts.backup {
+		if len(opts.classes) > 0 || opts.action != "" || opts.validateCurrent || opts.forwardTermination {
+			return opts, errors.New("--backup does not accept another option")
+		}
+		if len(opts.command) == 0 {
+			return opts, errors.New("a command is required after --")
+		}
+		return opts, nil
+	}
 	if len(opts.classes) == 0 {
 		return opts, errors.New("--class is required")
 	}

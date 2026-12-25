@@ -27,14 +27,12 @@ let
 
       source_snapshot="''${!#}"
       # An update, a restore or a backup must not run on data that is rolled back.
-      # Backup and replication do not take the operation lock.
-      for unit in restic-backups-nas-boot-system.service nas-syncoid.service; do
-        if [[ "$(systemctl show --property=ActiveState --value "$unit")" == activating ]]; then
-          echo "Refusing the rollback while $unit runs." >&2
-          exit 1
-        fi
-      done
-      if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime -- \
+      # Class state excludes a backup. Replication takes no lock.
+      if [[ "$(systemctl show --property=ActiveState --value nas-syncoid.service)" == activating ]]; then
+        echo "Refusing the rollback while nas-syncoid.service runs." >&2
+        exit 1
+      fi
+      if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime --class state -- \
         "$real_zfs" "$@"; then
         :
       else

@@ -77,6 +77,7 @@ internal/nativerule systemd SafeSystemdUnitToken
 internal/nativerule unit QuoteUnit
 internal/opjournalrule opjournalrule Decide DecideAcknowledge
 internal/opjournalrule transition Next Parse
+internal/oplockrule backup ExcludesBackup
 internal/oplockrule oplockrule Admit Classes Covers Known Normalize OverrideAllowed TokenValid TrustedRoot presence sortedNames
 internal/oplockrule runrule Candidates Decide HasSlash ReplaceEnv SearchPath
 internal/osupdaterule osupdaterule Admits Assess Locate Next Pending

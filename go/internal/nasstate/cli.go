@@ -211,7 +211,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 	case "export":
 		var manifest *Manifest
 		// The nightly backup waits its turn instead of failing beside another operation.
-		options := oplock.Options{Blocking: parsed.flags["--wait"]}
+		options := oplock.Options{Blocking: parsed.flags["--wait"], OnlyReads: true}
 		err := coordinated(getenv, "state-export", options, func() (err error) {
 			manifest, err = m.exportBundle(parsed.positional[0], parsed.flags["--include-sensitive"], nil)
 			return err
