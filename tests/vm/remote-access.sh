@@ -22,8 +22,9 @@ wait_until() {
   shift
   until "$@" >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
+      journalctl --no-pager -b -n 40 -u 'vm-vpn-*' >&2 || true
       journalctl --no-pager -b -n 40 -u tailscaled.service -u tailscaled-autoconnect.service \
-        -u netbird.service -u netbird-login.service -u 'vm-vpn-*' >&2 || true
+        -u netbird.service -u netbird-login.service >&2 || true
       fail "$text"
     fi
     sleep 1
@@ -125,7 +126,8 @@ server:
   auth: {issuer: "https://$server:8443/oauth2"}
   store: {engine: sqlite, encryptionKey: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}
 YAML
-  serve headscale "$(command -v headscale)" --config "$work/headscale.yaml" serve
+  # The function of the same name hides the program from command -v.
+  serve headscale "$(type -P headscale)" --config "$work/headscale.yaml" serve
   serve netbird --setenv=NB_SETUP_PAT_ENABLED=true --setenv=NB_DISABLE_GEOLOCATION=true \
     "$(command -v netbird-server)" --config "$work/netbird.yaml"
   wait_until "Headscale does not start" curl --silent --fail --cacert "$tls/cert.pem" "https://$server:8085/health"
