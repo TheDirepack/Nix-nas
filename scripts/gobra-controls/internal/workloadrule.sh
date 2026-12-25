@@ -40,7 +40,9 @@ check_mutation service 's/^\tif target == id {/\tif false {/' 'res == Dependency
 check_mutation service 's/^\tif claimrule.Contains(earlier, target) {/\tif false {/' 'res == DependencySpec('
 check_mutation service 's/^\tif enabled \&\& !targetEnabled {/\tif false {/' 'res == DependencySpec('
 check_mutation service 's/^\tif !known {/\tif false {/' 'res == DependencySpec('
-check_mutation ports 's/claims\[i\].First <= c.Last \&\& c.First <= claims\[i\].Last/claims[i].First <= c.First \&\& c.First <= claims[i].Last/' '!overlaps(claims[j], c)' 'Loop invariant might not be preserved'
+check_mutation ports '/^func collide/,/^}/ s/a.First <= b.Last/a.First <= b.First/' 'res == overlaps(a, b)'
+# Z3 often finds no answer for a mutated loop that misses a claim.
+check_mutation ports '/^func Overlap/,/^}/ s/return -1$/return len(claims)/' 'res < len(claims)'
 check_mutation order 's/rank\[e.Target\] >= rank\[e.Service\]/rank[e.Target] > rank[e.Service]/' 'Precedes(rank, edges[j])' 'Loop invariant might not be preserved'
 check_mutation storage '/^func ComposeTarget/,/^}/ s/runtime != "compose" || hasTarget$/true/' 'res == (runtime != "compose" || hasTarget)'
 check_mutation users 's/%hostIDSlots\*HostIDCount }/%(hostIDSlots+1)*HostIDCount }/' 'HostRangeSpec(res)'
