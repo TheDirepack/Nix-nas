@@ -35,6 +35,9 @@ let
   # After a power cut the internet can come back later than the NAS.
   enrolment = {
     startLimitIntervalSec = 0;
+    # A retry pulls in the client and with it the check of the pool, which must
+    # stay stopped while the NAS is locked.
+    unitConfig.ConditionPathExists = "${secretRoot}/ready";
     serviceConfig = {
       TimeoutStartSec = "90s";
       Restart = "on-failure";
