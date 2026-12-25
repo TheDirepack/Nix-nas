@@ -11,7 +11,7 @@ proc fail {message} {
 proc await {what pattern} {
   expect {
     -re $pattern { return }
-    -re {nas-installer: [^\r\n]*} { fail "the installer stopped before: $what" }
+    -re {\nnas-installer: [^\r\n]*} { fail "the installer stopped before: $what" }
     timeout { fail "timed out waiting for: $what" }
     eof { fail "QEMU ended before: $what" }
   }
@@ -36,7 +36,7 @@ expect {
     exp_continue
   }
   -re {Number of the system disk: } { }
-  -re {nas-installer: [^\r\n]*} { fail "the installer stopped before the list of disks" }
+  -re {\nnas-installer: [^\r\n]*} { fail "the installer stopped before the list of disks" }
   timeout { fail "timed out waiting for the list of disks" }
   eof { fail "QEMU ended before the list of disks" }
 }
