@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -18,7 +19,7 @@ func sysDisk(t *testing.T, s *Setup, root string, number uint64, diskSeq, size s
 	disk := filepath.Join(root, "sys/devices", "disk-"+diskSeq)
 	mustOK(t, os.MkdirAll(filepath.Join(disk, "queue"), 0o755))
 	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
-	link := filepath.Join(s.Cfg.SysBlockRoot, majorMinor(number))
+	link := filepath.Join(s.Cfg.SysBlockRoot, storage.FormatNumber(number))
 	_ = os.Remove(link)
 	mustOK(t, os.Symlink(disk, link))
 	for name, value := range map[string]string{"diskseq": diskSeq, "size": size, "queue/zoned": "none"} {

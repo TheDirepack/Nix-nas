@@ -18,7 +18,7 @@ It covers **nothing on the system disk**. The appliance does not encrypt that di
 | `/var/lib/nas-backup` | The Restic password and the access data of the backup repository |
 | `/var/log`, the configuration in `/etc/nixos` | Names, addresses and times of use |
 
-If this matters, encrypt the system disk with LUKS when you install, and accept that somebody must enter its password at each start. The installer and the Disko example do not do this, and it is not part of the tested appliance. A NAS that must start without you cannot protect its system disk from someone who takes the whole machine.
+If this matters, encrypt the system disk with LUKS in a [manual installation](installation.md#manual-installation-for-advanced-users), and accept that somebody must enter its password at each start. The installer and the Disko example do not do this, and it is not part of the tested appliance. A NAS that must start without you cannot protect its system disk from someone who takes the whole machine.
 
 ## Profiles
 
@@ -26,7 +26,7 @@ If this matters, encrypt the system disk with LUKS when you install, and accept 
 |---|---|---|---|
 | **Standard** | ZFS encryption off in the wizard; `nas.zfsEncryption.acknowledgeUnencrypted = true` for `nas.installationReady` | Users without permission, other devices in the network | Anyone who holds a data disk or the system disk |
 | **Encrypted** (default) | ZFS encryption on in the wizard | A lost or returned data disk; a stolen NAS whose KeePassXC password is strong | Reading the system disk, see above; root on the unlocked NAS |
-| **Hardened** | Encrypted, plus the [installation-ready gate](installation.md#phase-7-harden-and-mark-the-installation-ready), an off-pool backup, an SSH key or a tested console for recovery, and MFA for every `nas_admin` | Also mistakes in the installation and the loss of one machine | The same limits as *Encrypted*: this profile does not encrypt the system disk |
+| **Hardened** | Encrypted, plus the [installation-ready gate](installation.md#step-5-harden-and-mark-the-installation-ready), an off-pool backup, an SSH key or a tested console for recovery, and MFA for every `nas_admin` | Also mistakes in the installation and the loss of one machine | The same limits as *Encrypted*: this profile does not encrypt the system disk |
 | **Development** | `nas.installationReady = false`, VM disks, test credentials | Nothing. Never put real data on it. | — |
 | **Recovery** | A NAS that is locked, or a host that you rebuild with `installationReady = false` | The pool stays locked until you enter the KeePassXC password | Someone at the console with the KDBX file and its password |
 

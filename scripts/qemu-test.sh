@@ -26,6 +26,10 @@ CPUS="${NAS_QEMU_CPUS:-4}"
 OS_DISK_GIB="${NAS_QEMU_OS_DISK_GIB:-64}"
 DATA_DISK_GIB="${NAS_QEMU_DATA_DISK_GIB:-8}"
 BASELINE_SNAPSHOT="nas-test-clean"
+# The installer finds the disk under this serial number and writes it down.
+OS_DISK_SERIAL="NASQEMUOS"
+DATA_DISK_SERIAL="NASQEMUDATA"
+RECOVERY_PASSWORD="recovery-vm-password"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -49,19 +53,21 @@ qemu_network_args() {
     -netdev \
     "user,id=net0,hostfwd=tcp:$HOST_BIND_ADDRESS:$SSH_PORT-:22,hostfwd=tcp:$HOST_BIND_ADDRESS:$HTTPS_PORT-:443" \
     -device \
-    virtio-net-pci,netdev=net0
+    virtio-net-pci,netdev=net0,addr=0x10
 }
 
 validate_host_bind_address
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/qemu-test.sh [static|native|installer|persistent-start|persistent-test|persistent-stop|persistent-reset|all|clean]
+Usage: scripts/qemu-test.sh [static|native|installer|installer-uefi|persistent-start|persistent-test|persistent-stop|persistent-reset|all|clean]
 
   static     Run repository tests, Nix evaluation, and build the installable VM closure.
   native     Build and execute the NixOS VM test.
-  installer  Download/verify the NixOS 26.11 ISO, install the NAS into a fresh
-             QEMU disk, reboot it, and execute the in-guest full-stack suite.
+  installer  Install from the installer image with legacy BIOS onto a fresh QEMU
+             disk, boot the result, and execute the in-guest full-stack suite.
+  installer-uefi
+             Install from the installer image with UEFI and boot the result.
   persistent-start
              Install the NAS into a reusable QEMU disk on first use and leave
              the VM running for the developer wrapper.
@@ -419,6 +425,90 @@ setup_reboot_failure_diagnostics() {
       'sudo -n journalctl -b -u nas-vm-setup-reboot-e2e.service -n 120 --no-pager | tail -c 16000' >&2 || true
 }
 
+# The installer image, as a write-protected USB stick.
+installer_stick_args() {
+  printf '%s\n' \
+    -drive "file=${installer_image//,/,,},format=raw,if=none,id=stick,readonly=on" \
+    -device qemu-xhci -device usb-storage,drive=stick,removable=on,bootindex=1
+}
+
+resolve_installer_image() {
+  local built
+  installer_image="${NAS_INSTALLER_IMAGE:-}"
+  if [[ -z "$installer_image" ]]; then
+    need nix
+    log "Building the installer image"
+    built="$(cd "$ROOT" && nix build --no-link --print-out-paths .#installer-iso)"
+    installer_image="$(find "$built/iso" -name '*.iso')"
+  fi
+  [[ -s "$installer_image" ]] || die "the installer image is missing: $installer_image"
+}
+
+recovery_ssh() {
+  local -a options
+  mapfile -t options < <(ssh_options "$ssh_key")
+  ssh "${options[@]}" -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -p "$SSH_PORT" recovery@127.0.0.1 "$@"
+}
+
+# Walk through the dialogue as an operator on the serial console.
+install_from_image() {
+  local -a stick_args
+  mapfile -t stick_args < <(installer_stick_args)
+  vm_started_by_this_run=true
+  log "Installing the NAS with the dialogue of the installer image ($firmware)"
+  NAS_INSTALL_DISK_SERIAL="$OS_DISK_SERIAL" NAS_INSTALL_PASSWORD="$RECOVERY_PASSWORD" \
+    NAS_INSTALL_KEY="$(<"$ssh_key.pub")" NAS_INSTALL_TIMEOUT="$(nas_vm_outer_value installerDialogue)" \
+    expect "$ROOT/tests/vm/installer-dialogue.expect" \
+    qemu-system-x86_64 \
+    "${accel[@]}" "${firmware_args[@]}" "${stick_args[@]}" \
+    -m "$MEMORY_MIB" -smp "$CPUS" \
+    -drive "file=$os_disk,format=qcow2,if=none,id=os" \
+    -device "virtio-blk-pci,drive=os,serial=$OS_DISK_SERIAL,bootindex=2" \
+    -drive "file=$data_disk,format=qcow2,if=none,id=data" \
+    -device "virtio-blk-pci,drive=data,serial=$DATA_DISK_SERIAL" \
+    -device virtio-rng-pci \
+    "${network_args[@]}" \
+    -pidfile "$pidfile" -no-reboot -nographic 2>&1 | tee "$install_log"
+}
+
+# Boot what the image installed, without a trace on the disk itself.
+check_first_boot() {
+  local overlay="$STATE_DIR/first-boot.qcow2" deadline status=""
+  rm -f "$overlay" "$pidfile"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$os_disk" "$overlay"
+  log "Booting the installed NAS ($firmware)"
+  (
+    exec {NAS_QEMU_SHARED_LOCK_FD}>&-
+    qemu-system-x86_64 \
+      "${accel[@]}" "${firmware_args[@]}" \
+      -m "$MEMORY_MIB" -smp "$CPUS" \
+      -drive "file=$overlay,format=qcow2,if=none,id=os" \
+      -device "virtio-blk-pci,drive=os,serial=$OS_DISK_SERIAL,bootindex=1" \
+      -drive "file=$data_disk,format=qcow2,if=none,id=data" \
+      -device "virtio-blk-pci,drive=data,serial=$DATA_DISK_SERIAL" \
+      -device virtio-rng-pci "${network_args[@]}" \
+      -display none -serial "file:$STATE_DIR/first-boot-console.log" -daemonize -pidfile "$pidfile"
+  )
+  deadline=$((SECONDS + $(nas_vm_outer_value installerBoot)))
+  until recovery_ssh true >/dev/null 2>&1; do
+    ((SECONDS < deadline)) || { cat "$STATE_DIR/first-boot-console.log" >&2; die "the installed NAS did not answer over SSH"; }
+    sleep 3
+  done
+  # sudo takes the first line; the shell reads the rest.
+  { printf '%s\n' "$RECOVERY_PASSWORD"; cat "$ROOT/tests/vm/first-boot-check.sh"; } |
+    recovery_ssh "sudo -S -p '' bash -s -- $firmware /dev/disk/by-id/virtio-$DATA_DISK_SERIAL"
+  log "Waiting for the first-start page on the trusted interface"
+  until status="$(curl --silent --insecure --max-time 10 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+    --connect-to "nas-test.local:443:127.0.0.1:$HTTPS_PORT" https://nas-test.local/setup/)" &&
+    [[ "$status" == 200* || "$status" == 302\ https://nas-test.local/* ]]; do
+    ((SECONDS < deadline)) || die "the first-start page did not answer: $status"
+    sleep 5
+  done
+  printf 'First-start page: %s\n' "$status"
+  nas_qemu_stop_pidfile "$pidfile" 60
+  rm -f "$overlay"
+}
+
 start_installed_vm() (
   # A daemonized VM must not inherit the installer lock.
   exec {NAS_QEMU_SHARED_LOCK_FD}>&-
@@ -592,7 +682,9 @@ run_installer() {
   local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
   local -a host_cache_args=()
   local ssh_key ssh_key_dir github_actions=false
-  local reconfigure_timeout rebuild_timeout
+  local reconfigure_timeout rebuild_timeout installer_image=""
+  local firmware="${NAS_QEMU_FIRMWARE:-bios}"
+  local -a firmware_args=() installer_args=()
   local -a accel network_args ssh_args
   os_disk="$STATE_DIR/nixos-nas-os.qcow2"
   data_disk="$STATE_DIR/nixos-nas-zfs.qcow2"
@@ -694,8 +786,12 @@ run_installer() {
     host_cache_args=(-virtfs "local,path=$NAS_QEMU_RUN_CACHE_DIR/public,mount_tag=nas-nix-cache,security_model=none,readonly=on")
   fi
   if [[ "$reuse_installed" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || ! -s "$install_marker" ]]; then
-    iso="$(download_iso)"
-    boot_dir="$(extract_iso_boot "$iso")"
+    if [[ "$persistent_mode" == 1 ]]; then
+      iso="$(download_iso)"
+      boot_dir="$(extract_iso_boot "$iso")"
+    else
+      resolve_installer_image
+    fi
     rm -f "$os_disk" "$data_disk" "$install_marker" "$ssh_key" "$ssh_key.pub"
     rm -rf "$ssh_key_dir"
     install -d -m 0700 "$ssh_key_dir"
@@ -706,15 +802,34 @@ run_installer() {
 
     mapfile -t accel < <(qemu_acceleration)
     mapfile -t network_args < <(qemu_network_args)
-    options="$(cat "$boot_dir/options") console=ttyS0,115200n8 systemd.show_status=1"
-    log "Installing NixOS NAS into a fresh QEMU disk"
+    if [[ "$persistent_mode" == 1 ]]; then
+      options="$(cat "$boot_dir/options") console=ttyS0,115200n8 systemd.show_status=1"
+      installer_args=(-kernel "$boot_dir/bzImage" -initrd "$boot_dir/initrd" -append "$options"
+        -drive "file=$iso,media=cdrom,readonly=on")
+      log "Installing NixOS NAS into a fresh QEMU disk"
+    else
+      if [[ "$firmware" == uefi ]]; then
+        rm -f "$STATE_DIR/uefi-variables.fd"
+        install -m 0600 "${NAS_QEMU_OVMF_VARS:?}" "$STATE_DIR/uefi-variables.fd"
+        firmware_args=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=${NAS_QEMU_OVMF_CODE:?}"
+          -drive "if=pflash,format=raw,unit=1,file=$STATE_DIR/uefi-variables.fd")
+      fi
+      install_from_image
+      check_first_boot
+      if [[ "$firmware" == uefi ]]; then
+        log "The NAS installs and boots with UEFI"
+        return 0
+      fi
+      mv "$install_log" "$STATE_DIR/installer-dialogue-console.log"
+      mapfile -t installer_args < <(installer_stick_args)
+      log "Adding the test fixtures to the installed disk"
+    fi
     vm_started_by_this_run=true
-    NAS_QEMU_HOST_CACHE="$host_cache" expect "$ROOT/tests/vm/install.expect" \
+    NAS_INSTALL_KEEP_DISK="$((1 - persistent_mode))" NAS_QEMU_HOST_CACHE="$host_cache" expect "$ROOT/tests/vm/install.expect" \
       qemu-system-x86_64 \
       "${accel[@]}" \
       -m "$MEMORY_MIB" -smp "$CPUS" \
-      -kernel "$boot_dir/bzImage" -initrd "$boot_dir/initrd" -append "$options" \
-      -drive "file=$iso,media=cdrom,readonly=on" \
+      "${installer_args[@]}" \
       -drive "file=$os_disk,format=qcow2,if=virtio" \
       -drive "file=$data_disk,format=qcow2,if=virtio" \
       -virtfs "local,path=$source_stage,mount_tag=nas-source,security_model=none,readonly=on" \
@@ -885,6 +1000,10 @@ case "$MODE" in
   static) run_static ;;
   native) run_native ;;
   installer) run_installer_with_timeout installer ;;
+  installer-uefi)
+    export NAS_QEMU_FIRMWARE=uefi
+    run_installer_with_timeout installer-uefi
+    ;;
   persistent-start)
     export NAS_QEMU_PERSISTENT_MODE=1 NAS_QEMU_PERSISTENT_ACTION=start NAS_QEMU_REUSE_INSTALLED=1
     run_installer_with_timeout persistent-start

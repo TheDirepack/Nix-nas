@@ -19,6 +19,7 @@
   "outer": {
     "nativeBoot": 900,
     "nativeShutdown": 120,
+    "installerDialogue": 3600,
     "installerSetup": 1800,
     "installerBoot": 900,
     "installerReboot": 600,

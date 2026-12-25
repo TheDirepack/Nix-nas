@@ -11,6 +11,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -136,7 +137,7 @@ func (s *Setup) canonicalStorageDevices(paths []string) ([]setuprule.DeviceIdent
 		if !info.IsBlock {
 			return nil, setupErrorf("Reviewed storage path is not a block device: %s", path)
 		}
-		identity, err := s.storageDeviceIdentity(path, info.Rdev)
+		identity, err := storage.ReadIdentity(s.Cfg.SysBlockRoot, path, storage.FormatNumber(info.Rdev))
 		if err != nil {
 			return nil, setupErrorf("Unable to capture reviewed storage device identity for %s: %v", path, err)
 		}

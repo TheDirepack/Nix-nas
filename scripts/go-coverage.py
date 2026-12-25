@@ -90,6 +90,7 @@ FLOORS = {
     "internal/hostfs": 60.0,
     "internal/identity": 80.0,
     "internal/identityplan": 100.0,
+    "internal/installer": 60.0,
     "internal/keepass": 83.0,
     "internal/libvirt": 86.0,
     "internal/lineio": 80.0,

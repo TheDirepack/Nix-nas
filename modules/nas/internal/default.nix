@@ -30,5 +30,18 @@ let
   with_accounts = mergeChecked "maintenance and account tools" with_maintenance account_tools;
   documentation_tools = import ./documentation-tools.nix (common // with_accounts);
   with_documentation = mergeChecked "account and documentation tools" with_accounts documentation_tools;
+  # What only this project builds and no option changes. The installer image
+  # carries it, so that a new NAS needs no compiler.
+  prebuiltPackages = with with_documentation; [
+    cockpitBundle
+    firstStartWizardStatic
+    nasCockpitDispatch
+    nasCockpitGate
+    nasControl
+    nasKeepass
+    nasServiceCommands
+    nasUpdateBinary
+    nasV2
+  ];
 in
-  with_documentation
+  mergeChecked "documentation tools and the prebuilt list" with_documentation { inherit prebuiltPackages; }

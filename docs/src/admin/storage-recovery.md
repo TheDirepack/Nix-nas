@@ -6,7 +6,7 @@ Storage formatting is deliberately separated from routine NixOS activation. The 
 - `installation/disko-fresh-pool-example.nix`
 - `installation/pool-layout.md`
 
-These are examples of what a Disko run will do, not something the NixOS configuration imports. For the first installation, follow [Install and set up](installation.md#phase-2-partition-the-os-disk): it formats only the OS disk, and the wizard creates the data pool.
+These are examples of what a Disko run will do, not something the NixOS configuration imports. For the first installation, follow [Install and set up](installation.md): it formats only the system disk, and the wizard creates the data pool.
 
 ## Before creating or recreating storage
 

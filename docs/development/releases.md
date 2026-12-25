@@ -20,17 +20,22 @@ Nix OS NAS 0.1.27 source.zip.sha256
 Nix OS NAS 0.1.27 source.MANIFEST.sha256
 Nix OS NAS 0.1.27 source.provenance.json
 Nix OS NAS 0.1.27 source.cdx.json
+nixos-nas-0.1.27-installer.iso
+nixos-nas-0.1.27-installer.iso.sha256
+nixos-nas-0.1.27-installer.cdx.json
 ```
 
 The archive holds the committed files and `MANIFEST.sha256` below `nixos-nas-<VERSION>-source-only-unverified/`. The provenance names the commit, the tree and the hashes. `flake.lock` fixes every dependency.
 
 The `.cdx.json` file is an SBOM in CycloneDX format. `scripts/lib/sbom.py` writes it from the lock files: Go modules, npm packages (`excluded` marks tools of the build) and flake inputs. The packages of the installed system are not in it, because the `nixpkgs` revision and the configuration of the host decide about them. For a host, ask Nix: `nix path-info --recursive /run/current-system`.
 
+The installer image is not built again for a release: the workflow takes the file that the CI run of the commit built and installed in QEMU, so that run must be less than 30 days old. `scripts/build-installer-image.sh DIR` makes the image, its checksum and its SBOM, which lists the components of the source and every Nix package in the image. The script refuses an image of 2 GiB or more, the limit of GitHub for one file. This is why the image does not carry the whole system.
+
 `VERSION` is the only source of the version. In a file name, `X.Y.0-alpha.N` becomes `X.Y.N`.
 
 ## Attestations
 
-The workflow signs two statements with the identity of the workflow and stores them at GitHub: that it made each file from this commit, and the SBOM of the archive. No long-lived key exists. To check a download:
+The workflow signs two statements with the identity of the workflow and stores them at GitHub: that it published each file from this commit, and the SBOM of the archive and of the image. No long-lived key exists. To check a download:
 
 ```bash
 gh attestation verify <archive>.zip --repo TheDirepack/Nix-nas \

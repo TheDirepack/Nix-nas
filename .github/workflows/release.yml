@@ -29,9 +29,13 @@ jobs:
           set -euo pipefail
           # The pipeline summary fails on a skipped or failed job, so a
           # successful push run covers the installer and the VM test.
-          runs="$(gh api "/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .head_branch == "main")] | length')"
-          ((runs > 0)) || { echo "No successful main CI run for $SOURCE_SHA." >&2; exit 1; }
+          run="$(gh api "/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .head_branch == "main") | .id] | first // empty')"
+          [[ -n "$run" ]] || { echo "No successful main CI run for $SOURCE_SHA." >&2; exit 1; }
+          # The image that this run built and installed in both firmware modes.
+          gh run download "$run" --repo "$REPOSITORY" --name installer-image --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum --check --strict -- *.iso.sha256
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -49,7 +53,7 @@ jobs:
     name: Tag and publish
     needs: [package]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       attestations: write
       contents: write
@@ -66,9 +70,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(jq -er .gitCommit release/*.provenance.json)" == "$SOURCE_SHA" ]]
-          sbom=(release/*.cdx.json)
-          [[ "$(jq -er .sbomSha256 release/*.provenance.json)" == "$(sha256sum -- "${sbom[@]}" | cut -d ' ' -f 1)" ]]
-          printf 'sbom=%s\n' "${sbom[@]}" >> "$GITHUB_OUTPUT"
+          source=(release/*source.cdx.json)
+          installer=(release/*installer.cdx.json)
+          [[ "$(jq -er .sbomSha256 release/*.provenance.json)" == "$(sha256sum -- "${source[@]}" | cut -d ' ' -f 1)" ]]
+          printf 'source-sbom=%s\ninstaller-sbom=%s\n' "${source[@]}" "${installer[@]}" >> "$GITHUB_OUTPUT"
       - name: Attest where the files come from
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -77,7 +82,12 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/*.zip
-          sbom-path: ${{ steps.release.outputs.sbom }}
+          sbom-path: ${{ steps.release.outputs.source-sbom }}
+      - name: Attest the SBOM of the installer image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.iso
+          sbom-path: ${{ steps.release.outputs.installer-sbom }}
       - name: Create the tag and the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,9 +108,9 @@ jobs:
             exit 1
           }
           cat > notes.md <<NOTES
-          Source-only development release of commit $SOURCE_SHA, which passed the full CI pipeline. It is not qualified as an install-ready appliance.
+          Development release of commit $SOURCE_SHA, which passed the full CI pipeline. It is not qualified as an install-ready appliance.
 
-          See CHANGELOG.md and the installation guide in the archive.
+          To install, write the installer image (.iso) to a USB stick and follow the installation guide in the archive. See CHANGELOG.md for the changes.
           NOTES
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release/* --clobber

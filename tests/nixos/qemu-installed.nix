@@ -36,7 +36,7 @@
   };
 
   fileSystems."/" = {
-    device = "/dev/disk/by-label/NIXOS_QEMU_ROOT";
+    device = "/dev/disk/by-label/nixos";
     fsType = "ext4";
   };
 swapDevices = [{ device = "/swapfile"; }];
