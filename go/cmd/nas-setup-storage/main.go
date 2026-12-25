@@ -346,7 +346,9 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 		if encrypted {
 			_, err = target.run(password, "nas-zfs-create-encrypted-dataset")
 		} else {
-			_, err = target.run(nil, "zfs", "create", "-p", "-o", "mountpoint="+cfg.Root, cfg.Dataset)
+			// A pool of another system passes on its own encryption and rights.
+			_, err = target.run(nil, "zfs", "create", "-p", "-o", "encryption=off", "-o", "atime=off", "-o", "xattr=sa",
+				"-o", "acltype=posixacl", "-o", "mountpoint="+cfg.Root, cfg.Dataset)
 		}
 		if err != nil {
 			return false, err

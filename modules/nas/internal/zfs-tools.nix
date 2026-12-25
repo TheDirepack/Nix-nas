@@ -8,6 +8,7 @@ let
     nasSecrets
     nasSecretsConfig
     pkgs
+    shareRoot
     zfsKeyFingerprintProperty
     zfsKeyPath
   ;
@@ -188,9 +189,15 @@ let
     Remove = "${pkgs.coreutils}/bin/rm";
   };
 
+  existingDatasets = builtins.toJSON (lib.mapAttrsToList (name: entry: {
+    Dataset = entry.dataset;
+    Target = "${shareRoot}/${name}";
+  }) cfg.existingDatasets);
+
   zfsCommand = name: classes: ''
     export PATH=/run/wrappers/bin:$PATH
     export NAS_ZFS_CONFIG=${lib.escapeShellArg zfsConfig}
+    export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}
     export NAS_SECRETS_CONFIG=${nasSecretsConfig}
     ${lib.optionalString (classes != [ ]) ''
       ${lib.optionalString (name == "nas-zfs-create-encrypted-dataset") ''
@@ -212,6 +219,10 @@ let
   nasZfsUnlock = pkgs.writeShellApplication {
     name = "nas-zfs-unlock";
     text = zfsCommand "nas-zfs-unlock" [ ];
+  };
+  nasZfsMountExisting = pkgs.writeShellApplication {
+    name = "nas-zfs-mount-existing";
+    text = zfsCommand "nas-zfs-mount-existing" [ ];
   };
   nasZfsLock = pkgs.writeShellApplication {
     name = "nas-zfs-lock";
@@ -236,6 +247,7 @@ in
     nasZfsMountCheck
     nasZfsUnlock
     nasZfsLock
+    nasZfsMountExisting
     nasZfsCreateEncryptedDataset
     nasZfsExportRecoveryKey
   ;

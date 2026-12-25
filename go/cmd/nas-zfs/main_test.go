@@ -305,3 +305,57 @@ func TestTerminationEndsTheRetryWithTheSignalStatus(t *testing.T) {
 		t.Fatal("a cancelled wait must not ask for another attempt")
 	}
 }
+
+func TestExistingDatasetsKeepTheirTreeBelowTheTarget(t *testing.T) {
+	listing := "on\t-\t/mnt/tank\ttank\n" +
+		"on\tavailable\t/mnt/tank/media\ttank/media\n" +
+		"on\tunavailable\t/mnt/tank/media/private\ttank/media/private\n" +
+		"off\t-\t/mnt/tank/media/group\ttank/media/group\n" +
+		"on\t-\tlegacy\ttank/media/system\n" +
+		"on\t-\t/tank\ttank/nas\non\t-\t/tank/x\ttank/nas/x\non\t-\t/mnt/tank/nas2\ttank/nas2\n"
+	want := []placement{
+		{"tank", "/tank/shares/old", true, false},
+		{"tank/media", "/tank/shares/old/media", true, false},
+		{"tank/media/private", "/tank/shares/old/media/private", false, true},
+		{"tank/media/group", "/tank/shares/old/media/group", false, false},
+		{"tank/media/system", "/tank/shares/old/media/system", false, false},
+		{"tank/nas2", "/tank/shares/old/nas2", true, false},
+	}
+	if got := placements(listing, "tank", "/tank/shares/old", "tank/nas"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("placements %+v", got)
+	}
+}
+
+func TestLockEvictsExistingDatasetsBeforeTheManagedOne(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_EXISTING", `[{"Dataset":"tank/media","Target":"/tank/shares/media"}]`)
+	t.Setenv("NAS_ZFS_TEST_CHILDREN", "yes\tavailable\ttank\ttank/media\nyes\tavailable\ttank/media/own\ttank/media/own\n"+
+		"no\tavailable\ttank\ttank/media/idle\nyes\t-\t-\ttank/media/plain")
+	if err := a.lock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, trace, []string{
+		"zfs get -H -o value encryption tank/nas",
+		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
+		"nas-secrets stop",
+		"zfs list -H -r -t filesystem -o mounted,keystatus,encryptionroot,name tank/media",
+		"zfs unmount tank/media/plain", "zfs unmount tank/media/own", "zfs unmount tank/media",
+		"zfs unload-key tank", "zfs unload-key tank/media/own",
+		"zfs get -H -o value mounted tank/nas",
+		"zfs get -H -o value keystatus tank/nas",
+	})
+}
+
+func TestExistingDatasetsAreConfinedToThePool(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		"": true, `[{"Dataset":"tank","Target":"/tank/shares/all"}]`: true,
+		`[{"Dataset":"other/media","Target":"/tank/shares/media"}]`: false,
+		`[{"Dataset":"tank/media","Target":"shares/media"}]`:        false,
+		`{`: false,
+	} {
+		t.Setenv("NAS_ZFS_EXISTING", raw)
+		if _, err := loadExisting("tank"); (err == nil) != valid {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}

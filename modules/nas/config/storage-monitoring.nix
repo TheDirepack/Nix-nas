@@ -5,6 +5,7 @@ let
     cfg
     recordBackupRun
     sanoidPolicy
+    snapshotDatasets
   ;
   smartAlert = pkgs.writeShellScript "nas-smart-alert" ''
     exec ${nasInternal.nasAlert}/bin/nas-alert "$SMARTD_SUBJECT" "$SMARTD_FULLMESSAGE"
@@ -64,10 +65,11 @@ in
       enable = true;
       interval = "hourly";
       templates.production = sanoidPolicy;
-      datasets.${cfg.zfsDataset} = {
+      datasets = lib.genAttrs snapshotDatasets (dataset: {
         use_template = [ "production" ];
-        recursive = "zfs";
-      };
+        # The managed dataset has its own snapshots.
+        recursive = if lib.hasPrefix "${dataset}/" cfg.zfsDataset then false else "zfs";
+      });
     };
 
     services.zfs = {

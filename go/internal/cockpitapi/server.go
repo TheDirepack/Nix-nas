@@ -14,6 +14,8 @@ import (
 const (
 	routeFirstStart = "/setup/api/first-start"
 	routeStorage    = "/setup/api/storage-options"
+	routeInspect    = "/setup/api/storage/inspect"
+	routeImport     = "/setup/api/storage/import"
 	routePlan       = "/setup/api/first-start/plan"
 	routeResume     = "/setup/api/first-start/resume"
 	routeRun        = "/setup/api/first-start/run"
@@ -25,7 +27,7 @@ func routeLabel(target string) string {
 		target = target[:i]
 	}
 	switch target {
-	case routeFirstStart, routeStorage, routePlan, routeJob, routeResume, routeRun, routeReboot:
+	case routeFirstStart, routeStorage, routeInspect, routeImport, routePlan, routeJob, routeResume, routeRun, routeReboot:
 		return target
 	}
 	return "unknown"

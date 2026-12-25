@@ -31,7 +31,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-setup`, `nas-setup-storage` | `nassetup`, `setupconfig`, `setupkp` | First start with its journal, pool creation, accounts, KeePass database |
 | `nas-secrets` | `nassecrets`, `txn`, `keepass`, `config` | Unlock, stop and replace the secrets, with rollback |
 | `nas-unlock-api` | `unlockapi` | Backend of the `/unlock/` page on a Unix socket |
-| `nas-zfs` | | Lock and unlock, encrypted datasets, export of the recovery key |
+| `nas-zfs` | | Lock and unlock, encrypted datasets, datasets of another system in the share tree, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
 | `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |

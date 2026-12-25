@@ -488,3 +488,68 @@ func containsAny(items []any, want string) bool {
 	}
 	return false
 }
+
+// foreignPool has a pool on the disks that nobody imported.
+func foreignPool(imported *bool) func([]string, RunOpts, string) (Completed, error) {
+	return func(argv []string, _ RunOpts, _ string) (Completed, error) {
+		command := strings.Join(argv, " ")
+		switch {
+		case strings.HasSuffix(command, " zpool import"):
+			return Completed{Stdout: "   pool: tank\n  state: ONLINE\n"}, nil
+		case strings.Contains(command, "zpool import"):
+			*imported = !strings.Contains(command, "readonly=on")
+		case strings.Contains(command, "zpool list") && !*imported:
+			return Completed{ReturnCode: 1, Stderr: "no such pool"}, nil
+		case strings.Contains(command, "readonly tank"):
+			return Completed{Stdout: "off\n"}, nil
+		case strings.Contains(command, "zfs list"):
+			return Completed{Stdout: "filesystem\t5\t/mnt/tank/media\toff\tnone\ttank/media\n"}, nil
+		case strings.Contains(command, "lsblk"):
+			return Completed{Stdout: `{"blockdevices":[{"path":"/dev/vdb","maj:min":"8:16","type":"disk","mountpoints":[null]}]}`}, nil
+		case strings.Contains(command, "/proc/swaps"):
+			return Completed{Stdout: "Filename Type Size Used Priority\n"}, nil
+		}
+		return Completed{}, nil
+	}
+}
+
+func TestAnExistingPoolIsInspectedAndImported(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	imported := false
+	runner.handler = foreignPool(&imported)
+	code, stdout, stderr := runCLI(t, s, "", "storage-options")
+	if code != 0 || !strings.Contains(stdout, `"poolPresent": false`) || !strings.Contains(stdout, `"name": "tank"`) {
+		t.Fatalf("%s%s", stdout, stderr)
+	}
+	code, stdout, stderr = runCLI(t, s, "", "inspect-pool")
+	if code != 0 || !strings.Contains(stdout, `"name": "tank/media"`) || imported {
+		t.Fatalf("%s%s", stdout, stderr)
+	}
+	code, stdout, stderr = runCLI(t, s, "", "import-pool")
+	if code != 0 || !strings.Contains(stdout, `"poolPresent": true`) || !imported {
+		t.Fatalf("%s%s", stdout, stderr)
+	}
+	for _, line := range runner.lines() {
+		if strings.Contains(line, "zpool import -N tank") && strings.Contains(line, "-f") {
+			t.Fatalf("forced: %s", line)
+		}
+	}
+	if code, _, stderr = runCLI(t, s, "", "inspect-pool"); code == 0 || !strings.Contains(stderr, "already imported") {
+		t.Fatalf("%s", stderr)
+	}
+}
+
+func TestAStartedSetupTouchesNoOtherPool(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	imported := false
+	runner.handler = foreignPool(&imported)
+	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage"))
+	for _, command := range []string{"inspect-pool", "import-pool"} {
+		if code, _, stderr := runCLI(t, s, "", command); code == 0 || !strings.Contains(stderr, "already started") {
+			t.Errorf("%s: %s", command, stderr)
+		}
+	}
+	if runner.findLine("zpool import") != nil {
+		t.Error("the pool was imported")
+	}
+}

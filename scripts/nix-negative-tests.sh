@@ -47,6 +47,9 @@ cases=(
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
   'tests/nixos/invalid/account-in-application-ids.nix|User and group IDs from 889192448 to 1879048191 belong to the containers of applications.'
   'tests/nixos/invalid/zfs-dataset-root.nix|nas.zfsDataset must be a child dataset of nas.zfsPool'
+  'tests/nixos/invalid/existing-dataset-managed.nix|nas.existingDatasets takes datasets of nas.zfsPool outside nas.zfsDataset.'
+  'tests/nixos/invalid/existing-dataset-overlap.nix|A dataset in nas.existingDatasets is listed twice or lies below another one'
+  'tests/nixos/invalid/existing-dataset-name.nix|A name in nas.existingDatasets is one folder of the share tree'
   'tests/nixos/invalid/tftp-privileged-port.nix|nas.tftp.internalPort must be unprivileged'
   'tests/nixos/invalid/replication-same-pool.nix|nas.zfsReplication.enable requires a destination on another host or in another pool'
   'tests/nixos/invalid/firewall-without-networking.nix|nas.networking.firewall.enable requires nas.networking.enable.'
@@ -65,6 +68,7 @@ valid_cases=(
   tests/nixos/valid/backup-hangar.nix
   tests/nixos/valid/security-boundaries.nix
   tests/nixos/valid/cloud-sync.nix
+  tests/nixos/valid/existing-datasets.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

@@ -9,9 +9,13 @@ import (
 	"syscall"
 )
 
+const AT_REMOVEDIR = 512
+
 const AT_SYMLINK_NOFOLLOW = 256
 
 const ECHO = 8
+
+const EBUSY syscall.Errno = 16
 
 const EEXIST syscall.Errno = 17
 
@@ -24,6 +28,10 @@ const ENOSYS syscall.Errno = 38
 const ENOTTY syscall.Errno = 25
 
 const MFD_CLOEXEC = 1
+
+const MS_NODEV = 4
+
+const MS_NOSUID = 2
 
 const LOCK_EX = 2
 
@@ -157,6 +165,9 @@ func Minor(dev uint64) (r0 uint32)
 
 decreases _
 func Mkdirat(dirfd int, path string, mode uint32) (err error)
+
+decreases _
+func Mount(source string, target string, fstype string, flags uintptr, data string) (err error)
 
 ensures err == nil ==> fd >= 0 && Fd(fd) && OpenFlags(fd) == mode
 decreases _

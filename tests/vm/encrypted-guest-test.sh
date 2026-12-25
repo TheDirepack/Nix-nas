@@ -214,8 +214,43 @@ losetup --detach "$small_disk" "$large_disk"
 rm -f /tmp/nas-small-disk /tmp/nas-large-disk
 pass "setup refuses disks that ZFS cannot use and says why"
 
-jq -cn --arg device "$ZFS_DEVICE" \
-  '{storage:{createPool:true,devices:[$device],wipeDevices:true}}' | \
+log "Adopt the pool of another system"
+old_passphrase='passphrase of the old system'
+zpool create -f -O mountpoint=/mnt/tank -O acltype=nfsv4 -O compression=lz4 tank "$ZFS_DEVICE"
+zfs create tank/media
+zfs create tank/media/films
+printf '%s\n' "$old_passphrase" | zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt tank/media/private
+zfs create tank/unknown
+echo film >/mnt/tank/media/films/film
+echo secret >/mnt/tank/media/private/secret
+zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly tank >/var/lib/nas-test/old-properties
+pool_features="$(zpool get -H -o property,value all tank | grep feature@)"
+zpool export tank
+plan_refused "already hold a ZFS pool named tank" single "$ZFS_DEVICE"
+wait_active nas-setup-api.service
+setup_sock=/run/nas-setup-api/setup.sock
+setup_api=http://localhost/setup/api
+storage_request() {
+  curl --fail-with-body --silent --show-error --max-time 120 -H 'Content-Type: application/json' --data-binary "$2" \
+    --unix-socket "$setup_sock" "$setup_api/storage/$1"
+}
+storage_request inspect '{}' >/tmp/nas-pool-inspection.json
+jq -e '.blocking == [] and (.volumes | map(.name) | contains(["tank/media/films", "tank/unknown"])) and
+  (.volumes[] | select(.name == "tank/media/private") | .key == "passphrase")' /tmp/nas-pool-inspection.json >/dev/null || {
+  cat /tmp/nas-pool-inspection.json >&2
+  fail "the inspection does not show what the pool holds"
+}
+! zpool list -H tank >/dev/null 2>&1 || fail "the inspection left the pool imported"
+storage_request import '{}' >/tmp/nas-pool-import.json
+jq -e '.poolPresent == true and .importable == []' /tmp/nas-pool-import.json >/dev/null || {
+  cat /tmp/nas-pool-import.json >&2
+  fail "the pool was not imported"
+}
+[[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the import mounted datasets of the other system"
+[[ "$(zpool get -H -o property,value all tank | grep feature@)" == "$pool_features" ]] || fail "the import upgraded the pool"
+pass "setup shows the pool of another system without writing to it and imports it without an upgrade"
+
+jq -cn '{storage:{createPool:false}}' | \
   nas-setup create-first-start-plan --config "$plan_path" >/tmp/nas-encrypted-plan.json
 plan_digest="$(jq -er '.planDigest' /tmp/nas-encrypted-plan.json)"
 make_setup_payload() {
@@ -223,12 +258,9 @@ make_setup_payload() {
     /var/lib/nas-test/setup/nasadmin.password
 }
 make_setup_api_payload() {
-  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[2], devices=[sys.argv[1]], allowDestructiveStorage=True, encryptStorage=True); json.dump(value,sys.stdout)' \
-    "$ZFS_DEVICE" "$1"
+  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[1], devices=[], allowDestructiveStorage=False, encryptStorage=True); json.dump(value,sys.stdout)' \
+    "$1"
 }
-wait_active nas-setup-api.service
-setup_sock=/run/nas-setup-api/setup.sock
-setup_api=http://localhost/setup/api
 curl --fail --silent --show-error --max-time 60 --unix-socket "$setup_sock" \
   "$setup_api/first-start" >/tmp/nas-encrypted-api-plan.json
 jq -e --arg digest "$plan_digest" '.status == "ready" and .planDigest == $digest' \
@@ -241,18 +273,17 @@ stale_code="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payloa
 jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/null || \
   fail "setup API stale plan rejection was not diagnostic"
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected API setup created secrets"
-! zpool list -H tank >/dev/null 2>&1 || fail "rejected API setup created storage"
+! zfs list -H tank/nas >/dev/null 2>&1 || fail "rejected API setup created storage"
 pass "setup API rejects a stale plan digest before mutation"
 if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-start --config "$plan_path" \
     --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$(printf '0%.0s' {1..64})" \
-    --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage \
     >/tmp/nas-cli-stale-plan.json 2>/tmp/nas-cli-stale-plan.err; then
   fail "CLI setup accepted a stale plan digest"
 fi
 grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected CLI setup created secrets"
-! zpool list -H tank >/dev/null 2>&1 || fail "rejected CLI setup created storage"
+! zfs list -H tank/nas >/dev/null 2>&1 || fail "rejected CLI setup created storage"
 job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$plan_digest" | \
   curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
@@ -276,7 +307,7 @@ done
 jq -e '.result | type == "object"' <<<"$job_result" >/dev/null
 jq '.result' <<<"$job_result" >/tmp/nas-encrypted-setup.json
 unset job_submission job_capability
-jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
+jq -e '.status == "complete" and (.storage | .createdPool == false and .createdDataset == true) and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
   /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted setup did not complete with verification"
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \
@@ -305,6 +336,25 @@ nas-setup status | jq -e '
   .setupState.storage.encrypted == true
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
+
+log "Show the datasets of the other system in the share tree"
+# What is mounted in the share tree, or nothing.
+share_source() { findmnt --noheadings --raw --types zfs --output SOURCE --mountpoint "/tank/shares/vm-media$1" || true; }
+touch /var/lib/nas-test/existing-datasets
+systemctl start nas-existing-datasets.service
+[[ "$(share_source '')" == tank/media && "$(cat /tank/shares/vm-media/films/film)" == film ]] || \
+  fail "the existing datasets are not in the share tree"
+[[ -z "$(share_source /private)" && "$(stat -c '%a:%U' /tank/shares/vm-media/private)" == 555:root ]] || \
+  fail "the place of a locked dataset takes data"
+printf '%s\n' "$old_passphrase" | zfs load-key tank/media/private
+systemctl restart nas-existing-datasets.service
+[[ "$(cat /tank/shares/vm-media/private/secret)" == secret ]] || fail "an unlocked dataset is not mounted"
+[[ "$(cat "/proc/$(systemctl show copyparty.service --property=MainPID --value)/root/tank/copyparty/shares/vm-media/private/secret")" == secret ]] || \
+  fail "CopyParty does not see the existing datasets"
+[[ "$(zfs get -H -o value mounted tank/unknown)" == no ]] || fail "a dataset that nobody listed is mounted"
+zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly tank | grep -v '^tank/nas' | \
+  diff /var/lib/nas-test/old-properties - || fail "the properties of the other system changed"
+pass "the existing datasets appear with their data, and nothing else of the pool does"
 
 ! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"
@@ -420,6 +470,8 @@ wait_inactive nas-zfs-unlock.service
 [[ "$(zfs get -H -o value keystatus tank/nas)" == "unavailable" ]]
 [[ "$(zfs get -H -o value mounted tank/nas)" == "no" ]]
 [[ ! -e /run/nas-secrets/zfs/dataset-key ]]
+[[ "$(zfs get -H -o value keystatus tank/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
+[[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the lock left a dataset mounted"
 
 # The lock stops Caddy and Authentik with the protected services. The browser can
 # unlock the NAS only if they come back, and then they may serve nothing else.
@@ -451,6 +503,8 @@ wait_active nas-protected-services.target
 nas-zfs-mount-check
 [[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
 [[ "$(zfs get -H -o value mounted tank/nas)" == "yes" ]]
+wait_active nas-existing-datasets.service
+[[ "$(share_source '')" == tank/media ]] || fail "the existing datasets did not come back"
 unlock_exit="$(systemctl show nas-zfs-unlock.service --property=ExecMainExitTimestampMonotonic --value)"
 guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainStartTimestampMonotonic --value)"
 target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"

@@ -209,13 +209,11 @@ func (a *app) unlock(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) mountChildren(ctx context.Context) error {
-	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{
-		"list", "-H", "-r", "-t", "filesystem", "-o", "canmount,mounted,keystatus,mountpoint,name", a.cfg().Dataset,
-	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
-	if err := commandError(err, result); err != nil {
+	listing, err := a.zfsOutput(ctx, "list", "-H", "-r", "-t", "filesystem", "-o", "canmount,mounted,keystatus,mountpoint,name", a.cfg().Dataset)
+	if err != nil {
 		return fmt.Errorf("list the datasets below %s: %w", a.cfg().Dataset, err)
 	}
-	children := unmountedChildren(string(result.Stdout))
+	children := unmountedChildren(listing)
 	// @ invariant 0 <= i && i <= len(children) && acc(a.RunnerMem(), _)
 	// @ invariant forall j int :: { &children[j] } 0 <= j && j < len(children) ==> acc(&children[j])
 	// @ decreases len(children) - i
@@ -255,6 +253,9 @@ func (a *app) lock(ctx context.Context) error {
 		return err
 	}
 	if err := a.stopServices(ctx); err != nil {
+		return err
+	}
+	if err := a.evictExisting(ctx); err != nil {
 		return err
 	}
 	if err := a.evictKey(ctx); err != nil {
@@ -328,7 +329,7 @@ func (a *app) retryZFS(ctx context.Context, args ...string) error {
 		}
 		if attempt == 120 {
 			fmt.Fprint(os.Stderr, string(result.Stdout), string(result.Stderr))
-			return fmt.Errorf("timed out waiting to %s for %s after protected services stopped", args[0], a.cfg().Dataset)
+			return fmt.Errorf("timed out waiting to %s %s after protected services stopped", args[0], args[len(args)-1])
 		}
 		if err := waitRetry(ctx); err != nil {
 			return err

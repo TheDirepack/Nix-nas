@@ -2,6 +2,8 @@ import React from 'react';
 import { Alert, Button, Checkbox, FormGroup, HelperText, HelperTextItem } from '@patternfly/react-core';
 import { LAYOUTS, diskLabel, diskUsable, layoutFits, recommendedLayout } from '../disks.js';
 import { fetchJson } from '../http.js';
+import { importablePools } from '../pools.js';
+import ExistingPool from './ExistingPool.jsx';
 
 const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
   const [options, setOptions] = React.useState(null);
@@ -22,6 +24,8 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
 
   const topology = chosenLayout || recommendedLayout(devices.length);
   const enoughDisks = layoutFits(LAYOUTS.find((layout) => layout.value === topology), devices.length);
+
+  const pools = importablePools(options);
 
   const create = async () => {
     setBusy(true);
@@ -50,7 +54,12 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
     {error && <Alert variant="danger" isInline title="Storage plan unavailable">{error}</Alert>}
     {!options && !error && <p>Inspecting storage devices...</p>}
     {options?.poolPresent && <p>The configured ZFS pool already exists. Setup will use it without recreating it.</p>}
-    {options && !options.poolPresent && <>
+    {pools.own && <ExistingPool options={options} pool={pools.own} onImported={setOptions} />}
+    {pools.others.length > 0 && <Alert variant="info" isInline title="The disks hold other pools">
+      This appliance uses the pool {options.pool}. To keep {pools.others.map((pool) => pool.name).join(', ')}, set
+      nas.zfsPool and nas.zfsDataset in local.nix to its name, rebuild, and open this page again.
+    </Alert>}
+    {options && !options.poolPresent && !pools.own && <>
       <FormGroup label="Data disks" fieldId="wizard-data-disks">
         <div id="wizard-data-disks">
           {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
@@ -75,9 +84,9 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
         </HelperText>}
       </FormGroup>
     </>}
-    <Button onClick={create} isLoading={busy} isDisabled={busy || !options || (!options.poolPresent && !enoughDisks)}>
+    {!pools.own && <Button onClick={create} isLoading={busy} isDisabled={busy || !options || (!options.poolPresent && !enoughDisks)}>
       Review storage plan
-    </Button>
+    </Button>}
     {onCancel
       ? <Button variant="link" onClick={onCancel} isDisabled={busy}>Keep the current plan</Button>
       : <Button variant="link" onClick={onRefresh} isDisabled={busy}>Refresh plan</Button>}

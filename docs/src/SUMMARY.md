@@ -25,6 +25,7 @@
 - [Managed applications](admin/applications.md)
 - [CopyParty](admin/copyparty.md)
 - [Syncthing](admin/syncthing.md)
+- [Use an existing ZFS pool](admin/existing-pool.md)
 - [Storage installation and recovery](admin/storage-recovery.md)
 - [Snapshots, replication, and backups](admin/backups.md)
 - [Cloud sync](admin/cloud-sync.md)
