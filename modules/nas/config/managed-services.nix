@@ -210,6 +210,7 @@ in
         ReadWritePaths = [
           "-${zfsControlRoot}"
           "/var/lib/nas-control"
+          "/var/lib/nas-audit"
           "/run/nas-control"
           "/run/systemd/system"
           "${nasInternal.secretRoot}/sign-in"

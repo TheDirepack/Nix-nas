@@ -222,12 +222,13 @@ func (control Control) checkUpdates(ctx context.Context, install bool) (map[stri
 }
 
 func (control Control) automatic(ctx context.Context, id string) error {
-	operation, err := acquire(update)
+	operation, err := acquire(update, "update-application "+id, true)
 	if err != nil {
 		return err
 	}
 	defer operation.Release()
 	_, err = control.updateApplication(ctx, id, false)
+	operation.Ended(err)
 	return err
 }
 

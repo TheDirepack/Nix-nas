@@ -23,6 +23,7 @@ var commands = []commandSpec{
 	{name: "status-fixture", help: "Report identity state from fixture JSON without touching services", positional: "fixture"},
 	{name: "sync-syncthing", help: "Reconcile only Authentik-owned Syncthing objects", mutating: true},
 	{name: "status", help: "Report the current Authentik identity model"},
+	{name: "admin-events", help: "List the newest changes that a person made in Authentik"},
 	{name: "capabilities", help: "Report Authentik-owned Managed Services V2 application assignments"},
 	{name: "apply-accounts", help: "Create/update Authentik accounts from a transient JSON plan", positional: "source", mutating: true},
 	{name: "export-account", help: "Export one account as a password-free setup object", positional: "username"},

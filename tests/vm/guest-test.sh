@@ -2508,6 +2508,14 @@ protected_restart_worker_finished "$restart_cursor"
 [[ "$(systemctl show copyparty.service --property=InvocationID --value)" != "$copyparty_invocation" ]] ||
   fail "Cockpit GUI protected restart did not restart CopyParty"
 protected_restart_ready
+nas-cockpit-api audit >/tmp/nas-audit.json
+jq -e '[.events[] | select(.action == "action" and .target == "protected-restart" and .via == "cockpit" and .users == ["nasadmin"])] | length > 0' \
+  /tmp/nas-audit.json >/dev/null || { jq '.events[:10]' /tmp/nas-audit.json >&2; fail "the audit log does not name the administrator of the page"; }
+jq -e '.damaged == 0 and (.authentik.events | type == "array")
+  and any(.events[]; .action == "state-restore" and .outcome == "done")
+  and any(.events[]; .action == "applications-revision" and (.target | test("^[0-9a-f]{40,64}$")))' \
+  /tmp/nas-audit.json >/dev/null || { jq '{damaged, authentik, actions: [.events[].action]}' /tmp/nas-audit.json >&2; fail "the audit log is incomplete"; }
+pass "the audit log names who changed the NAS"
 pass "Cockpit GUI protected restart completes and Cockpit recovers with protected services ready"
 
 log "Secret stop/reactivation transaction"

@@ -81,6 +81,8 @@ type FileStat struct {
 type Setup struct {
 	Cfg    Config
 	Runner Runner
+	// subject is the account that an operation changes, for the audit log.
+	subject string
 
 	Euid        func() int
 	Username    func() string
@@ -117,7 +119,8 @@ func NewSetup() (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Setup{
+	s := &Setup{}
+	*s = Setup{
 		Cfg:    cfg,
 		Runner: osRunner{maxOutput: cfg.CommandMaxOutput},
 		Euid:   os.Geteuid,
@@ -155,7 +158,8 @@ func NewSetup() (*Setup, error) {
 		Stderr: os.Stderr,
 		Prompt: promptNoEcho,
 		Acquire: func(action string, classes []string, blocking bool, fn func() error) error {
-			return oplock.WithOperation(action, classes, oplock.Options{Blocking: blocking}, func(oplock.ActiveOperation) error { return fn() })
+			options := oplock.Options{Blocking: blocking, Target: s.subject, Record: !preparations[action]}
+			return oplock.WithOperation(action, classes, options, func(oplock.ActiveOperation) error { return fn() })
 		},
 		CoordinationToken: oplock.CurrentCoordinationToken,
 	}

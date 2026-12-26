@@ -267,4 +267,8 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 }
 
 // Logger receives journal lines; it never receives secrets.
-type Logger interface{ Notice(msg string) }
+type Logger interface {
+	Notice(msg string)
+	// Unlock puts the end of an attempt of user into the audit log.
+	Unlock(user string, succeeded bool)
+}

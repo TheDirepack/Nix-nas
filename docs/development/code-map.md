@@ -48,7 +48,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-old-versions` | `oldversions`, `storage` | The page `/versions/` with older versions of files from snapshots |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
-| `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
+| `nas-operation-run` | `oplock`, `opjournal`, `audit` | The lock and the journal of privileged operations, and the record of who started them |
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
@@ -71,7 +71,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `cloudsyncrule` | whether a cloud sync task may run, and how many files it may delete |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |
-| `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
+| `oplockrule`, `opjournalrule` | which operations may run together, which one the audit log gets and from whom, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the networks beside the LAN, the addresses that count as local, and the order and guards of Caddy routes |
 | `claimrule`, `workloadrule` | paths, devices, networks, connections, host users, routes and units of applications |

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 )
 
 func openNoFollow(path string) (*os.File, error) {
@@ -108,6 +110,16 @@ func restoredContentMatches(live, payload string) (bool, error) {
 	return comparable && liveDigest == payloadDigest, nil
 }
 
+// holdsPayload reports whether an append-only authority has everything that the
+// bundle has. It may have more.
+func holdsPayload(staging *Staging, entry Entry, authority Authority) (bool, error) {
+	payload, err := payloadPath(staging, entry)
+	if err != nil {
+		return false, err
+	}
+	return audit.Holds(authority.Source(), payload)
+}
+
 // verifyRestoredState re-hashes each restored authority and compares it with
 // the bundle payload; a failure triggers rollback before the journal commits.
 func (m *Manager) verifyRestoredState(staging *Staging, manifest *Manifest) error {
@@ -129,6 +141,14 @@ func (m *Manager) verifyRestoredState(staging *Staging, manifest *Manifest) erro
 		}
 		if !exists {
 			return stateErrorf("Post-restore validation failed for %s: restored path is missing at %s", entry.Name, authority.Source())
+		}
+		if authority.AppendOnly() {
+			if holds, err := holdsPayload(staging, entry, authority); err != nil {
+				return err
+			} else if !holds {
+				return stateErrorf("Post-restore validation failed for %s: entries are missing", entry.Name)
+			}
+			continue
 		}
 		payload, err := payloadPath(staging, entry)
 		if err != nil {
@@ -167,6 +187,13 @@ func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, erro
 			if err != nil || !exists {
 				return true, err
 			}
+			if authority.AppendOnly() {
+				holds, err := holdsPayload(staging, entry, authority)
+				if err != nil || !holds {
+					return true, err
+				}
+				continue
+			}
 			payload, err := payloadPath(staging, entry)
 			if err != nil {
 				return false, err
@@ -177,7 +204,7 @@ func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, erro
 			if err != nil || !matches {
 				return true, err
 			}
-		case entry.Status == StatusAbsent && authority.Kind() == KindPath:
+		case entry.Status == StatusAbsent && authority.Kind() == KindPath && !authority.AppendOnly():
 			exists, err := pathExists(authority.Source())
 			if err != nil || exists {
 				return true, err

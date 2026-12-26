@@ -6,12 +6,19 @@ package cockpitgate
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -42,7 +49,13 @@ type Options struct {
 	// Grace is how long the last good answer counts while Authentik gives
 	// none, so that a restart of Authentik does not end a root session.
 	Grace time.Duration
+	// SignIns gets one file for each sign-in that may use Cockpit now. The
+	// name is a random ID, and the content is the user. The audit log uses it.
+	SignIns string
 }
+
+// signInPath answers the page with the ID of its own sign-in.
+const signInPath = "/cockpit/nas-sign-in"
 
 // Gate is the HTTP handler in front of cockpit-ws.
 type Gate struct {
@@ -65,6 +78,8 @@ type signIn struct {
 	admitted time.Time
 	// session is nil while the sign-in may not use Cockpit.
 	session *Session
+	// id is the name of the file in Options.SignIns, or "" without one.
+	id string
 }
 
 // New returns a Gate.
@@ -112,6 +127,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Authentik does not confirm this administrator session. Sign out, sign in again and reload the page.", http.StatusForbidden)
 		return
 	}
+	if r.URL.Path == signInPath {
+		g.answerSignIn(w, entry)
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(g.options.Interval)
 		defer ticker.Stop()
@@ -154,8 +173,45 @@ func (g *Gate) release(entry *signIn) {
 		defer g.mu.Unlock()
 		if entry.requests == 0 && g.signIns[entry.key] == entry {
 			delete(g.signIns, entry.key)
+			entry.mu.Lock()
+			defer entry.mu.Unlock()
+			g.publish(entry, false)
 		}
 	})
+}
+
+func (g *Gate) answerSignIn(w http.ResponseWriter, entry *signIn) {
+	entry.mu.Lock()
+	id := entry.id
+	entry.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, id) // #nosec G705 -- hexadecimal digits of publish, as plain text
+}
+
+// publish tells the audit log about a sign-in, or that it is over. A failure
+// only leaves the name out of the log, so it does not end the session. The
+// caller holds entry.mu.
+func (g *Gate) publish(entry *signIn, allowed bool) {
+	if allowed == (entry.id != "") {
+		return
+	}
+	var err error
+	if allowed {
+		id := make([]byte, 16)
+		if _, err = rand.Read(id); err == nil {
+			name := hex.EncodeToString(id)
+			if err = statefile.WritePrivate(filepath.Join(g.options.SignIns, name), []byte(entry.user)); err == nil {
+				entry.id = name
+			}
+		}
+	} else {
+		err = os.Remove(filepath.Join(g.options.SignIns, entry.id)) // #nosec G703 -- the name comes from publish
+		entry.id = ""
+	}
+	if err != nil {
+		log.Printf("the audit log does not know this sign-in: %v", err)
+	}
 }
 
 // valid reports whether the sign-in may use Cockpit now. The requests of one
@@ -190,5 +246,6 @@ func (g *Gate) valid(ctx context.Context, entry *signIn) bool {
 	if allowed {
 		entry.session = session
 	}
+	g.publish(entry, allowed)
 	return allowed
 }

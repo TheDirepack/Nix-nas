@@ -258,7 +258,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 			AllowNetworkDisconnect: parsed.flags["--allow-network-disconnect"],
 		}
 		var result RestoreResult
-		err := coordinated(getenv, "state-restore", oplock.Options{}, func() (err error) {
+		err := coordinated(getenv, "state-restore", oplock.Options{Target: parsed.positional[0], Record: true}, func() (err error) {
 			result, err = m.restoreBundle(parsed.positional[0], options)
 			return err
 		})

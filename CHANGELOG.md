@@ -91,6 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The page **Changes** in Cockpit shows who changed the NAS, what, and when, with the Authentik user. It joins the actions of Cockpit, unlocks, commands of administrators, automatic updates and the events of Authentik. State bundles contain the log; `nas.auditLog.keepDays` (730) limits it (#336).
 - `nas-install-preset` installs Immich with its database, its storage and the sign-in of the NAS, Jellyfin with the films of the shares and the graphics card, and Home Assistant (#318). `--diff` shows how a newer preset differs from the installed copy.
 - The NAS announces the names in `.local` that applications use, so `https://immich.local/` works without a DNS server.
 - Cockpit shows newer versions of the applications and installs them on a copy of their data. If the new version does not pass its readiness check, the previous one returns with its own data. Automatic updates within the same major version are a choice of each application (#333).

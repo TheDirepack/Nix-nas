@@ -21,21 +21,40 @@ function sha256(value, label) {
 
 // nas-cockpit-api is the only command that this page starts. It holds the list of
 // what the page may do; there is no second way to a privileged command.
-export function api(args, spawn = globalThis.cockpit?.spawn) {
-  const process = requireSpawn(spawn)(["nas-cockpit-api", ...args], {
-    superuser: "require",
-    err: "message",
-  });
+export async function api(args, spawn = globalThis.cockpit?.spawn) {
+  const run = requireSpawn(spawn);
+  return jsonResult(run(["nas-cockpit-api", ...args], await processOptions()));
+}
+
+export async function apiInput(args, payload, spawn = globalThis.cockpit?.spawn) {
+  const run = requireSpawn(spawn);
+  const options = await processOptions();
+  const process = run(["nas-cockpit-api", ...args], options);
+  process.input(JSON.stringify(payload));
   return jsonResult(process);
 }
 
-export function apiInput(args, payload, spawn = globalThis.cockpit?.spawn) {
-  const process = requireSpawn(spawn)(["nas-cockpit-api", ...args], {
-    superuser: "require",
-    err: "message",
-  });
-  process.input(JSON.stringify(payload));
-  return jsonResult(process);
+// All administrators share one root session, so the audit log cannot see who sent
+// a request. The gate in front of Cockpit gives each sign-in an ID for that. A
+// request without one still works.
+async function signIn() {
+  try {
+    const response = await fetch("/cockpit/nas-sign-in", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    const id = response.ok ? await response.text() : "";
+    return /^[0-9a-f]{32}$/.test(id) ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+async function processOptions() {
+  const options = {superuser: "require", err: "message"};
+  const id = await signIn();
+  if (id) options.environ = [`NAS_COCKPIT_SIGN_IN=${id}`];
+  return options;
 }
 
 export function managedServicesDocument(spawn = globalThis.cockpit?.spawn) {
