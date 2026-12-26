@@ -24,7 +24,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	key, secrets := filepath.Join(root, "key"), filepath.Join(root, "import.env")
 	writeBlueprintSource(t, key, signInKey+"\n")
 	writeBlueprintSource(t, effective, signInSource("demo"))
-	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := readBlueprintFile(t, blueprint)
@@ -75,7 +75,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
-	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
 		t.Fatal(err)
 	}
 	text, _ = readBlueprintFile(t, blueprint)
@@ -106,7 +106,7 @@ func TestANewSignInComesBeforeTheApplication(t *testing.T) {
 
 	// The apply failed, so the applied state knows nothing of the application.
 	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
-	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
 		t.Fatal(err)
 	}
 	text, _ = readBlueprintFile(t, blueprint)
@@ -133,7 +133,7 @@ func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	key := filepath.Join(filepath.Dir(effective), "key")
 	writeBlueprintSource(t, key, signInKey)
 	writeBlueprintSource(t, effective, strings.Replace(signInSource("demo"), "sso-demo", "sso-other", 1))
-	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env"); err == nil {
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env", ""); err == nil {
 		t.Error("a service signs its users in as another one")
 	}
 	signIn := appmodel.SignIn{Name: "sso-other", Issuer: "https://nas.example.test/identity/application/o/sso-other/", File: filepath.Join(filepath.Dir(key), "demo.env")}

@@ -7,10 +7,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/audit"
@@ -57,7 +55,7 @@ func run(args []string) error {
 	if !ok {
 		return errors.New("--authentik-url must be http://127.0.0.1:PORT with an optional path")
 	}
-	listener, err := inheritedListener()
+	listener, err := hardening.InheritedListener()
 	if err != nil {
 		return err
 	}
@@ -70,15 +68,4 @@ func run(args []string) error {
 	})
 	server := &http.Server{Handler: gate, ReadHeaderTimeout: 10 * time.Second}
 	return server.Serve(listener)
-}
-
-// inheritedListener takes the socket that systemd opened. There is no fallback
-// to a listener of its own, which could have other permissions.
-func inheritedListener() (net.Listener, error) {
-	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
-		return nil, errors.New("systemd passed no listener")
-	}
-	file := os.NewFile(3, "nas-cockpit-gate.socket")
-	defer file.Close()
-	return net.FileListener(file)
 }

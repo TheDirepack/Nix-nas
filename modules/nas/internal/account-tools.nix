@@ -33,6 +33,7 @@ let
       "cmd/nas-doctor"
       "cmd/nas-identity-sync"
       "cmd/nas-lan-management"
+      "cmd/nas-mcp"
       "cmd/nas-setup"
       "cmd/nas-state"
     ];
@@ -141,6 +142,11 @@ let
       restoreStrategy = "append-only";
     })
   ]
+  ++ lib.optional cfg.mcp.enable (mkPathAuthority {
+    name = "agents";
+    source = "/var/lib/nas-control/agents";
+    rootMode = "0700";
+  })
   ++ lib.optionals cfg.networking.enable [
     (mkPathAuthority {
       name = "networkmanager";
@@ -240,7 +246,7 @@ let
           group: !Find [authentik_core.group, [name, nas_admin]]
           enabled: true
           negate: false
-  '') appliancePages);
+  '') (lib.filter (page: page ? title) appliancePages));
 
   nasAuthentikBlueprints = pkgs.runCommand "nas-authentik-blueprints" { } ''
     mkdir -p "$out/share/authentik/blueprints"
@@ -308,12 +314,13 @@ let
     subPackages = [ "cmd/nas-cockpit-gate" ];
     meta.mainProgram = "nas-cockpit-gate";
   };
-  nasCockpitApi = pkgs.writeShellApplication {
-    name = "nas-cockpit-api";
+  # Both programs run the operations of package cockpitapi.
+  cockpitApiProgram = { name, program, extraInputs ? [ ] }: pkgs.writeShellApplication {
+    inherit name;
     runtimeInputs = [
       pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.smartmontools pkgs.systemd pkgs.util-linux pkgs.zfs
       nasDoctor nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
-    ];
+    ] ++ extraInputs;
     text = ''
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
@@ -327,8 +334,15 @@ let
       export NAS_SETUP_BIN=${nasSetup}/bin/nas-setup
       export NAS_CADDY_CA_FILE=${caddyInternalCaPath}
       export NAS_PASSWORD_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
-      exec ${nasCockpitApiScript} "$@"
+      exec ${program} "$@"
     '';
+  };
+  nasMcp = cockpitApiProgram { name = "nas-mcp"; program = "${nasServiceCommands}/libexec/nas-mcp"; };
+  nasCockpitApi = cockpitApiProgram {
+    name = "nas-cockpit-api";
+    program = nasCockpitApiScript;
+    # The page Agents asks this program for its tools, and is off without it.
+    extraInputs = lib.optional cfg.mcp.enable nasMcp;
   };
 
 in
@@ -336,6 +350,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasBackupStatus nasControl nasServiceCommands hangar recordBackupRun
+    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasMcp nasBackupStatus nasControl nasServiceCommands hangar recordBackupRun
   ;
 }

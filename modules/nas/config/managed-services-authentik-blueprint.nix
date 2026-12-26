@@ -116,7 +116,7 @@ let
       tried="$generation_name"
       record applying
       require_step generate ${v2Go} authentik-blueprint generate \
-        ${generateArgs "$generation/effective.json"}
+        ${generateArgs "$generation/effective.json"}${lib.optionalString cfg.mcp.enable " --agents /var/lib/nas-control/agents/agents.json"}
       require_step publish import_blueprint publish
       if import_blueprint import; then
         require_step commit ${v2Go} authentik-blueprint commit \

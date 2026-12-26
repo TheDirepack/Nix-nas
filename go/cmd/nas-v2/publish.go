@@ -290,7 +290,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	command := args[0]
 	flags := flag.NewFlagSet("nas-v2 authentik-blueprint "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var effective, blueprint, manifest, next, host, source, signInKey, secrets string
+	var effective, blueprint, manifest, next, host, source, signInKey, secrets, agentSettings string
 	var statusPath, phase string
 	var exitCode int
 	var observation authentik.Convergence
@@ -302,6 +302,9 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 			flags.StringVar(&host, "public-host", "", "appliance hostname")
 			flags.StringVar(&signInKey, "sign-in-key", filepath.Join(appmodel.SignInDirectory, "key"), "key of the application sign-ins")
 			flags.StringVar(&secrets, "secrets", "", "private output with the variables of the blueprint")
+		}
+		if command == "generate" {
+			flags.StringVar(&agentSettings, "agents", "", "settings of the MCP clients")
 		}
 		flags.StringVar(&manifest, "manifest", "", "applied object manifest")
 		flags.StringVar(&next, "next-manifest", "", "staged object manifest")
@@ -339,7 +342,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	case "prepare":
 		err = authentik.Prepare(effective, blueprint, manifest, next, host, signInKey, secrets)
 	case "generate":
-		err = authentik.Generate(effective, blueprint, manifest, next, host, signInKey, secrets)
+		err = authentik.Generate(effective, blueprint, manifest, next, host, signInKey, secrets, agentSettings)
 	case "commit":
 		err = authentik.Commit(next, manifest)
 	case "publish":

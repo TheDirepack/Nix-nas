@@ -40,6 +40,14 @@
   flex: 1 1 20rem;
 }
 
+.nas-tool + .nas-tool {
+  margin-top: var(--pf-t--global--spacer--sm);
+}
+
+.nas-tool > :nth-child(2) {
+  margin-inline-start: var(--pf-t--global--spacer--lg);
+}
+
 .nas-pre {
   max-height: 20rem;
   overflow: auto;

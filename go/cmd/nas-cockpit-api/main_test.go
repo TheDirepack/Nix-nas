@@ -91,6 +91,8 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"services-split", `{}`, "revision is required"},
 		{"disks-change", `{"request":["secret"]}`, "request must be an object"},
 		{"disks-stop-test", `{}`, "disk is required"},
+		{"agents-set", `{"revision":"r","settings":["secret"]}`, "settings must be an object"},
+		{"agents-answer", `{"id":"a","answer":"secret"}`, "answer must be"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -136,6 +138,10 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"update-keep"}, want: emptyPayload{}},
 		{args: []string{"disks-change"}, input: `{"request":{"action":"grow"}}`, want: disksPayload{`{"action":"grow"}`}},
 		{args: []string{"disks-stop-test"}, input: `{"disk":"/dev/disk/by-id/a"}`, want: diskPayload{"/dev/disk/by-id/a"}},
+		{args: []string{"agents"}, want: emptyPayload{}},
+		{args: []string{"agents-set"}, input: `{"revision":"r","settings":{"agents":{}}}`, want: agentsPayload{"r", `{"agents":{}}`}},
+		{args: []string{"agents-answer"}, input: `{"id":"a","answer":"approve"}`, want: answerPayload{"a", true}},
+		{args: []string{"agents-answer"}, input: `{"id":"a","answer":"deny"}`, want: answerPayload{"a", false}},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer

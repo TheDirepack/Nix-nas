@@ -299,3 +299,27 @@ func TestSyncthingDecisions(t *testing.T) {
 		check(t, name, c.decide, c.want, c.kind)
 	}
 }
+
+func TestApproveCapabilityKeepsAgentsBelowTheAdministrators(t *testing.T) {
+	for name, test := range map[string]struct {
+		service, group, user string
+		superuser, admin     bool
+		username             string
+		want                 Refusal
+	}{
+		"an account":               {"photos", "g", "7", false, false, "alice", Approved},
+		"Cockpit":                  {"cockpit", "g", "7", false, false, "alice", Policy},
+		"a superuser group":        {"photos", "g", "7", true, false, "alice", Policy},
+		"an administrator":         {"photos", "g", "7", false, true, "alice", Policy},
+		"a reserved account":       {"photos", "g", "7", false, false, "akadmin", Policy},
+		"a group without a key":    {"photos", "", "7", false, false, "alice", Invalid},
+		"an account without a key": {"photos", "g", "", false, false, "alice", Invalid},
+	} {
+		for _, grant := range []bool{true, false} {
+			ap, refusal := (&Read{}).ApproveCapability(grant, test.service, "access", test.group, test.superuser, test.username, test.user, test.admin)
+			if refusal != test.want || (ap != nil) != (test.want == Approved) {
+				t.Errorf("%s, grant %t: %v, %v", name, grant, ap, refusal)
+			}
+		}
+	}
+}

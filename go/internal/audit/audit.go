@@ -56,6 +56,10 @@ const (
 	Started Outcome = "started"
 	// Unknown belongs to a failure after a part of the change.
 	Unknown Outcome = "unknown"
+	// Refused and Waiting belong to calls of an agent that did not run: it has
+	// no right to it, or a person has to approve it first.
+	Refused Outcome = "refused"
+	Waiting Outcome = "waiting"
 )
 
 // Of returns the outcome of work that ended with err.
@@ -182,9 +186,16 @@ func Request(action, target string) *Entry {
 	if actor.Users == nil {
 		actor, _ = caller()
 	}
-	_ = os.Setenv(recordedEnv, "1")
+	OwnRecords()
 	return Begin(actor, action, target)
 }
+
+// ViaAgent is the way of the changes that an agent makes for a person.
+func ViaAgent(agent string) string { return "agent " + agent }
+
+// OwnRecords is for a server that records its requests itself. The operations
+// that it starts are then not recorded again.
+func OwnRecords() { _ = os.Setenv(recordedEnv, "1") }
 
 // Operation records an operation that a person started, or one that counts
 // also when a unit started it.

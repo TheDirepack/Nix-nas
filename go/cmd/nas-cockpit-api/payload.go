@@ -209,6 +209,11 @@ type removePayload struct{ revision, application string }
 type splitPayload struct{ revision string }
 type disksPayload struct{ request string }
 type diskPayload struct{ path string }
+type agentsPayload struct{ revision, settings string }
+type answerPayload struct {
+	id      string
+	approve bool
+}
 
 func (modePayload) isPayload()    {}
 func (replacePayload) isPayload() {}
@@ -216,6 +221,8 @@ func (removePayload) isPayload()  {}
 func (splitPayload) isPayload()   {}
 func (disksPayload) isPayload()   {}
 func (diskPayload) isPayload()    {}
+func (agentsPayload) isPayload()  {}
+func (answerPayload) isPayload()  {}
 
 // @ ensures err == nil ==> typeOf(res) == type[modePayload]
 func parseServicesMode(input io.Reader) (res payload, err error) {
@@ -311,13 +318,49 @@ func parseDisk(input io.Reader) (res payload, err error) {
 	return diskPayload{path}, err
 }
 
+// parseAgents takes the complete settings of the agents.
+//
+// @ ensures err == nil ==> typeOf(res) == type[agentsPayload]
+func parseAgents(input io.Reader) (res payload, err error) {
+	o, err := readObject(input, maxServicesInput)
+	if err != nil {
+		return nil, err
+	}
+	revision, err := o.requiredString("revision", 64)
+	if err != nil {
+		return nil, err
+	}
+	settings, ok := o.field("settings")
+	if !ok || settings[0] != '{' {
+		return nil, errors.New("settings must be an object")
+	}
+	return agentsPayload{revision, string(settings)}, nil
+}
+
+// @ ensures err == nil ==> typeOf(res) == type[answerPayload]
+func parseAnswer(input io.Reader) (res payload, err error) {
+	o, err := readObject(input, maxJSONInput)
+	if err != nil {
+		return nil, err
+	}
+	id, err := o.requiredString("id", 32)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := o.requiredString("answer", 8)
+	if err == nil && answer != "approve" && answer != "deny" {
+		err = errors.New("answer must be approve or deny")
+	}
+	return answerPayload{id, answer == "approve"}, err
+}
+
 /*@
 // admits ties each action to the one payload that its handler takes.
 ghost
 pure
 decreases
 func admits(name string, request payload) bool {
-	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks" || name == "database-copy" || name == "ca-certificate" || name == "update-keep" || name == "audit") ? typeOf(request) == type[emptyPayload] :
+	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks" || name == "database-copy" || name == "ca-certificate" || name == "update-keep" || name == "audit" || name == "agents") ? typeOf(request) == type[emptyPayload] :
 		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
@@ -328,6 +371,8 @@ func admits(name string, request payload) bool {
 		name == "services-split" ? typeOf(request) == type[splitPayload] :
 		(name == "disks-review" || name == "disks-change") ? typeOf(request) == type[disksPayload] :
 		name == "disks-stop-test" ? typeOf(request) == type[diskPayload] :
+		name == "agents-set" ? typeOf(request) == type[agentsPayload] :
+		name == "agents-answer" ? typeOf(request) == type[answerPayload] :
 		name == "serve" && typeOf(request) == type[socketPayload]
 }
 @*/
@@ -362,6 +407,10 @@ func parseRequest(name string, args []string, stdin io.Reader) (res payload, err
 		return parseDisks(stdin)
 	case "disks-stop-test":
 		return parseDisk(stdin)
+	case "agents-set":
+		return parseAgents(stdin)
+	case "agents-answer":
+		return parseAnswer(stdin)
 	}
 	return emptyPayload{}, nil
 }

@@ -7,6 +7,7 @@ The page **Changes** of the NAS in Cockpit lists the changes of the NAS, the new
 | Source | Examples | Name in the list |
 |---|---|---|
 | The page of the NAS in Cockpit | mode, edit, update or removal of an application; update of the system; disks; a started job; a download of the password database | the Authentik user |
+| An [agent](agents.md) | each change, and each call that was refused or had to wait | the Authentik user for whom it works, and the agent |
 | The unlock page | each attempt to unlock | the Authentik user |
 | A command in the terminal of Cockpit | `nas-secrets`, `zfs rollback`, `nas-update --apply` | every administrator who has Cockpit open at that moment |
 | A command over SSH or at the console | the same | the account of the NAS, also after `sudo` |

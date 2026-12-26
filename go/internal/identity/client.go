@@ -179,6 +179,26 @@ func (c *AuthentikClient) AddGroupUser(ap *identityplan.Approval) error {
 	}{user})
 }
 
+// SetCapability gives the approved user the approved capability, or takes it
+// away.
+func (c *AuthentikClient) SetCapability(ap *identityplan.Approval, grant bool) error {
+	kind, verb := identityplan.RevokeCapability, "remove_user"
+	if grant {
+		kind, verb = identityplan.GrantCapability, "add_user"
+	}
+	target, err := take(ap, kind)
+	if err != nil {
+		return err
+	}
+	user, err := numericKey(target.Second())
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/groups/"+target.Ref()+"/"+verb+"/", http.MethodPost, struct {
+		PK int64 `json:"pk"`
+	}{user})
+}
+
 // Flows lists flows.
 func (c *AuthentikClient) Flows() ([]FlowRecord, error) {
 	return listTyped[FlowRecord](c, "flows/instances/", "flow")

@@ -15,6 +15,7 @@
     ./config/network-firewall.nix
     ./config/remote-access.nix
     ./config/lan-management.nix
+    ./config/mcp.nix
     ./config/host-platform.nix
     ./config/virtualization.nix
     ./config/identities.nix

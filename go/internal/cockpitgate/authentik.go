@@ -65,8 +65,15 @@ func (a *Authentik) token(ctx context.Context, user, token string) Verdict {
 		User   string   `json:"preferred_username"`
 		Groups []string `json:"groups"`
 	}
-	status := a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, &claims)
+	status := a.Claims(ctx, token, &claims)
 	return identityrule.AccessToken(status, claims.User == user, identityrule.Member(claims.Groups, nascommon.AdminGroup))
+}
+
+// Claims asks for the claims of an access token. Authentik answers only for a
+// token that is still good, and evaluates the claims again each time. The
+// result is the status, or 0 without a usable answer.
+func (a *Authentik) Claims(ctx context.Context, token string, into any) int {
+	return a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, into)
 }
 
 // administrator asks whether the account is active and still an administrator.

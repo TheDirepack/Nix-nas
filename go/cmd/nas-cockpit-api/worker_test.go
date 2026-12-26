@@ -64,6 +64,8 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		"services-review":  replacePayload{revision: "stale", content: "{}"},
 		"disks-change":     disksPayload{`{"command":"destroy"}`},
 		"disks-stop-test":  diskPayload{"/dev/disk/by-id/a;b"},
+		"agents-set":       agentsPayload{"stale", `{"schemaVersion":1,"agents":{"../x":{}}}`},
+		"agents-answer":    answerPayload{"../x", true},
 		"services-remove":  removePayload{revision: strings.Repeat("a", 64)},
 	} {
 		if _, err := runExecute(t, app, name, request); err == nil {
@@ -102,18 +104,21 @@ func TestExecuteOperationsReportsLockSnapshot(t *testing.T) {
 }
 
 func TestTheAuditLogSaysWhatChangedAndNotTheDocument(t *testing.T) {
-	for name, wanted := range map[string]bool{"overview": false, "disks-review": false, "services-review": false, "services-set": true, "database-copy": true, "update-keep": true} {
+	for name, wanted := range map[string]bool{"overview": false, "disks-review": false, "services-review": false, "services-set": true, "database-copy": true, "update-keep": true,
+		"agents": false, "agents-set": true, "agents-answer": true} {
 		if changes(name) != wanted {
 			t.Errorf("%s: %t", name, !wanted)
 		}
 	}
+	app, _ := testApp(t, nil)
 	for text, request := range map[string]payload{
 		"demo off": modePayload{"demo", "off"}, "zfs": jobActionPayload{"zfs"}, "apply": operationPayload{"apply"},
 		"demo": replacePayload{application: "demo", content: "password: x"}, "old": removePayload{application: "old"},
 		"add tank /dev/disk/by-id/a": disksPayload{`{"action":"add","pool":"tank","disks":["/dev/disk/by-id/a"]}`},
 		"":                           disksPayload{`[]`}, "/dev/a": diskPayload{"/dev/a"},
+		"approve x": answerPayload{"x", true}, "deny x": answerPayload{"x", false},
 	} {
-		if got := target(request); got != text {
+		if got := target(app, request); got != text {
 			t.Errorf("%q, not %q", got, text)
 		}
 	}
