@@ -81,7 +81,7 @@ Use a browser only when the property needs one. Check status codes, headers and 
 
 The same run checks the unit graph of each configuration with `tests/nixos/unit-graph.nix`: ordering cycles, the requirements of the essential units, conditions that would hide a fault, and units that would start a seeded application. `unit-graph-eval.nix` proves that each of these rules can fail.
 
-It also refuses an option that nothing reads, a document that names a missing option, and a port option that `nasInternal.appliancePorts` does not list (`scripts/check-options.py`).
+It also refuses an option whose name occurs nowhere else (a common last word such as `port` always passes), a document that names a missing option, and a port option that `nasInternal.appliancePorts` does not list (`scripts/check-options.py`).
 
 ### Kinds of defects that the checks look for
 

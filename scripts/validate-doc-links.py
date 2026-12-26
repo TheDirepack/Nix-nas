@@ -9,7 +9,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # Programs and units such as nas-doctor or nas-syncoid.service.
-NAME_RE = re.compile(r"(?<![\w./-])nas-[a-z0-9]+(?:-[a-z0-9]+)*")
+NAME_RE = re.compile(r"(?<![\w./-])nas-[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:service|timer|socket|path|target)\b)?")
 CODE = ("modules", "go", "scripts", "cockpit/src", "setup", "web", "tests", "flake.nix")
 EXAMPLES = {"nas-hostname"}
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -32,7 +32,11 @@ def code_names() -> set[str]:
         path = ROOT / entry
         for source in [path] if path.is_file() else path.rglob("*"):
             if source.is_file() and not {"node_modules", "dist"} & set(source.parts):
-                names.update(re.findall(r"nas-[a-z0-9]+(?:-[a-z0-9]+)*", source.read_text(errors="ignore")))
+                content = source.read_text(errors="ignore")
+                names.update(re.findall(r"nas-[a-z0-9]+(?:-[a-z0-9]+)*", content))
+                names.update(re.findall(r"nas-[a-z0-9-]+\.(?:service|timer|socket|path|target)\b", content))
+                units = re.findall(r"\b(service|timer|socket|path|target)s\.\"?(nas-[a-z0-9-]+)", content)
+                names.update(f"{name}.{kind}" for kind, name in units)
     return names
 
 

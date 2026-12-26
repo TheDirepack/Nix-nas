@@ -1543,6 +1543,13 @@ WantedBy=timers.target
         }
       ]
     }
+  ],
+  "excluded": [
+    "/srv/the catalogue 100%",
+    "/srv/dump",
+    "/srv/homes",
+    "/srv/scratch",
+    "/srv/thumbs"
   ]
 }
 -- @ROOT@/runtime/restic-v2-paths 0640 --

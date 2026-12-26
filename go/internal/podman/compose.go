@@ -164,7 +164,7 @@ func (project ComposeProject) container(name string) (string, error) {
 		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
 		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
 	}
-	if signIn, _ := project.Network.ContainerSignIn(project.ID, name); signIn.Isolated {
+	if signIn, target := project.Network.ContainerSignIn(project.ID, name); target && signIn.Isolated {
 		if host, _, err := signIn.Address(); err == nil {
 			for name := range source.ExtraHosts {
 				// Podman takes several names, divided by semicolons.

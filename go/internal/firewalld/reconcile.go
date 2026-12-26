@@ -389,10 +389,10 @@ func (host Host) restore(ctx context.Context, previous string) error {
 	ctx = context.WithoutCancel(ctx)
 	err := exchangeDirectories(previous, host.Config)
 	if err == nil {
-		err = nascommon.FsyncDirectory(filepath.Dir(host.Config))
-	}
-	if err == nil {
-		_, err = host.run(ctx, host.Client, "--reload")
+		// The old files are in place, so firewalld must read them whether or not
+		// they are on the disk yet.
+		_, reloaded := host.run(ctx, host.Client, "--reload")
+		err = errors.Join(nascommon.FsyncDirectory(filepath.Dir(host.Config)), reloaded)
 	}
 	if err != nil {
 		return fmt.Errorf("the previous firewall is not restored: %w", err)

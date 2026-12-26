@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -261,6 +262,14 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	}
 	files = append(files, backup...)
 	if options.firewalld {
+		// An application that is left out opens nothing. Its port can belong to
+		// a service of the NAS now.
+		network.Services = maps.Clone(network.Services)
+		for id := range options.Systemd.Skipped {
+			service := network.Services[id]
+			service.Listeners = nil
+			network.Services[id] = service
+		}
 		firewall, err := projection.FirewalldFiles(network, options.Output.Firewalld, options.LANZone)
 		if err != nil {
 			return nil, err

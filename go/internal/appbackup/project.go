@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +67,8 @@ type backupResource struct {
 type backupInventory struct {
 	SchemaVersion int              `json:"schemaVersion"`
 	Resources     []backupResource `json:"resources"`
+	// Excluded are the paths of storage that no backup should hold, like a cache.
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 type Projection struct {
@@ -173,6 +176,11 @@ func Project(state State) (Projection, error) {
 	inventory := backupInventory{SchemaVersion: 1, Resources: []backupResource{}}
 	var paths []string
 	seenPaths, seenDatasets, seenResticSources := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(state.StorageResources)) {
+		if !slices.Contains(state.Derived.BackupResources, id) {
+			inventory.Excluded = append(inventory.Excluded, state.StorageResources[id].Path)
+		}
+	}
 	for _, id := range state.Derived.BackupResources {
 		if !routerule.ValidID(id) {
 			return projection, errors.New("compiled backup resource identity is invalid")

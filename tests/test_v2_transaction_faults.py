@@ -64,6 +64,10 @@ class V2TransactionFaultTests(unittest.TestCase):
                     running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
                     running.mkdir(parents=True)
                     trial.mkdir()
+                    applied = subprocess.check_output(
+                        ["git", "--git-dir", repo, "rev-parse", "refs/nas/applied"], text=True
+                    ).strip()
+                    (running / "plan.json").write_text('{"desiredRevision": "' + applied + '"}')
                     (root / "applied").symlink_to(running)
                     (root / "current").symlink_to(trial)
                     plan = root / "current/plan.json"

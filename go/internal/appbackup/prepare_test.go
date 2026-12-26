@@ -710,7 +710,10 @@ func v2TestExecutable(t *testing.T, name string) string {
 func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 	mounts := []backupstatus.Mount{{Point: "/tank"}, {Point: "/tank/immich"}, {Point: "/tank/immich/.zfs/snapshot/daily"},
 		{Point: "/tank/immich/upload"}, {Point: "/tank/immich/db"}, {Point: "/tank/immich2"}}
-	missed := missedMounts("/tank/immich", []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db"}}, mounts)
+	missed := missedMounts("/tank/immich", backupInventory{
+		Resources: []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db.restored-20261226-010203"}},
+		Excluded:  []string{"/tank/immich/thumbs"},
+	}, mounts)
 	if !slices.Equal(missed, []string{"/tank/immich/upload"}) {
 		t.Fatalf("missed = %q", missed)
 	}
