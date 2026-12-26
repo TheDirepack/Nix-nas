@@ -121,6 +121,9 @@ func (r *record) describe(running, persistent osupdaterule.Place) string {
 		if r.StateSnapshot != "" {
 			reason += " They are in " + r.StateSnapshot + "."
 		}
+		if dump := text(r.journal.Document(), fieldDatabase); dump != "" {
+			reason += " If Authentik does not start, restore its database of before the update from " + dump + "."
+		}
 		return reason + " Check the NAS, then run nas-update --acknowledge-recovery, or start the next update."
 	case osupdaterule.Unconfirmed:
 		return interrupted + "The new system runs and is persistent, but did not pass every check. Run the same nas-update command again to check it, or return to the previous system with nixos-rebuild switch --rollback."

@@ -240,7 +240,7 @@ Restore Authentik media to its backed-up path with original ownership. Restore t
 
 ```bash
 sudo -u postgres dropdb --if-exists authentik
-sudo -u postgres createdb -O authentik authentik
+sudo -u postgres createdb --template template0 -O authentik authentik
 sudo cat /root/restore/files/var/lib/nas-backup/staging/authentik-database/database.pgdump | sudo -u postgres pg_restore --dbname=authentik --exit-on-error
 ```
 

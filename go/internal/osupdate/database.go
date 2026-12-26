@@ -65,7 +65,8 @@ func (t *transaction) restoreDatabase() error {
 	defer dump.Close()
 	for _, command := range [][]string{
 		{"dropdb", "--if-exists", restoredDatabase},
-		{"createdb", "--owner", database, restoredDatabase},
+		// PostgreSQL does not copy template1 after a change of glibc.
+		{"createdb", "--template", "template0", "--owner", database, restoredDatabase},
 		{"pg_restore", "--dbname", restoredDatabase, "--exit-on-error"},
 		{"psql", "-Xqv", "ON_ERROR_STOP=1", "-c", "DROP DATABASE IF EXISTS " + database + " WITH (FORCE)",
 			"-c", "ALTER DATABASE " + restoredDatabase + " RENAME TO " + database, "postgres"},

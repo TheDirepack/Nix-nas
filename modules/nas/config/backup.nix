@@ -96,7 +96,7 @@ let
     for source in ${lib.escapeShellArgs sources}; do
       if [ -f "$source" ]; then
         name="$(basename -- "$source")"
-        ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null \
+        ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null -cmd ".timeout 10000" \
           -- "$source" ".backup $name"
         chmod 0600 "$name"
       fi
