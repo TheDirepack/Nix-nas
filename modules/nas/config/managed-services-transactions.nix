@@ -404,6 +404,12 @@ in
         cancel
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg settledLink} >/dev/null
+      # Identity follows the settled generation, which no rollback can take back:
+      # an edit that fails must not delete the groups of an application, because
+      # the rollback cannot bring their members back. A path unit does not notice
+      # that a link to a directory is replaced. This job waits for the end of the
+      # apply.
+      ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-authentik-reconcile.service
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied

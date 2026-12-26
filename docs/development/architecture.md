@@ -87,7 +87,7 @@ A failed `Condition…=` leaves a unit inactive with the result `success`, and a
 | `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-select.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
 | `postgresql`, `authentik-migrate`, `authentik-worker`, `authentik` | `application-services.nix` | `systemd-services.nix`: target, assertions, alert; `managed-services-authentik-blueprint.nix`: blueprints |
 | `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply |
-| `nas-managed-services-authentik-reconcile` | `managed-services-authentik-blueprint.nix` | |
+| `nas-managed-services-authentik-reconcile` | `managed-services-authentik-blueprint.nix` | `managed-services-transactions.nix`: start after an apply |
 | `copyparty`, `syncthing`, `vaultwarden` | upstream modules, configured in `application-services.nix` | `systemd-services.nix`: storage, order, target |
 
 `systemd-services.nix` alone declares when a service of the appliance may run: its target, order and storage. The other modules declare what it runs.

@@ -179,6 +179,23 @@ wait_oneshot_completed() {
   fail "timed out waiting for $unit to complete"
 }
 
+# Nothing here may start the import itself: every apply has to do that.
+wait_identity_import() {
+  local deadline=$((SECONDS + TEST_TIMEOUT)) status=/var/lib/nas-control/authentik-v2-convergence.json
+  while ((SECONDS < deadline)); do
+    if [[ -z "$(systemctl show nas-managed-services-reconcile.service --property=Job --value)" ]] &&
+      jq -e --arg settled "$(basename "$(readlink -f /run/nas-control/settled)")" \
+        '.outcome == "converged" and .generation == $settled' "$status" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  cat "$status" >&2 || true
+  readlink -f /run/nas-control/settled >&2 || true
+  journalctl --boot --no-pager --lines=60 --unit=nas-managed-services-authentik-reconcile.service >&2
+  fail "Authentik did not get the applications of the last apply"
+}
+
 wait_http() {
   local url=$1
   shift
@@ -1768,8 +1785,7 @@ case "$oci_route_code" in
   301|302|303|307|308) ;;
   *) fail "identity-protected OCI route did not redirect to authentication (HTTP $oci_route_code)" ;;
 esac
-systemctl start nas-managed-services-authentik-reconcile.service
-wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+wait_identity_import
 grep -F 'application.vm-oci-probe.access' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml >/dev/null
 pass "unknown OCI service created with native Quadlet, route, and authorization projections"
 
@@ -2175,16 +2191,11 @@ sign_in_get() {
   sign_in_network curl --silent --max-time 15 --cacert /run/nas-caddy-ca/ca-bundle.crt --connect-to "::$sign_in_address:" "$@"
 }
 sign_in_issuer="$(sign_in_value OIDC_ISSUER)"
-for _ in {1..90}; do
-  sign_in_get "$sign_in_issuer.well-known/openid-configuration" >/tmp/nas-v2-discovery.json || true
-  ! jq -e .issuer /tmp/nas-v2-discovery.json >/dev/null 2>&1 || break
-  sleep 2
-done
+wait_identity_import
+sign_in_get "$sign_in_issuer.well-known/openid-configuration" >/tmp/nas-v2-discovery.json || true
 jq -e --arg issuer "$sign_in_issuer" '.issuer == $issuer' /tmp/nas-v2-discovery.json >/dev/null ||
   {
     head -c 500 /tmp/nas-v2-discovery.json >&2
-    cat /var/lib/nas-control/authentik-v2-convergence.json >&2 || true
-    journalctl --boot --no-pager --lines=60 --unit=nas-managed-services-authentik-reconcile.service --unit=nas-managed-services-authentik-reconcile.path >&2
     fail "a container does not find its provider in Authentik"
   }
 # Authentik answers a known client that sends a wrong code with invalid_grant.
@@ -2215,8 +2226,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 ! podman network exists nas-v2-vm-oci-probe || fail "removed OCI network remains"
 ! podman container exists systemd-nas-v2-vm-oci-twin || fail "removed OCI container of the second application remains"
 ! grep -Fq '/vm-oci-probe/' /run/nas-control/caddy-managed.conf || fail "removed OCI route remains"
-systemctl start nas-managed-services-authentik-reconcile.service
-wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+wait_identity_import
 grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml |
   grep -F 'state: absent' >/dev/null || fail "removed OCI authorization capability tombstone is missing"
 jq -e '(.groups | index("application.vm-oci-probe.access")) == null' \

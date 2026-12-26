@@ -235,19 +235,6 @@ in
       };
     };
 
-    # The settled link selects the last generation that no rollback can take
-    # back. Identity follows it: an edit that fails must not delete the groups of
-    # an application, because the rollback cannot bring their members back.
-    systemd.paths.nas-managed-services-authentik-reconcile = {
-      description = "Watch V2 generation changes for Authentik projection";
-      wantedBy = [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      pathConfig = {
-        PathChanged = "/run/nas-control/settled";
-        Unit = "nas-managed-services-authentik-reconcile.service";
-      };
-    };
-
     systemd.services.nas-managed-services-sign-in-prepare = {
       description = "Give new applications their entry in Authentik before they start";
       partOf = [ "nas-protected-services.target" ];

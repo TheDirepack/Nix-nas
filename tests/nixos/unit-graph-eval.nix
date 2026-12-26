@@ -79,6 +79,9 @@ let
     openAfterLock = finds "nas-syncthing-sync.service uses the pool or the secrets but keeps running" {
       services.nas-syncthing-sync = unit // { serviceConfig.ReadWritePaths = [ "/tank/syncthing" ]; };
     };
+    blindWatch = finds "nas-follow.path cannot notice that /run/nas-control/settled" {
+      paths.nas-follow = unit // { pathConfig.PathChanged = "/run/nas-control/settled"; };
+    };
     missingUnit = finds "essential unit nas-unlock-api.service is not defined" {
       services.nas-unlock-api.enable = false;
     };

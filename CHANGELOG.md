@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Authentik gets the access rules and sign-ins of an application right after its apply. The NAS did not notice most applies and imported them only by chance or after a restart.
 - `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.
 - A page that is only for a network beside the LAN no longer appears on the LAN after the last such network is removed.
 - When an apply fails at its last steps, the rollback starts the applied version again instead of leaving the new one running.
