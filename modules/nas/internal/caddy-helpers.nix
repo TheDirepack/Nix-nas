@@ -90,19 +90,23 @@ let
   '';
   # Authentik joins group names with "|" and nothing else.
   adminGroupPattern = "(^|[|])nas_admin([|]|$)";
+  # Refuses a request while the administration is closed on the LAN.
+  refuseClosed = name: ''
+    @page_${name}_closed {
+      not vars nas_beside_lan yes
+      file {
+        root ${args.lanManagementRuntime}
+        try_files /closed
+      }
+    }
+    respond @page_${name}_closed "The administration of this NAS is closed on this network." 403
+  '';
   # A page of the appliance at /NAME that only administrators may open.
   adminPage = { name, upstream, directives ? "", proxy ? "" }: ''
     @page_${name} path /${name} /${name}/*
     handle @page_${name} {
       route {
-        @page_${name}_closed {
-          not vars nas_beside_lan yes
-          file {
-            root ${args.lanManagementRuntime}
-            try_files /closed
-          }
-        }
-        respond @page_${name}_closed "The administration of this NAS is closed on this network." 403
+        ${refuseClosed name}
         ${caddyForwardAuth}
         @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
         respond @page_${name}_denied 403
@@ -115,7 +119,7 @@ let
       }
     }
   '';
-  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage; inherit (args) lib ntfyOrigin; };
+  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage refuseClosed; inherit (args) lib ntfyOrigin; };
 in
 {
   inherit

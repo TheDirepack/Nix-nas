@@ -25,6 +25,8 @@
 | `<zfsRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
 | `/run/nas-application-api/<id>/applications.sock` | Socket on which one application asks for [changes of others](../admin/applications.md#let-an-application-create-other-applications) | Runtime only |
+| `/var/lib/nas-control/agents/agents.json` | [Agents](../admin/agents.md) and their limits; the page of the NAS in Cockpit writes it | In the state bundle, so in each backup |
+| `/run/nas-mcp.sock`, `/run/nas-mcp/waiting` | Socket of the server for agents, for Caddy; the calls that wait for a person | Runtime only |
 | `/run/nas-old-versions/http.sock` | Socket of the page with previous versions, for Caddy | Runtime only |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/nas-audit` | [Who changed what](../admin/changes.md), one file per month | In the state bundle, so in each backup |

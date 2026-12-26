@@ -38,6 +38,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-zfs` | | Lock and unlock, encrypted datasets, datasets of another system in the share tree, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
 | `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
+| `nas-mcp` | `mcp`, `agents` | Runs the operations of `cockpitapi` for agents over MCP, within the limits that `agents.json` sets for each |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Reads the jobs and records of Hangar: where the backups are and how the last runs ended |
@@ -76,6 +77,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `firewallrule`, `routerule` | ports of the management plane, the networks beside the LAN, the addresses that count as local, and the order and guards of Caddy routes |
 | `claimrule`, `workloadrule` | paths, devices, networks, connections, host users, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
+| `agentrule` | what an agent may do: mode, tools, targets, approvals, and the ceiling below the administrators |
 | `grantrule` | what an application may do with others: create from a template, manage its own, see or start one |
 | `applyrule` | which edit is accepted, which generation is published, kept or restored, when a change is rolled back, what that does to each unit, and that one file defines a unit |
 

@@ -92,6 +92,18 @@
       };
     };
 
+    mcp.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Let agents manage the NAS over the Model Context Protocol, at
+        `https://HOST/mcp/NAME` on the LAN and on each network whose `management` has
+        `console`. An administrator adds each agent in Cockpit and sets what it may do;
+        without that no agent can do anything. The server runs only while the NAS is
+        unlocked.
+      '';
+    };
+
     observability = {
       enable = lib.mkOption {
         type = lib.types.bool;

@@ -2618,6 +2618,15 @@ jq -e '.damaged == 0 and (.authentik.events | type == "array")
 pass "the audit log names who changed the NAS"
 pass "Cockpit GUI protected restart completes and Cockpit recovers with protected services ready"
 
+log "An agent over MCP"
+wait_operation_lock_idle
+python3 "$CONFIG_DIR/tests/vm/agents.py" run --origin "https://$AUTHENTIK_PUBLIC_HOST" \
+  --password-file /var/lib/nas-test/setup/nasadmin.password || {
+  journalctl --boot --no-pager --lines=60 --unit=nas-mcp.service --unit=nas-managed-services-authentik-reconcile.service >&2
+  fail "an agent cannot use the NAS within its limits, or beyond them"
+}
+pass "an agent signs in through Authentik, keeps to its limits, and an approval runs one call"
+
 log "Secret stop/reactivation transaction"
 # Declared before the OCI baseline so that baseline's revision stays exact.
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" create
@@ -2645,6 +2654,7 @@ wait_active nas-cockpit-sso.service
 hangar_test locked
 hangar_test stopped
 remote_access_test locked
+python3 "$CONFIG_DIR/tests/vm/agents.py" locked --origin "https://$AUTHENTIK_PUBLIC_HOST" || fail "agents reach the locked NAS"
 pass "no VPN exists while the NAS is locked"
 
 retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets

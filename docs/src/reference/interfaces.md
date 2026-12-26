@@ -24,6 +24,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |
 | `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences. |
 | `/notifications/` | Native ntfy credentials | Redirects to the ntfy UI and client API on port 2443. |
+| `/mcp/<name>` | Token of Authentik for this agent, from an administrator | [Agents](../admin/agents.md), with `nas.mcp.enable`. `/.well-known/oauth-protected-resource/mcp/<name>` names the sign-in and needs no token. |
 | `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |
 | `/cockpit/cockpit/@localhost/nas/docs/index.html` (Cockpit navigation item) | `nas_admin` | Searchable manual generated for the deployed release, served through the authenticated Cockpit package route. |
 

@@ -164,6 +164,9 @@ func (a *App) UpdateKeep() (UpdateResult, error) {
 
 func (a *App) Overview() (Overview, error) { return a.overview() }
 
+// ManagedServices is the status of the V2 applications.
+func (a *App) ManagedServices() ManagedStatus { return a.managedServicesStatus() }
+
 func (a *App) Operations() (OperationsView, error) {
 	return a.operationState(a.managedServicesStatus()), nil
 }

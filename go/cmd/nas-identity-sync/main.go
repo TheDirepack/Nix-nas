@@ -150,6 +150,16 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (result any, err
 			return nil, err
 		}
 		return identity.ApplyAccountPlan(a, plan)
+	case "agent-change":
+		change, err := identity.ReadAgentChange(stdin)
+		if err != nil {
+			return nil, err
+		}
+		a, err := runtimeClient()
+		if err != nil {
+			return nil, err
+		}
+		return identity.ApplyAgentChange(a, change)
 	case "export-account":
 		a, err := runtimeClient()
 		if err != nil {

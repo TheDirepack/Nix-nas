@@ -1,6 +1,9 @@
 package identityplan
 
-import "github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+import (
+	"github.com/TheDirepack/Nix-nas/go/internal/agentrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+)
 
 // Fixed objects of the appliance in Authentik.
 const (
@@ -113,6 +116,35 @@ func (r *Read) ApprovePassword(username, ref string) (ap *Approval, refusal Refu
 		return nil, Invalid
 	}
 	return r.grant(SetPassword, username, ref, "", false)
+}
+
+// ApproveCapability approves giving one capability of an application to an
+// account for an agent, or taking it away. The group is no role of the NAS and
+// not that of Cockpit, it makes nobody a superuser, and the account is neither
+// reserved nor an administrator.
+//
+// @ requires acc(r)
+// @ ensures acc(r)
+// @ ensures (ap != nil) == (refusal == Approved)
+// @ ensures ap == nil ==> r.spent == old(r.spent)
+// @ ensures ap != nil ==> !old(r.spent) && r.spent && acc(ap) && ap.target.ref == groupRef && ap.target.second == userRef
+// @ ensures ap != nil ==> ap.target.kind == (grant ? GrantCapability : RevokeCapability)
+// @ ensures ap != nil ==> !superuser && !administrator && !identityrule.ReservedSpec(username) && service != agentrule.CockpitService
+// @ ensures ap != nil ==> identityrule.ValidKeySpec(groupRef) && identityrule.ValidKeySpec(userRef)
+// @ decreases
+func (r *Read) ApproveCapability(grant bool, service, capability, groupRef string, superuser bool, username, userRef string, administrator bool) (ap *Approval, refusal Refusal) {
+	group, ok := agentrule.MayAssign(service, capability)
+	if !ok || superuser || !agentrule.MayManage(true, identityrule.Reserved(username), administrator) {
+		return nil, Policy
+	}
+	if !identityrule.ValidKey(groupRef) || !identityrule.ValidKey(userRef) {
+		return nil, Invalid
+	}
+	kind := RevokeCapability
+	if grant {
+		kind = GrantCapability
+	}
+	return r.grant(kind, group, groupRef, userRef, false)
 }
 
 // ApproveRetireBootstrap approves deleting the bootstrap account once the

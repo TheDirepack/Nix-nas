@@ -234,6 +234,7 @@ in
       tailscale = { enable = true; controlServer = "https://10.252.0.2:8085"; };
       netbird = { enable = true; controlServer = "https://10.252.0.2:8443"; };
     };
+    mcp.enable = true;
     networking.overlays.netbird.management = [ "ssh" "console" ];
     # The encrypted guest test makes this dataset as another system would.
     existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };

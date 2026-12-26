@@ -21,7 +21,7 @@ func (processWorker) run(name string, request payload /*@, ghost uid int @*/) (e
 	if !changes(name) {
 		return execute(app, os.Stdout, name, request)
 	}
-	entry := audit.Request(name, target(request))
+	entry := audit.Request(name, target(app, request))
 	err = execute(app, os.Stdout, name, request)
 	entry.End(outcome(name, err))
 	return err
@@ -36,7 +36,7 @@ func (processWorker) run(name string, request payload /*@, ghost uid int @*/) (e
 func changes(name string) (res bool) {
 	switch name {
 	case "overview", "operations", "first-start-status", "first-start-job-status", "source-control",
-		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "serve":
+		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "agents", "serve":
 		return false
 	}
 	return true
@@ -49,13 +49,13 @@ func changes(name string) (res bool) {
 // @ 	return name == "overview" || name == "operations" || name == "first-start-status" ||
 // @ 		name == "first-start-job-status" || name == "source-control" || name == "services-document" ||
 // @ 		name == "services-review" || name == "disks" || name == "disks-review" ||
-// @ 		name == "ca-certificate" || name == "audit" || name == "serve"
+// @ 		name == "ca-certificate" || name == "audit" || name == "agents" || name == "serve"
 // @ }
 
 // target names what a request works on. It never holds the text of a document.
 //
 // @ decreases _
-func target(request payload) string {
+func target(app *cockpitapi.App, request payload) string {
 	switch p := request.(type) {
 	case jobActionPayload:
 		return p.name
@@ -71,6 +71,11 @@ func target(request payload) string {
 		return cockpitapi.DisksTarget(p.request)
 	case diskPayload:
 		return p.path
+	case answerPayload:
+		if p.approve {
+			return "approve " + app.AgentCall(p.id)
+		}
+		return "deny " + app.AgentCall(p.id)
 	}
 	return ""
 }
@@ -139,6 +144,8 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 			return app.DisksOverview()
 		case "audit":
 			return app.Audit()
+		case "agents":
+			return app.Agents()
 		}
 	case jobPayload:
 		id, err := cockpitapi.NewJobID(p.id)
@@ -202,6 +209,10 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 		return app.DisksChange(change)
 	case diskPayload:
 		return app.DisksStopTest(p.path)
+	case agentsPayload:
+		return app.SetAgents(p.revision, p.settings)
+	case answerPayload:
+		return app.AnswerAgent(p.id, p.approve)
 	}
 	// @ assert false
 	return nil, errors.New("Unsupported worker action")

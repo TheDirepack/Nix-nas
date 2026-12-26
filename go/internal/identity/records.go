@@ -324,6 +324,7 @@ type Authentik interface {
 	CreateGroup(*identityplan.Approval) error
 	SetGroupSuperuser(*identityplan.Approval) error
 	AddGroupUser(*identityplan.Approval) error
+	SetCapability(ap *identityplan.Approval, grant bool) error
 
 	Flows() ([]FlowRecord, error)
 	ScopeMappings() ([]ScopeMappingRecord, error)

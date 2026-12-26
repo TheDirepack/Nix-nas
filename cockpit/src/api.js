@@ -153,6 +153,15 @@ export function stopDiskTest(disk, spawn = globalThis.cockpit?.spawn) {
   return apiInput(["disks-stop-test"], {disk}, spawn);
 }
 
+// Replaces the settings of every agent. revision names the ones that were read.
+export function setAgents(settings, revision, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["agents-set"], {revision: sha256(revision, "Revision"), settings}, spawn);
+}
+
+export function answerAgent(id, approve, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["agents-answer"], {id, answer: approve ? "approve" : "deny"}, spawn);
+}
+
 export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpit?.spawn) {
   if (!isApplicationName(serviceId)) {
     throw new Error("Invalid Managed Services V2 service identifier.");

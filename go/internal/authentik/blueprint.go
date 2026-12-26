@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/agents"
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -68,7 +69,7 @@ func validateBlueprintObjects(groups, applications []string) error {
 	seenApplications := make(map[string]bool)
 	for _, app := range applications {
 		_, signIn := routerule.SignInOwner(app)
-		if !signIn && !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
+		if !signIn && !isAgentClient(app) && !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
 			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
 		seenApplications[app] = true
@@ -104,6 +105,8 @@ type State struct {
 		Routes        []*stateRoute
 		SignIns       map[string]appmodel.SignIn
 	}
+	// Agents are the settings of the MCP clients, which no document names.
+	Agents map[string]agents.Agent `json:"-"`
 }
 
 type stateRoute struct {
@@ -249,7 +252,8 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	for slug := range applications {
 		slugs = append(slugs, slug)
 	}
-	slices.Sort(slugs)
+	clients := agentClients(effective.Agents)
+	slugs = withAgents(slugs, clients)
 	manifest := Manifest{
 		SchemaVersion: 1,
 		Groups:        append([]string{}, slices.Sorted(maps.Keys(groups))...),
@@ -258,7 +262,7 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	var rendered bytes.Buffer
 	rendered.WriteString("# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json\n")
 	rendered.WriteString("version: 1\nmetadata:\n  name: Managed Services V2 applications\n")
-	if len(groups)+len(applications)+len(previous.Groups)+len(previous.Applications) == 0 {
+	if len(groups)+len(slugs)+len(previous.Groups)+len(previous.Applications) == 0 {
 		rendered.WriteString("entries: []\n")
 		return rendered.Bytes(), manifest, nil
 	}
@@ -282,7 +286,16 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	if len(effective.Derived.SignIns) != 0 {
 		rendered.WriteString(signInEmail)
 	}
+	if len(clients) != 0 {
+		rendered.WriteString(agentPolicyEntry)
+	}
 	for _, slug := range manifest.Applications {
+		if agent, found := clients[slug]; found {
+			if err := renderAgent(&rendered, slug, agent); err != nil {
+				return nil, Manifest{}, err
+			}
+			continue
+		}
 		app := applications[slug]
 		title, err := quotedBlueprint(app.name)
 		if err != nil {
@@ -322,10 +335,10 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 		}
 	}
 	for _, slug := range previous.Applications {
-		if _, present := applications[slug]; present {
+		if slices.Contains(slugs, slug) {
 			continue
 		}
-		if _, signIn := routerule.SignInOwner(slug); signIn {
+		if _, signIn := routerule.SignInOwner(slug); signIn || isAgentClient(slug) {
 			retireSignIn(&rendered, slug)
 		} else {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.application\n    state: absent\n    identifiers:\n      slug: %q\n", slug)
@@ -399,8 +412,9 @@ func Prepare(effectivePath, blueprint, manifestPath, next, host, signInKey, secr
 }
 
 // Generate writes the blueprint, and for its importer the file secrets with the
-// variables that the blueprint names.
-func Generate(effectivePath, blueprint, manifestPath, next, host, signInKey, secrets string) error {
+// variables that the blueprint names. agentSettings is the file with the agents,
+// or empty while the NAS has no MCP server.
+func Generate(effectivePath, blueprint, manifestPath, next, host, signInKey, secrets, agentSettings string) error {
 	var effective State
 	if err := statefile.ReadDescriptor(effectivePath, &effective); err != nil {
 		var field *json.UnmarshalTypeError
@@ -408,6 +422,13 @@ func Generate(effectivePath, blueprint, manifestPath, next, host, signInKey, sec
 			return errors.New("compiled routes must contain objects")
 		}
 		return err
+	}
+	if agentSettings != "" {
+		policy, _, err := agents.Read(agentSettings)
+		if err != nil {
+			return err
+		}
+		effective.Agents = policy.Agents
 	}
 	previous, err := readBlueprintManifest(manifestPath, true)
 	if err != nil {

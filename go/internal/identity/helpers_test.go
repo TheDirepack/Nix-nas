@@ -322,6 +322,19 @@ func (f *fakeAK) AddGroupUser(ap *identityplan.Approval) error {
 	return after()
 }
 
+func (f *fakeAK) SetCapability(ap *identityplan.Approval, grant bool) error {
+	kind := identityplan.RevokeCapability
+	if grant {
+		kind = identityplan.GrantCapability
+	}
+	target := taken(f.t, ap, kind)
+	_, after, err := f.hook("SetCapability", fmt.Sprintf("%s %s %v", target.Subject(), target.Second(), grant))
+	if err != nil {
+		return err
+	}
+	return after()
+}
+
 func (f *fakeAK) Flows() ([]FlowRecord, error) { return f.flows, nil }
 
 func (f *fakeAK) ScopeMappings() ([]ScopeMappingRecord, error) { return f.mappings, nil }

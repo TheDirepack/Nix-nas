@@ -26,6 +26,7 @@ var commands = []commandSpec{
 	{name: "admin-events", help: "List the newest changes that a person made in Authentik"},
 	{name: "capabilities", help: "Report Authentik-owned Managed Services V2 application assignments"},
 	{name: "apply-accounts", help: "Create/update Authentik accounts from a transient JSON plan", positional: "source", mutating: true},
+	{name: "agent-change", help: "Make one change of an account that an agent asked for, read from stdin", mutating: true},
 	{name: "export-account", help: "Export one account as a password-free setup object", positional: "username"},
 }
 

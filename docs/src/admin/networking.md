@@ -65,8 +65,8 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 3493/tcp | NUT, with `nas.power.ups.mode = "netserver"` |
 
 The paths `/`, `/identity`, `/flows`, `/setup`, `/settings`, `/unlock`,
-`/cockpit`, `/metrics`, `/victoriametrics`, `/alerts` and `/notifications` of the
-appliance hostname are reserved in the same way (`route-reserved`).
+`/cockpit`, `/metrics`, `/victoriametrics`, `/alerts`, `/notifications`, `/mcp` and
+`/.well-known/oauth-protected-resource` of the appliance hostname are reserved in the same way (`route-reserved`).
 
 Ports 22, 80, 443 and 5353 belong to the appliance. A Managed Services V2 listener cannot
 expose one of them, and a host-network listener cannot redirect to one with

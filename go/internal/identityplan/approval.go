@@ -19,6 +19,8 @@ const (
 	CreateGroup
 	SetSuperuser
 	AddGroupUser
+	GrantCapability
+	RevokeCapability
 	CreateProvider
 	UpdateProvider
 	DeleteProvider

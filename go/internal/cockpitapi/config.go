@@ -1,6 +1,7 @@
 package cockpitapi
 
 import (
+	"github.com/TheDirepack/Nix-nas/go/internal/agents"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"os"
@@ -31,6 +32,11 @@ type Config struct {
 	CapabilityDir  string
 	CaddyUser      string
 	CaddyGroup     string
+
+	// Agents and AgentsWaiting are the settings and the waiting calls of the
+	// agents.
+	Agents        string
+	AgentsWaiting string
 
 	CACertificate    string
 	Database         string
@@ -86,6 +92,8 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		CapabilityDir:     setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
 		CaddyUser:         setting("NAS_CADDY_USER", "caddy"),
 		CaddyGroup:        setting("NAS_CADDY_GROUP", "caddy"),
+		Agents:            agents.Path,
+		AgentsWaiting:     agents.WaitingDirectory,
 		CACertificate:     setting("NAS_CADDY_CA_FILE", ""),
 		Database:          setting(backupstatus.DatabaseEnv, ""),
 		DatabaseCopy:      backupstatus.DatabaseCopyPath,
