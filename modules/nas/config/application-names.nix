@@ -33,6 +33,9 @@ let
 in
 {
   config = lib.mkIf (cfg.trustedInterfaces != [ ]) {
+    # NixOS lets only the daemon itself announce something, and refuses the
+    # requests of avahi-publish.
+    services.avahi.settings.publish.disable-user-service-publishing = false;
     # Every apply that succeeds runs that unit. A change of the address of the NAS
     # ends this one, and its next start announces the new address.
     systemd.services.nas-caddy-select-applications.serviceConfig.ExecStartPost =
