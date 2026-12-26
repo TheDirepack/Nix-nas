@@ -155,7 +155,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "systemctl",
                         'printf "%s\\n" "$*" >> "$LOG"\nif [[ "$1" == restart ]]; then '
                         + shlex.join([sys.executable, str(recompile)])
-                        + '; exec bash "$POST"; fi\n',
+                        + '; bash "$POST" || true; fi\n',
                     )
                     for tool in ("caddy", "nft"):
                         executable(tool, f'printf "{tool}\\n" >> "$LOG"\n[[ "${{FAIL_STAGE:-}}" != {tool} ]]\n')
@@ -189,7 +189,8 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     compensation = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
                     )
-                    self.assertNotEqual(compensation.returncode, 0)
+                    # The repeated apply fails in its own unit, not in the rollback.
+                    self.assertEqual(compensation.returncode, 0, compensation.stdout + compensation.stderr)
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertFalse(history.history_status(authority=authority, repository=repo)["inSync"])
                     self.assertEqual((root / "current").resolve(), running.resolve())
