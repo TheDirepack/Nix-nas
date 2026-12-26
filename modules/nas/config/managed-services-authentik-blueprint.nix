@@ -66,7 +66,7 @@ let
   # The apply runs this before it starts the containers.
   prepareScript = pkgs.writeShellScript "nas-v2-sign-in-prepare" ''
     ${importFunctions}
-    ${pkgs.util-linux}/bin/flock -x -w 60 9
+    ${pkgs.util-linux}/bin/flock -x -w 120 9
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg stagedBlueprint}
     ${v2Go} authentik-blueprint prepare \
       ${generateArgs "/run/nas-control/current/effective.json"}
