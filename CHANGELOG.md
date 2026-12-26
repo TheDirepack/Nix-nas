@@ -173,6 +173,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Devices in the LAN find the names `*.local` of applications. Avahi refused to announce every one of them.
 - The status calls Compose, native and virtual-machine applications and manual jobs healthy after their check passed. systemd had forgotten the result, so it stayed unknown.
 - The first setup waits until Authentik has created its first token. On a slow machine it failed with HTTP 403 a few seconds after Authentik was ready.
 - The migration of the Authentik database waits until its database exists. At the first boot it could start too early, and Authentik then stayed off.
