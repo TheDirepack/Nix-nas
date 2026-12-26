@@ -42,9 +42,9 @@ class BlueprintConvergenceTests(unittest.TestCase):
                 rendered = rendered.replace("/run/nas-control/authentik-v2.lock", str(root / "lock"))
                 rendered = rendered.replace("${v2Go}", "fixture_v2")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/flock", "flock")
-                rendered = rendered.replace("${pkgs.systemd}/bin/systemctl", ":")
+                rendered = rendered.replace("${pkgs.systemd}/bin/systemctl", "fixture_systemctl")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/runuser", "fixture_runuser")
-                rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", ":")
+                rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", "fixture_sleep")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/", "")
                 rendered = rendered.replace(
                     '${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}', "${obsoleteBlueprint}"
@@ -53,8 +53,11 @@ class BlueprintConvergenceTests(unittest.TestCase):
                 rendered = re.sub(r"\$\{generateArgs [^\n]*\}", "", rendered)
                 rendered = re.sub(r"\$\{[^\n]*?\}", shlex.quote(str(root / "unused")), rendered)
                 rendered = rendered.replace("DOLLAR_BRACE", "${")
+                # One apply runs at first. Whoever sleeps leaves the lock to it.
                 setup = f"""
 imports=0
+fixture_systemctl() {{ if mkdir {shlex.quote(str(root / "applied"))} 2>/dev/null; then echo 7; fi; }}
+fixture_sleep() {{ flock -n {shlex.quote(str(root / "lock"))} touch {shlex.quote(str(root / "slept"))} || exit 99; }}
 fixture_v2() {{
   if [[ "$2" == record-convergence ]]; then printf '%s\\n' "$*" >> {shlex.quote(str(records))}; fi
   if [[ "$2" == generate && {mode} == generate_failure ]]; then return 19; fi
@@ -72,6 +75,7 @@ fixture_runuser() {{
 """
                 result = subprocess.run(["bash", "-c", setup + rendered], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, code, result.stderr)
+                self.assertTrue((root / "slept").exists())
                 logged = records.read_text().splitlines()
                 self.assertEqual([line.split("--outcome ")[1].split()[0] for line in logged], statuses)
                 if mode in ("transient", "permanent"):

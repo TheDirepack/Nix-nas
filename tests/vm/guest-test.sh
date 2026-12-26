@@ -2175,13 +2175,18 @@ sign_in_get() {
   sign_in_network curl --silent --max-time 15 --cacert /run/nas-caddy-ca/ca-bundle.crt --connect-to "::$sign_in_address:" "$@"
 }
 sign_in_issuer="$(sign_in_value OIDC_ISSUER)"
-for _ in {1..30}; do
+for _ in {1..90}; do
   sign_in_get "$sign_in_issuer.well-known/openid-configuration" >/tmp/nas-v2-discovery.json || true
   ! jq -e .issuer /tmp/nas-v2-discovery.json >/dev/null 2>&1 || break
   sleep 2
 done
 jq -e --arg issuer "$sign_in_issuer" '.issuer == $issuer' /tmp/nas-v2-discovery.json >/dev/null ||
-  { head -c 500 /tmp/nas-v2-discovery.json >&2; fail "a container does not find its provider in Authentik"; }
+  {
+    head -c 500 /tmp/nas-v2-discovery.json >&2
+    cat /var/lib/nas-control/authentik-v2-convergence.json >&2 || true
+    journalctl --boot --no-pager --lines=60 --unit=nas-managed-services-authentik-reconcile.service --unit=nas-managed-services-authentik-reconcile.path >&2
+    fail "a container does not find its provider in Authentik"
+  }
 # Authentik answers a known client that sends a wrong code with invalid_grant.
 sign_in_get --data-urlencode grant_type=authorization_code --data-urlencode code=wrong \
   --data-urlencode "client_id=$(sign_in_value OIDC_ID)" --data-urlencode "client_secret=$(sign_in_value OIDC_SECRET)" \

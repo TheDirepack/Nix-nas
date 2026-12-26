@@ -31,7 +31,7 @@ func Loopback(host string) bool {
 }
 
 // onHost reports whether a connection to host can end at the NAS itself. Unlike
-// Loopback it knows every spelling, because a check must not be avoided.
+// Loopback it knows the other spellings of these addresses.
 func onHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 	if address, err := netip.ParseAddr(host); err == nil {

@@ -148,6 +148,20 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	}
 }
 
+// The VLAN of an application that does not run has no parent interface.
+func TestAnIdleVLANApplicationDoesNotStopTheOthers(t *testing.T) {
+	options, effective := referenceAppliance(t)
+	options.Systemd.Skipped["camera"] = "its device is missing"
+	if _, err := apply.Files(t.Context(), options, effective); err != nil {
+		t.Errorf("left out: %v", err)
+	}
+	delete(options.Systemd.Skipped, "camera")
+	mutateDocument(t, effective, "services/camera/enabled", false)
+	if _, err := apply.Files(t.Context(), options, effective); err != nil {
+		t.Errorf("disabled: %v", err)
+	}
+}
+
 // The port of an application that is left out can belong to a service of the NAS
 // now, so neither Caddy nor the firewall may lead to it. The compiler leaves out
 // console, the unit projection finds that media is broken, and photos needs

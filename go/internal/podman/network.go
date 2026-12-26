@@ -114,9 +114,12 @@ func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit,
 		if err != nil {
 			return nil, err
 		}
-		vrf, err := appmodel.VRF(policy)
-		if err != nil {
-			return nil, err
+		// The VLAN of a disabled application has no parent interface yet.
+		vrf := ""
+		if appmodel.Enabled(service.Enabled) {
+			if vrf, err = appmodel.VRF(policy); err != nil {
+				return nil, err
+			}
 		}
 		// A disabled application keeps its stopped container unit, and Quadlet
 		// rejects a container whose network unit is missing. Nothing starts the

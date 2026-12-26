@@ -727,7 +727,7 @@ identity:
 - the client secret, HMAC-SHA-256 of `application-sign-in-key` over the name of the provider;
 - the file `sign-in/<service>.<hash>.env` in the secret tree under `/run`, attached to the service as an environment file. It is written before a generation is published. An older file stays until the NAS is locked, because a rollback needs it.
 
-Refused are virtual machines (`sign-in-runtime`), sessions, VLANs and `network.mode: none` (`sign-in-network`), and two values with the same variable or with one of the variables for the certificate authority (`sign-in-environment`). A Compose service names its container in `target`.
+Refused are virtual machines (`sign-in-runtime`), sessions (`sign-in-workload`), VLANs and `network.mode: none` (`sign-in-network`), and two values with the same variable or with one of the variables for the certificate authority (`sign-in-environment`). A Compose service names its container in `target`; no other service may have one (`compose-target`).
 
 An isolated container cannot reach the site of the NAS, so the one that signs
 users in joins a second network, `nas-v2.sign-in`:
