@@ -9,6 +9,7 @@ convergence.
 from __future__ import annotations
 
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -103,6 +104,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg reconcilePendingPath": shlex.quote(str(root / "pending")),
                         "lib.escapeShellArg newerEditFile": shlex.quote(str(root / "newer-edit")),
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
+                        "nasInternal.secretRoot": str(root),
                         "nasInternal.nasV2": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
                         'lib.escapeShellArg "${currentLink}/plan.json"': shlex.quote(str(root / "current/plan.json")),
@@ -187,6 +189,7 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     self.assertIn(stage, calls)
                     if stage in stages[:5]:
                         self.assertNotIn("mark-applied", calls)
+                    (root / "ready").touch()
                     env["FAIL_STAGE"] = "systemd"
                     compensation = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
@@ -214,6 +217,11 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     self.assertEqual(plan.resolve(), running.resolve() / "plan.json")
                     self.assertFalse((root / "pending").exists())
                     self.assertIn("nas-managed-services-source-dirty.service", (root / "calls").read_text())
+                    # A lock stopped the apply, and waits until everything has stopped.
+                    (root / "calls").unlink()
+                    (root / "ready").unlink()
+                    subprocess.run(["bash", str(rollback_path)], env=env, check=True, capture_output=True, timeout=15)
+                    self.assertNotIn("start", re.findall(r"^(?:re)?(start)", (root / "calls").read_text(), re.M))
                     env.pop("FAIL_STAGE")
                     result = subprocess.run(
                         ["bash", str(post_path)], env=env, capture_output=True, text=True, timeout=15

@@ -144,6 +144,12 @@ let
     printf '%s\n' "$outcome"
     # The state before the failed apply is back, so an apply no longer has to wait.
     ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
+    # A lock stops the apply too. Another one would start Caddy and Authentik again
+    # while the lock waits for their end. The next unlock applies everything.
+    if [ ! -e ${nasInternal.secretRoot}/ready ]; then
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
+      exit 0
+    fi
     # The failed apply can have kept the applications of this state from Caddy.
     ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
     if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
