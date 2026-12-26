@@ -13,7 +13,11 @@ const (
 	migrationsQuery  = "SELECT md5(string_agg(app || '.' || name, ',' ORDER BY app, name)) FROM django_migrations"
 )
 
-var databaseUnits = []string{"authentik.service", "authentik-worker.service", "authentik-migrate.service"}
+// databaseUnits use the database of Authentik, or start something that does. The
+// activation and the restart of the protected services start them again. A
+// pattern matches nothing where a feature is off, which is no error.
+var databaseUnits = []string{"authentik.service", "authentik-worker.service", "authentik-migrate.service",
+	"nas-identity-sync.*", "nas-syncthing-sync.*", "nas-managed-services-*"}
 
 func postgres(tool string, args ...string) []string {
 	return append([]string{"-u", "postgres", "--", tool}, args...)

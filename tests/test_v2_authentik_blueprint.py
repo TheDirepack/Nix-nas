@@ -26,7 +26,7 @@ class BlueprintConvergenceTests(unittest.TestCase):
         for mode, code, statuses in (
             ("transient", 0, ["applying", "retrying", "applying", "converged"]),
             ("permanent", 1, ["applying", "retrying", "applying", "retrying", "applying", "exhausted"]),
-            ("superseded", 0, ["applying", "superseded", "applying", "converged"]),
+            ("superseded", 0, ["applying", "superseded"] * 3 + ["applying", "converged"]),
             ("generate_failure", 19, ["applying", "failed"]),
         ):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
@@ -69,7 +69,11 @@ fixture_runuser() {{
   case {mode} in
     permanent) return 17 ;;
     transient) if ((imports == 1)); then return 17; fi ;;
-    superseded) if ((imports == 1)); then ln -sfn {shlex.quote(str(second))} {shlex.quote(str(current))}; fi ;;
+    superseded)
+      case $imports in
+        1 | 3) ln -sfn {shlex.quote(str(second))} {shlex.quote(str(current))} ;;
+        2) ln -sfn {shlex.quote(str(first))} {shlex.quote(str(current))} ;;
+      esac ;;
   esac
 }}
 """

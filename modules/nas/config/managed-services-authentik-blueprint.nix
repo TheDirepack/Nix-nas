@@ -90,9 +90,11 @@ let
       record failed "$phase" "$code"
       return "$code"
     }
-    # A bounded retry covers transient native import failures and generation changes.
+    # Three attempts cover transient failures of the native importer. A newer
+    # generation is no failure: the start of its import was merged into this job.
     # Persist possible object ownership before the importer runs (including reboot).
-    for attempt in 1 2 3; do
+    attempt=1
+    while true; do
       # During an apply, the settled generation does not name the sign-ins that
       # were just prepared, and an import would remove them. The next apply
       # waits for the lock before it prepares its own.
@@ -122,33 +124,25 @@ let
             record converged
             exit 0
           fi
-          phase=generation-changed
-          code=0
+          record superseded generation-changed
+          ${pkgs.util-linux}/bin/flock -u 9
+          continue
         else
           code=$?
           record failed compare-generation "$code"
           exit "$code"
         fi
-        if [[ "$attempt" != 3 ]]; then
-          record superseded "$phase" "$code"
-        fi
       else
         code=$?
-        phase=import
-        if [[ "$attempt" != 3 ]]; then
-          record retrying "$phase" "$code"
-        fi
-      fi
-      if [[ "$attempt" != 3 ]]; then
+        [[ "$attempt" != 3 ]] || break
+        record retrying import "$code"
         ${pkgs.util-linux}/bin/flock -u 9
-        # A newer generation is imported at once, a failed import after a while.
-        if [[ "$phase" == import ]]; then
-          # On a new appliance the worker first has to import Authentik's own flows.
-          ${pkgs.coreutils}/bin/sleep $((attempt * 30))
-        fi
+        # On a new appliance the worker first has to import Authentik's own flows.
+        ${pkgs.coreutils}/bin/sleep $((attempt * 30))
+        attempt=$((attempt + 1))
       fi
     done
-    record exhausted "$phase" "$code"
+    record exhausted import "$code"
     echo "Authentik projection did not converge after three attempts" >&2
     exit 1
   '';
