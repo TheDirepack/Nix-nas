@@ -2245,6 +2245,80 @@ nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the f
 ! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
 pass "a removed connection, and a removed application, leave no rule and no network"
 
+# One application creates another from a template and manages it, and nothing else.
+install -d -m 0755 /tank/vm-apps /tank/vm-apps/vm-grant-tool
+jq 'def app: {"workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+      "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"}};
+  .storageResources["vm-grant-data"] = {"path": "/tank/vm-apps/vm-grant-tool", "stateClass": "cache", "capabilities": ["read", "write"]}
+  | .services["vm-grant-tool"] = (app + {"name": "VM template", "enabled": false,
+      "interfaces": {"api": {"protocol": "tcp", "port": 8080}},
+      "storage": [{"resource": "vm-grant-data", "mountPath": "/state", "access": "write"}]})
+  | .services["vm-grant-cache"] = (app + {"name": "VM shared application", "interfaces": {"api": {"protocol": "tcp", "port": 8080}}})
+  | .services["vm-grant-desk"] = (app + {"name": "VM creator", "connections": [{"service": "vm-grant-cache", "interface": "api"}],
+      "grants": {"create": [{"template": "vm-grant-tool"}], "use": [{"service": "vm-grant-cache", "actions": ["inspect", "start"]}]}})' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-grant.json
+link_document /tmp/nas-v2-grant.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with grants was refused"; }
+wait_active nas-v2-vm-grant-desk.service
+podman exec systemd-nas-v2-vm-grant-desk /bin/test -S /run/nas/applications.sock || fail "the creator has no socket"
+! podman exec systemd-nas-v2-vm-grant-cache /bin/test -e /run/nas/applications.sock || fail "an application without grants has a socket"
+grant_ids="$(oci_host_ids systemd-nas-v2-vm-grant-desk)" || fail "the creator has no host users of its own"
+# A container with the users and the socket of the creator, because its image has no client.
+grant_ask() {
+  local status=$1 method=$2 path=$3 body=${4:-} got
+  got="$(timeout "$TEST_TIMEOUT" podman run --rm --pull=never --network none --cap-drop all --security-opt no-new-privileges \
+    --uidmap "0:$grant_ids:65536" --gidmap "0:$grant_ids:65536" --volume /nix/store:/nix/store:ro \
+    --volume /run/nas-application-api/vm-grant-desk:/run/nas:ro --volume /tmp/nas-v2-grant-answer:/answer \
+    localhost/nas-v2-vm-probe:v2 "$(readlink -f "$(command -v curl)")" --silent --output /answer/body --write-out '%{http_code}' \
+    --unix-socket /run/nas/applications.sock --request "$method" --data "$body" "http://nas/v1/applications$path")"
+  [[ "$got" == "$status" ]] || {
+    cat /tmp/nas-v2-grant-answer/body >&2
+    journalctl --no-pager --lines=30 --unit=nas-application-api@vm-grant-desk.service >&2
+    fail "$method $path of the creator: status $got instead of $status"
+  }
+}
+install -d -m 0777 /tmp/nas-v2-grant-answer
+grant_started="$(podman inspect --format '{{.State.StartedAt}}' systemd-nas-v2-vm-grant-desk)"
+grant_ask 200 POST "" '{"template": "vm-grant-tool", "name": "one", "title": "VM created", "resources": {"memoryMaxBytes": 134217728}}'
+jq -e '.id == "vm-grant-desk--one" and .owned and .running and .interfaces[0].host == "api.vm-grant-desk--one.internal"' \
+  /tmp/nas-v2-grant-answer/body >/dev/null || { cat /tmp/nas-v2-grant-answer/body >&2; fail "the creation does not run"; }
+[[ -d /tank/vm-apps/vm-grant-desk--one ]] || fail "the creation has no storage of its own"
+[[ "$(podman inspect --format '{{.State.StartedAt}}' systemd-nas-v2-vm-grant-desk)" == "$grant_started" ]] ||
+  fail "a creation restarted its creator"
+grant_get() { podman exec "systemd-nas-v2-$1" /bin/wget -T 3 -q -O - "$2" 2>/dev/null; }
+grant_waits() {
+  for _ in {1..20}; do
+    [[ "$(grant_get "$1" "$2")" != nas-v2-oci-v2 ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+grant_waits vm-grant-desk http://api.vm-grant-desk--one.internal:8080/ || fail "the creator does not reach its creation"
+grant_waits vm-grant-desk http://api.vm-grant-cache.internal:8080/ || fail "the creator does not reach the shared application"
+grant_address="$(podman inspect --format '{{(index .NetworkSettings.Networks "nas-v2.own-vm-grant-desk").IPAddress}}' systemd-nas-v2-vm-grant-desk)"
+! grant_get vm-grant-desk--one "http://$grant_address:8080/" || fail "a creation reached its creator"
+grant_ask 200 POST "" '{"template": "vm-grant-tool", "name": "one"}'
+grant_ask 409 POST "" '{"template": "vm-grant-tool", "name": "two"}'
+grant_ask 403 POST "" '{"template": "vm-oci-probe", "name": "two"}'
+grant_ask 409 PATCH /vm-grant-desk--one '{"title": "x", "resources": {"accelerators": 1}}'
+grant_ask 200 GET /vm-grant-cache
+grant_ask 403 POST /vm-grant-cache/stop
+grant_ask 404 POST /vm-oci-probe/stop
+systemctl stop nas-v2-vm-grant-cache.service
+grant_ask 200 POST /vm-grant-cache/start
+systemctl is-active --quiet nas-v2-vm-grant-cache.service || fail "a granted start did nothing"
+grant_ask 200 POST /vm-grant-desk--one/restart
+grant_ask 200 POST /vm-grant-desk--one/stop
+wait_inactive nas-v2-vm-grant-desk--one.service
+nas-managed-services-control document | jq -e '.document.services["vm-grant-desk--one"] | .enabled == false and .creator == "vm-grant-desk"' >/dev/null ||
+  fail "a stopped creation lost its definition or its creator"
+grep -hF 'vm-grant-desk: create vm-grant-tool vm-grant-desk--one' /var/lib/nas-audit/*.jsonl >/dev/null ||
+  fail "the audit log does not name the creation"
+link_document /tmp/nas-v2-link-before.json || fail "the applications with grants could not be removed"
+wait_inactive nas-v2-own-vm-grant-desk-network.service
+wait_inactive nas-application-api@vm-grant-desk.socket
+rm -rf /tank/vm-apps
+pass "an application creates and manages its own applications, and only those"
+
 # A container without access to any other network signs its users in with Authentik.
 jq '.services["vm-sign-in"] = {"name": "VM sign-in", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
     "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},

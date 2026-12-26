@@ -17,25 +17,22 @@ import (
 // Settings are what a creator may choose about its application. Everything
 // else comes from the template.
 type Settings struct {
-	Title     string            `json:"title"`
-	Resources map[string]int64  `json:"resources"`
-	Files     map[string]string `json:"files"`
-}
-
-func (settings Settings) empty() bool {
-	return settings.Title == "" && len(settings.Resources)+len(settings.Files) == 0
+	Title     string           `json:"title"`
+	Resources map[string]int64 `json:"resources"`
 }
 
 // limits are the resources that a creator may lower.
 var limits = []string{"cpuQuotaPercent", "memoryHighBytes", "memoryMaxBytes", "pidsMax"}
 
-// apply writes the settings into a service. files names the files that the
-// grant opens.
-func (settings Settings) apply(service, template Object, files []string) error {
+// apply writes the settings into a service.
+func (settings Settings) apply(service, template Object) error {
 	if settings.Title != "" {
 		service["name"] = settings.Title
 	}
-	if len(settings.Resources)+len(settings.Files) != 0 && template == nil {
+	if len(settings.Resources) == 0 {
+		return nil
+	}
+	if template == nil {
 		return errors.New("the template is gone, so its limits are not known")
 	}
 	resources := maps.Clone(statusMap(service["resources"]))
@@ -56,29 +53,7 @@ func (settings Settings) apply(service, template Object, files []string) error {
 		}
 		resources[name] = json.Number(strconv.FormatInt(wanted, 10))
 	}
-	if len(resources) != 0 {
-		service["resources"] = resources
-	}
-	if len(settings.Files) == 0 {
-		return nil
-	}
-	open := maps.Clone(settings.Files)
-	written := slices.Clone(statusList(service["files"]))
-	for i, value := range written {
-		file := maps.Clone(statusMap(value))
-		id := String(file["id"], "")
-		content, chosen := open[id]
-		if !chosen || !slices.Contains(files, id) {
-			continue
-		}
-		file["content"] = Object{"literal": content}
-		written[i] = file
-		delete(open, id)
-	}
-	for _, id := range slices.Sorted(maps.Keys(open)) {
-		return fmt.Errorf("the grant does not open a file %q of the template", id)
-	}
-	service["files"] = written
+	service["resources"] = resources
 	return nil
 }
 
@@ -99,13 +74,14 @@ func ceilingOf(value any) (ceiling int64, limited bool, err error) {
 type Instance struct {
 	ID, Creator, Template string
 	Settings              Settings
-	// Files are those of the template that the grant opens.
-	Files []string
+	// Storage lists the places of the template and those of the copy, after
+	// Instantiate.
+	Storage []Move
 }
 
 // Instantiate adds a file with the new application. It copies the template
 // without its grants, and gives the copy storage of its own.
-func (instance Instance) Instantiate(current desiredstate.Snapshot) (desiredstate.Files, error) {
+func (instance *Instance) Instantiate(current desiredstate.Snapshot) (desiredstate.Files, error) {
 	if !current.Split {
 		return nil, errors.New("the desired state is one file; an administrator must split it first")
 	}
@@ -137,7 +113,7 @@ func (instance Instance) Instantiate(current desiredstate.Snapshot) (desiredstat
 		instance.renameAll(exposure["paths"], "/")
 		instance.renameAll(exposure["hostnames"], ".")
 	}
-	if err := instance.Settings.apply(service, template, instance.Files); err != nil {
+	if err := instance.Settings.apply(service, template); err != nil {
 		return nil, err
 	}
 	added := Object{"schemaVersion": document["schemaVersion"], "services": Object{instance.ID: service}}
@@ -161,8 +137,9 @@ func (instance Instance) Instantiate(current desiredstate.Snapshot) (desiredstat
 // them apart by a part that is the ID of the template. A directory without such
 // a part stays shared, and only for reading: two applications that write to one
 // directory by accident would damage it.
-func (instance Instance) storage(service, resources Object) (Object, error) {
+func (instance *Instance) storage(service, resources Object) (Object, error) {
 	own := Object{}
+	instance.Storage = nil
 	for _, value := range statusList(service["storage"]) {
 		attachment := statusMap(value)
 		id := String(attachment["resource"], "")
@@ -185,6 +162,9 @@ func (instance Instance) storage(service, resources Object) (Object, error) {
 			return nil, fmt.Errorf("the dataset of storage %q has no part named %q", id, instance.Template)
 		}
 		next := instance.ID + "-" + strings.TrimPrefix(id, instance.Template+"-")
+		if own[next] == nil {
+			instance.Storage = append(instance.Storage, Move{Previous: StoragePlace(statusMap(resources[id])), Next: StoragePlace(resource)})
+		}
 		attachment["resource"], own[next] = next, resource
 	}
 	return own, nil
@@ -228,7 +208,7 @@ func cloned(value any) any {
 
 // EditInstance changes the settings of an application, or its switch when
 // enabled is not nil.
-func EditInstance(id string, settings Settings, files []string, enabled *bool) Change {
+func EditInstance(id string, settings Settings, enabled *bool) Change {
 	return func(current desiredstate.Snapshot) (desiredstate.Files, error) {
 		whole, err := current.Document()
 		if err != nil {
@@ -245,10 +225,8 @@ func EditInstance(id string, settings Settings, files []string, enabled *bool) C
 			if service == nil {
 				continue
 			}
-			if !settings.empty() {
-				if err := settings.apply(service, template, files); err != nil {
-					return nil, err
-				}
+			if err := settings.apply(service, template); err != nil {
+				return nil, err
 			}
 			if enabled != nil {
 				service["enabled"] = *enabled

@@ -91,6 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An application can create other applications from templates that you allow, manage those, and start or see others that you name (`grants`). It never gets access to Podman or to the settings of the NAS (#139).
 - The page **Changes** in Cockpit shows who changed the NAS, what, and when, with the Authentik user. It joins the actions of Cockpit, unlocks, commands of administrators, automatic updates and the events of Authentik. State bundles contain the log; `nas.auditLog.keepDays` (730) limits it (#336).
 - `nas-install-preset` installs Immich with its database, its storage and the sign-in of the NAS, Jellyfin with the films of the shares and the graphics card, and Home Assistant (#318). `--diff` shows how a newer preset differs from the installed copy.
 - The NAS announces the names in `.local` that applications use, so `https://immich.local/` works without a DNS server.

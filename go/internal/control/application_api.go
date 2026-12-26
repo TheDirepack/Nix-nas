@@ -17,8 +17,7 @@ import (
 )
 
 const (
-	// maxRequest holds the content of a few files of the template.
-	maxRequest = 1 << 20
+	maxRequest = 16 << 10
 	// maxRequests bounds the requests of one application at one time.
 	maxRequests = 4
 	// apiIdle ends the program after a time without a request. Its socket
@@ -70,7 +69,7 @@ func (caller Caller) Handler() http.Handler {
 			if invalid := (invalidRequest{}); errors.As(err, &invalid) {
 				reply(writer, http.StatusBadRequest, map[string]string{"error": invalid.Error()})
 			} else if err != nil {
-				log.Printf("%s %q: %v", request.Method, request.URL.Path, err)
+				log.Printf("%s %q: %q", request.Method, request.URL.Path, err.Error()) // #nosec G706 -- the quotes keep the text of the caller on one line
 				status, text := requestStatus(err)
 				reply(writer, status, map[string]string{"error": text})
 			} else {
@@ -99,7 +98,9 @@ func (caller Caller) Handler() http.Handler {
 		"POST /v1/applications/{id}/stop":    caller.Stop,
 		"POST /v1/applications/{id}/restart": caller.Restart,
 	} {
-		handle(pattern, func(ctx context.Context, request *http.Request) (any, error) { return work(ctx, request.PathValue("id")) })
+		handle(pattern, func(ctx context.Context, request *http.Request) (any, error) {
+			return work(ctx, request.PathValue("id"))
+		})
 	}
 	return mux
 }

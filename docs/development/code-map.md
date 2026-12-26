@@ -76,6 +76,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `firewallrule`, `routerule` | ports of the management plane, the networks beside the LAN, the addresses that count as local, and the order and guards of Caddy routes |
 | `claimrule`, `workloadrule` | paths, devices, networks, connections, host users, routes and units of applications |
 | `nativerule` | values and names in the configuration of systemd, Podman, Caddy, firewalld and Authentik |
+| `grantrule` | what an application may do with others: create from a template, manage its own, see or start one |
 | `applyrule` | which edit is accepted, which generation is published, kept or restored, when a change is rolled back, what that does to each unit, and that one file defines a unit |
 
 ## Managed Services V2
@@ -109,7 +110,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `guard` | Rollback of a change that is not confirmed in time |
 | `history`, `editor` | Git history of the desired state; edits with a revision |
 | `apply` | Compiles and publishes a generation |
-| `control` | Status and control of the applications, and the restore of their data |
+| `control` | Status and control of the applications, the restore of their data, and the requests that applications send (`application_api.go`) |
 
 An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 

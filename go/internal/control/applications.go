@@ -38,14 +38,13 @@ func refuse(reason error, format string, arguments ...any) error {
 }
 
 type createGrant struct {
-	Template     string   `json:"template"`
-	MaxInstances int      `json:"maxInstances"`
-	Files        []string `json:"files"`
+	Template     string
+	MaxInstances int
 }
 
 type useGrant struct {
-	Service string   `json:"service"`
-	Actions []string `json:"actions"`
+	Service string
+	Actions []string
 }
 
 // declared is the part of an application in the desired state that decides
@@ -66,7 +65,6 @@ type declared struct {
 type scene struct {
 	services map[string]declared
 	revision string
-	files    desiredstate.Files
 }
 
 func (caller Caller) scene() (scene, error) {
@@ -85,7 +83,7 @@ func (caller Caller) scene() (scene, error) {
 	if err != nil {
 		return scene{}, err
 	}
-	result := scene{revision: snapshot.Revision(), files: snapshot.Files}
+	result := scene{revision: snapshot.Revision()}
 	if err := json.Unmarshal(raw, &result.services); err != nil {
 		return scene{}, err
 	}
@@ -185,11 +183,10 @@ func (state scene) endpoints(caller, id string) []Endpoint {
 
 // Template is an application that the caller may copy.
 type Template struct {
-	ID           string   `json:"id"`
-	Title        string   `json:"title"`
-	MaxInstances int      `json:"maxInstances"`
-	Instances    int      `json:"instances"`
-	Files        []string `json:"files"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	MaxInstances int    `json:"maxInstances"`
+	Instances    int    `json:"instances"`
 }
 
 // Overview is everything that a caller may see.
@@ -208,7 +205,7 @@ func (caller Caller) List(ctx context.Context) (Overview, error) {
 	for _, grant := range state.services[caller.ID].Grants.Create {
 		grant, _ = state.grant(caller.ID, grant.Template)
 		result.Templates = append(result.Templates, Template{ID: grant.Template, Title: state.services[grant.Template].Name,
-			MaxInstances: grant.MaxInstances, Instances: state.created(caller.ID, grant.Template), Files: append([]string{}, grant.Files...)})
+			MaxInstances: grant.MaxInstances, Instances: state.created(caller.ID, grant.Template)})
 	}
 	var visible []string
 	for id := range state.services {
@@ -330,7 +327,15 @@ func (caller Caller) Create(ctx context.Context, request CreateRequest) (result 
 		mine := grantrule.Owns(caller.ID, existing.Creator) && existing.Template == request.Template
 		switch grantrule.Create(granted, taken, mine, state.claimed(id), state.created(caller.ID, request.Template), grant.MaxInstances) {
 		case grantrule.CreateNew:
-			instance := editor.Instance{ID: id, Creator: caller.ID, Template: request.Template, Settings: request.Settings, Files: grant.Files}
+			instance := &editor.Instance{ID: id, Creator: caller.ID, Template: request.Template, Settings: request.Settings}
+			if _, err := editor.Review(caller.Options, state.revision, instance.Instantiate); err != nil {
+				return refuse(ErrConflict, "%v", err)
+			}
+			for _, place := range instance.Storage {
+				if err := caller.restore.MakeSibling(ctx, place.Previous, place.Next); err != nil {
+					return fmt.Errorf("the storage of %s could not be made: %w", id, err)
+				}
+			}
 			if err := caller.save(ctx, state, instance.Instantiate); err != nil {
 				return err
 			}
@@ -369,34 +374,26 @@ func (caller Caller) settle(ctx context.Context) error {
 	return err
 }
 
-// save writes and applies a change. A change that cannot be applied is taken
-// back: left in the desired state, it would fail every later apply, also those
-// of other applications.
+// save writes and applies a change. The change is gone after a failed apply, so
+// it cannot make later ones fail, which belong to other applications.
 func (caller Caller) save(ctx context.Context, state scene, change editor.Change) error {
-	saved, err := editor.Save(caller.Options, state.revision, change)
+	result, err := editor.Save(caller.Options, state.revision, change)
+	if errors.As(err, new(editor.UncertainError)) {
+		return err
+	}
 	if err != nil {
-		if errors.As(err, new(editor.UncertainError)) {
-			return err
-		}
 		return refuse(ErrConflict, "%v", err)
 	}
-	if _, err = caller.complete(ctx, map[string]any{}, false); err == nil {
-		return nil
+	if _, err := caller.complete(ctx, result, false); err != nil {
+		return caller.awaitReturn(ctx, err)
 	}
-	_, undo := editor.Save(caller.Options, editor.String(saved["revision"], ""), func(desiredstate.Snapshot) (desiredstate.Files, error) {
-		return state.files, nil
-	})
-	if undo == nil {
-		_, undo = caller.complete(ctx, map[string]any{}, false)
-	}
-	return errors.Join(err, undo)
+	return nil
 }
 
 // Update changes the settings of an application that the caller owns.
 func (caller Caller) Update(ctx context.Context, id string, settings editor.Settings) (Application, error) {
 	return caller.manage(ctx, "update", grantrule.Update, id, func(state scene) error {
-		grant, _ := state.grant(caller.ID, state.services[id].Template)
-		return caller.save(ctx, state, editor.EditInstance(id, settings, grant.Files, nil))
+		return caller.save(ctx, state, editor.EditInstance(id, settings, nil))
 	})
 }
 
@@ -429,7 +426,7 @@ func (caller Caller) Start(ctx context.Context, id string) (Application, error) 
 			if !grantrule.Owns(caller.ID, service.Creator) {
 				return refuse(ErrConflict, "an administrator turned %s off", id)
 			}
-			if err := caller.save(ctx, state, editor.EditInstance(id, editor.Settings{}, nil, &enabled)); err != nil {
+			if err := caller.save(ctx, state, editor.EditInstance(id, editor.Settings{}, &enabled)); err != nil {
 				return err
 			}
 		}
@@ -442,7 +439,7 @@ func (caller Caller) Start(ctx context.Context, id string) (Application, error) 
 func (caller Caller) Stop(ctx context.Context, id string) (Application, error) {
 	return caller.manage(ctx, "stop", grantrule.Stop, id, func(state scene) error {
 		enabled := false
-		return caller.save(ctx, state, editor.EditInstance(id, editor.Settings{}, nil, &enabled))
+		return caller.save(ctx, state, editor.EditInstance(id, editor.Settings{}, &enabled))
 	})
 }
 
