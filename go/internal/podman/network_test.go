@@ -123,7 +123,7 @@ func decoded[T any](t *testing.T, raw string) (value T) {
 
 func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
 	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{
-		"app":{"isolated":true,"host":"nas.test:8443","target":"web"},"unit":{}}}}`)
+		"app":{"container":true,"isolated":true,"host":"nas.test:8443","target":"web"},"unit":{}}}}`)
 	lines, err := signInLines(network, "app", "web")
 	if err != nil || !slices.Contains(lines, "AddHost=nas.test:"+appmodel.SignInAddress) {
 		t.Errorf("signInLines = %q, %v", lines, err)

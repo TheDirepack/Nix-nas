@@ -199,13 +199,16 @@ func signInLines(network appmodel.Network, id, container string) ([]string, erro
 	if !needed {
 		return nil, nil
 	}
+	lines := []string{"Volume=" + appmodel.CABundle + ":" + appmodel.ContainerCABundle + ":ro"}
+	if !signIn.Isolated {
+		return lines, nil
+	}
 	host, _, err := signIn.Address()
 	if err != nil {
 		return nil, fmt.Errorf("the sign-in of %q: %w", id, err)
 	}
 	// The hosts file of the NAS can lead its own name to a loopback address.
-	return []string{"Network=" + appmodel.SignInUnit, "PodmanArgs=--hosts-file=none", "AddHost=" + host + ":" + appmodel.SignInAddress,
-		"Volume=" + appmodel.CABundle + ":" + appmodel.ContainerCABundle + ":ro"}, nil
+	return append(lines, "Network="+appmodel.SignInUnit, "PodmanArgs=--hosts-file=none", "AddHost="+host+":"+appmodel.SignInAddress), nil
 }
 
 // startRequirements returns the [Unit] lines that keep a container from

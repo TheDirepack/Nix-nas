@@ -205,12 +205,14 @@ func registerListener(claims []workloadrule.PortClaim, listener object, service,
 	case workloadrule.ListenerReserved:
 		return nil, policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
 	}
-	if lastDoor := firewallrule.SignInDoor(); protocol == "tcp" && first <= lastDoor && PublicationPort <= last {
+	lastDoor := firewallrule.SignInDoor()
+	if protocol == "tcp" && first <= lastDoor && PublicationPort <= last {
 		return nil, policyError("listener-reserved", location+".exposure", fmt.Sprintf("Caddy uses the TCP ports %d to %d", PublicationPort, lastDoor))
 	}
 	// On the host network targetPort becomes a firewalld forward to a host
 	// port; in an isolated network it is the container's own port.
-	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
+	if target := portNumber(listener["targetPort"]); hostNetwork && (firewallrule.ClaimsManagement(target, target, protocol) ||
+		protocol == "tcp" && PublicationPort <= target && target <= lastDoor) {
 		return nil, policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
 	}
 	bound := first

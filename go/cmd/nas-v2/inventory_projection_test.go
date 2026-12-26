@@ -55,7 +55,7 @@ func writeProjectionFixture(t *testing.T, root, name, value string) string {
 
 func TestPlatformInventoryCLI(t *testing.T) {
 	root := t.TempDir()
-	base := writeProjectionFixture(t, root, "base.json", `{"schemaVersion":1,"capabilities":{"gpu-nvidia":true,"gpu-nvidia-cdi":true,"gpu-amd":true}}`)
+	base := writeProjectionFixture(t, root, "base.json", `{"schemaVersion":1,"publicHost":"nas.test:8443","capabilities":{"gpu-nvidia":true,"gpu-nvidia-cdi":true,"gpu-amd":true}}`)
 	output := filepath.Join(root, "inventory.json")
 	const uuid = "GPU-12345678-abcd-1234-abcd-123456789012"
 	const metadata = "Device Minor: 3\nGPU UUID: " + uuid + "\n"
@@ -69,6 +69,9 @@ func TestPlatformInventoryCLI(t *testing.T) {
 	var inventory platform.Inventory
 	if err := statefile.ReadDescriptor(output, &inventory); err != nil {
 		t.Fatal(err)
+	}
+	if inventory.PublicHost != "nas.test:8443" {
+		t.Errorf("the public name of the NAS is lost: %q", inventory.PublicHost)
 	}
 	gpu := inventory.Accelerators["NVIDIA"]
 	if gpu == nil || len(gpu.Selectors) != 2 || gpu.Selectors[1].Value != appspec.NVIDIASelectorPrefix+uuid || len(gpu.Selectors[0].Values) != 2 || len(inventory.Accelerators["AMD"].Selectors) != 1 {

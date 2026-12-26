@@ -74,17 +74,6 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), vpnPolicy(sshPorts, door)), "nas-lan", managed); err != nil {
 		t.Fatalf("SSH on a network that allows it was refused: %v", err)
 	}
-	signIn := func(forwards ...[3]string) policyObject {
-		policy := projectedPolicy(signInPolicy, "DROP", -50, objectName("z", signInKey), firewallrule.HostZone)
-		policy.ForwardPorts = append(policy.ForwardPorts, forwards...)
-		return policy
-	}
-	signInDoor := [3]string{"443", "tcp", "1016"}
-	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), signIn(signInDoor)), "nas-lan", nil); err != nil {
-		t.Fatalf("the way of containers to Authentik was refused: %v", err)
-	}
-	signInAndMore := signIn(signInDoor)
-	signInAndMore.Ports = [][2]string{{"8080", "tcp"}}
 	vpnHTTPS := vpnListener
 	vpnHTTPS.Ports = [][2]string{{"443", "tcp"}}
 	for name, tc := range map[string]struct {
@@ -93,13 +82,11 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 		want     string
 		networks map[string]firewallrule.Network
 	}{
-		"sign-in that leads to Caddy's pages": {"nas-lan", []policyObject{managementPolicy("nas-lan"), signIn([3]string{"443", "tcp", "443"})}, "door of the sign-in", nil},
-		"sign-in with another port":           {"nas-lan", []policyObject{managementPolicy("nas-lan"), signInAndMore}, "door of the sign-in", nil},
-		"SSH that the network forbids":        {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(sshPorts, nil)}, "do not allow", vpn},
-		"door of another network":             {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, [][3]string{{"443", "tcp", "1003"}})}, "the door", vpn},
-		"network the appliance lacks":         {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, door)}, "management policy", nil},
-		"listener of an absent network":       {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnListener}, "zone of a network", nil},
-		"listener on 443 of a network":        {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnHTTPS}, "management port", vpn},
+		"SSH that the network forbids":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(sshPorts, nil)}, "do not allow", vpn},
+		"door of another network":       {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, [][3]string{{"443", "tcp", "1003"}})}, "the door", vpn},
+		"network the appliance lacks":   {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnPolicy(nil, door)}, "management policy", nil},
+		"listener of an absent network": {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnListener}, "zone of a network", nil},
+		"listener on 443 of a network":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), vpnHTTPS}, "management port", vpn},
 		"network in the zone of the LAN": {"nas-lan", []policyObject{managementPolicy("nas-lan")}, "zone of its own",
 			map[string]firewallrule.Network{"vpn": {Zone: "nas-lan", ID: 2}}},
 		"management from public":      {"nas-lan", []policyObject{managementPolicy("public")}, "configured LAN zone", nil},

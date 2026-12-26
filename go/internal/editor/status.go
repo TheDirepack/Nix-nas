@@ -136,22 +136,33 @@ func nativeOwnerUnit(id string, runtime, workload Object) string {
 	}
 }
 
-// withoutDerived drops what the compiler changes in a service: it replaces the
-// GPU requests by the devices of this appliance, and adds the credential of a sign-in.
-func withoutDerived(service Object) Object {
+// withoutSignIn drops the credential that the compiler adds for a sign-in. No
+// other credential has a dot in its ID.
+func withoutSignIn(service Object) Object {
+	credentials := statusList(service["credentials"])
+	if credentials == nil {
+		return service
+	}
+	result := maps.Clone(service)
+	result["credentials"] = slices.DeleteFunc(slices.Clone(credentials), func(attachment any) bool {
+		return strings.Contains(String(statusMap(attachment)["credential"], ""), ".")
+	})
+	return result
+}
+
+// withoutDevices drops the GPU requests, which the compiler replaces by the
+// devices of this appliance.
+func withoutDevices(service Object) Object {
 	result := maps.Clone(service)
 	if resources := maps.Clone(statusMap(service["resources"])); resources != nil {
 		delete(resources, "accelerators")
 		result["resources"] = resources
 	}
-	if service["identity"] != nil {
-		delete(result, "credentials")
-	}
 	return result
 }
 
 func serviceStatusUnits(id string, desired, active, metadata Object) []Object {
-	if active == nil || !subsetEqual(active, withoutDerived(desired)) || metadata == nil {
+	if active == nil || !subsetEqual(withoutSignIn(active), withoutDevices(desired)) || metadata == nil {
 		return nil
 	}
 	runtime, workload := statusMap(active["runtime"]), statusMap(active["workload"])

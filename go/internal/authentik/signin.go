@@ -70,9 +70,8 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory, publicHost, aut
 		}
 		variables := signIn.Environment
 		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=%s\n", variables.Issuer, issuer, variables.ClientID, signIn.Name, variables.ClientSecret, clientSecret(key, signIn.Name))
-		if signIn.Isolated {
-			// The programs of an image agree on no single name for this file.
-			for _, name := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"} {
+		if signIn.Container {
+			for _, name := range appmodel.CAVariables {
 				text += name + "=" + appmodel.ContainerCABundle + "\n"
 			}
 		}

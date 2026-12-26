@@ -2153,9 +2153,11 @@ jq '.services["vm-sign-in"] = {"name": "VM sign-in", "workload": {"kind": "daemo
   /tmp/nas-v2-link-before.json >/tmp/nas-v2-sign-in.json
 link_document /tmp/nas-v2-sign-in.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with a sign-in was refused"; }
 wait_active nas-v2-vm-sign-in.service
-wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+podman exec systemd-nas-v2-vm-sign-in /bin/sh -c 'test -s "$SSL_CERT_FILE"' ||
+  fail "a container does not get the certificate authority of the NAS"
 sign_in_value() { podman exec systemd-nas-v2-vm-sign-in /bin/sh -c "printf %s \"\$$1\""; }
 sign_in_address="$(podman exec systemd-nas-v2-vm-sign-in /bin/cat /etc/hosts | awk -v name="${PUBLIC_HOST%%:*}" '$2 == name { print $1; exit }')"
+[[ -n "$sign_in_address" ]] || fail "a container does not know the address of the NAS"
 sign_in_network() { nsenter --net --target "$(podman inspect --format '{{.State.Pid}}' systemd-nas-v2-vm-sign-in)" "$@"; }
 sign_in_get() {
   sign_in_network curl --silent --max-time 15 --cacert /run/nas-caddy-ca/ca-bundle.crt --connect-to "::$sign_in_address:" "$@"

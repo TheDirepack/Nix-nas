@@ -31,6 +31,10 @@ const (
 	ContainerCABundle = "/etc/nas-ca-bundle.crt"
 )
 
+// CAVariables lead the programs of a container to the authorities. The images
+// agree on no single name.
+var CAVariables = []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
+
 // SignInDirectory holds the key of the application sign-ins and what is derived
 // from it. It belongs to the secrets that a lock removes.
 const SignInDirectory = "/run/nas-secret-runtime/live/sign-in"
@@ -42,6 +46,9 @@ type SignIn struct {
 	// File receives the variables that Environment names.
 	File      string           `json:"file"`
 	Callbacks []SignInCallback `json:"callbacks"`
+	// Container is set for an application that does not see the files of the NAS,
+	// and so needs its certificate authority.
+	Container bool `json:"container,omitempty"`
 	// Isolated is set for a container with a network of its own. It reaches
 	// Authentik over the sign-in network, under the public name in Host.
 	Isolated bool   `json:"isolated,omitempty"`
@@ -74,8 +81,8 @@ func (signIn SignIn) Address() (host, port string, err error) {
 	return host, port, nil
 }
 
-// ContainerSignIn returns the sign-in that a container needs the network for.
+// ContainerSignIn returns the sign-in of a container.
 func (effective Network) ContainerSignIn(id, container string) (SignIn, bool) {
 	signIn, found := effective.Derived.SignIns[id]
-	return signIn, found && signIn.Isolated && signIn.Target == container
+	return signIn, found && signIn.Container && signIn.Target == container
 }

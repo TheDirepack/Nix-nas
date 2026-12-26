@@ -3,6 +3,7 @@ package appspec
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -32,11 +33,11 @@ func validateIdentity(location string, service, profiles object) error {
 		return policyError("compose-target", location+".target", "the sign-in of a Compose application requires a target service")
 	}
 	variables := identity["environment"].(object)
-	var names []string
+	names := slices.Clone(appmodel.CAVariables)
 	for _, field := range slices.Sorted(maps.Keys(variables)) {
 		name := variables[field].(string)
 		if claimrule.Contains(names, name) {
-			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own")
+			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own, and the NAS sets "+strings.Join(appmodel.CAVariables, ", ")+" itself")
 		}
 		names = append(names, name)
 	}
@@ -95,7 +96,8 @@ func deriveSignIns(effective, profiles object) map[string]appmodel.SignIn {
 		if !declared || !valid || service["enabled"] == false {
 			continue
 		}
-		signIn := appmodel.SignIn{Name: name, Isolated: servicePolicy(service, profiles)["mode"] == "isolated"}
+		runtime, _ := service["runtime"].(object)["type"].(string)
+		signIn := appmodel.SignIn{Name: name, Container: runtime != "systemd", Isolated: servicePolicy(service, profiles)["mode"] == "isolated"}
 		signIn.Target, _ = identity["target"].(string)
 		variables := identity["environment"].(object)
 		signIn.Environment.Issuer = variables["issuer"].(string)
@@ -104,8 +106,9 @@ func deriveSignIns(effective, profiles object) map[string]appmodel.SignIn {
 		for _, path := range stringItems(identity, "callbackPaths") {
 			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, path)...)
 		}
-		// Only a changed unit restarts, so other variables need another file.
-		digest := sha256.Sum256([]byte(signIn.Environment.Issuer + "\n" + signIn.Environment.ClientID + "\n" + signIn.Environment.ClientSecret))
+		// Only a changed unit restarts, and a rollback starts the old unit with
+		// the old file, so other contents need another file.
+		digest := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%t", signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret, signIn.Container))
 		signIn.File = filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
 		signIns[id] = signIn
 

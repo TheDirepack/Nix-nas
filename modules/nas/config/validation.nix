@@ -151,6 +151,11 @@ in
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
       }
       {
+        assertion = !cfg.observability.ntfy.enable
+          || cfg.observability.ntfy.publicPort < 1000 || cfg.observability.ntfy.publicPort > nasInternal.signInDoor;
+        message = "nas.observability.ntfy.publicPort may not be one of Caddy's own ports, 1000 to ${toString nasInternal.signInDoor}.";
+      }
+      {
         assertion = overlays == { } || (cfg.networking.enable && cfg.networking.firewall.enable);
         message = "nas.networking.overlays needs nas.networking.firewall.enable, which keeps the applications apart from these networks.";
       }

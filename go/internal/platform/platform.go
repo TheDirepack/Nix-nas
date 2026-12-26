@@ -100,6 +100,7 @@ func LoadBase(path string) (Inventory, error) {
 		SchemaVersion int                             `json:"schemaVersion"`
 		Capabilities  map[string]*bool                `json:"capabilities"`
 		Networks      map[string]firewallrule.Network `json:"networks"`
+		PublicHost    string                          `json:"publicHost"`
 	}
 	if err := statefile.ReadDescriptor(path, &raw); err != nil {
 		return Inventory{}, err
@@ -107,7 +108,7 @@ func LoadBase(path string) (Inventory, error) {
 	if raw.SchemaVersion != 1 || raw.Capabilities == nil {
 		return Inventory{}, errors.New("base platform inventory must be a schemaVersion 1 object with capabilities")
 	}
-	base := Inventory{SchemaVersion: 1, Capabilities: make(map[string]bool), Networks: raw.Networks}
+	base := Inventory{SchemaVersion: 1, Capabilities: make(map[string]bool), Networks: raw.Networks, PublicHost: raw.PublicHost}
 	for key, value := range raw.Capabilities {
 		if value == nil {
 			return Inventory{}, errors.New("base platform inventory capabilities must be boolean")

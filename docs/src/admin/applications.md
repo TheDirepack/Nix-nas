@@ -84,7 +84,9 @@ There are two ways:
 
 A Compose application also needs `target`, the name of the service that gets the variables. A virtual machine, a session and an application in a VLAN cannot use the block.
 
-A container needs no network setting for this, also with `outboundDefault: deny`. The name of the NAS then leads to Authentik only: the application cannot open other pages of the NAS under it. The certificate of the NAS is trusted through the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`. If the log of the application complains about the certificate, it reads none of them. Give it the file `/etc/nas-ca-bundle.crt` in the way that its documentation describes.
+A container needs no network setting for this, also with `outboundDefault: deny`. The name of the NAS then leads to Authentik only: the application cannot open other pages of the NAS under it. In a container, the certificate of the NAS is trusted through the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`. If the log of the application complains about the certificate, it reads none of them. Give it the file `/etc/nas-ca-bundle.crt` in the way that its documentation describes.
+
+An application must be able to start while Authentik does not answer yet. The NAS creates the entry in Authentik only after the application is ready. If the program ends without it, the change is undone.
 
 ## Before you save
 

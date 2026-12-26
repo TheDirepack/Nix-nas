@@ -61,8 +61,8 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Errorf("the file of the application is not private: %v", err)
 	}
 
-	// A container with a network of its own also gets the authority of the NAS.
-	signIn.Isolated = true
+	// A container also gets the authority of the NAS.
+	signIn.Container = true
 	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
 		t.Fatal(err)
 	}

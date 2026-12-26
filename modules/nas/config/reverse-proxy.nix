@@ -123,9 +123,16 @@ in
         logFormat = null;
         extraConfig = ''
           tls internal
+          import nas_site_policy
           header -Server
+          request_header -Remote-*
+          request_header -X-Authentik-*
           ${caddyLog}
-          @signIn path ${cfg.identity.authentikPath}application/o/*
+          @signIn {
+            path ${cfg.identity.authentikPath}application/o/*
+            # Caddy matches the cleaned path, but Authentik gets the original one.
+            not vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//
+          }
           handle @signIn {
             ${authentikProxy ""}
           }

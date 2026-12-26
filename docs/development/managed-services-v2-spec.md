@@ -719,7 +719,7 @@ identity:
 - the client secret, HMAC-SHA-256 of `application-sign-in-key` over the name of the provider;
 - the file `sign-in/<service>.<hash>.env` in the secret tree under `/run`, attached to the service as an environment file. It is written before a generation is published. An older file stays until the NAS is locked, because a rollback needs it.
 
-Refused are virtual machines (`sign-in-runtime`), sessions, VLANs and `network.mode: none` (`sign-in-network`), and two values with the same variable (`sign-in-environment`). A Compose service names its container in `target`.
+Refused are virtual machines (`sign-in-runtime`), sessions, VLANs and `network.mode: none` (`sign-in-network`), and two values with the same variable or with one of the variables for the certificate authority (`sign-in-environment`). A Compose service names its container in `target`.
 
 An isolated container cannot reach the site of the NAS, so the one that signs
 users in joins a second network, `nas-v2.sign-in`:
@@ -732,8 +732,9 @@ users in joins a second network, `nas-v2.sign-in`:
   Caddy serves only `application/o/` of Authentik on this port.
 - The name of its bridge starts with `nv2i`, so the table `nas-connections` of
   section 11.1 drops every frame between two of its containers.
-- The container gets `/run/nas-caddy-ca/ca-bundle.crt` as
-  `/etc/nas-ca-bundle.crt`, and four common variables name it.
+
+Every container that signs users in gets `/run/nas-caddy-ca/ca-bundle.crt` as
+`/etc/nas-ca-bundle.crt`, and four common variables name it.
 
 The compiler gets the public name from the platform inventory (`publicHost`).
 
