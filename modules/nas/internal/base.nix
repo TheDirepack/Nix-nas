@@ -146,7 +146,7 @@ let
     authentikPort
     cockpitPort
   ]
-  ++ lib.optional (authentikOutpostPort != authentikPort) authentikOutpostPort
+  ++ [ authentikOutpostPort ]
   ++ lib.optional cfg.syncthing.enable syncthingGuiPort
   ++ lib.optional cfg.vaultwarden.enable vaultwardenPort
   ++ managementPorts;

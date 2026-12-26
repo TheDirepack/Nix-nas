@@ -58,9 +58,8 @@ in
         message = "nas.trustedInterfaces must contain real non-loopback interface names.";
       }
       {
-        assertion = cfg.identity.authentikOutpostPort < 1024
-          && (cfg.identity.authentikOutpostPort < 1000 || cfg.identity.authentikOutpostPort > nasInternal.signInDoor);
-        message = "nas.identity.authentikOutpostPort must be below 1024 and not one of Caddy's own ports, 1000 to ${toString nasInternal.signInDoor}, so an unprivileged local process cannot bind it and answer Caddy's forward-auth requests.";
+        assertion = cfg.identity.authentikOutpostPort < 1024;
+        message = "nas.identity.authentikOutpostPort must be below 1024 so an unprivileged local process cannot bind it and answer Caddy's forward-auth requests.";
       }
       {
         assertion = !cfg.tftp.enable || cfg.tftp.internalPort >= 1024;
@@ -152,9 +151,12 @@ in
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
       }
       {
-        assertion = !cfg.observability.ntfy.enable
-          || cfg.observability.ntfy.publicPort < 1000 || cfg.observability.ntfy.publicPort > nasInternal.signInDoor;
-        message = "nas.observability.ntfy.publicPort may not be one of Caddy's own ports, 1000 to ${toString nasInternal.signInDoor}.";
+        assertion = lib.all (port: port < 1000 || port > nasInternal.signInDoor) (loopbackServicePorts
+          ++ config.services.openssh.ports
+          ++ lib.optional cfg.observability.ntfy.enable cfg.observability.ntfy.publicPort
+          ++ lib.optional cfg.power.ups.enable cfg.power.ups.web.upsdPort
+          ++ lib.optionals cfg.tftp.enable [ cfg.tftp.port cfg.tftp.internalPort ]);
+        message = "Caddy uses the ports 1000 to ${toString nasInternal.signInDoor}; no other service of the NAS may have one of them.";
       }
       {
         assertion = overlays == { } || (cfg.networking.enable && cfg.networking.firewall.enable);

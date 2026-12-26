@@ -164,6 +164,15 @@ func (project ComposeProject) container(name string) (string, error) {
 		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
 		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
 	}
+	if signIn, _ := project.Network.ContainerSignIn(project.ID, name); signIn.Isolated {
+		if host, _, err := signIn.Address(); err == nil {
+			for name := range source.ExtraHosts {
+				if strings.EqualFold(name, host) {
+					return "", fmt.Errorf("extra_hosts of the source names %s: remove it, because the NAS leads this name to Authentik for the sign-in", host)
+				}
+			}
+		}
+	}
 	unit := slices.Concat([]string{"Description=Container " + name + " of Managed Services V2 application " + project.ID,
 		"PartOf=" + project.Owner}, project.State.UnitLines)
 	for _, target := range slices.Sorted(maps.Keys(source.DependsOn)) {

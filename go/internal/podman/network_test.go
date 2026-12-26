@@ -133,6 +133,10 @@ func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
 			t.Errorf("%v joins the network of the sign-in: %q, %v", other, lines, err)
 		}
 	}
+	_, err = projectComposeSource(t, "services: {web: {image: web, extra_hosts: [\"NAS.test:10.0.0.1\"]}}", func(project *ComposeProject) {
+		project.Network.Derived = network.Derived
+	})
+	requireRefusal(t, err, "extra_hosts of the source names nas.test")
 	signIn := network.Derived.SignIns["app"]
 	signIn.Host = ""
 	network.Derived.SignIns["app"] = signIn

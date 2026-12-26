@@ -30,7 +30,7 @@ func (projection *Projection) addInterfaces(id string) error {
 // No service ID starts with a colon.
 const signInKey = ":sign-in"
 
-var signInPolicy = objectName("h", signInKey)
+var signInPolicy, signInZone = objectName("h", signInKey), objectName("z", signInKey)
 
 // addSignIn leads the public port of the NAS to the door of the sign-in for the
 // containers on the sign-in network, and closes everything else to them. The
@@ -51,16 +51,15 @@ func (projection *Projection) addSignIn(effective appmodel.Network) error {
 	if port == "" {
 		return nil
 	}
-	zone := objectName("z", signInKey)
-	if err := projection.addZone(owner, zone, appmodel.SignInBridge); err != nil {
+	if err := projection.addZone(owner, signInZone, appmodel.SignInBridge); err != nil {
 		return err
 	}
-	host := projectedPolicy(signInPolicy, "DROP", -50, zone, firewallrule.HostZone)
+	host := projectedPolicy(signInPolicy, "DROP", -50, signInZone, firewallrule.HostZone)
 	host.ForwardPorts = [][3]string{{port, "tcp", strconv.Itoa(firewallrule.SignInDoor())}}
 	if err := projection.addPolicy(owner, host); err != nil {
 		return err
 	}
-	return projection.addPolicy(owner, outboundPolicy(objectName("w", signInKey), zone, nil, firewallrule.Reach(false, false)))
+	return projection.addPolicy(owner, outboundPolicy(objectName("w", signInKey), signInZone, nil, firewallrule.Reach(false, false)))
 }
 
 func nftSet(name, kind string, elements []string) string {

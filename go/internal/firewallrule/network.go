@@ -55,16 +55,17 @@ func Door(id int) (res int) { return 1000 + id }
 func SignInDoor() (res int) { return 1000 + MaxNetworkID + 1 }
 
 // AdmitSignIn checks the policy of the network on which containers reach
-// Authentik: it leads one port to the door of the sign-in and opens nothing else.
+// Authentik, whose zone is zone: it leads one port to the door of the sign-in and opens
+// nothing else.
 //
 // @ requires acc(forwards, 1/2) && acc(toHost, 1/2)
 // @ ensures acc(forwards, 1/2) && acc(toHost, 1/2)
-// @ ensures err == nil ==> p.Target == "DROP" && p.Priority > AdminPriority && p.Egress == HostZone && V2ZoneSpec(p.Ingress)
+// @ ensures err == nil ==> p.Target == "DROP" && p.Priority > AdminPriority && p.Egress == HostZone && p.Ingress == zone && V2ZoneSpec(zone)
 // @ ensures err == nil ==> len(forwards) == 1 && forwards[0].First == forwards[0].Last && forwards[0].Protocol == "tcp"
 // @ ensures err == nil ==> len(toHost) == 1 && toHost[0] == doorPort(MaxNetworkID+1)
 // @ decreases
-func AdmitSignIn(p Policy, forwards, toHost []Port) (err error) {
-	if p.Target != "DROP" || p.Priority <= AdminPriority || p.Egress != HostZone || !V2Zone(p.Ingress) {
+func AdmitSignIn(p Policy, zone string, forwards, toHost []Port) (err error) {
+	if p.Target != "DROP" || p.Priority <= AdminPriority || p.Egress != HostZone || p.Ingress != zone || !V2Zone(zone) {
 		return errors.New("the policy of the sign-in must drop what it does not list on its way into the host")
 	}
 	door := SignInDoor()
