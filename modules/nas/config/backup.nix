@@ -99,6 +99,8 @@ let
         ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null -cmd ".timeout 10000" \
           -- "$source" ".backup $name"
         chmod 0600 "$name"
+      else
+        echo "$source does not exist, so the backup has no copy of it." >&2
       fi
     done
     echo "SQLite copies" > .complete

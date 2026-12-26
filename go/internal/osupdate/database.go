@@ -10,6 +10,7 @@ import (
 const (
 	database         = "authentik"
 	restoredDatabase = "authentik_restored"
+	failedDatabase   = "authentik_failed"
 	migrationsQuery  = "SELECT md5(string_agg(app || '.' || name, ',' ORDER BY app, name)) FROM django_migrations"
 )
 
@@ -69,11 +70,16 @@ func (t *transaction) restoreDatabase() error {
 	defer dump.Close()
 	for _, command := range [][]string{
 		{"dropdb", "--if-exists", restoredDatabase},
+		{"dropdb", "--if-exists", failedDatabase},
 		// PostgreSQL does not copy template1 after a change of glibc.
 		{"createdb", "--template", "template0", "--owner", database, restoredDatabase},
 		{"pg_restore", "--dbname", restoredDatabase, "--exit-on-error"},
-		{"psql", "-Xqv", "ON_ERROR_STOP=1", "-c", "DROP DATABASE IF EXISTS " + database + " WITH (FORCE)",
-			"-c", "ALTER DATABASE " + restoredDatabase + " RENAME TO " + database, "postgres"},
+		// Both names change in one transaction, so a power cut leaves one of the
+		// two databases in use.
+		{"psql", "-Xqv", "ON_ERROR_STOP=1",
+			"-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "'",
+			"-c", "BEGIN; ALTER DATABASE " + database + " RENAME TO " + failedDatabase + "; ALTER DATABASE " +
+				restoredDatabase + " RENAME TO " + database + "; COMMIT", "postgres"},
 	} {
 		cmd := t.command(t.ctx, "runuser", postgres(command[0], command[1:]...)...)
 		if command[0] == "pg_restore" {
@@ -82,6 +88,9 @@ func (t *transaction) restoreDatabase() error {
 		if err := t.finish(cmd, cmd.Run()); err != nil {
 			return err
 		}
+	}
+	if err := t.updater.run("runuser", postgres("dropdb", "--force", failedDatabase)...); err != nil {
+		t.warn("The database %s of the new version could not be removed: %v", failedDatabase, err)
 	}
 	return nil
 }

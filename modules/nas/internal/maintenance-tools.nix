@@ -217,7 +217,9 @@ CURL_CONFIG
       flake=$source
       # The checkout can hold an update that was only fetched, or rolled back.
       revision=$(/run/current-system/sw/bin/nixos-version --configuration-revision 2>/dev/null) || revision=""
-      if [[ -n "$revision" ]] && top=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null); then
+      if top=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null); then
+        [[ -n "$revision" ]] \
+          || { echo "The running system does not say which version of $source it is. Run nas-update --apply first." >&2; exit 1; }
         git -C "$source" cat-file -e "$revision^{commit}" \
           || { echo "$source does not hold the running version $revision. Apply an update with nas-update first." >&2; exit 1; }
         directory=$(git -C "$source" rev-parse --show-prefix)

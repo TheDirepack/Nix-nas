@@ -321,7 +321,7 @@ func TestRollbackRestoresAMigratedDatabase(t *testing.T) {
 	}
 	h.hook("runuser", `case "$*" in *pg_restore*) exit 3 ;; esac`)
 	h.ended(h.apply(), exitRollbackFailed, "manual-recovery-required", "Authentik database restore failed")
-	if strings.Contains(h.log()[len(log):], "DROP DATABASE") {
+	if strings.Contains(h.log()[len(log):], "RENAME TO") {
 		t.Error("dropped the database without a complete copy")
 	}
 }

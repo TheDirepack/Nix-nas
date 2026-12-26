@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -22,6 +23,14 @@ func (u *updater) questionPath() string { return filepath.Join(u.runtime, "quest
 func (u *updater) answerPath() string   { return filepath.Join(u.runtime, "keep") }
 
 func (u *updater) question() (asked question, err error) {
+	// An update that was killed leaves its question behind.
+	operations, err := oplock.OperationState()
+	if err != nil {
+		return asked, err
+	}
+	if !Running(operations) {
+		return asked, errors.New("no update runs")
+	}
 	raw, err := os.ReadFile(u.questionPath())
 	if err == nil {
 		err = json.Unmarshal(raw, &asked)

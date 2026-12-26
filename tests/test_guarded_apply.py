@@ -3,6 +3,7 @@ from __future__ import annotations
 import pathlib
 import fcntl
 import json
+import os
 import re
 import select
 import shlex
@@ -78,7 +79,7 @@ class GuardedApplyTests(unittest.TestCase):
                     f"import json,pathlib,sys;pathlib.Path({str(captured)!r}).write_text(json.dumps(sys.argv[1:]))"
                 )
                 observer.chmod(0o700)
-                script = match.group(1)
+                script = match.group(1).replace("''${", "$" + "{")
                 values = {
                     "${lib.escapeShellArg guardCurrentFile}": shlex.quote(str(marker)),
                     "${lib.escapeShellArg budgetFile}": shlex.quote(str(packet)),
@@ -100,13 +101,21 @@ class GuardedApplyTests(unittest.TestCase):
                     values[f"${{pkgs.{package}}}/bin/{tool}"] = shlex.quote(shutil.which(tool) or tool)
                 for key, value in values.items():
                     script = script.replace(key, value)
-                self.assertNotIn("${", script)
+                self.assertNotRegex(script, r"\$\{(?!MONITOR_INVOCATION_ID)")
                 subprocess.run(["bash", "-c", script], check=True, timeout=5)
                 arguments = json.loads(captured.read_text())
                 self.assertEqual(arguments[arguments.index("--rollback-timeout") + 1], str(expected))
                 self.assertIn("fired", arguments)
                 self.assertIn("--recovery-hook", arguments)
                 self.assertTrue((root / "newer-edit").exists())
+                # A later apply has armed its own guard before this hook runs.
+                captured.unlink()
+                late = {**os.environ, "MONITOR_INVOCATION_ID": "a" * 32}
+                subprocess.run(["bash", "-c", script], check=True, timeout=5, env=late)
+                self.assertFalse(captured.exists())
+                marker.write_text("nas-v2-apply-rollback-" + "a" * 12)
+                subprocess.run(["bash", "-c", script], check=True, timeout=5, env=late)
+                self.assertTrue(captured.exists())
 
     def test_only_the_recovery_hook_claims_without_an_armed_record(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

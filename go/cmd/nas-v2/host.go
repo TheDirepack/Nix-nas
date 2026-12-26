@@ -26,6 +26,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func runPlatformProbe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -149,6 +150,7 @@ func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	path := flags.String("effective", "", "path to the compiled effective state")
 	binary := flags.String("nmstatectl", "nmstatectl", "nmstatectl executable")
 	parent := flags.String("vlan-parent", "", "host VLAN interface")
+	manifest := flags.String("manifest", "", "systemd manifest that names the applications that were left out")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -156,11 +158,18 @@ func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 	if *path == "" || *binary == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 nmstate-reconcile --effective FILE [--nmstatectl FILE] [--vlan-parent NAME]")
+		fmt.Fprintln(stderr, "usage: nas-v2 nmstate-reconcile --effective FILE [--manifest FILE] [--nmstatectl FILE] [--vlan-parent NAME]")
 		return 2
 	}
 	var effective nmstate.State
 	err := statefile.ReadDescriptor(*path, &effective)
+	if err == nil && *manifest != "" {
+		var projected unitplan.Manifest
+		err = statefile.ReadDescriptor(*manifest, &projected)
+		for id := range projected.Skipped {
+			delete(effective.Services, id)
+		}
+	}
 	if err == nil {
 		var result map[string]any
 		result, err = nmstate.Reconcile(ctx, effective, *parent, *binary)

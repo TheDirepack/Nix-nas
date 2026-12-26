@@ -188,6 +188,20 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
         self.assertFalse(any("reload" in call for call in harness.calls()))
 
+    def test_caddy_does_not_wait_for_applications_that_can_need_it(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        harness.publish_generated_revision()
+        harness.run(setup_complete=True, unlocked=True)
+        systemctl = harness.root / "bin/systemctl"
+        systemctl.write_text(
+            systemctl.read_text(encoding="utf-8").replace("is-active) exit 0", "is-active) exit 3"),
+            encoding="utf-8",
+        )
+        completed = harness.run(setup_complete=True, unlocked=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
+        self.assertFalse(any("start" in call.split()[:2] for call in harness.calls()))
+
     def test_failed_locked_reload_stops_caddy(self) -> None:
         harness = self.harness(reload_status=1)
         completed = harness.run(setup_complete=True, unlocked=False)

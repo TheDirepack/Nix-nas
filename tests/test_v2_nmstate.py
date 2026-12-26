@@ -80,7 +80,7 @@ class V2NmstateTests(unittest.TestCase):
         self.nmstatectl.write_text(f"#!{sys.executable}\n" + FAKE_NMSTATECTL, encoding="utf-8")
         self.nmstatectl.chmod(0o755)
 
-    def run_reconcile(self, parent: str | None = "enp1s0"):
+    def run_reconcile(self, parent: str | None = "enp1s0", *extra: str):
         args: list[str | pathlib.Path] = [
             binary("nas-v2"),
             "nmstate-reconcile",
@@ -88,6 +88,7 @@ class V2NmstateTests(unittest.TestCase):
             self.input,
             "--nmstatectl",
             self.nmstatectl,
+            *extra,
         ]
         if parent is not None:
             args.extend(["--vlan-parent", parent])
@@ -111,15 +112,20 @@ class V2NmstateTests(unittest.TestCase):
         self.assertFalse(vlan["ipv6"]["auto-dns"])
         self.assertEqual(self.trace.read_text().splitlines(), ["show --json", "apply -", "show --json"])
 
-    def test_unsafe_vlan_parent_fails_before_native_command(self) -> None:
-        result = self.run_reconcile("--unsafe-interface")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("safe interface", result.stderr)
-        self.assertFalse(self.trace.exists())
+    def test_missing_or_unsafe_vlan_parent_fails_before_native_command(self) -> None:
+        for parent, message in ((None, "applicationVlanParent"), ("--unsafe-interface", "safe interface")):
+            with self.subTest(parent=parent):
+                result = self.run_reconcile(parent)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.trace.exists())
 
-    def test_an_application_without_a_vlan_parent_is_left_out(self) -> None:
-        result = self.run_reconcile(None)
+    def test_an_application_that_is_left_out_gets_no_vlan(self) -> None:
+        manifest = self.show.with_name("manifest.json")
+        manifest.write_text(json.dumps({"skipped": {"demo": "its GPU is missing"}}), encoding="utf-8")
+        result = self.run_reconcile(None, "--manifest", str(manifest))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["desiredInterfaces"], [])
 
     def test_removes_only_owned_objects_with_vrf_first(self) -> None:
         self.show.write_text(

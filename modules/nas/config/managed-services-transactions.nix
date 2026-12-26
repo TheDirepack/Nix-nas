@@ -42,6 +42,8 @@ let
     "nmstate-reconcile"
     "--effective"
     effectivePath
+    "--manifest"
+    systemdManifestPath
     "--nmstatectl"
     "${pkgs.nmstate}/bin/nmstatectl"
   ] ++ lib.optionals (cfg.networking.applicationVlanParent != null) [
@@ -163,14 +165,20 @@ let
   rollbackWithGuard = pkgs.writeShellScript "nas-v2-rollback-with-guard" ''
     set -euo pipefail
     guard_file=${lib.escapeShellArg guardCurrentFile}
+    guard_unit=""
+    if [ -r "$guard_file" ]; then
+      guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"
+    fi
+    # systemd names the run that failed. If the file is gone or belongs to a
+    # later run, the timer has already rolled that one back.
+    if [ -n "''${MONITOR_INVOCATION_ID:-}" ] && [ "$guard_unit" != "nas-v2-apply-rollback-''${MONITOR_INVOCATION_ID:0:12}" ]; then
+      echo "The rollback of this apply has already run." >&2
+      exit 0
+    fi
     # The apply has failed, so one that is queued or runs now is for a newer
     # edit. The rollback stops it.
     if [ -n "$(${pkgs.systemd}/bin/systemctl show --property=Job --value nas-managed-services-reconcile.service)" ]; then
       ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
-    fi
-    guard_unit=""
-    if [ -r "$guard_file" ]; then
-      guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"
     fi
     if [ -n "$guard_unit" ]; then
       recovery_timeout=600
@@ -409,7 +417,8 @@ in
       # the rollback cannot bring their members back. A path unit does not notice
       # that a link to a directory is replaced. This job waits for the end of the
       # apply.
-      ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-authentik-reconcile.service
+      ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-authentik-reconcile.service \
+        || echo "Authentik was not told about this apply." >&2
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
