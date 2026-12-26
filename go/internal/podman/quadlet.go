@@ -218,6 +218,9 @@ func startRequirements(state QuadletInput, network appmodel.Network, id, contain
 	if _, needed := network.ContainerSignIn(id, container); needed {
 		lines = append(lines, "Wants="+appmodel.CABundleUnit, "After=caddy.service "+appmodel.CABundleUnit, "AssertFileNotEmpty="+appmodel.CABundle)
 	}
+	if network.Services[id].Grants.Any() {
+		lines = append(lines, "Wants="+appmodel.GrantSocket(id), "After="+appmodel.GrantSocket(id))
+	}
 	for _, attachment := range service.Credentials {
 		line, err := unittext.RequireCredential(state.Credentials[attachment.Credential].Path)
 		if err != nil {
@@ -339,8 +342,8 @@ func quadletAcceleratorLines(resources appmodel.Resources) ([]string, error) {
 }
 
 // quadletNetworkLines joins a container to the network of its application, to
-// the one on which it offers interfaces, and to that of each application that
-// it calls.
+// the one on which it offers interfaces, to that of each application that it
+// calls, and to those that it shares with its creator and with its creations.
 func quadletNetworkLines(id, container, reference string, service appmodel.NetworkService, policy appmodel.NetworkPolicy) ([]string, error) {
 	isolated := policy.EffectiveMode() == "isolated"
 	if service.Connected() && !isolated {
@@ -352,16 +355,22 @@ func quadletNetworkLines(id, container, reference string, service appmodel.Netwo
 		reference += ":alias=" + container
 	}
 	lines := []string{"Network=" + reference}
-	join := func(target string, options ...string) {
-		options = append([]string{"host_interface_name=" + appmodel.Endpoint(target, id, container)}, options...)
-		lines = append(lines, "Network="+appmodel.InterfaceNetwork(target)+".network:"+strings.Join(options, ","))
+	join := func(network, key string, options ...string) {
+		options = append([]string{"host_interface_name=" + appmodel.Endpoint(key, id, container)}, options...)
+		lines = append(lines, "Network="+network+".network:"+strings.Join(options, ","))
 	}
 	if len(service.Interfaces) != 0 {
 		var aliases []string
 		for _, name := range slices.Sorted(maps.Keys(service.Interfaces)) {
 			aliases = append(aliases, "alias="+appmodel.InterfaceHost(id, name))
 		}
-		join(id, aliases...)
+		join(appmodel.InterfaceNetwork(id), id, aliases...)
+		if service.Creator != "" {
+			join(appmodel.CreationNetwork(service.Creator), appmodel.CreationKey(service.Creator), aliases...)
+		}
+	}
+	if service.Creates() {
+		join(appmodel.CreationNetwork(id), appmodel.CreationKey(id))
 	}
 	var targets []string
 	for _, connection := range service.Connections {
@@ -369,7 +378,7 @@ func quadletNetworkLines(id, container, reference string, service appmodel.Netwo
 	}
 	slices.Sort(targets)
 	for _, target := range slices.Compact(targets) {
-		join(target)
+		join(appmodel.InterfaceNetwork(target), target)
 	}
 	return lines, nil
 }
@@ -417,6 +426,9 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id, contai
 	accelerators, err := quadletAcceleratorLines(service.Resources)
 	if err != nil {
 		return nil, err
+	}
+	if networkService.Grants.Any() {
+		networks = append(networks, "Volume="+appmodel.GrantDirectory(id)+":"+appmodel.GrantMount+":ro")
 	}
 	return slices.Concat(networks, signIn, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }

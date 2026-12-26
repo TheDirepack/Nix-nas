@@ -87,10 +87,10 @@ func podmanNetworkUnit(id, owner, name, vrf string, service appmodel.NetworkServ
 // target restarts, and it goes away with the last container. It names no DNS
 // server, because Podman would ask that one for the callers' other names too. The
 // dot in its name keeps it apart from the network of an application "ifc-...".
-func interfaceNetworkUnit(id string) string {
-	return fmt.Sprintf("[Unit]\nDescription=Managed Services V2 interfaces of %s\nStopWhenUnneeded=yes\n\n"+
+func interfaceNetworkUnit(id, description, name, bridge string) string {
+	return fmt.Sprintf("[Unit]\nDescription=Managed Services V2 %s %s\nStopWhenUnneeded=yes\n\n"+
 		"[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n",
-		id, "nas-v2.ifc-"+id, appmodel.InterfaceBridge(id))
+		description, id, name, bridge)
 }
 
 // signInNetworkUnit has no DNS: containers know the one name from their hosts file.
@@ -145,9 +145,18 @@ func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit,
 		})
 		if len(service.Interfaces) != 0 {
 			networks = append(networks, NetworkUnit{
-				Reference: appmodel.InterfaceNetwork(id) + ".network", Owner: owner, Source: interfaceNetworkUnit(id),
+				Reference: appmodel.InterfaceNetwork(id) + ".network", Owner: owner, Source: interfaceNetworkUnit(id, "interfaces of", "nas-v2.ifc-"+id, appmodel.InterfaceBridge(id)),
 			})
 		}
+	}
+	bridged := func(service appmodel.NetworkService) bool {
+		return workloadrule.ManagedBridge(appmodel.Enabled(service.Managed), service.Runtime.Type)
+	}
+	for _, creator := range effective.CreationNetworks(bridged) {
+		networks = append(networks, NetworkUnit{
+			Reference: appmodel.CreationNetwork(creator) + ".network", Owner: "nas-protected-services.target",
+			Source: interfaceNetworkUnit(creator, "applications created by", "nas-v2.own-"+creator, appmodel.InterfaceBridge(appmodel.CreationKey(creator))),
+		})
 	}
 	for id, signIn := range effective.Derived.SignIns {
 		if !signIn.Isolated || !appmodel.Enabled(effective.Services[id].Enabled) {

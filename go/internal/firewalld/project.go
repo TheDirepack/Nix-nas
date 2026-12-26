@@ -352,6 +352,12 @@ func (projection *Projection) AddApplications(effective appmodel.Network, lanZon
 	if err := projection.addSignIn(effective); err != nil {
 		return err
 	}
+	enabled := func(service appmodel.NetworkService) bool { return appmodel.Enabled(service.Enabled) }
+	for _, creator := range effective.CreationNetworks(enabled) {
+		if err := projection.addInterfaces(creator, appmodel.CreationKey(creator)); err != nil {
+			return err
+		}
+	}
 	for _, id := range effective.ServiceIDs() {
 		service := effective.Services[id]
 		if !appmodel.Enabled(service.Enabled) {
@@ -367,7 +373,7 @@ func (projection *Projection) AddApplications(effective appmodel.Network, lanZon
 				return err
 			}
 			if len(service.Interfaces) != 0 {
-				if err := projection.addInterfaces(id); err != nil {
+				if err := projection.addInterfaces(id, id); err != nil {
 					return err
 				}
 			}
