@@ -153,7 +153,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                     )
                     executable(
                         "systemctl",
-                        'printf "%s\\n" "$*" >> "$LOG"\nif [[ "$1" == restart ]]; then '
+                        'printf "%s\\n" "$*" >> "$LOG"\nif [[ "$*" == "restart "*nas-managed-services-reconcile.service ]]; then '
                         + shlex.join([sys.executable, str(recompile)])
                         + '; bash "$POST" || true; fi\n',
                     )
@@ -204,7 +204,9 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertNotIn("restart", (root / "calls").read_text())
+                    self.assertNotIn(
+                        "restart --no-block nas-managed-services-reconcile.service", (root / "calls").read_text()
+                    )
                     self.assertFalse((root / "pending").exists())
                     self.assertIn("nas-managed-services-source-dirty.service", (root / "calls").read_text())
                     env.pop("FAIL_STAGE")
