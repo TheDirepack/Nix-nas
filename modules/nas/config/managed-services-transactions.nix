@@ -268,15 +268,19 @@ in
     # arrives from now on writes a new marker. A marker that outlived a failure
     # would start this unit again at once, until systemd gives up on the path.
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
+      # The rollback of a killed run needs what this script removes. It moves the
+      # link first and stops this run, which starts again afterwards.
+      for _ in {1..60}; do
+        [ -L ${lib.escapeShellArg appliedBeforeLink} ] && [ -e ${lib.escapeShellArg guardCurrentFile} ] || break
+        ${pkgs.coreutils}/bin/sleep 1
+      done
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath} ${lib.escapeShellArg budgetFile} \
         ${lib.escapeShellArg reconcilePendingPath}
       # Establish a real pre-mutation applied revision before the guard can
       # observe a first-boot failure. The apply repeats this check
       # under the authority lock before committing the desired revision.
       ${lib.escapeShellArgs historyArgs} bootstrap
-      # An older rollback target belongs to a run that already succeeded. The
-      # link and the revision go together: the rollback of a killed run can start
-      # at the same time, and must find both or neither.
+      # An older rollback target belongs to a run that already succeeded.
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
       ${guardUnitShell}
