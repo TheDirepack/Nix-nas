@@ -27,8 +27,15 @@ const installedApps = "/var/lib/nas-control/apps"
 // project it. Real systemd, Quadlet and Caddy validators are used when installed.
 func referenceAppliance(t *testing.T) (apply.Apply, map[string]any) {
 	t.Helper()
+	return projectedAppliance(t, func(_, root string) error { return os.CopyFS(root, os.DirFS(applianceFixture)) })
+}
+
+// projectedAppliance does the same with the files that install writes: the
+// desired state at desired, and the sources of the applications below root/apps.
+func projectedAppliance(t *testing.T, install func(desired, root string) error) (apply.Apply, map[string]any) {
+	t.Helper()
 	root, desired, schema, _ := applyCLIFixture(t)
-	if err := os.CopyFS(root, os.DirFS(applianceFixture)); err != nil {
+	if err := install(desired, root); err != nil {
 		t.Fatal(err)
 	}
 	apps := filepath.Join(root, "apps")

@@ -124,6 +124,13 @@
       ]
     },
     {
+      "id": "presets",
+      "label": "Application presets",
+      "ordinaryWaits": 7,
+      "fixedSeconds": 2700,
+      "timeoutKeys": []
+    },
+    {
       "id": "observability",
       "label": "Observability and notifications",
       "ordinaryWaits": 8,

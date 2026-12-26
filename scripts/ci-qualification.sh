@@ -31,7 +31,7 @@ case "$section" in
       ./scripts/preflight.sh
     nix_check bats bats tests/bats
     nix_check shellcheck shellcheck -x \
-      scripts/*.sh scripts/lib/*.sh tests/vm/*.sh
+      scripts/*.sh scripts/lib/*.sh presets/*.sh tests/vm/*.sh
     nix_check actionlint actionlint
     ;;
   code)
