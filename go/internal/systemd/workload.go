@@ -22,6 +22,7 @@ type Schedule struct {
 
 type Runtime struct {
 	Type, Unit, Image, Source string
+	Images                    map[string]string
 	appmodel.PythonRuntime
 }
 

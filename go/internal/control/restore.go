@@ -11,10 +11,14 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 )
 
-// DataArguments reports whether the arguments of review-data and restore-data
-// are complete. The other commands need no more than their count.
-func DataArguments(args []string) bool {
+// OptionArguments checks the arguments of the commands that need more than their
+// count.
+func OptionArguments(args []string) bool {
 	switch args[0] {
+	case "check-updates":
+		return len(args) == 1 || args[1] == "--automatic"
+	case "update-application":
+		return len(args) == 2 || args[2] == "--major"
 	case "review-data":
 		return len(args) != 2
 	case "restore-data":
@@ -101,7 +105,7 @@ func (control Control) replaceData(ctx context.Context, resources map[string]any
 	if err != nil {
 		return nil, err
 	}
-	result, err := editor.MoveStorage(control.Options, id, comparison.Current, place)
+	result, err := editor.Rewrite(control.Options, "", nil, map[string]editor.Move{id: {Previous: comparison.Current, Next: place}})
 	if err != nil {
 		if !errors.As(err, new(editor.UncertainError)) {
 			err = errors.Join(err, control.restore.Discard(ctx, place))

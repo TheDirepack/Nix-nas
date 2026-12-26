@@ -26,6 +26,7 @@
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
 | `/run/nas-old-versions/http.sock` | Socket of the page with previous versions, for Caddy | Runtime only |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
+| `/var/lib/nas-updates` | The last answer of the image registries, and for each updated application the places of its data before and after | Not needed |
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
 | `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled |

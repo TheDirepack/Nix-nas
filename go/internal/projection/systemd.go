@@ -192,7 +192,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 }
 
 func (projector *systemdProjector) composeFiles(id, owner string, service systemd.Service) error {
-	model, err := appsource.ReadCompose(projector.options.AppRoot, id, service.Runtime.Source)
+	model, err := appsource.ReadCompose(projector.options.AppRoot, id, service.Runtime.Source, service.Runtime.Images)
 	if err != nil {
 		return err
 	}

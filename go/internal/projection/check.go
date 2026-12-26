@@ -57,6 +57,7 @@ func sourceFaults(effective map[string]any, appRoot string) (map[string]error, e
 			Enabled bool
 			Runtime struct {
 				Type, Source, Image string
+				Images              map[string]string
 				appmodel.PythonRuntime
 			}
 			Sandbox appmodel.Sandbox
@@ -85,7 +86,7 @@ func sourceFaults(effective map[string]any, appRoot string) (map[string]error, e
 				_, err = source.Containerfile(service.Runtime.Image, service.Runtime.PythonRuntime)
 			}
 		case "compose":
-			_, err = appsource.ReadCompose(appRoot, id, service.Runtime.Source)
+			_, err = appsource.ReadCompose(appRoot, id, service.Runtime.Source, service.Runtime.Images)
 		case "vm":
 			_, err = libvirt.Project(machines, id, appRoot)
 		}

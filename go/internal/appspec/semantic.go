@@ -188,7 +188,15 @@ func validateRuntime(id string, runtime object) error {
 	}
 	root := filepath.Join(AppRoot, id)
 	switch runtime["type"] {
-	case "vm", "quadlet", "compose":
+	case "compose":
+		images, _ := runtime["images"].(object)
+		for _, container := range slices.Sorted(maps.Keys(images)) {
+			if err := checkImage(object{"image": images[container]}, location+".images."+container); err != nil {
+				return err
+			}
+		}
+		return checkHostPath(root, runtime["source"].(string), location+".source")
+	case "vm", "quadlet":
 		return checkHostPath(root, runtime["source"].(string), location+".source")
 	case "python":
 		if script, ok := runtime["entrypoint"].(object)["script"].(string); ok && (!fs.ValidPath(script) || script == ".") {

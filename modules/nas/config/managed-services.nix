@@ -79,6 +79,8 @@ in
       "d ${zfsControlRoot}/apps 0750 root nas-operations -"
       "d /run/nas-control 0755 root root -"
       "d /run/nas-control/generations 0755 root root -"
+      # Caddy closes the routes of an application that has a file here.
+      "d /run/nas-control/held 0755 root root -"
       "d /run/containers 0755 root root -"
       "d /run/containers/systemd 0755 root root -"
     ];
@@ -213,6 +215,24 @@ in
           "${nasInternal.secretRoot}/sign-in"
           quadletRuntimePath
         ] ++ lib.optional firewalldEnabled "/var/lib/nas-firewall";
+      };
+    };
+
+    # It has no file system sandbox: the clone of a dataset would be mounted only
+    # inside of it.
+    systemd.services.nas-application-updates = {
+      description = "Look for newer images of the applications and install the automatic ones";
+      onFailure = nasInternal.failureAlert;
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "nas-managed-services-reconcile.service" ];
+      unitConfig.ConditionPathExists = [
+        "${nasInternal.secretRoot}/ready"
+        "/run/nas-control/applied/effective.json"
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasInternal.nasManagedServicesControl}/bin/nas-managed-services-control check-updates --automatic";
+        UMask = "0077";
       };
     };
 

@@ -99,6 +99,10 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 		}
 		return app.ReconcileFirstStart(note)
 	case modePayload:
+		if name == "services-update" {
+			change, err := cockpitapi.ServicesUpdate(p.service, p.mode)
+			return runServices(app, change, err)
+		}
 		change, err := cockpitapi.ServicesMode(p.service, p.mode)
 		return runServices(app, change, err)
 	case replacePayload:

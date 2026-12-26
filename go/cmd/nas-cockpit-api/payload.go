@@ -322,7 +322,7 @@ func admits(name string, request payload) bool {
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
 		(name == "source-control" || name == "update-control") ? typeOf(request) == type[operationPayload] && operationAllowed(name, request.(operationPayload).Operation) :
-		name == "services-set" ? typeOf(request) == type[modePayload] :
+		(name == "services-set" || name == "services-update") ? typeOf(request) == type[modePayload] :
 		(name == "services-replace" || name == "services-review") ? typeOf(request) == type[replacePayload] :
 		name == "services-remove" ? typeOf(request) == type[removePayload] :
 		name == "services-split" ? typeOf(request) == type[splitPayload] :
@@ -350,7 +350,7 @@ func parseRequest(name string, args []string, stdin io.Reader) (res payload, err
 		return parseReconcile(stdin)
 	case "source-control", "update-control":
 		return parseOperation(name, stdin)
-	case "services-set":
+	case "services-set", "services-update":
 		return parseServicesMode(stdin)
 	case "services-replace", "services-review":
 		return parseServicesReplace(stdin)

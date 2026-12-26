@@ -60,6 +60,11 @@ type routePlacement struct {
 
 const lanDoor = 443
 
+// HeldDirectory has a file with the name of each application that an update
+// prepares. Its users wait until the new version is proven, so nothing that they
+// enter is lost when the previous version returns.
+const HeldDirectory = "/run/nas-control/held"
+
 // doors lists the ports of Caddy that serve the networks of a route. A network
 // that the appliance no longer has serves nothing: the compiler lets such a
 // route through only after a boot, for an application that it leaves out.
@@ -282,6 +287,9 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 		out.WriteString("\n  }\n")
 	}
 	fmt.Fprintf(out, "  handle @%s {\n    route {\n", matcher)
+	held := placement.matcher("held")
+	fmt.Fprintf(out, "      @%s file {\n        root %s\n        try_files /%s\n      }\n", held, HeldDirectory, route.Service)
+	fmt.Fprintf(out, "      header @%s Retry-After 30\n      respond @%s \"This application is being updated. Try again in a few minutes.\" 503\n", held, held)
 	missingIdentity := placement.matcher("missing_identity")
 	missingCapability := placement.matcher("missing_capability")
 	for k := 0; k < routerule.Len(shape); k++ {

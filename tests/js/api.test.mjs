@@ -10,6 +10,7 @@ import {
   replaceManagedServicesJsonDocument,
   reviewManagedServicesDocument,
   setManagedServiceMode,
+  updateManagedService,
   splitManagedServices,
 } from "../../cockpit/src/api.js";
 
@@ -153,6 +154,24 @@ test("managed service mode validates identifiers and fixed modes before spawning
     () => setManagedServiceMode("grafana", "secret", spawn),
     /Invalid Managed Services/,
   );
+});
+
+test("an update names its application and its extent over stdin", async () => {
+  const sent = [];
+  const spawn = (command) => {
+    const process = Promise.resolve('{"ok":true}');
+    process.input = (value) => sent.push(command.join(" "), value);
+    return process;
+  };
+  await updateManagedService("photos", false, spawn);
+  await updateManagedService("photos", true, spawn);
+  assert.deepEqual(sent, [
+    "nas-cockpit-api services-update",
+    JSON.stringify({service: "photos", mode: "compatible"}),
+    "nas-cockpit-api services-update",
+    JSON.stringify({service: "photos", mode: "major"}),
+  ]);
+  assert.throws(() => updateManagedService("--major", false, spawn), /Invalid Managed Services/);
 });
 
 test("hostile structured values never become Cockpit command arguments", async () => {

@@ -58,6 +58,7 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		"action": jobActionPayload{"x;y"}, "first-start-job-status": jobPayload{"../etc"},
 		"first-start-reconcile": reconcilePayload{""},
 		"services-set":          modePayload{"demo", "maybe"}, "services-split": splitPayload{"stale"},
+		"services-update":  modePayload{"demo", "always"},
 		"services-replace": replacePayload{revision: strings.Repeat("a", 64), application: "../etc", content: "{}"},
 		"services-review":  replacePayload{revision: "stale", content: "{}"},
 		"disks-change":     disksPayload{`{"command":"destroy"}`},
