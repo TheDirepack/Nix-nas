@@ -326,6 +326,20 @@ func TestRollbackRestoresAMigratedDatabase(t *testing.T) {
 	}
 }
 
+func TestRollbackAfterTheCandidateBrokePostgreSQL(t *testing.T) {
+	for _, tables := range []string{"first", "second"} {
+		h := newHost(t)
+		h.hook("nixos-rebuild", `[ "$1" != test ] || echo `+tables+` > "$R/migrations"`)
+		h.hook("runuser", `[ "$(readlink "$R/current")" != "$R/store/new" ] || exit 2`)
+		h.hook("probe", "exit 5")
+		h.ended(h.apply(), 5, "cancelled", "rolled back")
+		h.runs(h.old, h.old)
+		if restored := strings.Contains(h.log(), "pg_restore"); restored != (tables == "second") {
+			t.Errorf("tables %s: restored is %t:\n%s", tables, restored, h.log())
+		}
+	}
+}
+
 func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	h := newHost(t)
 	h.write("units/"+protectedTarget, "inactive\n")
@@ -337,6 +351,9 @@ func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	if log := h.log(); strings.Contains(log, "nas-state") || strings.Contains(log, "restart") {
 		t.Errorf("touched a locked stack:\n%s", log)
 	}
+	h.hook("runuser", "exit 2")
+	h.hook("probe", ":")
+	h.ended(h.apply("--allow-inactive-protected-stack"), 0, "complete", "database cannot be copied")
 }
 
 func TestSnapshotsAreLimited(t *testing.T) {

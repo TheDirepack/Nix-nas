@@ -106,7 +106,8 @@ A failure in the first two steps changes nothing. A failure after that starts th
 The checkout in `/etc/nixos/nixos-nas` follows the main branch of the project, and
 your settings are in `/etc/nixos/machine`. Never edit the checkout: `--sync` only
 accepts a clean one that it can fast-forward. `sudo nas-rebuild switch` applies a
-change of your settings without an update.
+change of your settings and keeps the version that runs, also when the checkout
+already holds a newer one that was only fetched or that was rolled back.
 
 If the installer could not clone the project, `--sync` reports that it requires a
 Git checkout. Replace the files with a clone; your settings stay:

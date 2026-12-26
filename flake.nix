@@ -67,7 +67,11 @@
 
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
         inherit system specialArgs;
-        modules = commonModules ++ [ "${machine}/hardware-configuration.nix" ];
+        modules = commonModules ++ [
+          "${machine}/hardware-configuration.nix"
+          # nas-rebuild builds this revision again.
+          { system.configurationRevision = self.rev or null; }
+        ];
       };
 
       nixosConfigurations.installer = nixpkgs.lib.nixosSystem {

@@ -29,7 +29,8 @@ Options:
                 Do not prompt before activation.
   --allow-inactive-protected-stack
                 Permit --apply while KeePassXC-gated services are stopped.
-                Settings cannot be captured then, so a rollback leaves them as they are.
+                Settings cannot be captured then, and the Authentik database only
+                if PostgreSQL runs. A rollback leaves the others as they are.
   --allow-local-health-only
                 Advanced recovery override: persist after local-only health checks.
                 Without it, the probe of nas.update.externalProbeCommand or an

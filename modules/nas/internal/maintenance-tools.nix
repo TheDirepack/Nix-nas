@@ -148,7 +148,7 @@ CURL_CONFIG
     '';
   };
 
-  # Empty means unconfigured; nas-update then refuses persistent deployment.
+  # Empty means unconfigured; nas-update then asks an administrator.
   updateExternalProbeJson =
     lib.optionalString (cfg.update.externalProbeCommand != [ ]) (builtins.toJSON cfg.update.externalProbeCommand);
 
@@ -203,7 +203,8 @@ CURL_CONFIG
       usage='Usage: nas-rebuild ACTION [OPTIONS]
 
       Build the installed NAS configuration with the settings of this machine.
-      ACTION and OPTIONS are those of nixos-rebuild, for example switch or boot.'
+      ACTION and OPTIONS are those of nixos-rebuild, for example switch or boot.
+      The version of the NAS stays the one that runs; nas-update changes it.'
       case "''${1-}" in
         -h | --help) echo "$usage"; exit ;;
         "" | -*) echo "$usage" >&2; exit 2 ;;
@@ -212,7 +213,17 @@ CURL_CONFIG
       if [[ -e ${lib.escapeShellArg cfg.machineDir} ]]; then
         machine=(--override-input machine path:${lib.escapeShellArg cfg.machineDir})
       fi
-      exec nixos-rebuild "$@" --flake ${lib.escapeShellArg "${cfg.configurationDir}#nas"} "''${machine[@]}"
+      source=${lib.escapeShellArg cfg.configurationDir}
+      flake=$source
+      # The checkout can hold an update that was only fetched, or rolled back.
+      revision=$(/run/current-system/sw/bin/nixos-version --configuration-revision 2>/dev/null) || revision=""
+      if [[ -n "$revision" ]] && top=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null); then
+        git -C "$source" cat-file -e "$revision^{commit}" \
+          || { echo "$source does not hold the running version $revision. Apply an update with nas-update first." >&2; exit 1; }
+        directory=$(git -C "$source" rev-parse --show-prefix)
+        flake="git+file://$top?rev=$revision&shallow=1''${directory:+&dir=''${directory%/}}"
+      fi
+      exec nixos-rebuild "$@" --flake "$flake#nas" "''${machine[@]}"
     '';
   };
 in

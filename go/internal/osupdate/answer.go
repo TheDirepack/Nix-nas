@@ -55,21 +55,24 @@ func (u *updater) askAdministrator() error {
 		return err
 	}
 	defer os.Remove(u.questionPath())
-	u.say("The new system runs. Open Cockpit from another device and select \"Keep the new version\" on the Source & updates page, or run nas-update --keep over SSH. Without an answer by %s the previous system returns.",
+	u.say("The new system runs. Open Cockpit from another device and select \"Keep the new version\" on the Source & updates page, or run nas-update --keep over SSH. Without an answer by %s it counts as unreachable, and the update goes back to the previous system.",
 		asked.Until.Format("15:04:05"))
 	ctx, cancel := context.WithDeadline(u.ctx, asked.Until)
 	defer cancel()
-	for {
+	for over := false; ; {
 		if raw, err := os.ReadFile(u.answerPath()); err == nil && string(raw) == asked.Candidate {
 			u.kept = true
 			return nil
 		}
+		if u.ctx.Err() != nil {
+			return context.Cause(u.ctx)
+		}
+		if over {
+			return fmt.Errorf("Nobody confirmed within %s that the new system is reachable", u.answer)
+		}
 		select {
 		case <-ctx.Done():
-			if u.ctx.Err() != nil {
-				return context.Cause(u.ctx)
-			}
-			return fmt.Errorf("Nobody confirmed within %s that the new system is reachable", u.answer)
+			over = true
 		case <-time.After(u.poll):
 		}
 	}

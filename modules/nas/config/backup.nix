@@ -46,7 +46,10 @@ let
   monitoringArtifact = "${backupStage}/monitoring-databases";
   monitoringDatabases =
     lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) config.services.grafana.settings.database.path
-    ++ lib.optional cfg.observability.ntfy.enable config.services.ntfy-sh.settings.auth-file;
+    # systemd keeps the state of a dynamic user behind a link.
+    ++ lib.optional cfg.observability.ntfy.enable (
+      lib.replaceStrings [ "/var/lib/ntfy-sh/" ] [ "/var/lib/private/ntfy-sh/" ] config.services.ntfy-sh.settings.auth-file
+    );
   # Consistent copies of the appliance's own databases, made before each run.
   databaseDumps = [
     { unit = "nas-backup-authentik-dump.service"; artifact = authentikArtifact; }
@@ -82,7 +85,7 @@ let
   '';
 
   # A copy of a database file that is being written can be torn, so SQLite makes
-  # the copy. systemd keeps the state of some services behind a link.
+  # the copy. The folders belong to services, so root follows no link in the path.
   sqliteDump = artifact: sources: pkgs.writeShellScript "${baseNameOf artifact}-dump" ''
     set -euo pipefail
     artifact=${lib.escapeShellArg artifact}
@@ -94,7 +97,7 @@ let
       if [ -f "$source" ]; then
         name="$(basename -- "$source")"
         ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null \
-          -- "$(realpath -e -- "$(dirname -- "$source")")/$name" ".backup $name"
+          -- "$source" ".backup $name"
         chmod 0600 "$name"
       fi
     done
@@ -142,6 +145,7 @@ let
     # The recovery login of the documented installation.
     "/var/lib/nas/recovery-password-hash"
   ]
+  ++ lib.optional cfg.power.ups.enable cfg.power.ups.passwordFile
   ++ lib.optionals cfg.networking.enable [
     "/etc/NetworkManager/system-connections"
   ]

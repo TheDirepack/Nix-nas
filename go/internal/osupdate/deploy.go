@@ -150,6 +150,8 @@ func (u *updater) apply(from source) (deployed bool, err error) {
 			if err := u.externalProbe(true); err != nil {
 				return false, err
 			}
+			// The answer is about this system, not about the next candidate.
+			u.kept = false
 		}
 		if err := left.close(); err != nil {
 			return false, err
@@ -359,7 +361,10 @@ func (t *transaction) capture() error {
 	base := filepath.Join(t.stateRoot, fmt.Sprintf("pre-activation-%d-%s", time.Now().Unix(), hex.EncodeToString(identity[:6])))
 	t.say("Copying the Authentik database...")
 	if err := t.dumpDatabase(base + ".pgdump"); err != nil {
-		return err
+		if t.protected {
+			return err
+		}
+		t.warn("WARNING: the Authentik database cannot be copied. A rollback leaves it as it is: %v", err)
 	}
 	if !t.protected {
 		t.warn("WARNING: the NAS is locked, so its settings cannot be captured. A rollback leaves them as they are.")
@@ -454,12 +459,19 @@ func (t *transaction) reverse() (problems []string) {
 		try("nixos generation rollback failed",
 			t.updater.run("nix-env", "--profile", t.SystemProfile, "--switch-generation", generation))
 	}
+	// The previous Authentik starts with the activation, so its tables come
+	// first, unless the candidate broke PostgreSQL itself.
+	var broken error
 	if t.database != "" {
-		// The previous Authentik starts with the activation.
-		try("Authentik database restore failed", t.restoreDatabase())
+		if _, broken = t.migrations(); broken == nil {
+			try("Authentik database restore failed", t.restoreDatabase())
+		}
 	}
 	try("old generation activation failed",
 		t.updater.run(filepath.Join(t.previousSystem, "bin/switch-to-configuration"), "switch"))
+	if broken != nil {
+		try("Authentik database restore failed", t.restoreDatabase())
+	}
 	if resolve(t.SystemProfile) != t.previousProfile {
 		problems = append(problems, "persistent system profile was not restored to "+t.previousProfile)
 	}
