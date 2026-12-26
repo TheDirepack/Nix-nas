@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,8 @@ const (
 	oldDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	newDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	theApp    = "nas-v2-app.service"
+
+	installedApps = "/var/lib/nas-control/apps"
 )
 
 func fakeSystemctl(root string, args []string) error {
@@ -77,7 +80,11 @@ func fakeSystemctl(root string, args []string) error {
 	}
 	service := effective["services"].(map[string]any)["app"].(map[string]any)
 	place := effective["storageResources"].(map[string]any)["data"].(map[string]any)["path"].(string)
-	image := service["runtime"].(map[string]any)["image"].(string)
+	runtime := service["runtime"].(map[string]any)
+	image, single := runtime["image"].(string)
+	if !single {
+		image = fmt.Sprint(runtime["images"])
+	}
 	held, _ := filepath.Glob(at("held/*"))
 	log, err := os.OpenFile(at("log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -98,7 +105,9 @@ func fakeSystemctl(root string, args []string) error {
 	}
 	effective["provenance"] = map[string]any{"desiredSha256": revision}
 	raw, err := json.Marshal(effective)
-	return errors.Join(err, os.WriteFile(at("effective.json"), raw, 0o600), os.WriteFile(at("applied/effective.json"), raw, 0o600),
+	// The compiler admits only sources below the installed application root.
+	applied := bytes.ReplaceAll(raw, []byte(installedApps), []byte(at("apps")))
+	return errors.Join(err, os.WriteFile(at("effective.json"), raw, 0o600), os.WriteFile(at("applied/effective.json"), applied, 0o600),
 		os.WriteFile(at("applied/services.yaml"), spec, 0o600), os.WriteFile(unit(theApp), nil, 0o600))
 }
 
@@ -137,7 +146,7 @@ services:
 	fixture.write("tags", `"1.0.0","1.1.0","1.2.0-rc1","2.0.0","latest"`)
 	fixture.write("podman", `#!/bin/sh
 echo "$@" >> `+fixture.path("pulled")+`
-[ "$1" != image ] || echo '["registry.example/app@`+oldDigest+`"]'
+[ "$1" != image ] || echo '["registry.example/app@`+oldDigest+`","registry.example/worker@`+oldDigest+`"]'
 `)
 	fixture.write("skopeo", `#!/bin/sh
 case "$1 $3$2" in
@@ -160,8 +169,8 @@ esac
 
 func (fixture updateFixture) reconcile() {
 	fixture.t.Helper()
-	if err := exec.Command(fixture.control.Systemctl, "start", "--", "reconcile.service").Run(); err != nil { // #nosec G204 -- this test program
-		fixture.t.Fatal(err)
+	if output, err := exec.Command(fixture.control.Systemctl, "start", "--", "reconcile.service").CombinedOutput(); err != nil { // #nosec G204 -- this test program
+		fixture.t.Fatalf("%v: %s", err, output)
 	}
 }
 
@@ -288,6 +297,51 @@ func TestAnUpdateIsRefusedWhenItCannotReturn(t *testing.T) {
 	if len(fixture.copies()) != 0 {
 		t.Fatal("a refused update copied data")
 	}
+}
+
+// Every container of a Compose application is updated together. The file keeps
+// what the administrator wrote, and the desired state names the new images.
+func TestAComposeApplicationIsUpdatedAsOne(t *testing.T) {
+	fixture := newUpdateFixture(t, "registry.example/app:1.0.0")
+	fixture.control.appRoot = fixture.path("apps")
+	source := fixture.path("apps/app/compose.yaml")
+	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const file = `services:
+  web: {image: "registry.example/app:1.0.0"}
+  worker: {image: "registry.example/worker:1.0.0"}
+`
+	fixture.write("apps/app/compose.yaml", file)
+	desired := strings.NewReplacer(`{type: oci, image: "registry.example/app:1.0.0"}`, "{type: compose, source: "+installedApps+"/app/compose.yaml}",
+		"mountPath: ", "target: web, mountPath: ").Replace(fixture.desired())
+	fixture.write("services.yaml", desired)
+	fixture.reconcile()
+
+	answer, err := fixture.control.checkUpdates(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := answer["available"].(availability).Applications["app"]
+	if offer.Error != "" || offer.Refused != "" || len(offer.Images) != 2 || offer.Images[1].Next != "registry.example/worker:1.1.0@"+newDigest {
+		t.Fatalf("offer %+v", offer)
+	}
+	if result, err := fixture.control.updateApplication(t.Context(), "app", false); err != nil || result["updated"] != true {
+		t.Fatalf("%v, %v", result, err)
+	}
+	log, err := os.ReadFile(fixture.path("log"))
+	want := "map[web:registry.example/app:1.1.0@" + newDigest + " worker:registry.example/worker:1.1.0@" + newDigest + "] held=1\n"
+	if err != nil || !strings.HasSuffix(string(log), want) || len(fixture.copies()) != 1 {
+		t.Fatalf("applies:\n%s%v", log, err)
+	}
+	if raw, err := os.ReadFile(source); err != nil || string(raw) != file { // #nosec G304 -- a file of this test
+		t.Fatalf("the Compose file changed:\n%s%v", raw, err)
+	}
+
+	// Nothing could bring the contents of a named volume back.
+	fixture.write("apps/app/compose.yaml", strings.Replace(file, `worker:1.0.0"}`, `worker:1.0.0", volumes: ["cache:/cache"]}`, 1)+"volumes: {cache: {}}\n")
+	_, err = fixture.control.updateApplication(t.Context(), "app", false)
+	fixture.expect(err, "named volume")
 }
 
 func TestImageReferences(t *testing.T) {
