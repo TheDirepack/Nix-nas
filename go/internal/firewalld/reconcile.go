@@ -18,7 +18,9 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -360,9 +362,14 @@ func (host Host) replace(ctx context.Context, objects []nativeObject, names []st
 	if err := exchangeDirectories(staging, host.Config); err != nil {
 		return false, err
 	}
-	// firewall-cmd --permanent takes no lock of ours, so a rule can arrive
-	// between the read and the exchange.
-	previous, err := readFirewallTree(staging)
+	// From here on a failure needs the previous configuration back.
+	err = nascommon.FsyncDirectory(filepath.Dir(host.Config))
+	var previous firewallTree
+	if err == nil {
+		// firewall-cmd --permanent takes no lock of ours, so a rule can arrive
+		// between the read and the exchange.
+		previous, err = readFirewallTree(staging)
+	}
 	if err == nil && !maps.Equal(previous, current) {
 		err = errors.New("the firewalld configuration changed during the apply")
 	}
@@ -372,7 +379,8 @@ func (host Host) replace(ctx context.Context, objects []nativeObject, names []st
 	if err != nil {
 		return false, errors.Join(err, host.restore(ctx, staging))
 	}
-	return true, os.RemoveAll(staging)
+	// The next run finds what remains, and activates the configuration again.
+	return true, outcome.Committed("the firewall", os.RemoveAll(staging))
 }
 
 // restore also runs when the apply was cancelled, because firewalld must not
@@ -381,7 +389,10 @@ func (host Host) restore(ctx context.Context, previous string) error {
 	ctx = context.WithoutCancel(ctx)
 	err := exchangeDirectories(previous, host.Config)
 	if err == nil {
-		_, err = host.run(ctx, host.Client, "--reload")
+		// The old files are in place, so firewalld must read them whether or not
+		// they are on the disk yet.
+		_, reloaded := host.run(ctx, host.Client, "--reload")
+		err = errors.Join(nascommon.FsyncDirectory(filepath.Dir(host.Config)), reloaded)
 	}
 	if err != nil {
 		return fmt.Errorf("the previous firewall is not restored: %w", err)
@@ -422,6 +433,8 @@ func admitFirewall(objects []nativeObject, lan string, networks map[string]firew
 		var err error
 		if network, found := own[object.name]; found {
 			err = firewallrule.AdmitNetwork(object.policy, network, object.ports, object.forwards, object.toHost, object.richRules)
+		} else if object.name == signInPolicy {
+			err = firewallrule.AdmitSignIn(object.policy, signInZone, object.forwards, object.toHost)
 		} else {
 			err = firewallrule.AdmitOther(zones, object.policy, object.forwards, object.toHost)
 		}
@@ -446,8 +459,11 @@ func Reconcile(ctx context.Context, path, lan string, networks map[string]firewa
 		return nil, err
 	}
 	changed, err := host.replace(ctx, ordered, names)
-	if err != nil {
+	result := map[string]any{"ok": true, "changed": changed, "objects": names, "runtimeVerified": true}
+	if outcome.IsCommitted(err) {
+		result["warning"] = err.Error()
+	} else if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "changed": changed, "objects": names, "runtimeVerified": true}, nil
+	return result, nil
 }

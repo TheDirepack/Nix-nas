@@ -148,7 +148,7 @@ func TestGenerationSelectionBoundaries(t *testing.T) {
 func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
 	root := t.TempDir()
 	generations := filepath.Join(root, "generations")
-	for _, letter := range []string{"a", "b", "c", "d"} {
+	for _, letter := range []string{"a", "b", "c", "d", "e"} {
 		if err := os.MkdirAll(filepath.Join(generations, strings.Repeat(letter, 40)), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -163,6 +163,10 @@ func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(generations, applied), filepath.Join(root, AppliedLink)); err != nil {
+		t.Fatal(err)
+	}
+	settled := strings.Repeat("e", 40)
+	if err := os.Symlink(filepath.Join(generations, settled), filepath.Join(root, SettledLink)); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := Prune(generations, current, 1)

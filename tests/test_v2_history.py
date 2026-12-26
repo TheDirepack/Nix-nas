@@ -325,6 +325,21 @@ class V2HistoryTests(unittest.TestCase):
             self.assertEqual(authority.read_bytes(), original)
             self.assertEqual(authority.stat().st_mode & 0o777, 0o640)
 
+    def test_newer_edit_does_not_keep_a_failed_revision_applied(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
+            paths: dict[str, Any] = {"authority": authority, "repository": root / "history.git"}
+            working = history.ensure_bootstrap_applied(**paths)["applied"]
+            authority.write_text("schemaVersion: 3\nservices:\n  failed: {}\n", encoding="utf-8")
+            failed = history.record_desired(**paths)["head"]
+            history.mark_applied(commit=failed, **paths)
+            authority.write_text("schemaVersion: 3\nservices:\n  newer: {}\n", encoding="utf-8")
+
+            self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["superseded"])
+            self.assertEqual(_read_ref(paths["repository"], APPLIED_REF), working)
+            self.assertIsNone(_read_ref(paths["repository"], PREVIOUS_APPLIED_REF))
+
     def test_restore_does_not_overwrite_newer_uncompiled_edit(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
@@ -411,6 +426,9 @@ class V2HistoryTests(unittest.TestCase):
             self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["retry"])
             again = history.history_status(**paths)["desired"]
             self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
+            # The same files are no better after they counted as applied.
+            history.mark_applied(commit=again, **paths)
+            self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
 
     def test_restore_requires_last_applied_revision(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -479,7 +497,6 @@ class V2SplitHistoryTests(unittest.TestCase):
         self.write(photos="two", music="one")
         failed = str(self.run_history("record")["head"])
         self.write(photos="two", music="newer")
-        self.assertNotEqual(self.command("matches", "--commit", failed).returncode, 0)
         self.assertTrue(self.run_history("restore-applied", "--failed-commit", failed)["superseded"])
         self.assertEqual(self.content(), {"photos": "# two", "music": "# newer"})
 
@@ -490,7 +507,7 @@ class V2SplitHistoryTests(unittest.TestCase):
         recorded = history.record_desired(authority=former, repository=repository)
         former.rename(self.authority)
         self.assertFalse(self.run_history("record")["changed"])
-        self.assertTrue(self.run_history("matches", "--commit", recorded["head"])["ok"])
+        self.assertEqual(self.run_history("status")["desired"], recorded["head"])
 
 
 if __name__ == "__main__":

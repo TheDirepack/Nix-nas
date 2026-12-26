@@ -2,6 +2,7 @@ package podman
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,4 +119,39 @@ func decoded[T any](t *testing.T, raw string) (value T) {
 		t.Fatal(raw, err)
 	}
 	return value
+}
+
+func TestOnlyARunningSignInNeedsTheFirewall(t *testing.T) {
+	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{"app":{"isolated":true}}}}`)
+	if _, err := ProjectNetworks(network, false); err == nil {
+		t.Error("the sign-in network exists without a firewall")
+	}
+	network.Services["app"] = appmodel.NetworkService{Enabled: new(bool), Runtime: network.Services["app"].Runtime}
+	if units, err := ProjectNetworks(network, false); err != nil || len(units) != 0 {
+		t.Errorf("an application that is left out: %v, %v", units, err)
+	}
+}
+
+func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
+	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{
+		"app":{"container":true,"isolated":true,"host":"nas.test:8443","target":"web"},"unit":{}}}}`)
+	lines, err := signInLines(network, "app", "web")
+	if err != nil || !slices.Contains(lines, "AddHost=nas.test:"+appmodel.SignInAddress) {
+		t.Errorf("signInLines = %q, %v", lines, err)
+	}
+	for _, other := range [][2]string{{"app", "db"}, {"unit", ""}, {"absent", ""}} {
+		if lines, err := signInLines(network, other[0], other[1]); err != nil || lines != nil {
+			t.Errorf("%v joins the network of the sign-in: %q, %v", other, lines, err)
+		}
+	}
+	_, err = projectComposeSource(t, "services: {web: {image: web, extra_hosts: [\"db;NAS.test:10.0.0.1\"]}}", func(project *ComposeProject) {
+		project.Network.Derived = network.Derived
+	})
+	requireRefusal(t, err, "extra_hosts of the source names nas.test")
+	signIn := network.Derived.SignIns["app"]
+	signIn.Host = ""
+	network.Derived.SignIns["app"] = signIn
+	if _, err := signInLines(network, "app", "web"); err == nil {
+		t.Error("a container starts without the name of the NAS")
+	}
 }

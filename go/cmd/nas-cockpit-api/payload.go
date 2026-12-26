@@ -317,7 +317,7 @@ ghost
 pure
 decreases
 func admits(name string, request payload) bool {
-	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks") ? typeOf(request) == type[emptyPayload] :
+	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks" || name == "database-copy" || name == "ca-certificate" || name == "update-keep") ? typeOf(request) == type[emptyPayload] :
 		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :

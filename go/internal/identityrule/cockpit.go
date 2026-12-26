@@ -94,35 +94,29 @@ func Account(answered bool, found int, sameUser bool) (res CockpitVerdict) {
 }
 
 // Sessions compares the browser sessions of a sign-in with the current ones.
-// present says that a session still exists, and ended that its time was over. A
-// session that went before its time was signed out. Authentik does not say which
-// session carries the sign-in, so every sign-out of the user counts.
+// present says that a session still runs. Authentik does not say which session
+// carries the sign-in, so the first one that ends, by a sign-out or because its
+// time is over, counts.
 //
-// @ requires len(present) == len(ended)
 // @ preserves forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j], 1/2)
-// @ preserves forall j int :: { &ended[j] } 0 <= j && j < len(ended) ==> acc(&ended[j], 1/2)
 // @ ensures res == CockpitAdmin || res == CockpitRefused
-// @ ensures res == CockpitAdmin ==> 0 <= live && live < len(present) && present[live]
-// @ ensures res == CockpitAdmin ==> forall j int :: { present[j] } 0 <= j && j < len(present) ==> present[j] || ended[j]
+// @ ensures res == CockpitAdmin ==> len(present) > 0
+// @ ensures res == CockpitAdmin ==> forall j int :: { present[j] } 0 <= j && j < len(present) ==> present[j]
 // @ decreases
-func Sessions(present, ended []bool) (res CockpitVerdict /*@, ghost live int @*/) {
-	res = CockpitRefused
-	// @ invariant 0 <= i && i <= len(present) && len(present) == len(ended)
+func Sessions(present []bool) (res CockpitVerdict) {
+	// @ invariant 0 <= i && i <= len(present)
 	// @ invariant forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j], 1/2)
-	// @ invariant forall j int :: { &ended[j] } 0 <= j && j < len(ended) ==> acc(&ended[j], 1/2)
-	// @ invariant res == CockpitAdmin || res == CockpitRefused
-	// @ invariant res == CockpitAdmin ==> 0 <= live && live < i && present[live]
-	// @ invariant forall j int :: { present[j] } 0 <= j && j < i ==> present[j] || ended[j]
+	// @ invariant forall j int :: { present[j] } 0 <= j && j < i ==> present[j]
 	// @ decreases len(present) - i
 	for i := 0; i < len(present); i++ {
-		if present[i] {
-			res = CockpitAdmin
-			// @ live = i
-		} else if !ended[i] {
-			return CockpitRefused /*@, 0 @*/
+		if !present[i] {
+			return CockpitRefused
 		}
 	}
-	return res /*@, live @*/
+	if len(present) == 0 {
+		return CockpitRefused
+	}
+	return CockpitAdmin
 }
 
 // DecideCockpit says whether a sign-in may use Cockpit after a check. open says that it

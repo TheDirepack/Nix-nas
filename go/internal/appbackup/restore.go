@@ -82,12 +82,20 @@ type Comparison struct {
 	match   restorerule.Match
 }
 
-const restoredMark = ".restored-"
+// A restored copy has the name of its original, the mark and the time.
+const (
+	restoredMark = ".restored-"
+	restoredTime = "20060102T150405Z"
+)
 
 // original is the name before an earlier restore marked it.
 func original(name string) string {
-	if i := strings.LastIndex(name, restoredMark); i > 0 && !strings.Contains(name[i:], "/") {
-		return name[:i]
+	if i := strings.LastIndex(name, restoredMark); i > 0 {
+		// Parse also takes a fraction of a second, which no restore writes.
+		mark := name[i+len(restoredMark):]
+		if at, err := time.Parse(restoredTime, mark); err == nil && at.Format(restoredTime) == mark {
+			return name[:i]
+		}
 	}
 	return name
 }
@@ -313,6 +321,10 @@ func (restore Restore) Last(desired func(id string) string) (*Outcome, error) {
 		outcome.InUse = "previous"
 		outcome.Message = fmt.Sprintf("The last restore of %s did not take effect: the application uses the previous data in %s",
 			record.Resource, record.Previous.Path)
+		if record.Complete {
+			outcome.Message = fmt.Sprintf("The application uses the previous data of %s in %s; the restored data stays in %s until you remove it",
+				record.Resource, record.Previous.Path, record.Restored.Path)
+		}
 	case restorerule.DataRestored:
 		outcome.InUse = "restored"
 		outcome.Message = fmt.Sprintf("The application uses the restored data of %s in %s; the previous data stays in %s until you remove it",
@@ -329,7 +341,7 @@ func (restore Restore) Last(desired func(id string) string) (*Outcome, error) {
 	return outcome, nil
 }
 
-// Settle finishes the last restore: it removes a copy that nothing uses. It
+// Settle finishes the last restore: it removes a copy that was never completed. It
 // refuses a new restore while the running state is behind the desired one.
 func (restore Restore) Settle(ctx context.Context, desired func(id string) string) (*Outcome, error) {
 	outcome, err := restore.Last(desired)
@@ -403,7 +415,7 @@ func (restore Restore) persist(record restoreRecord) error {
 func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (place Place, err error) {
 	previous := comparison.Current
 	now := time.Now().UTC()
-	suffix := restoredMark + now.Format("20060102T150405Z")
+	suffix := restoredMark + now.Format(restoredTime)
 	place.Path = original(previous.Path) + suffix
 	backend := openStorage(ctx, restore.ZFS)
 	var settings []string

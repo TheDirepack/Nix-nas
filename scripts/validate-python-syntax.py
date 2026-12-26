@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Compile Python sources in memory without creating bytecode caches."""
+"""Parse Python sources without creating bytecode caches.
+
+Tests below the call of unittest.main() do not exist yet when a file runs
+directly, so the call must come last.
+"""
 
 from __future__ import annotations
 
+import ast
 import pathlib
 import sys
 
@@ -17,7 +22,11 @@ def main() -> int:
         for path in sorted(directory.rglob("*.py")):
             count += 1
             try:
-                compile(path.read_text(encoding="utf-8"), str(path), "exec")
+                source = path.read_text(encoding="utf-8")
+                compile(source, str(path), "exec")
+                body = ast.parse(source, str(path)).body
+                if any(isinstance(node, ast.If) and "__main__" in ast.unparse(node.test) for node in body[:-1]):
+                    failures.append(f"{path.relative_to(ROOT)}: the __main__ block is not the last statement")
             except (OSError, SyntaxError) as exc:
                 failures.append(f"{path.relative_to(ROOT)}: {exc}")
     if failures:

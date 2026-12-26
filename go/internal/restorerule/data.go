@@ -75,8 +75,9 @@ const (
 // DataInUse decides from the places that the desired and the applied state name.
 // A restore copies to a new place and then changes the desired state in one
 // step, so the application uses either the previous data or a complete copy.
-// settled means that the running state agrees. drop allows the removal of the
-// copy, which neither state names then.
+// settled means that the running state agrees. drop allows the removal of an
+// incomplete copy, which neither state names then. An application may have
+// written to a complete one before somebody went back to the previous data.
 //
 // @ requires previous != restored
 // @ ensures use == DataPrevious ==> desired == previous
@@ -84,7 +85,7 @@ const (
 // @ ensures desired == previous ==> use == DataPrevious
 // @ ensures desired == restored && complete ==> use == DataRestored
 // @ ensures settled ==> use != DataUnclear && applied == desired
-// @ ensures drop ==> desired != restored && applied != restored && settled
+// @ ensures drop ==> !complete && desired != restored && applied != restored && settled
 // @ decreases
 func DataInUse(desired, applied, previous, restored string, complete bool) (use DataUse, settled, drop bool) {
 	switch {
@@ -96,5 +97,5 @@ func DataInUse(desired, applied, previous, restored string, complete bool) (use 
 		return DataUnclear, false, false
 	}
 	settled = applied == desired
-	return use, settled, settled && use == DataPrevious
+	return use, settled, settled && use == DataPrevious && !complete
 }

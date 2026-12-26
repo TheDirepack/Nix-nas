@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -183,6 +184,9 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 		return check(id, Warning, "Backup status is unavailable").detail(status.Error).observed(MissingObservation)
 	}
 	overdue := d.setupAge() > firstBackupDeadline
+	// Neither a backup nor a replica was ever set up.
+	unprotected := overdue && backuprule.Evidence(status.Evidence.Configured) == backuprule.No &&
+		!slices.ContainsFunc(status.Rows, func(row backupstatus.Row) bool { return row.ID == "replication" })
 	level, problems, waiting := OK, []string{}, []string{}
 	// Only an old result: the runs that happened were good.
 	onlyOld := true
@@ -194,7 +198,7 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 		text := row.Label + ": " + row.Summary
 		old := row.ID == "backup-age" || run && row.State != "attention" && never && overdue
 		switch {
-		case blocked || run && (row.State == "attention" || row.State != "ok" && never && overdue):
+		case blocked || unprotected && row.ID == "repository" || run && (row.State == "attention" || row.State != "ok" && never && overdue):
 			level = Critical
 			problems, onlyOld = append(problems, text), onlyOld && old
 		case row.State == "attention":

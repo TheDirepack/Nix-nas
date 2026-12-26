@@ -3,6 +3,7 @@ package nasdoctor
 import (
 	"errors"
 	"maps"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +116,13 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 			map[string]string{"secrets": "attention"}, "are starting"},
 		{"bootstrap token", func(t *testing.T, d *Doctor, _ *host) { write(t, d.cfg.TokenWarning, "replace it\n") },
 			map[string]string{"secrets": "attention"}, "replace it"},
+		{"passwords changed since their copy", func(t *testing.T, d *Doctor, _ *host) { write(t, d.cfg.Database, "changed") },
+			map[string]string{"secrets": "attention"}, "changed since its last copy"},
+		{"passwords never copied", func(t *testing.T, d *Doctor, _ *host) {
+			if err := os.Remove(d.cfg.DatabaseCopy); err != nil {
+				t.Fatal(err)
+			}
+		}, map[string]string{"secrets": "attention"}, "No copy of the password database"},
 		{"application without its unit", func(_ *testing.T, _ *Doctor, h *host) {
 			h.applications = `{"services":[{"id":"files","problems":["files.service is stopped"],"milestones":{"converged":"no"}}],"authentikProjection":{"outcome":"converged"}}`
 		}, map[string]string{"services": "attention"}, "files: files.service is stopped"},
@@ -152,6 +160,7 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 			// The fixture has no release, so the configuration area always fails.
 			write(t, d.cfg.SetupState, "{}")
 			write(t, d.cfg.Ready, "")
+			copyDatabase(t, d)
 			if test.change != nil {
 				test.change(t, d, machine)
 			}

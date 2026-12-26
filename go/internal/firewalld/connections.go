@@ -3,6 +3,7 @@ package firewalld
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
@@ -24,6 +25,41 @@ func (projection *Projection) addInterfaces(id string) error {
 		return err
 	}
 	return projection.addPolicy(id, outboundPolicy(objectName("w", key), zone, nil, firewallrule.Reach(false, false)))
+}
+
+// No service ID starts with a colon.
+const signInKey = ":sign-in"
+
+var signInPolicy, signInZone = objectName("h", signInKey), objectName("z", signInKey)
+
+// addSignIn leads the public port of the NAS to the door of the sign-in for the
+// containers on the sign-in network, and closes everything else to them. The
+// network has no route to another one, so no other connection can take this way.
+func (projection *Projection) addSignIn(effective appmodel.Network) error {
+	const owner = "_sign-in"
+	port := ""
+	for id, signIn := range effective.Derived.SignIns {
+		if !signIn.Isolated || !appmodel.Enabled(effective.Services[id].Enabled) {
+			continue
+		}
+		_, public, err := signIn.Address()
+		if err != nil {
+			return fmt.Errorf("the sign-in of %q: %w", id, err)
+		}
+		port = public
+	}
+	if port == "" {
+		return nil
+	}
+	if err := projection.addZone(owner, signInZone, appmodel.SignInBridge); err != nil {
+		return err
+	}
+	host := projectedPolicy(signInPolicy, "DROP", -50, signInZone, firewallrule.HostZone)
+	host.ForwardPorts = [][3]string{{port, "tcp", strconv.Itoa(firewallrule.SignInDoor())}}
+	if err := projection.addPolicy(owner, host); err != nil {
+		return err
+	}
+	return projection.addPolicy(owner, outboundPolicy(objectName("w", signInKey), signInZone, nil, firewallrule.Reach(false, false)))
 }
 
 func nftSet(name, kind string, elements []string) string {

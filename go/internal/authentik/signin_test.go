@@ -48,9 +48,9 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 
 	// The application gets the same secret as Authentik.
-	signIn := appmodel.SignIn{Name: "sso-demo", File: filepath.Join(root, "demo.env")}
+	signIn := appmodel.SignIn{Name: "sso-demo", Issuer: "https://nas.example.test/identity/application/o/sso-demo/", File: filepath.Join(root, "demo.env")}
 	signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret = "ISSUER", "ID", "SECRET"
-	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
 		t.Fatal(err)
 	}
 	want := "ISSUER=https://nas.example.test/identity/application/o/sso-demo/\nID=sso-demo\nSECRET=" + secret + "\n"
@@ -59,6 +59,15 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 	if info, err := os.Stat(signIn.File); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the file of the application is not private: %v", err)
+	}
+
+	// A container also gets the authority of the NAS.
+	signIn.Container = true
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readBlueprintFile(t, signIn.File); !strings.HasPrefix(got, want+"SSL_CERT_FILE="+appmodel.ContainerCABundle+"\n") {
+		t.Error("the container does not learn where the authority of the NAS is")
 	}
 
 	// Without the application, everything of its sign-in goes.
@@ -78,6 +87,47 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 }
 
+func TestANewSignInComesBeforeTheApplication(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	key, secrets := filepath.Join(filepath.Dir(effective), "key"), filepath.Join(filepath.Dir(effective), "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, manifest, `{"schemaVersion": 1, "groups": ["application.old.access"], "applications": ["sso-old"]}`)
+	writeBlueprintSource(t, effective, signInSource("demo"))
+	if err := Prepare(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	if !strings.Contains(text, `client_id: "sso-demo"`) || strings.Contains(text, "state: absent") {
+		t.Errorf("the preparation does more than add the sign-in:\n%s", text)
+	}
+	if variables, _ := readBlueprintFile(t, secrets); !strings.HasPrefix(variables, "NAS_SIGN_IN_DEMO=") {
+		t.Error("the importer gets no secret")
+	}
+
+	// The apply failed, so the applied state knows nothing of the application.
+	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = readBlueprintFile(t, blueprint)
+	if !strings.Contains(text, "state: absent\n    identifiers:\n      client_id: \"sso-demo\"") {
+		t.Errorf("the sign-in of a failed apply stays behind:\n%s", text)
+	}
+
+	// Authentik has the sign-in already.
+	writeBlueprintSource(t, manifest, `{"schemaVersion": 1, "groups": [], "applications": ["sso-demo"]}`)
+	writeBlueprintSource(t, effective, signInSource("demo"))
+	if err := os.Remove(blueprint); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prepare(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := readBlueprintFile(t, blueprint); found {
+		t.Error("the preparation touches a sign-in that exists")
+	}
+}
+
 func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	effective, blueprint, manifest, staged := blueprintFixture(t)
 	key := filepath.Join(filepath.Dir(effective), "key")
@@ -86,8 +136,8 @@ func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env"); err == nil {
 		t.Error("a service signs its users in as another one")
 	}
-	signIn := appmodel.SignIn{Name: "sso-other", File: filepath.Join(filepath.Dir(key), "demo.env")}
-	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key), "nas.example.test", "/identity/") == nil {
+	signIn := appmodel.SignIn{Name: "sso-other", Issuer: "https://nas.example.test/identity/application/o/sso-other/", File: filepath.Join(filepath.Dir(key), "demo.env")}
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key)) == nil {
 		t.Error("a service gets the client of another one")
 	}
 }

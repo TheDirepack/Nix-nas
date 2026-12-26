@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // PublicationPort is the host port of every container endpoint that Caddy
@@ -26,6 +28,28 @@ func Publication(service, container string, port int) string {
 // Loopback reports whether a target or a probe names the host itself.
 func Loopback(host string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// onHost reports whether a connection to host can end at the NAS itself, whose
+// public name is publicHost, with or without a port. Unlike Loopback it knows
+// the other spellings.
+func onHost(host, publicHost string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	name, _, _ := strings.Cut(publicHost, ":")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.EqualFold(host, strings.TrimSuffix(name, ".")) {
+		return true
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		address = address.Unmap().WithZone("")
+		return address.IsLoopback() || address.IsUnspecified()
+	}
+	// Resolvers also read 127.1, 2130706433 and 0x7f.0.0.1 as an address.
+	for label := range strings.SplitSeq(host, ".") {
+		if _, err := strconv.ParseUint(label, 0, 64); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // publishedReadiness returns the readiness probes of an application with each

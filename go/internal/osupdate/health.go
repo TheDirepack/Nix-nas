@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,14 +53,29 @@ func busyState(state string) bool {
 	return false
 }
 
+// applyUnits are the units of an apply in the order in which one hands over to
+// the next: a failed one is rolled back, and the rollback or an edit writes the
+// marker of the next one.
+var applyUnits = []string{
+	reconcileUnit, "nas-v2-apply-failed.service", "nas-v2-apply-rollback-*.service",
+	"nas-managed-services-source-dirty.service", "nas-managed-services-dirty.service",
+}
+
 // settled refuses while a reconcile can still stop units or replace the list
-// of the applications that must run.
+// of the applications that must run. It looks in the order of the handover, so
+// that none can slip past it.
 func (u *updater) settled() error {
+	busy := slices.ContainsFunc(applyUnits, u.unitBusy)
 	_, err := os.Lstat(u.v2Pending)
-	if errors.Is(err, fs.ErrNotExist) && !busyState(u.unitState(reconcileUnit)) {
+	if !busy && errors.Is(err, fs.ErrNotExist) && !u.unitBusy(reconcileUnit) {
 		return nil
 	}
 	return errors.New("Managed Services reconciliation is pending or running; retry after it settles, or inspect " + reconcileUnit + ".")
+}
+
+// unitBusy takes a pattern too, for which systemd answers with a line per unit.
+func (u *updater) unitBusy(unit string) bool {
+	return slices.ContainsFunc(strings.Fields(u.unitState(unit)), busyState)
 }
 
 type expectedUnit struct {
@@ -400,7 +416,10 @@ func probeCommand(raw string) ([]string, error) {
 func (u *updater) externalProbe(launch bool) error {
 	if u.probe == "" {
 		if !u.opts.localHealthOnly {
-			return errors.New("Persistent deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON (nas.update.externalProbeCommand) from an independent management path, or --allow-local-health-only for recovery.")
+			if !launch {
+				return nil
+			}
+			return u.askAdministrator()
 		}
 		u.warn("WARNING: persisting after local-only management checks by explicit override.")
 		return nil

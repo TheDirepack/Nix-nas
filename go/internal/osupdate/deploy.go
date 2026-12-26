@@ -34,7 +34,7 @@ func (u *updater) deploy() error {
 }
 
 func (u *updater) deployReviewed() error {
-	if err := requireCommands("git", "nix", "nixos-rebuild", "nix-env", "systemctl", "zfs", "zpool", "sha256sum", "ip", "ss", "firewall-cmd"); err != nil {
+	if err := requireCommands("git", "nix", "nixos-rebuild", "nix-env", "systemctl", "zfs", "zpool", "sha256sum", "ip", "ss", "firewall-cmd", "runuser", "psql", "pg_dump"); err != nil {
 		return err
 	}
 	checkout, err := u.openCheckout()
@@ -121,6 +121,9 @@ type transaction struct {
 	previousProfile string
 	candidate       string
 	snapshot        string
+	// database is the dump of the Authentik database, migrated the version of its
+	// tables.
+	database, migrated string
 }
 
 // apply deploys the source. deployed is false when the candidate already was
@@ -147,6 +150,8 @@ func (u *updater) apply(from source) (deployed bool, err error) {
 			if err := u.externalProbe(true); err != nil {
 				return false, err
 			}
+			// The answer is about this system, not about the next candidate.
+			u.kept = false
 		}
 		if err := left.close(); err != nil {
 			return false, err
@@ -350,15 +355,23 @@ func (t *transaction) capture() error {
 	if t.previousSystem == "" || t.previousProfile == "" || t.previousLink == "" {
 		return errors.New("The existing persistent system profile is missing or unreadable; refusing activation without a rollback baseline.")
 	}
+	// A failed update keeps its copies, so make room here as well.
+	t.pruneSnapshots()
+	identity := sha256.Sum256([]byte(t.from.flake))
+	base := filepath.Join(t.stateRoot, fmt.Sprintf("pre-activation-%d-%s", time.Now().Unix(), hex.EncodeToString(identity[:6])))
+	t.say("Copying the Authentik database...")
+	if err := t.dumpDatabase(base + ".pgdump"); err != nil {
+		if t.protected {
+			return err
+		}
+		t.warn("WARNING: the Authentik database cannot be copied. A rollback leaves it as it is: %v", err)
+	}
 	if !t.protected {
 		t.warn("WARNING: the NAS is locked, so its settings cannot be captured. A rollback leaves them as they are.")
 		return nil
 	}
 	t.say("Capturing the settings of applications, CopyParty and the network...")
-	// A failed update keeps its snapshot, so make room here as well.
-	t.pruneSnapshots()
-	identity := sha256.Sum256([]byte(t.from.flake))
-	snapshot := filepath.Join(t.stateRoot, fmt.Sprintf("pre-activation-%d-%s.tar.gz", time.Now().Unix(), hex.EncodeToString(identity[:6])))
+	snapshot := base + ".tar.gz"
 	if err := t.quiet(filepath.Join(t.CurrentSystem, "sw/bin/nas-state"), "export", snapshot, "--include-sensitive"); err != nil {
 		return err
 	}
@@ -370,14 +383,16 @@ func (t *transaction) capture() error {
 }
 
 func (u *updater) pruneSnapshots() {
-	paths, _ := filepath.Glob(filepath.Join(u.stateRoot, "pre-activation-*.tar.gz"))
-	// The names hold the time of the snapshot in seconds.
-	slices.Sort(paths)
-	for len(paths) > u.retain {
-		if err := os.Remove(paths[0]); err != nil {
-			u.warn("WARNING: %v", err)
+	for _, kind := range []string{".tar.gz", ".pgdump"} {
+		paths, _ := filepath.Glob(filepath.Join(u.stateRoot, "pre-activation-*"+kind))
+		// The names hold the time of the copy in seconds.
+		slices.Sort(paths)
+		for len(paths) > u.retain {
+			if err := os.Remove(paths[0]); err != nil {
+				u.warn("WARNING: %v", err)
+			}
+			paths = paths[1:]
 		}
-		paths = paths[1:]
 	}
 }
 
@@ -444,13 +459,27 @@ func (t *transaction) reverse() (problems []string) {
 		try("nixos generation rollback failed",
 			t.updater.run("nix-env", "--profile", t.SystemProfile, "--switch-generation", generation))
 	}
+	// The previous Authentik starts with the activation, so its tables come
+	// first, unless the candidate broke PostgreSQL itself.
+	var broken error
+	if t.database != "" {
+		if _, broken = t.migrations(); broken == nil {
+			try("Authentik database restore failed", t.restoreDatabase())
+		}
+	}
 	try("old generation activation failed",
 		t.updater.run(filepath.Join(t.previousSystem, "bin/switch-to-configuration"), "switch"))
+	if broken != nil {
+		try("Authentik database restore failed", t.restoreDatabase())
+	}
 	if resolve(t.SystemProfile) != t.previousProfile {
 		problems = append(problems, "persistent system profile was not restored to "+t.previousProfile)
 	}
-	// A restore of the databases would belong here, before the services start.
-	// Today they keep what the candidate wrote.
+	if t.database != "" {
+		// The restore stops these, and a locked NAS needs them for its unlock page.
+		try("Authentik start failed", t.updater.run("systemctl", "start", "authentik.service", "authentik-worker.service",
+			"nas-authentik-proxy-outpost.service", "caddy.service", "nas-caddy-select.path"))
+	}
 	if t.snapshot != "" {
 		try("settings restore failed", t.restoreSettings())
 	}

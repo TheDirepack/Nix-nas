@@ -137,5 +137,43 @@ let
     (lib.subtractLists (allowedConditions.${name} or [ ]) (units.${name}.conditions or [ ]))) essentialUnits;
   applicationStarts = lib.concatMap (name: map (starter: "${starter} would start ${name} after an administrator turned it off")
     (lib.filter (starter: startersOf starter != [ name ]) (startersOf name))) applications;
+  # Locking stops nas-protected-services.target. What reads the pool or the
+  # secrets has to stop with it: an open file keeps the pool from closing.
+  stopsWith = name: unit: unit.requires ++ unit.requisite ++ unit.bindsTo ++ (unit.partOf or [ ])
+    ++ (neededBy.${name} or [ ]);
+  stopRoots = name: map (item: item.key) (lib.genericClosure {
+    startSet = [ { key = name; } ];
+    operator = item: let service = lib.removeSuffix ".service" item.key; in
+      map (key: { inherit key; }) (lib.optionals (lib.hasSuffix ".service" item.key && systemd.services ? ${service})
+        (stopsWith item.key systemd.services.${service}));
+  });
+  protectedMarks = [ "/run/nas-secret-runtime" config.nas.zfsRoot ];
+  usesProtected = unit: lib.intersectLists unit.after [ "nas-zfs-mount-guard.service" "nas-protected-services.target" ] != [ ]
+    || (let text = builtins.unsafeDiscardStringContext (builtins.toJSON [
+      (unit.serviceConfig or { }) (unit.environment or { }) (unit.script or "") (unit.preStart or "") (unit.unitConfig or { })
+    ]); in lib.any (mark: lib.hasInfix mark text) protectedMarks);
+  survivesLock = {
+    # It unlocks the NAS.
+    nas-unlock-api = true;
+    # They only test whether the NAS is unlocked.
+    nas-managed-services-dirty = true;
+    nas-managed-services-source-dirty = true;
+    # It holds the lock of the desired state on the pool only while Caddy loads
+    # its configuration. The lock of the pool tries again until it can unmount.
+    nas-caddy-select-applications = true;
+    # It has ended long before, and no process of it remains.
+    nas-managed-services-seed = true;
+  };
+  openAfterLock = lib.concatMap (name: lib.optional
+    (!(survivesLock ? ${name}) && !lib.elem "nas-protected-services.target" (stopRoots "${name}.service"))
+    "${name}.service uses the pool or the secrets but keeps running when the NAS is locked")
+    (lib.attrNames (lib.filterAttrs (_: unit: unit.enable && usesProtected unit) systemd.services));
+  # systemd follows the link and watches the generation behind it, so it misses
+  # the moment when the link names another one.
+  generationLinks = map (name: "/run/nas-control/${name}") [ "current" "applied" "settled" ];
+  blindWatches = lib.concatMap (name: map (path: "${name}.path cannot notice that ${path} names another generation")
+    (lib.filter (path: lib.any (link: path == link || lib.hasPrefix "${link}/" path) generationLinks)
+      (lib.concatMap (kind: lib.toList (systemd.paths.${name}.pathConfig.${kind} or [ ])) [ "PathChanged" "PathModified" ])))
+    (lib.attrNames systemd.paths);
 in
-cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts
+blindWatches ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

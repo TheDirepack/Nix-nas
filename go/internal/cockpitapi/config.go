@@ -1,6 +1,7 @@
 package cockpitapi
 
 import (
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"os"
 	"time"
@@ -31,6 +32,9 @@ type Config struct {
 	CaddyUser      string
 	CaddyGroup     string
 
+	CACertificate    string
+	Database         string
+	DatabaseCopy     string
 	JobsDir          string
 	RequestRoot      string
 	ReadyPath        string
@@ -82,6 +86,9 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		CapabilityDir:     setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
 		CaddyUser:         setting("NAS_CADDY_USER", "caddy"),
 		CaddyGroup:        setting("NAS_CADDY_GROUP", "caddy"),
+		CACertificate:     setting("NAS_CADDY_CA_FILE", ""),
+		Database:          setting(backupstatus.DatabaseEnv, ""),
+		DatabaseCopy:      backupstatus.DatabaseCopyPath,
 		JobsDir:           "/var/lib/nas-setup/jobs",
 		RequestRoot:       "/run/nas-first-start",
 		ReadyPath:         "/run/nas-secrets/ready",

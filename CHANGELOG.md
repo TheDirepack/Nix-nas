@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The rollback of an update restores the Authentik database when the new version changed its tables.
+- The backup holds SQLite copies of the Grafana and ntfy databases and the identities of the VPN clients.
+- Cockpit offers the encrypted password database and the CA certificate of the NAS as downloads. `nas-doctor` warns while no copy outside the NAS is known and after every change of the database.
+- An update without `nas.update.externalProbeCommand` waits 15 minutes for an administrator to select **Keep the new version** in Cockpit (or to run `nas-update --keep`), and returns to the previous system without an answer. Before, it needed a second machine.
+- `nas.alerting.heartbeatUrl` lets a service outside the NAS send a message when the NAS is off or locked.
+- An application cannot route to a port of another service of the NAS. After a boot, an application that needs a left-out one is left out too, instead of stopping all applications.
+- Alerts are on by default, through the ntfy server of the NAS. Cockpit can send a test alert, and `nas-doctor` warns while alerts are off. A NAS without any backup or replica for eight days is a critical finding.
+- **Breaking:** the settings of a machine live in `/etc/nixos/machine` (`nas.machineDir`) and not in the project checkout, which stays unchanged. `nas-update --sync` therefore works on an installed NAS; before, the edited `local.nix` stopped it. The installer makes the checkout a clone of the project at the version of the image. `nas-rebuild switch` applies changed settings. The default password file of the UPS monitor is `/etc/nixos/secrets/nut-monitor-password`.
 - **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
 - ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
@@ -27,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
 - **Breaking:** Managed Services V2 holds only applications: CopyParty, Syncthing, Vaultwarden, the UPS web interface and what an administrator adds. Metrics, Grafana, alerts, notifications, backups, replication, ZFS jobs, identity synchronization and Cockpit are plain NixOS services with native timers. The options `nas.scheduler.*` are gone. V2 refuses units and paths of the appliance.
 - **Breaking:** `/cockpit` admits only `nas_admin`. The group `application.cockpit.admin` no longer exists.
+- The options `nas.hostPolicy.mutableLocalPasswords` and `nas.hostPolicy.directCockpitRecovery`, which had no effect, are gone.
 - **Breaking:** the options `nas.identity.userGroup`, `guestGroup`, `disabledGroup`, `nas.webdav.adminEnable` and `nas.networking.firewall.seedDefaults` are gone. Nothing read the first four, and the managed firewall always sets its baseline.
 - A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
 - Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
@@ -82,7 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables (#339).
+- An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables. A container reaches only Authentik for this, also without access to other networks (#339).
 - The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
 - **Erase and test** checks a new disk before it holds data: its own long self-test, then a write and a read of every place (#331).
 - Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).
@@ -159,6 +168,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Authentik gets the access rules and sign-ins of an application right after its apply. The NAS did not notice most applies and imported them only by chance or after a restart.
+- `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.
+- A page that is only for a network beside the LAN no longer appears on the LAN after the last such network is removed.
+- When an apply fails at its last steps, the rollback starts the applied version again instead of leaving the new one running.
+- Cockpit closes when any browser session from the time of the sign-in ends, also when it expires.
+- Applications cannot use a port of any service of the NAS, also when the configuration changes it. Before, those of ntfy, the NUT server, the monitoring and a public address with a port were free.
+- An application gets the new address of Authentik when `nas.identity.authentikPath` changes.
+- The backup reports a file system below the storage of an application that is missing in its snapshot.
+- A firewall that is active is no longer reported as failed because old files could not be removed.
+- Every rejected edit of an application is kept. A second one replaced the first.
+- The recovery runbook gives the recovery account its password. It restored the file too late.
+- Locking the NAS stops a running replication. The import of a large pool in the setup is not cut off after three minutes. The unlock page follows a restart that answers with an error page.
+- Two containers can no longer share a network because an application is called `ifc-` and the ID of another one.
 - A new user could read and upload files but not delete them until CopyParty was restarted, because its indexing can crash when a user arrives. The NAS now notices the crash and restarts CopyParty.
 - The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.
 - The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.

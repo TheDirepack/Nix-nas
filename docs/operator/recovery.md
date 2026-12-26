@@ -9,7 +9,7 @@ Record and update these after every storage or identity change:
 - `networking.hostId` and NAS hostname;
 - boot-disk and pool member `/dev/disk/by-id/...` paths;
 - exact pool topology, ashift, feature flags, dataset hierarchy, mountpoints, encryption roots, and key fingerprints;
-- a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
+- a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. **Download a copy** on the Operations page of Cockpit gives you the file. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
 - the raw ZFS key as a second way in: `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
 - for each backup repository its address, its password, and how to sign in to the place where it is (access key, or name and password). They are in `NAS-backup.kdbx`, which you cannot get out of the backup without them;
 - latest successful backup snapshot IDs and repository access procedure;
@@ -81,8 +81,8 @@ the risk; it does not arm a timed connectivity rollback.
 ## Boot-device failure with an intact data pool
 
 1. Boot a NixOS installer matching the machine architecture.
-2. Restore the repository to the intended configuration path.
-3. Restore `hardware-configuration.nix`, `local.nix`, and the exact recorded `networking.hostId`.
+2. Clone the project to `/etc/nixos/nixos-nas` of the target root, as in the [manual installation](https://github.com/TheDirepack/Nix-nas/blob/main/docs/src/admin/installation.md#manual-installation-for-advanced-users).
+3. Restore `/etc/nixos/machine` with `hardware-configuration.nix`, `local.nix`, and the exact recorded `networking.hostId`.
 4. Partition/format only the replacement boot disk. The example in `installation/disko-os-disk-example.nix` is destructive and must contain the exact replacement `/dev/disk/by-id/...` path before use.
 5. Import the existing pool without formatting or mounting any data disk:
 
@@ -94,8 +94,8 @@ the risk; it does not arm a timed connectivity rollback.
 
    Replace `tank` with `nas.zfsPool`. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
-6. Mount the target root and boot filesystems, then install from the restored flake/configuration.
-7. Before the first boot, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). It includes `/var/lib/nas-setup`, which tells the NAS that setup is complete. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS.
+6. Mount the target root and boot filesystems.
+7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.
 8. Reboot and sign in on the console or over SSH with the recovery account. The NAS starts locked, and `/unlock/` cannot be used yet: the new Authentik database has no users.
 9. Restore the Authentik database as described in [Authentik PostgreSQL and media restore](#authentik-postgresql-and-media-restore). The dump is on the system disk, so this works while the NAS is locked.
 10. Run `sudo nas-secrets activate` on the console. This first unlock also renews the token that the sign-in page needs. From now on `/unlock/` works.
@@ -134,7 +134,7 @@ The repository must be reachable without the old system. A repository inside the
 
    This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
 
-3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
 4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
@@ -240,7 +240,7 @@ Restore Authentik media to its backed-up path with original ownership. Restore t
 
 ```bash
 sudo -u postgres dropdb --if-exists authentik
-sudo -u postgres createdb -O authentik authentik
+sudo -u postgres createdb --template template0 -O authentik authentik
 sudo cat /root/restore/files/var/lib/nas-backup/staging/authentik-database/database.pgdump | sudo -u postgres pg_restore --dbname=authentik --exit-on-error
 ```
 
@@ -295,6 +295,21 @@ Confirm:
 - TFTP policy is correct when enabled.
 
 The volume flags are in the `--help-flags` text of the CopyParty documentation.
+
+## Grafana and ntfy recovery
+
+The restored files below `/var/lib/grafana` and `/var/lib/ntfy-sh` can hold a database that was being written during the backup. Replace it with the copy that SQLite made:
+
+```bash
+staging=/root/restore/tree/var/lib/nas-backup/staging/monitoring-databases   # where you restored the backup
+sudo systemctl stop grafana.service ntfy-sh.service
+sudo rm -f /var/lib/grafana/data/grafana.db-{wal,shm} /var/lib/ntfy-sh/user.db-{wal,shm}
+sudo cp --no-preserve=mode,ownership "$staging/grafana.db" /var/lib/grafana/data/grafana.db
+sudo chown grafana:grafana /var/lib/grafana/data/grafana.db
+sudo cp --no-preserve=mode "$staging/user.db" /var/lib/ntfy-sh/user.db
+sudo chown --reference=/var/lib/ntfy-sh/. /var/lib/ntfy-sh/user.db
+sudo systemctl start grafana.service ntfy-sh.service
+```
 
 ## Vaultwarden recovery
 
@@ -391,7 +406,7 @@ Delete `/root/zfs-recovery-key` afterwards, and perform the full verification ch
 
 ## Failed Nix generation or deployment
 
-When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. It does not restore databases: if the new version changed the database of Authentik or an application, restore it from the last backup.
+When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. If the new version changed the tables of Authentik, it also restores the Authentik database of before the update; what was changed there during the update is lost. It does not restore other databases: if the new version changed the one of Vaultwarden, Grafana or an application, restore it from the last backup.
 
 If the rollback fails, or if a power cut stops the update, `sudo nas-update --status`, `nas-doctor` and Cockpit say so. They compare `/var/lib/nas-update/journal.json` with the running system and the system of the next boot:
 
@@ -404,7 +419,7 @@ If the rollback fails, or if a power cut stops the update, `sudo nas-update --st
 
 Without a reboot the new system can still run although it is not persistent. `--apply` then refuses as well; reboot to return to the previous system.
 
-The journal names the previous system (`previousSystem`), the new one (`candidateSystem`) and the captured settings (`stateSnapshot`). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
+The journal names the previous system (`previousSystem`), the new one (`candidateSystem`) the captured settings (`stateSnapshot`) and the copy of the Authentik database (`databaseDump`, restored like a [backup](#authentik-postgresql-and-media-restore)). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
 
 ```bash
 sudo nas-state diff /var/lib/nas-update/pre-activation-<...>.tar.gz

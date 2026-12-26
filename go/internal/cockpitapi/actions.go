@@ -26,6 +26,7 @@ type ActionResult struct {
 // Cockpit page offers those whose unit is installed. The prefix keeps the names
 // apart from the jobs of V2 applications.
 var hostJobs = map[string]syspath.Unit{
+	"nas-alert-test":            syspath.MustUnit("nas-alert-test.service"),
 	"nas-backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
 	"nas-zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
 	"nas-zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
@@ -150,6 +151,15 @@ func (a *App) UpdateControl(operation UpdateOperation) (UpdateResult, error) {
 		return UpdateResult{}, err
 	}
 	return UpdateResult{true, operation.String(), unit.String(), result.ReturnCode, result.Stdout, result.Stderr}, nil
+}
+
+// UpdateKeep answers the update that waits for an administrator.
+func (a *App) UpdateKeep() (UpdateResult, error) {
+	result, err := a.runChecked([]string{"nas-update", "--keep"}, nascommon.RunOptions{Timeout: seconds(60)})
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	return UpdateResult{true, "keep", "nas-update-apply.service", result.ReturnCode, result.Stdout, result.Stderr}, nil
 }
 
 func (a *App) Overview() (Overview, error) { return a.overview() }

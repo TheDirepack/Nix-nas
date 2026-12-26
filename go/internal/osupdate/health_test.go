@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnhealthySystemIsNotUpdated(t *testing.T) {
@@ -20,6 +21,7 @@ func TestUnhealthySystemIsNotUpdated(t *testing.T) {
 		"certificate":       {"ca.crt", "x", "CA certificate of Caddy is invalid"},
 		"reconcile pending": {"pending", "", "reconciliation is pending or running"},
 		"reconcile running": {"units/" + reconcileUnit, "activating", "reconciliation is pending or running"},
+		"edit queued":       {"units/nas-managed-services-source-dirty.service", "activating", "reconciliation is pending or running"},
 		"unknown units":     {"v2.json", "[]", "is invalid"},
 		"no start units":    {"v2.json", `{"schemaVersion":1}`, "is invalid"},
 		"unit name":         {"v2.json", `{"schemaVersion":1,"startUnits":["-x"]}`, "is invalid"},
@@ -109,14 +111,41 @@ func TestProbeCommand(t *testing.T) {
 	}
 }
 
-func TestApplyNeedsTheOutsideProbe(t *testing.T) {
+func TestAnInvalidProbeStopsApply(t *testing.T) {
 	h := newHost(t)
 	h.Probe = "[]"
 	h.ended(h.apply("--allow-local-health-only"), 1, "", "nonempty JSON string array")
-	h.Probe = ""
-	h.ended(h.apply(), 1, "", "requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON")
 	if strings.Contains(h.log(), "nix ") {
 		t.Errorf("evaluated:\n%s", h.log())
 	}
+	h.Probe = ""
 	h.ended(h.apply("--allow-local-health-only"), 0, "complete", "explicit override")
+}
+
+func TestAnAdministratorKeepsTheNewSystem(t *testing.T) {
+	h := newHost(t)
+	h.Probe, h.Answer = "", time.Minute
+	h.ended(h.update("--keep"), 1, "", "No update waits for an answer")
+	h.write("run/keep", h.old) // the answer to an earlier update
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		for h.status().WaitsForAnswer == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if resolve(h.at("current")) != h.new || resolve(h.at("profiles/system")) == h.new {
+			t.Error("the question comes before the activation or after the new system became persistent")
+		}
+		h.ended(h.update("--keep"), 0, "")
+	}()
+	h.ended(h.apply(), 0, "complete", "Keep the new version")
+	<-answered
+	h.runs(h.new, h.new)
+}
+
+func TestTheOldSystemReturnsWithoutAnAnswer(t *testing.T) {
+	h := newHost(t)
+	h.Probe, h.Answer = "", 50*time.Millisecond
+	h.ended(h.apply(), 1, "", "Nobody confirmed")
+	h.runs(h.old, h.old)
 }

@@ -268,10 +268,8 @@ func (a *app) lock(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) stopServices(ctx context.Context) error {
-	if err := a.root(ctx, a.cfg().Systemctl, "stop", "nas-managed-services-dirty.path", "nas-managed-services-reconcile.path"); err != nil {
-		return err
-	}
-	// It also removes the staged key and brings the locked sign-in page back.
+	// It also removes the staged key and brings the locked sign-in page back. It
+	// stops the units that notice an edit too, but not when it refuses to lock.
 	result, err := a.run(ctx, cmdexec.New(a.cfg().NasSecrets, cmdexec.Word("stop")).Stderr(cmdexec.Inherit))
 	return commandError(err, result)
 }

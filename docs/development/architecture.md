@@ -56,7 +56,7 @@ An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or 
 |---|---|---|
 | desired | The files in `/var/lib/nas-control/services`, with one revision for all of them | Data pool, with the Git history of applied revisions |
 | published | The generated state was compiled from this revision | `/run/nas-control/current`, lost at a restart |
-| applied | An apply of this revision ended successfully; `/run/nas-control/applied` is the last known good generation | `/run`, lost at a restart |
+| applied | An apply of this revision ended successfully; `/run/nas-control/applied` is the last known good generation. `settled` follows it when no rollback can take it back, and Authentik follows `settled` | `/run`, lost at a restart |
 | converged | Each expected unit has the state it must have now | Read from systemd each time |
 | healthy | A check passed after the last start: the readiness gate, or the last run of a job | Read from systemd each time |
 
@@ -86,8 +86,8 @@ A failed `Condition…=` leaves a unit inactive with the result `success`, and a
 |---|---|---|
 | `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-select.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
 | `postgresql`, `authentik-migrate`, `authentik-worker`, `authentik` | `application-services.nix` | `systemd-services.nix`: target, assertions, alert; `managed-services-authentik-blueprint.nix`: blueprints |
-| `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply; `managed-services-network-platform.nix`: network access |
-| `nas-managed-services-authentik-reconcile` | `managed-services.nix` | `managed-services-lifecycle.nix`: requirements; `managed-services-generations.nix`: path; `managed-services-authentik-blueprint.nix`: command |
+| `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply |
+| `nas-managed-services-authentik-reconcile` | `managed-services-authentik-blueprint.nix` | `managed-services-transactions.nix`: start after an apply |
 | `copyparty`, `syncthing`, `vaultwarden` | upstream modules, configured in `application-services.nix` | `systemd-services.nix`: storage, order, target |
 
 `systemd-services.nix` alone declares when a service of the appliance may run: its target, order and storage. The other modules declare what it runs.

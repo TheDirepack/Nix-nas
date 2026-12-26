@@ -83,6 +83,7 @@ type Network struct {
 		Runtime map[string]struct{ OwnerUnit string }
 		// Networks are those beside the LAN.
 		Networks map[string]firewallrule.Network
+		SignIns  map[string]SignIn
 	}
 }
 
@@ -124,6 +125,17 @@ func (policy NetworkPolicy) ExternallyRoutable() bool {
 func (policy NetworkPolicy) NeedsIsolationFirewall(service NetworkService) bool {
 	return policy.DefaultEgress() != "deny" || policy.LanAccess || len(policy.AllowedEgress) != 0 ||
 		len(policy.AllowedHostPorts) != 0 || len(service.Routes) != 0 || len(service.Listeners) != 0 || service.Connected()
+}
+
+// LeaveOut disables the applications that this apply leaves out, so that their
+// networks do not stop the others.
+func (effective Network) LeaveOut(skipped map[string]string) {
+	for id := range skipped {
+		if service, found := effective.Services[id]; found {
+			service.Enabled = new(bool)
+			effective.Services[id] = service
+		}
+	}
 }
 
 func Enabled(flag *bool) bool {

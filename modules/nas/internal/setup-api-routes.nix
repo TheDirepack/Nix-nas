@@ -38,7 +38,7 @@ in
       request_buffers 128KiB
       transport http {
         dial_timeout 5s
-        response_header_timeout 180s
+        response_header_timeout 330s
       }
     }
   '';

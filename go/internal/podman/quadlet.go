@@ -192,10 +192,32 @@ func quadletCredentialLines(state QuadletInput, service appmodel.Service) ([]str
 	return lines, nil
 }
 
-// credentialRequirements returns the [Unit] lines that keep a container from
-// starting without its credentials.
-func credentialRequirements(state QuadletInput, service appmodel.Service) ([]string, error) {
+// signInLines connect a container to Authentik under the public name of the NAS,
+// with the certificate authority that signs it.
+func signInLines(network appmodel.Network, id, container string) ([]string, error) {
+	signIn, needed := network.ContainerSignIn(id, container)
+	if !needed {
+		return nil, nil
+	}
+	lines := []string{"Volume=" + appmodel.CABundle + ":" + appmodel.ContainerCABundle + ":ro"}
+	if !signIn.Isolated {
+		return lines, nil
+	}
+	host, _, err := signIn.Address()
+	if err != nil {
+		return nil, fmt.Errorf("the sign-in of %q: %w", id, err)
+	}
+	// The hosts file of the NAS can lead its own name to a loopback address.
+	return append(lines, "Network="+appmodel.SignInUnit, "PodmanArgs=--hosts-file=none", "AddHost="+host+":"+appmodel.SignInAddress), nil
+}
+
+// startRequirements returns the [Unit] lines that keep a container from
+// starting without its credentials or the certificate authority of the NAS.
+func startRequirements(state QuadletInput, network appmodel.Network, id, container string, service appmodel.Service) ([]string, error) {
 	var lines []string
+	if _, needed := network.ContainerSignIn(id, container); needed {
+		lines = append(lines, "Wants="+appmodel.CABundleUnit, "After=caddy.service "+appmodel.CABundleUnit, "AssertFileNotEmpty="+appmodel.CABundle)
+	}
 	for _, attachment := range service.Credentials {
 		line, err := unittext.RequireCredential(state.Credentials[attachment.Credential].Path)
 		if err != nil {
@@ -372,6 +394,10 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id, contai
 	if err != nil {
 		return nil, err
 	}
+	signIn, err := signInLines(network, id, container)
+	if err != nil {
+		return nil, err
+	}
 	publication, err := quadletPublishLines(id, networkService, policy)
 	if err != nil {
 		return nil, err
@@ -392,7 +418,7 @@ func quadletPolicyLines(state QuadletInput, network appmodel.Network, id, contai
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(networks, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
+	return slices.Concat(networks, signIn, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }
 
 func quadletCommand(command []string) (string, error) {
@@ -415,7 +441,7 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 	if err != nil {
 		return "", err
 	}
-	requirements, err := credentialRequirements(state, service)
+	requirements, err := startRequirements(state, network, id, "", service)
 	if err != nil {
 		return "", err
 	}

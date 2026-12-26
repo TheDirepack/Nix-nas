@@ -33,7 +33,10 @@ import (
 
 const (
 	configuration = "etc/nixos/nixos-nas"
-	binaryCache   = "https://cache.nixos.org"
+	// machineSettings is outside the configuration, so an update never meets a
+	// changed file there.
+	machineSettings = "etc/nixos/machine"
+	binaryCache     = "https://cache.nixos.org"
 	// minimumPassword is the length that setup asks of the administrator.
 	minimumPassword = 12
 	settingsBegin   = "  # Begin of the settings of this machine."
@@ -56,6 +59,9 @@ type runner interface {
 type Installer struct {
 	// Source is the configuration that the image carries.
 	Source string
+	// Repository and Revision are where that configuration comes from. Revision
+	// is empty for an image of uncommitted changes.
+	Repository, Revision string
 	// Work is a private directory in memory, Target the mount point.
 	Work, Target string
 
@@ -70,7 +76,7 @@ type Installer struct {
 }
 
 // Main runs the dialogue on the terminal of this process.
-func Main(source string) error {
+func Main(source, repository, revision string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("the installer must run as root")
 	}
@@ -80,7 +86,7 @@ func Main(source string) error {
 	}
 	terminal, _ := os.Readlink("/proc/self/fd/0")
 	i := &Installer{
-		Source: source, Work: "/run/nas-installer", Target: "/mnt",
+		Source: source, Repository: repository, Revision: revision, Work: "/run/nas-installer", Target: "/mnt",
 		in: in, out: os.Stdout, probe: probeDevice, sysBlock: storage.SysBlockRoot,
 		uefi: isUEFI(), serial: terminal == "/dev/ttyS0", networks: networks,
 	}
@@ -333,7 +339,7 @@ func (i *Installer) gather(chosen disk) (plan, error) {
 		return plan{}, err
 	}
 	i.say("\nWith a public SSH key this account can also sign in over the network. You can add")
-	i.say("one later in local.nix.")
+	i.say("one later in /etc/nixos/machine/local.nix.")
 	if answers.Key, err = i.askKey(); err != nil {
 		return plan{}, err
 	}
@@ -432,17 +438,18 @@ func splice(shipped, block string) (string, error) {
 // so a name that NixOS refuses costs no data.
 func (i *Installer) prepare(settings installrule.Settings) error {
 	i.say("\nChecking the configuration. Nothing is erased yet ...")
-	tree := filepath.Join(i.Work, "nixos-nas")
-	if err := os.RemoveAll(tree); err != nil {
+	tree, machine := i.staged(configuration), i.staged(machineSettings)
+	if err := os.RemoveAll(machine); err != nil {
 		return err
 	}
-	if err := i.run.show("cp", "-a", "--no-preserve=ownership", i.Source, tree); err != nil {
+	if err := i.fetchConfiguration(tree); err != nil {
 		return err
 	}
-	if err := i.run.show("chmod", "-R", "u+w", tree); err != nil {
+	// #nosec G301 -- like /etc/nixos on every NixOS
+	if err := os.Mkdir(machine, 0o755); err != nil {
 		return err
 	}
-	shipped, err := os.ReadFile(filepath.Join(tree, "local.nix")) // #nosec G304 -- a file of the image
+	shipped, err := os.ReadFile(filepath.Join(tree, "machine/local.nix")) // #nosec G304 -- a file of the image
 	if err != nil {
 		return err
 	}
@@ -459,14 +466,51 @@ func (i *Installer) prepare(settings installrule.Settings) error {
 		"local.nix": local, "hardware-scan.nix": hardware + "\n", "hardware-configuration.nix": provisional,
 	} {
 		// #nosec G306 -- the configuration holds no secret and is readable in the store anyway
-		if err := os.WriteFile(filepath.Join(tree, name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(machine, name), []byte(text), 0o644); err != nil {
 			return err
 		}
 	}
-	if _, err := i.run.output("nix", "eval", "--raw", "--no-write-lock-file", "path:"+tree+"#nixosConfigurations.nas.config.system.build.toplevel.drvPath"); err != nil {
+	if _, err := i.run.output("nix", "eval", "--raw", "--no-write-lock-file", "--override-input", "machine", "path:"+machine,
+		tree+"#nixosConfigurations.nas.config.system.build.toplevel.drvPath"); err != nil {
 		return fmt.Errorf("NixOS refuses this configuration, see above. Nothing was erased: %w", err)
 	}
 	return nil
+}
+
+// staged is the copy in memory of a directory below /etc/nixos.
+func (i *Installer) staged(directory string) string {
+	return filepath.Join(i.Work, filepath.Base(directory))
+}
+
+// fetchConfiguration makes tree a clone at the revision of the image, so that
+// nas-update can follow the project. The files of the image are enough for an
+// installation when that revision cannot be cloned.
+func (i *Installer) fetchConfiguration(tree string) error {
+	if err := os.RemoveAll(tree); err != nil {
+		return err
+	}
+	if i.Revision != "" {
+		err := i.run.show("git", "clone", "--quiet", "--branch", "main", i.Repository, tree)
+		if err == nil {
+			_, err = i.run.output("git", "-C", tree, "merge-base", "--is-ancestor", i.Revision, "HEAD")
+		}
+		if err == nil {
+			err = i.run.show("git", "-C", tree, "reset", "--quiet", "--hard", i.Revision)
+		}
+		if err == nil {
+			return nil
+		}
+		if err := os.RemoveAll(tree); err != nil {
+			return err
+		}
+	}
+	i.say("  This version is not on the main branch of the project, or the project cannot be")
+	i.say("  reached. The NAS gets the files of this image. The maintenance guide says how to")
+	i.say("  connect it to the updates of the project later.")
+	if err := i.run.show("cp", "-a", "--no-preserve=ownership", i.Source, tree); err != nil {
+		return err
+	}
+	return i.run.show("chmod", "-R", "u+w", tree)
 }
 
 // confirm asks for the name of the disk and reads the disk again afterwards.
@@ -552,7 +596,8 @@ func (i *Installer) install(target installrule.Target, parts []string, reviewed 
 	}
 	i.say("\nInstalling. This takes 10 minutes to an hour, depending on your connection ...")
 	tree := filepath.Join(i.Target, configuration)
-	if err := i.run.show("nixos-install", "--root", i.Target, "--flake", "path:"+tree+"#nas", "--no-root-passwd"); err != nil {
+	if err := i.run.show("nixos-install", "--root", i.Target, "--flake", tree+"#nas",
+		"--override-input", "machine", "path:"+filepath.Join(i.Target, machineSettings), "--no-root-passwd"); err != nil {
 		return err
 	}
 	return i.run.show("bash", filepath.Join(tree, "scripts/enroll-installation.sh"), i.Target)
@@ -564,20 +609,22 @@ func (i *Installer) place(hash secret.Secret) error {
 	if err != nil {
 		return err
 	}
-	staged, tree := filepath.Join(i.Work, "nixos-nas"), filepath.Join(i.Target, configuration)
-	if err := os.Remove(filepath.Join(staged, "hardware-scan.nix")); err != nil {
+	machine := i.staged(machineSettings)
+	if err := os.Remove(filepath.Join(machine, "hardware-scan.nix")); err != nil {
 		return err
 	}
 	// #nosec G306 -- the configuration holds no secret
-	if err := os.WriteFile(filepath.Join(staged, "hardware-configuration.nix"), []byte(hardware+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(machine, "hardware-configuration.nix"), []byte(hardware+"\n"), 0o644); err != nil {
 		return err
 	}
 	// #nosec G301 -- /etc/nixos is readable on every NixOS
-	if err := os.MkdirAll(filepath.Dir(tree), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(i.Target, filepath.Dir(configuration)), 0o755); err != nil {
 		return err
 	}
-	if err := i.run.show("cp", "-a", staged, tree); err != nil {
-		return err
+	for _, directory := range []string{configuration, machineSettings} {
+		if err := i.run.show("cp", "-a", i.staged(directory), filepath.Join(i.Target, directory)); err != nil {
+			return err
+		}
 	}
 	file := filepath.Join(i.Target, installrule.PasswordHashFile)
 	// #nosec G301 -- the parents are ordinary system directories

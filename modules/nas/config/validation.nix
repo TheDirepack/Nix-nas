@@ -10,7 +10,6 @@ let
     hasNvidiaGpu
     hostSystem
     isX86_64
-    loopbackServicePorts
     observabilityGidCollisions
     observabilityUidCollisions
     supportedHostSystems
@@ -33,6 +32,9 @@ let
   within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
+  appliancePorts = map (owned: owned.port) nasInternal.appliancePorts;
+  # A router can forward the public port to 443, so another service may listen on it.
+  listenerPorts = map (owned: owned.port) (lib.filter (owned: owned.protocol == "tcp" && owned.service != "the public address") nasInternal.appliancePorts);
 in
 {
   config = {
@@ -44,6 +46,10 @@ in
       {
         assertion = lib.hasPrefix "/" cfg.configurationDir;
         message = "nas.configurationDir must be an absolute path.";
+      }
+      {
+        assertion = lib.hasPrefix "/" cfg.machineDir;
+        message = "nas.machineDir must be an absolute path.";
       }
       {
         assertion = lib.hasPrefix "/" cfg.firstStart.configFile;
@@ -151,6 +157,12 @@ in
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
       }
       {
+        assertion = lib.all (port: port < 1000 || port > nasInternal.signInDoor) (appliancePorts
+          ++ lib.optionals cfg.tftp.enable [ cfg.tftp.port cfg.tftp.internalPort ])
+          && (!cfg.tftp.enable || cfg.tftp.responsePortStart > nasInternal.signInDoor || cfg.tftp.responsePortEnd < 1000);
+        message = "Caddy uses the ports 1000 to ${toString nasInternal.signInDoor}; no other service of the NAS may have one of them.";
+      }
+      {
         assertion = overlays == { } || (cfg.networking.enable && cfg.networking.firewall.enable);
         message = "nas.networking.overlays needs nas.networking.firewall.enable, which keeps the applications apart from these networks.";
       }
@@ -173,8 +185,8 @@ in
         message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
       }
       {
-        assertion = loopbackServicePorts == lib.unique loopbackServicePorts;
-        message = "NAS loopback listeners must use unique ports across Cockpit, identity, observability, UPS, Syncthing, and Vaultwarden.";
+        assertion = listenerPorts == lib.unique listenerPorts;
+        message = "Each service of the NAS needs a port of its own; these are taken: ${lib.concatMapStringsSep ", " toString (lib.sort lib.lessThan listenerPorts)}.";
       }
       {
         assertion = cfg.observability.thresholds.filesystemCriticalPercent < cfg.observability.thresholds.filesystemWarningPercent;
@@ -279,7 +291,7 @@ in
       }
       {
         assertion = !cfg.installationReady || bootLoaderConfigured;
-        message = "Configure and verify a boot loader in local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
+        message = "Configure and verify a boot loader in /etc/nixos/machine/local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
       }
       {
         assertion = !cfg.installationReady || nasInstallationReadyTestFixture || cfg.zfsImportAtBoot;
@@ -287,9 +299,7 @@ in
       }
     ];
     warnings =
-      map (name: "nas.hostPolicy.${name} has no effect. Remove it from the configuration.")
-        (lib.filter (name: cfg.hostPolicy.${name} != null) [ "mutableLocalPasswords" "directCockpitRecovery" ])
-      ++ lib.optional (cfg.installationReady && !(cfg.observability.enable && cfg.alerting.enable))
+      lib.optional (cfg.installationReady && !(cfg.observability.enable && cfg.alerting.enable))
         "NAS alerting is disabled; disk, pool, snapshot, update, and service failures will only appear in Cockpit/journald."
       ++ lib.optional (cfg.installationReady && !cfg.backup.enable)
         "Boot/system recovery backup is disabled. ZFS snapshots do not protect the boot device or appliance configuration."

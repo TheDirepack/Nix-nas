@@ -56,7 +56,7 @@
         };
         passwordFile = lib.mkOption {
           type = lib.types.str;
-          default = "/etc/nixos/nixos-nas/secrets/nut-monitor-password";
+          default = "/etc/nixos/secrets/nut-monitor-password";
           description = "Boot-available root-owned file containing the NUT monitor password.";
         };
         serverListenAddresses = lib.mkOption {

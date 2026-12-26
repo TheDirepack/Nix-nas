@@ -83,6 +83,7 @@
         body: new TextEncoder().encode(password),
       });
       const body = await readJson(response);
+      if (!body && response.status >= 500) throw new Error("Caddy or the unlock service restarts");
       if (!body) {
         show(refusal(response), "error");
       } else if (response.ok && body.unlocked) {

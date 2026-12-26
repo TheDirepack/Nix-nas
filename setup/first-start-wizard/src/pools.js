@@ -30,7 +30,7 @@ export const importProblem = (options, inspection) => {
   }
   if (inspection.volumes.some((volume) => volume.name === options.dataset)) {
     return `The pool already has the dataset ${options.dataset}, which the appliance needs for itself. ` +
-      'Set nas.zfsDataset in local.nix to a name that is free, unless this appliance made the dataset.';
+      'Set nas.zfsDataset in /etc/nixos/machine/local.nix to a name that is free, unless this appliance made the dataset.';
   }
   return '';
 };

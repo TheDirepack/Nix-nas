@@ -106,7 +106,7 @@ const ConfirmStep = ({
           <p>
             Then copy the KeePassXC database to another device. It holds the only copy of every secret
             {encryptStorage ? ', and without its storage key nobody can read the pool after a failure of the system disk' : ''}
-            . The installation guide has the commands.
+            . Use <strong>Download a copy</strong> on the Operations page of Cockpit.
           </p>
         </Alert>
       )}

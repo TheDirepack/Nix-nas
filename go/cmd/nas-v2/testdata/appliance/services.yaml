@@ -42,6 +42,7 @@ services:
       - {credential: environment, use: environment-file}
     networkProfile: isolated-deny
     authorization: {capabilities: [{id: admin, title: Administer Photos}]}
+    identity: {sso: oidc, callbackPaths: [/oauth/callback], environment: {issuer: OIDC_ISSUER, clientId: OIDC_ID, clientSecret: OIDC_SECRET}}
     listeners:
       sync: {protocol: tcp, exposure: {port: 9001}, networks: [lan, vpn]}
       media: {protocol: udp, exposure: {start: 9100, end: 9102}, firewall: false}

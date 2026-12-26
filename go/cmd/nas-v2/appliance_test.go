@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
@@ -32,7 +33,7 @@ func referenceAppliance(t *testing.T) (apply.Apply, map[string]any) {
 	}
 	apps := filepath.Join(root, "apps")
 	platform := filepath.Join(root, "platform.json")
-	if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{"kvm":true},
+	if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{"kvm":true},"publicHost":"nas.test:8443",
 		"networks":{"vpn":{"zone":"nas-vpn","id":2,"ssh":true}},
 		"accelerators":{"AMD":{"selectors":[{"type":"device","value":"/dev/dri/renderD128"}]}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -144,5 +145,56 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	}
 	if len(gotLines) != len(wantLines) {
 		t.Fatalf("projection has %d lines, want %d", len(gotLines), len(wantLines))
+	}
+}
+
+// The VLAN of an application that does not run has no parent interface.
+func TestAnIdleVLANApplicationDoesNotStopTheOthers(t *testing.T) {
+	options, effective := referenceAppliance(t)
+	mutateDocument(t, effective, "services/desk/network", fields{"mode": "isolated", "vlanId": 42})
+	options.VLANParent = ""
+	options.Systemd.Skipped["desk"] = "its GPU is missing"
+	options.Systemd.Skipped["camera"] = "its device is missing"
+	if _, err := apply.Files(t.Context(), options, effective); err != nil {
+		t.Errorf("left out: %v", err)
+	}
+	clear(options.Systemd.Skipped)
+	mutateDocument(t, effective, "services/desk/enabled", false)
+	mutateDocument(t, effective, "services/camera/enabled", false)
+	if _, err := apply.Files(t.Context(), options, effective); err != nil {
+		t.Errorf("disabled: %v", err)
+	}
+}
+
+// The port of an application that is left out can belong to a service of the NAS
+// now, so neither Caddy nor the firewall may lead to it. The compiler leaves out
+// console, the unit projection finds that media is broken, and photos needs
+// console. office and the session desk need photos.
+func TestApplicationsLeftOutOpenNothing(t *testing.T) {
+	options, effective := referenceAppliance(t)
+	caddy, portal := options.Output.Paths()[2], options.Output.Paths()[3]
+	openings := func() string {
+		t.Helper()
+		files, err := apply.Files(t.Context(), options, effective)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var opened strings.Builder
+		for _, file := range files {
+			if strings.HasPrefix(file.Path, options.Output.Firewalld) || file.Path == *caddy || file.Path == *portal {
+				opened.Write(file.Data)
+			}
+		}
+		return opened.String()
+	}
+	before := openings()
+	options.Systemd.Skipped["console"] = "its port is taken"
+	options.Systemd.Tolerated = func(id string) bool { return true }
+	mutateDocument(t, effective, "services/media/runtime/source", "/nonexistent/compose.yaml")
+	after := openings()
+	for _, opening := range []string{"9090", "9300", "9200", "9001", "8090", `"id": "console.main"`, appmodel.SignInBridge} {
+		if !strings.Contains(before, opening) || strings.Contains(after, opening) {
+			t.Errorf("%s: opened normally %v, opened when left out %v", opening, strings.Contains(before, opening), strings.Contains(after, opening))
+		}
 	}
 }

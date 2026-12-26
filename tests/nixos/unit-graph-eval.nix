@@ -10,7 +10,7 @@ let
   needs = names: unit // { requires = names; after = names; };
   sound = {
     services = {
-      nas-zfs-mount-guard = needs [ "zfs.target" ];
+      nas-zfs-mount-guard = needs [ "zfs.target" ] // { partOf = [ "nas-protected-services.target" ]; };
       nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" ];
       copyparty = needs [ "nas-copyparty-share-root.service" ];
       nas-managed-services-seed = needs [ "nas-zfs-mount-guard.service" ];
@@ -48,7 +48,7 @@ let
   problems = change: import ./unit-graph.nix {
     inherit lib;
     config = {
-      nas = { zfsEncryption.enable = false; firstStart.enable = false; };
+      nas = { zfsRoot = "/tank"; zfsEncryption.enable = false; firstStart.enable = false; };
       systemd = lib.recursiveUpdate sound change;
     };
   };
@@ -75,6 +75,12 @@ let
     };
     applicationStart = finds "nas-syncthing-sync.service would start syncthing.service" {
       services.nas-syncthing-sync = needs [ "syncthing.service" ];
+    };
+    openAfterLock = finds "nas-syncthing-sync.service uses the pool or the secrets but keeps running" {
+      services.nas-syncthing-sync = unit // { serviceConfig.ReadWritePaths = [ "/tank/syncthing" ]; };
+    };
+    blindWatch = finds "nas-follow.path cannot notice that /run/nas-control/settled" {
+      paths.nas-follow = unit // { pathConfig.PathChanged = "/run/nas-control/settled"; };
     };
     missingUnit = finds "essential unit nas-unlock-api.service is not defined" {
       services.nas-unlock-api.enable = false;

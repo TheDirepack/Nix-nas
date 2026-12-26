@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
@@ -410,10 +412,43 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 	}
 }
 
+// missedMounts lists the file systems below path that no application names. The
+// snapshot of a dataset holds an empty directory in their place. Below another
+// named storage, that storage decides.
+func missedMounts(path string, inventory backupInventory, mounts []backupstatus.Mount) []string {
+	named := map[string]bool{}
+	for _, resource := range inventory.Resources {
+		named[original(resource.Path)] = true
+	}
+	for _, excluded := range inventory.Excluded {
+		named[original(excluded)] = true
+	}
+	missed := []string{}
+	for _, mount := range mounts {
+		// ZFS mounts a snapshot below the dataset when somebody reads it.
+		if !rootedfs.Beneath(path, mount.Point) || rootedfs.Beneath(filepath.Join(path, ".zfs"), mount.Point) {
+			continue
+		}
+		above := mount.Point
+		// A restore leaves another copy of the same storage beside the one in use.
+		for above != path && !named[original(above)] {
+			above = filepath.Dir(above)
+		}
+		if above == path && mount.Point != path {
+			missed = append(missed, mount.Point)
+		}
+	}
+	return missed
+}
+
 func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInventory, state *runtimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
 	paths := []preparedPath{}
+	mounts := backupstatus.ReadMountinfo(backupstatus.DefaultMountinfoPath)
+	if len(mounts) == 0 {
+		result.Failures = append(result.Failures, "the mount table cannot be read, so nothing shows whether the snapshots are complete")
+	}
 	for _, resource := range inventory.Resources {
 		path, err := runtime.preparePath(ctx, resource, state, snapshotPaths)
 		if ctx.Err() != nil {
@@ -426,6 +461,9 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 		prepared := preparedPath{Source: path, Target: path}
 		if resource.Consistency == "zfs-snapshot" {
 			prepared.Target = resource.Path
+			for _, point := range missedMounts(resource.Path, inventory, mounts) {
+				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: the file system at %s is not in its snapshot; declare it as storage of its own, or move it", resource.ID, point))
+			}
 		}
 		if !slices.Contains(paths, prepared) {
 			paths = append(paths, prepared)

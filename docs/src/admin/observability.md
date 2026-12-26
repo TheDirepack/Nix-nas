@@ -45,6 +45,33 @@ Some alerts do not come from metrics: failed units, SMART results (a short self-
 
 There is no separate NAS alert-router database or custom deduplication state. Alertmanager owns alert-routing state, and ntfy owns notification-server state.
 
+### Get alerts on your phone
+
+Alerts are on with the `observability` profile, which the installer selects. They reach a phone after you subscribe to them once. The NAS must be unlocked, and the phone must reach it: at home, or through a [VPN](remote-access.md).
+
+1. Install the ntfy app and trust the [CA certificate of the NAS](installation.md#step-3-complete-guided-setup) on the phone.
+2. Read the topic and the password on the NAS:
+
+   ```console
+   sudo cat /run/nas-secrets/observability/ntfy-topic
+   sudo cat /run/nas-secrets/observability/ntfy-admin-password
+   ```
+
+3. In the app add the user `admin` with this password for the server `https://<nas-hostname>.local:2443`, then subscribe to the topic on that server.
+4. Send a test: **Send a test alert** on the **Operations** page of Cockpit, or `sudo systemctl start nas-alert-test.service`.
+
+`nas-doctor` and the overview warn while alerts are off (`nas.alerting.enable = false`).
+
+### Get a message when the NAS is off or locked
+
+A NAS that is off, locked or without internet cannot send alerts. A service outside the NAS can notice this, for example [Healthchecks](https://healthchecks.io/), which you can also host elsewhere yourself. Create a check there with a period of 5 minutes and a grace time of 30 minutes, and give its address to the NAS:
+
+```nix
+nas.alerting.heartbeatUrl = "https://hc-ping.com/<uuid>";
+```
+
+The NAS requests this address every five minutes while it is unlocked. The request carries nothing about the NAS, but the service sees your public IP address. An update that restarts the NAS leaves it locked, so the message also reminds you to unlock it.
+
 ## What to check when telemetry looks wrong
 
 1. Open **NAS Overview** and check failed services.

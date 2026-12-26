@@ -148,7 +148,7 @@ CURL_CONFIG
     '';
   };
 
-  # Empty means unconfigured; nas-update then refuses persistent deployment.
+  # Empty means unconfigured; nas-update then asks an administrator.
   updateExternalProbeJson =
     lib.optionalString (cfg.update.externalProbeCommand != [ ]) (builtins.toJSON cfg.update.externalProbeCommand);
 
@@ -174,11 +174,14 @@ CURL_CONFIG
       pkgs.nixos-rebuild-ng
       pkgs.openssh
       pkgs.systemd
+      pkgs.util-linux
       pkgs.zfs
+      config.services.postgresql.package
     ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
+      export NAS_MACHINE_DIR=${lib.escapeShellArg cfg.machineDir}
       export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_AUTHENTIK_PORT=${toString authentikPort}
       export NAS_AUTHENTIK_PATH=${lib.escapeShellArg cfg.identity.authentikPath}
@@ -192,6 +195,39 @@ CURL_CONFIG
       exec ${nasUpdateBinary}/bin/nas-update "$@"
     '';
   };
+
+  nasRebuild = pkgs.writeShellApplication {
+    name = "nas-rebuild";
+    runtimeInputs = [ pkgs.git pkgs.nixos-rebuild-ng ];
+    text = ''
+      usage='Usage: nas-rebuild ACTION [OPTIONS]
+
+      Build the installed NAS configuration with the settings of this machine.
+      ACTION and OPTIONS are those of nixos-rebuild, for example switch or boot.
+      The version of the NAS stays the one that runs; nas-update changes it.'
+      case "''${1-}" in
+        -h | --help) echo "$usage"; exit ;;
+        "" | -*) echo "$usage" >&2; exit 2 ;;
+      esac
+      machine=()
+      if [[ -e ${lib.escapeShellArg cfg.machineDir} ]]; then
+        machine=(--override-input machine path:${lib.escapeShellArg cfg.machineDir})
+      fi
+      source=${lib.escapeShellArg cfg.configurationDir}
+      flake=$source
+      # The checkout can hold an update that was only fetched, or rolled back.
+      revision=$(/run/current-system/sw/bin/nixos-version --configuration-revision 2>/dev/null) || revision=""
+      if top=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null); then
+        [[ -n "$revision" ]] \
+          || { echo "The running system does not say which version of $source it is. Run nas-update --apply first." >&2; exit 1; }
+        git -C "$source" cat-file -e "$revision^{commit}" \
+          || { echo "$source does not hold the running version $revision. Apply an update with nas-update first." >&2; exit 1; }
+        directory=$(git -C "$source" rev-parse --show-prefix)
+        flake="git+file://$top?rev=$revision&shallow=1''${directory:+&dir=''${directory%/}}"
+      fi
+      exec nixos-rebuild "$@" --flake "$flake#nas" "''${machine[@]}"
+    '';
+  };
 in
 {
   inherit
@@ -201,6 +237,7 @@ in
     sanoidTemplateText
     sanoidMonitorConfig
     nasAlert
+    nasRebuild
     nasUpdate
     nasUpdateBinary
     updateExternalProbeJson

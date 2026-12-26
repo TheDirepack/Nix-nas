@@ -6,6 +6,7 @@ let
     authentikBootstrapTokenFile
     authentikPort
     buildNasGoModule
+    caddyInternalCaPath
     cfg
     config
     copypartyUserConfigDir
@@ -193,6 +194,8 @@ let
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
+      export NAS_ALERTING=${if cfg.alerting.enable then "1" else "0"}
+      export NAS_PASSWORD_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
@@ -316,6 +319,8 @@ let
       export NAS_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
       export NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-authentik/api-token
       export NAS_SETUP_BIN=${nasSetup}/bin/nas-setup
+      export NAS_CADDY_CA_FILE=${caddyInternalCaPath}
+      export NAS_PASSWORD_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       exec ${nasCockpitApiScript} "$@"
     '';
   };

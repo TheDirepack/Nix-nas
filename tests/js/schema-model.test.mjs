@@ -10,6 +10,7 @@ import {
   selectedSchema,
   selectVariantIndex,
   variantOptions,
+  withProperty,
 } from "../../cockpit/src/schema-model.js";
 
 const schema = JSON.parse(
@@ -150,4 +151,11 @@ test("a const wins over a default and a variant change drops a value it does not
   assert.deepEqual(migrateVariantValue({}, target, {type: "unix-http"}, 0), {type: "http"});
   assert.deepEqual(migrateVariantValue({}, target, {type: "https"}, 0), {type: "https"});
   assert.deepEqual(migrateVariantValue({}, target, {type: "https"}, 1), {type: "unix-http"});
+});
+
+test("an edit keeps a __proto__ key as data", () => {
+  const start = JSON.parse('{"__proto__":{"x":1},"b":2}');
+  const edited = withProperty(withProperty(start, "__proto__", {x: 2}), "c", 3);
+  assert.equal(JSON.stringify(edited), '{"__proto__":{"x":2},"b":2,"c":3}');
+  assert.equal(JSON.stringify(withProperty(edited, "__proto__", undefined)), '{"b":2,"c":3}');
 });

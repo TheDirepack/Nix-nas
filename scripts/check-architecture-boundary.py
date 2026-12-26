@@ -70,9 +70,7 @@ GENERIC_PATHS = (
         if not path.name.endswith("_test.go") and str(path.relative_to(ROOT)) not in REQUIRED_GO_FILES
     ),
     ROOT / "modules/nas/config/managed-services.nix",
-    ROOT / "modules/nas/config/managed-services-lifecycle.nix",
     ROOT / "modules/nas/config/managed-services-transactions.nix",
-    ROOT / "modules/nas/config/managed-services-network-platform.nix",
     ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix",
 )
 

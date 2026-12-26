@@ -13,13 +13,6 @@
         global memory limit and does not include ZFS ARC.
       '';
     };
-    # Older local.nix files set these. They never had an effect.
-    hostPolicy = lib.genAttrs [ "mutableLocalPasswords" "directCockpitRecovery" ] (_: lib.mkOption {
-      type = lib.types.nullOr lib.types.bool;
-      default = null;
-      visible = false;
-      description = "Has no effect.";
-    });
     installationReady = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -29,6 +22,11 @@
       type = lib.types.str;
       default = "/etc/nixos/nixos-nas";
       description = "Root-owned configuration tree used by nas-update.";
+    };
+    machineDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/etc/nixos/machine";
+      description = "Root-owned directory with the local.nix and hardware-configuration.nix of this machine. nas-update and nas-rebuild pass it as the flake input `machine` when it exists.";
     };
     firstStart = {
       enable = lib.mkOption {

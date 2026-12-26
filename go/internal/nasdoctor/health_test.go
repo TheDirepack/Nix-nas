@@ -111,6 +111,10 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	expect("just set up", never, Info)
 	d.now = func() time.Time { return time.Now().Add(firstBackupDeadline + time.Hour) }
 	expect("never ran", never, Critical)
+	disabled := backupstatus.BackupStatus(&backupstatus.Policy{}, nil)
+	expect("never set up", disabled, Critical)
+	disabled.Rows = append(disabled.Rows, row("replication", "ok"))
+	expect("only a replica", disabled, Warning)
 }
 
 func TestCloudSyncChecks(t *testing.T) {

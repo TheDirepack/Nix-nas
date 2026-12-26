@@ -136,6 +136,20 @@ func nativeOwnerUnit(id string, runtime, workload Object) string {
 	}
 }
 
+// withoutSignIn drops the credential that the compiler adds for a sign-in. No
+// other credential has a dot in its ID.
+func withoutSignIn(service Object) Object {
+	credentials := statusList(service["credentials"])
+	if credentials == nil {
+		return service
+	}
+	result := maps.Clone(service)
+	result["credentials"] = slices.DeleteFunc(slices.Clone(credentials), func(attachment any) bool {
+		return strings.Contains(String(statusMap(attachment)["credential"], ""), ".")
+	})
+	return result
+}
+
 // withoutDevices drops the GPU requests, which the compiler replaces by the
 // devices of this appliance.
 func withoutDevices(service Object) Object {
@@ -148,7 +162,7 @@ func withoutDevices(service Object) Object {
 }
 
 func serviceStatusUnits(id string, desired, active, metadata Object) []Object {
-	if active == nil || !subsetEqual(active, withoutDevices(desired)) || metadata == nil {
+	if active == nil || !subsetEqual(withoutSignIn(active), withoutDevices(desired)) || metadata == nil {
 		return nil
 	}
 	runtime, workload := statusMap(active["runtime"]), statusMap(active["workload"])

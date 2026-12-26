@@ -17,6 +17,7 @@ import {
   selectedSchema,
   selectVariantIndex,
   variantOptions,
+  withProperty,
 } from "./schema-model.js";
 
 function hasOwn(value, key) {
@@ -34,20 +35,9 @@ function description(schema) {
 }
 
 function replaceObjectKey(value, oldKey, newKey) {
-  // Object.create(null) yields a prototype-less object so "__proto__" is
-  // always an own data property, never resolved through the prototype chain.
-  // Object.defineProperty copies each entry explicitly so "__proto__" is
-  // preserved as an enumerable own key rather than triggering the setter.
-  const result = Object.create(null);
-  for (const [key, entry] of Object.entries(value || {})) {
-    Object.defineProperty(result, key === oldKey ? newKey : key, {
-      enumerable: true,
-      writable: true,
-      configurable: true,
-      value: entry,
-    });
-  }
-  return result;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key === oldKey ? newKey : key, entry]),
+  );
 }
 
 function NumberInput({id, label, schema, integer, value, onChange}) {
@@ -257,12 +247,7 @@ function ObjectEditor({root, schema, value, onChange, path}) {
   };
   const namePattern = propertyNamePattern(root, resolved);
 
-  const setProperty = (name, next) => {
-    const copy = {...object};
-    if (next === undefined) delete copy[name];
-    else copy[name] = next;
-    onChange(copy);
-  };
+  const setProperty = (name, next) => onChange(withProperty(object, name, next));
 
   const addDynamic = () => {
     const key = newKey.trim();

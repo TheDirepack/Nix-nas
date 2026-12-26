@@ -301,6 +301,45 @@ func TestUnreadableJournalStopsTheUpdate(t *testing.T) {
 	}
 }
 
+func TestRollbackRestoresAMigratedDatabase(t *testing.T) {
+	h := newHost(t)
+	h.hook("probe", "exit 5")
+	h.ended(h.apply(), 5, "cancelled", "rolled back")
+	if log := h.log(); strings.Contains(log, "pg_restore") {
+		t.Errorf("replaced an unchanged database:\n%s", log)
+	}
+	h.forget()
+	h.hook("nixos-rebuild", `[ "$1" != test ] || echo second > "$R/migrations"`)
+	h.ended(h.apply(), 5, "cancelled", "rolled back")
+	log := h.log()
+	stopped, restored := strings.Index(log, "systemctl stop authentik.service"), strings.Index(log, "pg_restore")
+	if activated := strings.LastIndex(log, "switch-to-configuration switch"); stopped < 0 || restored < stopped || activated < restored {
+		t.Errorf("order of the rollback:\n%s", log)
+	}
+	if raw, err := os.ReadFile(h.at("restored")); err != nil || string(raw) != "tables\n" {
+		t.Errorf("restored %q: %v", raw, err)
+	}
+	h.hook("runuser", `case "$*" in *pg_restore*) exit 3 ;; esac`)
+	h.ended(h.apply(), exitRollbackFailed, "manual-recovery-required", "Authentik database restore failed")
+	if strings.Contains(h.log()[len(log):], "RENAME TO") {
+		t.Error("dropped the database without a complete copy")
+	}
+}
+
+func TestRollbackAfterTheCandidateBrokePostgreSQL(t *testing.T) {
+	for _, tables := range []string{"first", "second"} {
+		h := newHost(t)
+		h.hook("nixos-rebuild", `[ "$1" != test ] || echo `+tables+` > "$R/migrations"`)
+		h.hook("runuser", `[ "$(readlink "$R/current")" != "$R/store/new" ] || exit 2`)
+		h.hook("probe", "exit 5")
+		h.ended(h.apply(), 5, "cancelled", "rolled back")
+		h.runs(h.old, h.old)
+		if restored := strings.Contains(h.log(), "pg_restore"); restored != (tables == "second") {
+			t.Errorf("tables %s: restored is %t:\n%s", tables, restored, h.log())
+		}
+	}
+}
+
 func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	h := newHost(t)
 	h.write("units/"+protectedTarget, "inactive\n")
@@ -312,6 +351,9 @@ func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	if log := h.log(); strings.Contains(log, "nas-state") || strings.Contains(log, "restart") {
 		t.Errorf("touched a locked stack:\n%s", log)
 	}
+	h.hook("runuser", "exit 2")
+	h.hook("probe", ":")
+	h.ended(h.apply("--allow-inactive-protected-stack"), 0, "complete", "database cannot be copied")
 }
 
 func TestSnapshotsAreLimited(t *testing.T) {
@@ -320,7 +362,7 @@ func TestSnapshotsAreLimited(t *testing.T) {
 		h.write("state/pre-activation-170000000"+name+"-x.tar.gz", "x")
 	}
 	h.ended(h.apply(), 0, "complete")
-	left, _ := filepath.Glob(h.at("state/pre-activation-*"))
+	left, _ := filepath.Glob(h.at("state/pre-activation-*.tar.gz"))
 	if len(left) != 3 || filepath.Base(left[0]) != "pre-activation-1700000003-x.tar.gz" {
 		t.Errorf("kept %v", left)
 	}

@@ -62,6 +62,7 @@ cases=(
   'tests/nixos/invalid/installation-ready-unencrypted.nix|ZFS encryption is disabled. Enable nas.zfsEncryption.enable or explicitly set nas.zfsEncryption.acknowledgeUnencrypted = true'
   'tests/nixos/invalid/cloud-sync-outside-shares.nix|nas.cloudSync.tasks.outside.folder'
   'tests/nixos/invalid/update-probe-relative.nix|nas.update.externalProbeCommand must start with an absolute executable path'
+  'tests/nixos/invalid/service-on-caddy-port.nix|no other service of the NAS may have one of them'
   'tests/nixos/invalid/auto-update-apply-without-probe.nix|nas.autoUpdate.apply requires nas.update.externalProbeCommand'
   'tests/nixos/invalid/auto-update-apply-without-signers.nix|nas.autoUpdate.apply requires nas.update.allowedSigners'
   'tests/nixos/invalid/authentik-unqualified-version.nix|This release supports Authentik 2026.5; the package set has 2026.6.0.'

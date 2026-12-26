@@ -194,5 +194,5 @@ func exchangeDirectories(a, b string) error {
 	if err := unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE); err != nil {
 		return fmt.Errorf("exchange the firewalld configuration: %w", err)
 	}
-	return nascommon.FsyncDirectory(filepath.Dir(b))
+	return nil
 }

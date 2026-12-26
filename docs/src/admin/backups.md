@@ -21,6 +21,8 @@ nas.zfsReplication = {
 
 When replication is enabled, the **Operations** page of Cockpit offers **Replicate ZFS now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
 
+Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. Run Sanoid there with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want.
+
 ## Set up the backup
 
 Open **Hangar** in Cockpit while the NAS is unlocked. `nas.backup.enable` (on by default in `local.nix`) installs it with a ready job named **NAS**.
@@ -52,11 +54,11 @@ If you replace the entry `backup-secrets-key`, the NAS can no longer open the da
 
 ### What the job NAS stores
 
-The boot files, the configuration of the NAS, the machine and SSH identity, the KeePassXC databases, the state of Authentik, CopyParty, Syncthing, Caddy, monitoring and the control state, and all data that an application declares for backup.
+The boot files, the configuration of the NAS, the machine and SSH identity, the KeePassXC databases, the state of Authentik, CopyParty, Syncthing, Caddy, monitoring, the VPN clients and the control state, and all data that an application declares for backup.
 
 Before each run the job prepares this data. Restic then reads one directory, `/run/nas-backup/tree`, that shows everything read-only at its usual place:
 
-- the databases of Authentik, Vaultwarden and CopyParty as fresh dumps;
+- the databases of Authentik, Vaultwarden, CopyParty, Grafana and ntfy as fresh copies in `/var/lib/nas-backup/staging`;
 - the data of an application as a snapshot or a dump, as [its backup setting](#what-a-backup-of-a-live-database-promises) says;
 - a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of the backup (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, the image that wrote the data of each application, and what it does not contain.
 

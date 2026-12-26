@@ -52,7 +52,6 @@ func TestLockStopsWritersBeforeUnmountAndUnload(t *testing.T) {
 	}
 	assertTrace(t, trace, []string{
 		"zfs get -H -o value encryption tank/nas",
-		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
 		"nas-secrets stop",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs unmount tank/nas",
@@ -96,7 +95,6 @@ func TestLockAcceptsAnAlreadyUnmountedDatasetWithNoLoadedKey(t *testing.T) {
 	}
 	assertTrace(t, trace, []string{
 		"zfs get -H -o value encryption tank/nas",
-		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
 		"nas-secrets stop",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs get -H -o value keystatus tank/nas",
@@ -223,7 +221,7 @@ func fixture(t *testing.T) (app, string) {
 	for _, tool := range []struct {
 		name string
 		p    *cmdexec.Program
-	}{{"zfs", &s.ZFS}, {"zpool", &s.Zpool}, {"systemctl", &s.Systemctl}, {"nas-secrets", &s.NasSecrets}, {"mountpoint", &s.MountpointTool}} {
+	}{{"zfs", &s.ZFS}, {"zpool", &s.Zpool}, {"nas-secrets", &s.NasSecrets}, {"mountpoint", &s.MountpointTool}} {
 		path := filepath.Join(dir, tool.name)
 		script := `#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >> "$NAS_ZFS_TEST_TRACE"
@@ -336,7 +334,6 @@ func TestLockEvictsExistingDatasetsBeforeTheManagedOne(t *testing.T) {
 	}
 	assertTrace(t, trace, []string{
 		"zfs get -H -o value encryption tank/nas",
-		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
 		"nas-secrets stop",
 		"zfs list -H -r -t filesystem -o mounted,keystatus,encryptionroot,name tank/media",
 		"zfs unmount tank/media/plain", "zfs unmount tank/media/own", "zfs unmount tank/media",

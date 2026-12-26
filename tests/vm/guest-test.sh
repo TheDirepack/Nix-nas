@@ -124,6 +124,16 @@ wait_active() {
   fi
 }
 
+# The unit shows the failure of the first apply until the repeated one starts.
+wait_repeated_apply() {
+  local unit=nas-managed-services-reconcile.service
+  if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" "$TEST_TIMEOUT" bash -c \
+    "until [[ \$(systemctl show '$unit' --property=ActiveState --property=Result) == \$'ActiveState=inactive\nResult=success' ]]; do sleep 2; done"; then
+    systemctl status "$unit" --no-pager >&2 || true
+    fail "timed out waiting for the repeated apply"
+  fi
+}
+
 wait_inactive() {
   local unit=$1
   if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
@@ -167,6 +177,23 @@ wait_oneshot_completed() {
   done
   systemctl status "$unit" --no-pager >&2 || true
   fail "timed out waiting for $unit to complete"
+}
+
+# Nothing here may start the import itself: every apply has to do that.
+wait_identity_import() {
+  local deadline=$((SECONDS + TEST_TIMEOUT)) status=/var/lib/nas-control/authentik-v2-convergence.json
+  while ((SECONDS < deadline)); do
+    if [[ -z "$(systemctl show nas-managed-services-reconcile.service --property=Job --value)" ]] &&
+      jq -e --arg settled "$(basename "$(readlink -f /run/nas-control/settled)")" \
+        '.outcome == "converged" and .generation == $settled' "$status" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  cat "$status" >&2 || true
+  readlink -f /run/nas-control/settled >&2 || true
+  journalctl --boot --no-pager --lines=60 --unit=nas-managed-services-authentik-reconcile.service >&2
+  fail "Authentik did not get the applications of the last apply"
 }
 
 wait_http() {
@@ -558,11 +585,11 @@ pass "locked first boot runs isolated Authentik and routes browser access throug
 json="$(nas-update --status --json)"
 jq -e '.configurationDir and .currentSystem' <<<"$json" >/dev/null
 pass "nas-update status reports the protected checkout"
-# The test configuration declares no independent probe, so the installed CLI
-# must report apply as unavailable instead of offering a guaranteed failure.
-jq -e '.externalProbe.configured == false and any(.applyBlockers[]; .code == "external-probe-unconfigured")' <<<"$json" >/dev/null \
+# The test configuration declares no independent probe, so an update asks an
+# administrator. No update runs, so no question is open.
+jq -e '.externalProbe.configured == false and .waitsForAnswer == null' <<<"$json" >/dev/null \
   || fail "nas-update status did not report the unconfigured external probe: $json"
-pass "nas-update status reports apply unavailable without an independent probe"
+pass "nas-update status reports no probe and no open question"
 
 nas-operation-run --action vm-operation-run-smoke --class runtime -- true
 pass "shared operation runner executes an installed child under coordinator ownership"
@@ -1758,8 +1785,7 @@ case "$oci_route_code" in
   301|302|303|307|308) ;;
   *) fail "identity-protected OCI route did not redirect to authentication (HTTP $oci_route_code)" ;;
 esac
-systemctl start nas-managed-services-authentik-reconcile.service
-wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+wait_identity_import
 grep -F 'application.vm-oci-probe.access' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml >/dev/null
 pass "unknown OCI service created with native Quadlet, route, and authorization projections"
 
@@ -1949,6 +1975,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "OCI update with a missing offline image unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
+wait_repeated_apply
 wait_active nas-v2-vm-oci-probe.service
 [[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v2 ]] ||
   fail "failed OCI update did not restore the v2 image"
@@ -1969,6 +1996,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "running OCI update without a healthy HTTP endpoint unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
+wait_repeated_apply
 [[ "$(cat "$oci_state/unhealthy-started")" == started ]] || fail "unhealthy candidate never ran"
 journalctl --boot --unit=nas-v2-ready-vm-oci-probe.service --no-pager | grep -F 'readiness timed out' >/dev/null || \
   fail "unhealthy update failed without exercising the readiness timeout"
@@ -2071,7 +2099,7 @@ nas-managed-services-control document | jq -e '
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
 
 # Two callers share the network of one target. Each may use one of its two ports.
-link_network=nas-v2-ifc-vm-link-tool
+link_network=nas-v2.ifc-vm-link-tool
 link_document() {
   oci_revision="$(nas-managed-services-control document | jq -er .revision)"
   change_applications replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
@@ -2138,11 +2166,51 @@ link_waits other http://admin.vm-link-tool.internal:9090/ || fail "removing one 
 
 link_document /tmp/nas-v2-link-before.json || fail "the connected applications could not be removed"
 wait_inactive nas-v2-vm-link-tool.service
-wait_inactive "$link_network-network.service"
+wait_inactive nas-v2-ifc-vm-link-tool-network.service
 ! podman network exists "$link_network" || fail "the network of a removed interface remains"
 nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the filter of the connections is gone"
 ! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
 pass "a removed connection, and a removed application, leave no rule and no network"
+
+# A container without access to any other network signs its users in with Authentik.
+jq '.services["vm-sign-in"] = {"name": "VM sign-in", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-sign-in"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "oidc", "callbackPaths": ["/vm-sign-in/callback"],
+      "environment": {"issuer": "OIDC_ISSUER", "clientId": "OIDC_ID", "clientSecret": "OIDC_SECRET"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-sign-in.json
+link_document /tmp/nas-v2-sign-in.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with a sign-in was refused"; }
+wait_active nas-v2-vm-sign-in.service
+podman exec systemd-nas-v2-vm-sign-in /bin/sh -c 'test -s "$SSL_CERT_FILE"' ||
+  fail "a container does not get the certificate authority of the NAS"
+sign_in_value() { podman exec systemd-nas-v2-vm-sign-in /bin/sh -c "printf %s \"\$$1\""; }
+sign_in_address="$(podman exec systemd-nas-v2-vm-sign-in /bin/cat /etc/hosts | awk -v name="${PUBLIC_HOST%%:*}" '$2 == name { print $1; exit }')"
+[[ -n "$sign_in_address" ]] || fail "a container does not know the address of the NAS"
+sign_in_network() { nsenter --net --target "$(podman inspect --format '{{.State.Pid}}' systemd-nas-v2-vm-sign-in)" "$@"; }
+sign_in_get() {
+  sign_in_network curl --silent --max-time 15 --cacert /run/nas-caddy-ca/ca-bundle.crt --connect-to "::$sign_in_address:" "$@"
+}
+sign_in_issuer="$(sign_in_value OIDC_ISSUER)"
+wait_identity_import
+sign_in_get "$sign_in_issuer.well-known/openid-configuration" >/tmp/nas-v2-discovery.json || true
+jq -e --arg issuer "$sign_in_issuer" '.issuer == $issuer' /tmp/nas-v2-discovery.json >/dev/null ||
+  {
+    head -c 500 /tmp/nas-v2-discovery.json >&2
+    fail "a container does not find its provider in Authentik"
+  }
+# Authentik answers a known client that sends a wrong code with invalid_grant.
+sign_in_get --data-urlencode grant_type=authorization_code --data-urlencode code=wrong \
+  --data-urlencode "client_id=$(sign_in_value OIDC_ID)" --data-urlencode "client_secret=$(sign_in_value OIDC_SECRET)" \
+  --data-urlencode "redirect_uri=https://$AUTHENTIK_PUBLIC_HOST/vm-sign-in/callback" \
+  "$(jq -r .token_endpoint /tmp/nas-v2-discovery.json)" | jq -e '.error == "invalid_grant"' >/dev/null ||
+  fail "Authentik does not accept the client of a container"
+sign_in_origin="${sign_in_issuer%/identity/*}"
+[[ "$(sign_in_get --output /dev/null --write-out '%{http_code}' "$sign_in_origin/cockpit/")" == 404 ]] ||
+  fail "a container reached a page of the NAS over the way to Authentik"
+! sign_in_network timeout 5 bash -c "</dev/tcp/$sign_in_address/22" 2>/dev/null || fail "a container reached another port of the NAS"
+link_document /tmp/nas-v2-link-before.json || fail "the application with a sign-in could not be removed"
+wait_inactive nas-v2--sign-in-network.service
+pass "a container without other networks reaches its provider in Authentik, and nothing else"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
@@ -2158,8 +2226,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 ! podman network exists nas-v2-vm-oci-probe || fail "removed OCI network remains"
 ! podman container exists systemd-nas-v2-vm-oci-twin || fail "removed OCI container of the second application remains"
 ! grep -Fq '/vm-oci-probe/' /run/nas-control/caddy-managed.conf || fail "removed OCI route remains"
-systemctl start nas-managed-services-authentik-reconcile.service
-wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+wait_identity_import
 grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml |
   grep -F 'state: absent' >/dev/null || fail "removed OCI authorization capability tombstone is missing"
 jq -e '(.groups | index("application.vm-oci-probe.access")) == null' \

@@ -154,7 +154,7 @@ func (project ComposeProject) policy(name string) (requirements, lines []string,
 	if lines, err = quadletPolicyLines(project.State, network, project.ID, name, service); err != nil {
 		return nil, nil, err
 	}
-	requirements, err = credentialRequirements(project.State, service)
+	requirements, err = startRequirements(project.State, network, project.ID, name, service)
 	return requirements, lines, err
 }
 
@@ -163,6 +163,16 @@ func (project ComposeProject) container(name string) (string, error) {
 	if project.State.Services[project.ID].Sandbox.Mode == "strict" &&
 		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
 		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
+	}
+	if signIn, target := project.Network.ContainerSignIn(project.ID, name); target && signIn.Isolated {
+		if host, _, err := signIn.Address(); err == nil {
+			for name := range source.ExtraHosts {
+				// Podman takes several names, divided by semicolons.
+				if slices.Contains(strings.Split(strings.ToLower(name), ";"), strings.ToLower(host)) {
+					return "", fmt.Errorf("extra_hosts of the source names %s: remove it, because the NAS leads this name to Authentik for the sign-in", host)
+				}
+			}
+		}
 	}
 	unit := slices.Concat([]string{"Description=Container " + name + " of Managed Services V2 application " + project.ID,
 		"PartOf=" + project.Owner}, project.State.UnitLines)

@@ -11,8 +11,13 @@ import unittest
 from repo_test_utils import text
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ProxyLimitTests(unittest.TestCase):
+    def test_caddy_waits_longer_than_the_setup_api(self) -> None:
+        """Otherwise the browser reports a failure while the import of the pool goes on."""
+        limit = re.search(r"poolImportSeconds = (\d+)", text("go/internal/cockpitapi/setuphandlers.go"))
+        waits = re.findall(r"response_header_timeout (\d+)s", text("modules/nas/internal/setup-api-routes.nix"))
+        assert limit and waits
+        self.assertGreater(int(waits[-1]), int(limit[1]))
 
 
 class RuntimeSelectRelinkTests(unittest.TestCase):
@@ -189,3 +194,7 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "run/api-token").resolve(), authentik / "api-token")
             self.assertFalse((root / "run/outpost-token").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

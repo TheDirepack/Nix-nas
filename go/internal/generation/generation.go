@@ -21,9 +21,13 @@ import (
 	"time"
 )
 
-// AppliedLink is the link to the last generation that was started
-// completely. The unit selects it as its last step.
-const AppliedLink = "applied"
+const (
+	// AppliedLink is the link to the last generation that was started
+	// completely.
+	AppliedLink = "applied"
+	// SettledLink is the link to the last one that no rollback can take back.
+	SettledLink = "settled"
+)
 
 func name(revision string, slot int) string {
 	if slot == 1 {
@@ -339,19 +343,21 @@ func ReadApplied(runtime string) (*unitplan.State, error) {
 }
 
 // inUse names the generations that a removal would break: the ones that live
-// units link to, and the last applied one.
+// units link to, and the last applied and settled ones.
 func inUse(root, runtime string) (unitplan.Set, error) {
 	state, err := ReadApplied(runtime)
 	if err != nil {
 		return nil, err
 	}
 	used := state.GenerationsInUse(root)
-	last, err := Selected(filepath.Join(runtime, AppliedLink), false)
-	if err != nil {
-		return nil, fmt.Errorf("last applied generation: %w", err)
-	}
-	if last != "" {
-		used[filepath.Base(last)] = true
+	for _, link := range []string{AppliedLink, SettledLink} {
+		last, err := Selected(filepath.Join(runtime, link), false)
+		if err != nil {
+			return nil, fmt.Errorf("last %s generation: %w", link, err)
+		}
+		if last != "" {
+			used[filepath.Base(last)] = true
+		}
 	}
 	return used, nil
 }

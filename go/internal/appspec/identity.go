@@ -3,7 +3,9 @@ package appspec
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,7 +13,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 func validateIdentity(location string, service, profiles object) error {
@@ -24,18 +25,22 @@ func validateIdentity(location string, service, profiles object) error {
 	if runtime == "vm" {
 		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
 	}
-	if servicePolicy(service, profiles)["mode"] == "isolated" {
-		return policyError("sign-in-network", location, "an application with a network of its own cannot reach Authentik yet")
+	if service["workload"].(object)["kind"] == "session" {
+		return policyError("sign-in-workload", location, "a session cannot sign users in")
 	}
-	if !workloadrule.ComposeTarget(runtime, identity["target"] != nil) {
-		return policyError("compose-target", location+".target", "the sign-in of a Compose application requires a target service")
+	if policy := servicePolicy(service, profiles); policy["mode"] == "none" || policy["mode"] == "isolated" &&
+		!ownBridge(service, policy, runtime) {
+		return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN")
+	}
+	if (runtime == "compose") != (identity["target"] != nil) {
+		return policyError("compose-target", location+".target", "the sign-in of a Compose application names its target service, and no other application has one")
 	}
 	variables := identity["environment"].(object)
-	var names []string
+	names := slices.Clone(appmodel.CAVariables)
 	for _, field := range slices.Sorted(maps.Keys(variables)) {
 		name := variables[field].(string)
 		if claimrule.Contains(names, name) {
-			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own")
+			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own, and the NAS sets "+strings.Join(appmodel.CAVariables, ", ")+" itself")
 		}
 		names = append(names, name)
 	}
@@ -82,9 +87,18 @@ func callbacks(service object, path string) []appmodel.SignInCallback {
 	return found
 }
 
+// signInFile names the file by everything that decides what it holds. Only a
+// changed unit restarts, and a rollback starts the old unit with the old file,
+// so other contents need another file.
+func signInFile(id string, signIn appmodel.SignIn) string {
+	contents, _ := json.Marshal(signIn)
+	digest := sha256.Sum256(contents)
+	return filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
+}
+
 // deriveSignIns returns the sign-in of each enabled application, and gives the
 // application the file with its variables as a credential.
-func deriveSignIns(effective object) map[string]appmodel.SignIn {
+func deriveSignIns(effective, profiles object, platform Platform) map[string]appmodel.SignIn {
 	signIns := make(map[string]appmodel.SignIn)
 	services := effective["services"].(object)
 	for id, value := range services {
@@ -94,25 +108,29 @@ func deriveSignIns(effective object) map[string]appmodel.SignIn {
 		if !declared || !valid || service["enabled"] == false {
 			continue
 		}
-		signIn := appmodel.SignIn{Name: name}
+		runtime, _ := service["runtime"].(object)["type"].(string)
+		signIn := appmodel.SignIn{Name: name, Container: runtime != "systemd", Isolated: servicePolicy(service, profiles)["mode"] == "isolated"}
+		signIn.Issuer = "https://" + platform.PublicHost + path.Join("/", platform.AuthentikPath, "application/o", name) + "/"
+		signIn.Target, _ = identity["target"].(string)
 		variables := identity["environment"].(object)
 		signIn.Environment.Issuer = variables["issuer"].(string)
 		signIn.Environment.ClientID = variables["clientId"].(string)
 		signIn.Environment.ClientSecret = variables["clientSecret"].(string)
-		for _, path := range stringItems(identity, "callbackPaths") {
-			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, path)...)
+		for _, callback := range stringItems(identity, "callbackPaths") {
+			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, callback)...)
 		}
-		// Only a changed unit restarts, so other variables need another file.
-		digest := sha256.Sum256([]byte(signIn.Environment.Issuer + "\n" + signIn.Environment.ClientID + "\n" + signIn.Environment.ClientSecret))
-		signIn.File = filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
+		if signIn.Isolated {
+			signIn.Host = platform.PublicHost
+		}
+		signIn.File = signInFile(id, signIn)
 		signIns[id] = signIn
 
 		// The dot keeps the credential apart from every ID in a document.
 		credential := "sign-in." + id
 		effective["credentials"].(object)[credential] = object{"path": signIn.File, "required": true}
 		attachment := object{"credential": credential, "use": "environment-file"}
-		if target := identity["target"]; target != nil {
-			attachment["target"] = target
+		if signIn.Target != "" {
+			attachment["target"] = signIn.Target
 		}
 		service["credentials"] = append(items(service, "credentials"), attachment)
 	}

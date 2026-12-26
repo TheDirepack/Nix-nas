@@ -284,7 +284,7 @@ func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writ
 
 func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 authentik-blueprint {generate|publish|commit|record-convergence} [ARGS]")
+		fmt.Fprintln(stderr, "usage: nas-v2 authentik-blueprint {prepare|generate|publish|commit|record-convergence} [ARGS]")
 		return 2
 	}
 	command := args[0]
@@ -295,8 +295,8 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	var exitCode int
 	var observation authentik.Convergence
 	switch command {
-	case "generate", "commit":
-		if command == "generate" {
+	case "prepare", "generate", "commit":
+		if command != "commit" {
 			flags.StringVar(&effective, "effective", "", "compiled effective state")
 			flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
 			flags.StringVar(&host, "public-host", "", "appliance hostname")
@@ -325,8 +325,9 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	missing := command == "generate" && (effective == "" || blueprint == "" || host == "" || secrets == "") ||
-		(command == "generate" || command == "commit") && (manifest == "" || next == "" || manifest == next) ||
+	generates := command == "prepare" || command == "generate"
+	missing := generates && (effective == "" || blueprint == "" || host == "" || secrets == "") ||
+		(generates || command == "commit") && (manifest == "" || next == "" || manifest == next) ||
 		command == "publish" && (source == "" || blueprint == "") ||
 		command == "record-convergence" && (statusPath == "" || exitCode < 0 || exitCode > 255)
 	if missing || flags.NArg() != 0 {
@@ -335,6 +336,8 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	}
 	var err error
 	switch command {
+	case "prepare":
+		err = authentik.Prepare(effective, blueprint, manifest, next, host, signInKey, secrets)
 	case "generate":
 		err = authentik.Generate(effective, blueprint, manifest, next, host, signInKey, secrets)
 	case "commit":

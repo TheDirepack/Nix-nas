@@ -137,7 +137,7 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	if len(shows) != 1 {
 		t.Fatalf("systemctl show calls: %v", shows)
 	}
-	if got := shows[0].argv[3:]; len(got) != 15 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 15 {
+	if got := shows[0].argv[3:]; len(got) != 16 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 16 {
 		t.Fatalf("duplicate or missing units: %v", got)
 	}
 	if links := result["links"].(map[string]any); links["docs"] == "" {

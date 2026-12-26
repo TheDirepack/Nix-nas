@@ -7,6 +7,16 @@
       default = false;
       description = "Continuously evaluate VictoriaMetrics rules with vmalert and deliver notifications through the hardened NAS alert router and optional native ntfy server.";
     };
+    alerting.heartbeatUrl = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "https://[^[:space:]\"'%$\\]+");
+      default = null;
+      example = "https://hc-ping.com/<uuid>";
+      description = ''
+        Address of a monitoring service outside the NAS. The NAS requests it
+        every five minutes while it is unlocked, and the service sends a message
+        when the requests stop. The address is readable in the Nix store.
+      '';
+    };
 
     backup = {
       enable = lib.mkOption {
@@ -162,10 +172,9 @@
         stored in the Nix store and the process environment, so they must not
         contain credentials; let the probe read secrets from its own private file.
 
-        While this is empty, persistent deployment is unavailable: Cockpit
-        disables Apply, nas-update --apply refuses before building, and
-        nas.autoUpdate.apply cannot be enabled. Only an administrator on the
-        recovery plane may use nas-update --apply --allow-local-health-only.
+        While this is empty, a manual update waits after the activation until an
+        administrator confirms in Cockpit or with nas-update --keep that the new
+        system is reachable, and nas.autoUpdate.apply cannot be enabled.
       '';
     };
   };

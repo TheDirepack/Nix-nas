@@ -200,6 +200,14 @@ def main(argv: list[str] | None = None) -> int:
         names = ", ".join(f"{package} ({measured[package]:.1f}%)" for package in unknown)
         print(f"FAIL packages without a coverage floor: {names}")
         failed = True
+    # A command that no test runs leaves no counters. It may only hand over to
+    # a package.
+    for command in sorted((ROOT / "go/cmd").iterdir()):
+        package = f"cmd/{command.name}"
+        length = sum(len(path.read_text(encoding="utf-8").splitlines()) for path in command.glob("*.go"))
+        if package not in measured and length > 30:
+            print(f"FAIL {package}: no test runs it, and it has {length} lines")
+            failed = True
     return 1 if failed else 0
 
 

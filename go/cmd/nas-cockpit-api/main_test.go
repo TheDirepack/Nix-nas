@@ -130,6 +130,9 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"services-remove"}, input: `{"revision":"r","application":"demo"}`, want: removePayload{"r", "demo"}},
 		{args: []string{"services-split"}, input: `{"revision":"r"}`, want: splitPayload{"r"}},
 		{args: []string{"disks"}, want: emptyPayload{}},
+		{args: []string{"database-copy"}, want: emptyPayload{}},
+		{args: []string{"ca-certificate"}, want: emptyPayload{}},
+		{args: []string{"update-keep"}, want: emptyPayload{}},
 		{args: []string{"disks-change"}, input: `{"request":{"action":"grow"}}`, want: disksPayload{`{"action":"grow"}`}},
 		{args: []string{"disks-stop-test"}, input: `{"disk":"/dev/disk/by-id/a"}`, want: diskPayload{"/dev/disk/by-id/a"}},
 	} {

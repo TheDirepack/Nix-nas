@@ -21,6 +21,7 @@ let
       coreutils
       dosfstools
       e2fsprogs
+      git
       mkpasswd
       openssh
       parted
@@ -28,7 +29,7 @@ let
       util-linux
     ];
     text = ''
-      exec ${nasInstallerProgram}/bin/nas-installer ${self}
+      exec ${nasInstallerProgram}/bin/nas-installer ${self} https://github.com/TheDirepack/Nix-nas.git ${lib.escapeShellArg (self.rev or "")}
     '';
   };
 in

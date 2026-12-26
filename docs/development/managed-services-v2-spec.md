@@ -578,7 +578,7 @@ application to itself (`connection-self`), the same one twice
 one (`connection-disabled`). `workloadrule.Connect` and `Flows` decide this
 (GOBRA-V2P-18).
 
-An application with interfaces gets a second Podman network, `nas-v2-ifc-ID`. It
+An application with interfaces gets a second Podman network, `nas-v2.ifc-ID`. It
 is internal: no default route, no published port and no NAT. The containers that offer an
 interface join it, and so do the containers that are connected to one. Podman's
 resolver answers there to `INTERFACE.ID.internal`. The network has no server for
@@ -625,10 +625,18 @@ listeners:
 The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
-network, where remapping becomes a firewalld forward to a host port. TCP ports
-1000 to 1015 are reserved for publications (section 13) and for the networks
-beside the LAN (section 12.1). In an
+network, where remapping becomes a firewalld forward to a host port. The ports
+1000 to 1016 are reserved for publications (section 13), for the networks
+beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
+
+The configuration of the appliance names the ports of its other services. An
+application that takes one of them with a listener, or on the network of the
+host with the target of a route, is rejected with `port-reserved`. A route of an
+adopted `systemd` unit is exempt, because the unit can be that service.
+
+After a boot such an application is left out instead, and so is every
+application that depends on one that is left out.
 
 Listeners use TCP or UDP. An exposed port is in 1–65535. A range has
 inclusive, ordered bounds. Only a single-port exposure can remap to a target
@@ -719,7 +727,24 @@ identity:
 - the client secret, HMAC-SHA-256 of `application-sign-in-key` over the name of the provider;
 - the file `sign-in/<service>.<hash>.env` in the secret tree under `/run`, attached to the service as an environment file. It is written before a generation is published. An older file stays until the NAS is locked, because a rollback needs it.
 
-Refused are virtual machines (`sign-in-runtime`), services with an isolated network (`sign-in-network`) and two values with the same variable (`sign-in-environment`). A Compose service names its container in `target`.
+Refused are virtual machines (`sign-in-runtime`), sessions (`sign-in-workload`), VLANs and `network.mode: none` (`sign-in-network`), and two values with the same variable or with one of the variables for the certificate authority (`sign-in-environment`). A Compose service names its container in `target`; no other service may have one (`compose-target`).
+
+An isolated container cannot reach the site of the NAS, so the one that signs
+users in joins a second network, `nas-v2.sign-in`:
+
+- It is internal and has no resolver. Its range is `192.0.2.0/24`, which is
+  reserved for documentation, and the host has `192.0.2.1`. A line in the hosts
+  file of the container leads the public name there.
+- firewalld leads the public port of the NAS to port 1016
+  (`firewallrule.SignInDoor`, GOBRA-FW-09) and drops everything else to the host.
+  Caddy serves only `application/o/` of Authentik on this port.
+- The name of its bridge starts with `nv2i`, so the table `nas-connections` of
+  section 11.1 drops every frame between two of its containers.
+
+Every container that signs users in gets `/run/nas-caddy-ca/ca-bundle.crt` as
+`/etc/nas-ca-bundle.crt`, and four common variables name it.
+
+The compiler gets the public name from the platform inventory (`publicHost`).
 
 The first visible route with another mode than `identity` supplies the title, the icon and the address of the entry in Authentik.
 

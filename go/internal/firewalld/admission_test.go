@@ -2,9 +2,11 @@ package firewalld
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 )
 
@@ -101,5 +103,33 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestTheProjectedWayToAuthentikIsAdmitted(t *testing.T) {
+	var effective appmodel.Network
+	if err := json.Unmarshal([]byte(`{"derived":{"signIns":{"demo":{"isolated":true,"host":"nas.test:8443"}}}}`), &effective); err != nil {
+		t.Fatal(err)
+	}
+	projection := New()
+	if err := errors.Join(projection.AddAppliance("nas-lan"), projection.AddApplications(effective, "nas-lan")); err != nil {
+		t.Fatal(err)
+	}
+	var objects []nativeObject
+	projected := false
+	for name, value := range projection.objects {
+		projected = projected || strings.Contains(name, signInPolicy)
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		object, err := parseFirewallObject(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		objects = append(objects, object)
+	}
+	if err := admitFirewall(objects, "nas-lan", nil); err != nil || !projected {
+		t.Fatalf("projected %v: %v", projected, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,16 +212,43 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	return directories, nil
 }
 
+// served is the state that opens something: an application that is left out
+// counts as disabled there. Its port can belong to a service of the NAS now, and
+// a route or a listener would lead to that service.
+func served(effective map[string]any, skipped map[string]string) (map[string]any, error) {
+	services, ok := effective["services"].(map[string]any)
+	if !ok {
+		return nil, errors.New("the compiled state has no applications")
+	}
+	served := maps.Clone(effective)
+	services = maps.Clone(services)
+	served["services"] = services
+	for id := range skipped {
+		service, ok := services[id].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("the compiled state does not have the application %q that is left out", id)
+		}
+		service = maps.Clone(service)
+		service["enabled"] = false
+		services[id] = service
+	}
+	return served, nil
+}
+
 func Files(ctx context.Context, options Apply, effective map[string]any) ([]rootedfs.File, error) {
 	file, err := projection.JSONFile(options.Output.Effective, 0o640, effective)
 	if err != nil {
 		return nil, err
 	}
-	files := []rootedfs.File{file}
-	var network appmodel.Network
-	if err := json.Unmarshal(file.Data, &network); err != nil {
+	bound, err := projection.BindVLANParent(effective, options.VLANParent, options.Systemd.Skipped)
+	if err != nil {
 		return nil, err
 	}
+	var network appmodel.Network
+	if err := json.Unmarshal(bound, &network); err != nil {
+		return nil, err
+	}
+	network.LeaveOut(options.Systemd.Skipped)
 	firewall, err := network.RequiresFirewall()
 	if err != nil {
 		return nil, err
@@ -228,40 +256,42 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	if firewall && !options.firewalld {
 		return nil, errors.New("desired state requires V2 firewalld policy, but this apply transaction has no firewalld projection")
 	}
-	caddyOptions := options.Caddy
-	caddyOptions.Output = options.Output.caddy
-	caddy, err := projection.CaddyFile(ctx, file.Data, caddyOptions)
-	if err != nil {
-		return nil, err
-	}
-	portal, err := projection.PortalFile(file.Data, options.Output.portal)
-	if err != nil {
-		return nil, err
-	}
-	files = append(files, caddy, portal)
-
-	bound, err := projection.BindVLANParent(effective, options.VLANParent)
-	if err != nil {
-		return nil, err
-	}
-	var boundNetwork appmodel.Network
-	if err := json.Unmarshal(bound, &boundNetwork); err != nil {
-		return nil, err
-	}
 	systemdOptions := options.Systemd
 	systemdOptions.Output = options.Output.systemd
-	systemd, err := projection.SystemdFiles(ctx, bound, boundNetwork, systemdOptions, options.Validators, options.firewalld)
+	systemd, skipped, err := projection.SystemdFiles(ctx, bound, network, systemdOptions, options.Validators, options.firewalld)
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, systemd...)
+	served, err := served(effective, skipped)
+	if err != nil {
+		return nil, err
+	}
+	exposed, err := json.Marshal(served)
+	if err != nil {
+		return nil, err
+	}
+	caddyOptions := options.Caddy
+	caddyOptions.Output = options.Output.caddy
+	caddy, err := projection.CaddyFile(ctx, exposed, caddyOptions)
+	if err != nil {
+		return nil, err
+	}
+	portal, err := projection.PortalFile(exposed, options.Output.portal)
+	if err != nil {
+		return nil, err
+	}
+	files := append([]rootedfs.File{file, caddy, portal}, systemd...)
 	backup, err := projection.BackupFiles(file.Data, options.Systemd.AppRoot, options.Output.inventory, options.Output.resticPaths)
 	if err != nil {
 		return nil, err
 	}
 	files = append(files, backup...)
 	if options.firewalld {
-		firewall, err := projection.FirewalldFiles(network, options.Output.Firewalld, options.LANZone)
+		var open appmodel.Network
+		if err := json.Unmarshal(exposed, &open); err != nil {
+			return nil, err
+		}
+		firewall, err := projection.FirewalldFiles(open, options.Output.Firewalld, options.LANZone)
 		if err != nil {
 			return nil, err
 		}
@@ -284,7 +314,7 @@ func (options Apply) publish(ctx context.Context, effective, plan map[string]any
 	if !ok {
 		return errors.New("the compiled state does not name the sign-ins of its applications")
 	}
-	if err := authentik.WriteSignIns(signIns, appmodel.SignInDirectory, options.PublicHost, options.Caddy.AuthentikPath); err != nil {
+	if err := authentik.WriteSignIns(signIns, appmodel.SignInDirectory); err != nil {
 		return fmt.Errorf("write the sign-ins of the applications: %w", err)
 	}
 	storage, err := serviceStorageDirectories(effective, options.Systemd.AppRoot)

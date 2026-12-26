@@ -7,7 +7,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/healthrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
@@ -160,7 +162,26 @@ func (d *Doctor) secretsChecks(seen observedUnits) []Check {
 	if raw, err := os.ReadFile(d.cfg.TokenWarning); err == nil && strings.TrimSpace(string(raw)) != "" {
 		checks = append(checks, check("secrets.authentik-token", Warning, "The Authentik API token must be replaced").detail(strings.TrimSpace(string(raw))))
 	}
+	if d.lifecycle() != beforeSetup {
+		checks = append(checks, d.databaseCopyCheck())
+	}
 	return checks
+}
+
+// databaseCopyCheck: the password database is on the system disk and holds the
+// only key of the pool.
+func (d *Doctor) databaseCopyCheck() Check {
+	const id, download = "secrets.database-copy", "Download a copy on the Operations page of Cockpit and keep it outside the NAS"
+	last, current, err := backupstatus.LastDatabaseCopy(d.cfg.Database, d.cfg.DatabaseCopy)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && last.SHA256 == "":
+		return check(id, Warning, "No copy of the password database outside the NAS is known").remediation(download)
+	case err != nil:
+		return check(id, Indeterminate, "The last copy of the password database is unknown").detail(err.Error())
+	case !current:
+		return check(id, Warning, "The password database changed since its last copy on "+last.CopiedAt.Format(time.DateOnly)).remediation(download)
+	}
+	return check(id, OK, "The password database is the same as its copy of "+last.CopiedAt.Format(time.DateOnly))
 }
 
 func (d *Doctor) identitySyncCheck(seen observedUnits) Check {

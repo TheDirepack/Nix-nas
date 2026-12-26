@@ -81,14 +81,6 @@ func TestSearchPath(t *testing.T) {
 	}
 }
 
-func TestHasSlash(t *testing.T) {
-	for name, want := range map[string]bool{"": false, "ls": false, "./ls": true, "/bin/ls": true, "a/": true, "a\\b": false} {
-		if got := HasSlash(name); got != want {
-			t.Errorf("HasSlash(%q) = %v", name, got)
-		}
-	}
-}
-
 func TestCandidates(t *testing.T) {
 	tests := []struct {
 		name       string

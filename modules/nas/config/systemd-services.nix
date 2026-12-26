@@ -486,13 +486,13 @@ in
       };
     };
 
-    nas-caddy-ca-export = lib.mkIf cfg.vaultwarden.enable {
-      description = "Export Caddy internal CA for Vaultwarden OIDC";
+    nas-caddy-ca-export = {
+      description = "Export Caddy internal CA for applications that sign users in";
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" "caddy.service" ];
-      # Caddy's startup selector awaits V2 reconciliation, which may start
-      # Vaultwarden; only the persisted CA file can gate this export.
+      # An apply can start Vaultwarden before Caddy runs, so only the persisted
+      # CA file can gate this export.
       before = [ "vaultwarden.service" ];
       unitConfig.ConditionPathExists = "${secretRoot}/ready";
       serviceConfig = {
@@ -615,9 +615,9 @@ in
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
       wants = caddyBackendUnits;
-      # Caddy must come up before secret activation; nas-caddy-select.service
-      # synchronously ensures that reconcile is fresh after it. Do not require reconcile here: pre-secrets it
-      # cannot run (ZFS mount guard) and would permanently block Caddy.
+      # Caddy must come up before secret activation, and before applications that
+      # need its sign-in to start. So it does not require the reconcile, and
+      # nas-caddy-select-applications adds their routes after each apply.
       requires = [ "nas-caddy-select.service" ];
       after = caddyBackendUnits ++ [
         "nas-caddy-select.service"
@@ -739,6 +739,34 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert 'NAS health check failed: %i' 'The systemd unit %i failed on ${config.networking.hostName}. Review it in Cockpit or with journalctl -u %i.'";
+      };
+    };
+
+    nas-alert-test = lib.mkIf cfg.alerting.enable {
+      description = "Send a test alert";
+      after = [ "ntfy-sh.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasAlert}/bin/nas-alert 'Test alert' 'Alerts of ${config.networking.hostName} reach this device.'";
+      };
+    };
+
+    nas-heartbeat = lib.mkIf (cfg.alerting.heartbeatUrl != null) {
+      description = "Tell the outside monitoring service that the NAS works";
+      # No alert: the monitoring service reports the missing request itself.
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.escapeShellArgs [
+          "${pkgs.curl}/bin/curl" "--silent" "--show-error" "--fail" "--output" "/dev/null"
+          "--max-time" "20" "--retry" "2" "--user-agent" "nas-heartbeat" cfg.alerting.heartbeatUrl
+        ];
+        DynamicUser = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
       };
     };
 

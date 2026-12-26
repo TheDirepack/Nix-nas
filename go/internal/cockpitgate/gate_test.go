@@ -176,6 +176,7 @@ func echo(connection net.Conn, reader *bufio.Reader) bool {
 func TestAnOpenConnectionEndsWithTheRightToIt(t *testing.T) {
 	for name, change := range map[string]func(*idp){
 		// Authentik also deletes the access token then.
+		"end of a session":       func(a *idp) { a.sessions["laptop"] = time.Now().Add(-time.Second).Format(time.RFC3339) },
 		"sign-out":               func(a *idp) { delete(a.sessions, "laptop"); a.revoked = true },
 		"disabled account":       func(a *idp) { a.inactive, a.revoked = true, true },
 		"removed from the group": func(a *idp) { a.groups = []string{"family", "nas_administrators"} },
@@ -204,7 +205,7 @@ func TestAnOpenConnectionEndsWithTheRightToIt(t *testing.T) {
 	}
 }
 
-func TestAnotherSessionThatExpiresIsNoSignOut(t *testing.T) {
+func TestASessionThatWasOverBeforeDoesNotCount(t *testing.T) {
 	authentik, address := start(t, time.Hour)
 	authentik.set(func(a *idp) { a.sessions["old"] = time.Now().Add(-time.Second).Format(time.RFC3339) })
 	connection, reader, _ := request(t, address, "token", upgrade)

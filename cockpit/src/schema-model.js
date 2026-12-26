@@ -260,3 +260,12 @@ export function migrateVariantValue(root, schema, current, targetIndex) {
   }
   return result;
 }
+
+// Object.fromEntries defines "__proto__" as an ordinary key; an assignment
+// would replace the prototype instead.
+export function withProperty(object, name, value) {
+  const entries = Object.entries(object);
+  if (value === undefined) return Object.fromEntries(entries.filter(([key]) => key !== name));
+  if (!Object.hasOwn(object, name)) entries.push([name, value]);
+  return Object.fromEntries(entries.map(([key, entry]) => [key, key === name ? value : entry]));
+}

@@ -76,7 +76,7 @@ func TestStatusReadsOnly(t *testing.T) {
 	}
 	h.write("units/"+reconcileUnit, "activating")
 	h.Probe = ""
-	if got := h.blockers(); got != "external-probe-unconfigured managed-services-reconciling" {
+	if got := h.blockers(); got != "managed-services-reconciling" {
 		t.Error(got)
 	}
 	h.write("units/"+reconcileUnit, "inactive")

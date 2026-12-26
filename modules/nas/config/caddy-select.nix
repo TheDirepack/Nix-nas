@@ -147,8 +147,6 @@ ${caddySiteHeaders}
   handle /setup/api/* {
     route {
       ${caddyForwardAuth}
-      # Setup retires its Authentik application before the final V2 transition;
-      # a later fallback to these routes must still enforce appliance administration.
       @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
       ${setupApi.submissionProxy}
@@ -190,25 +188,32 @@ EOCF
   } ''
     ${setupCaddyfileGen} > $out
   '';
+  # The full configuration without the routes of the applications, for a NAS
+  # that is set up but has nothing applied yet: every network keeps its pages,
+  # and a container that starts reaches Authentik.
+  baseCaddyfile = pkgs.runCommand "base-caddyfile" { } ''
+    ${pkgs.gnused}/bin/sed 's|^import ${managedPath}$|(nas_v2_managed_paths) {\n}|' ${config.services.caddy.configFile} > "$out"
+    ${pkgs.gnugrep}/bin/grep -q '^(nas_v2_managed_paths) {$' "$out"
+    ! ${pkgs.gnugrep}/bin/grep -F ${managedPath} "$out"
+  '';
   fullCaddyImport = "import /etc/caddy/caddy_config";
   caddyPackage = config.services.caddy.package;
   runOptions = "--config ${activeCaddyPath} --adapter caddyfile";
   managedPath = "/run/nas-control/caddy-managed.conf";
-  planPath = "/run/nas-control/plan.json";
-  desiredPath = "/var/lib/nas-control/services";
+  currentLink = "/run/nas-control/current";
+  appliedLink = "/run/nas-control/applied";
   authorityLockPath = "/var/lib/nas-control/.services.lock";
-  historyRepoPath = "${cfg.zfsRoot}/nas-control/config-history.git";
   selectorLockPath = "/run/nas-control/caddy-select.lock";
   renderActive = pkgs.writeShellScript "nas-caddy-select" ''
     set -euo pipefail
     activeCaddyPath="${activeCaddyPath}"
     managedPath="${managedPath}"
-    planPath="${planPath}"
-    desiredPath="${desiredPath}"
+    currentLink="${currentLink}"
+    appliedLink="${appliedLink}"
     authorityLockPath="${authorityLockPath}"
-    historyRepoPath="${historyRepoPath}"
     setupImport="import ${setupCaddyfile}"
     lockedImport="import ${lockedCaddyfile}"
+    baseImport="import ${baseCaddyfile}"
     fullImport=${lib.escapeShellArg fullCaddyImport}
 
     exec 9>${lib.escapeShellArg selectorLockPath}
@@ -228,6 +233,9 @@ EOCF
     select_setup() {
       write_active "$setupImport"
     }
+    select_base() {
+      write_active "$baseImport"
+    }
     select_locked() {
       write_active "$lockedImport"
     }
@@ -237,33 +245,23 @@ EOCF
     reload_caddy() {
       ${caddyPackage}/bin/caddy reload ${runOptions} --force
     }
-    reload_setup() {
-      reload_selected select_setup
+    caddy_runs() {
+      ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service
     }
     # A failed reload cannot safely leave other routes in memory, so stop Caddy.
+    # When a lock ended Caddy during the reload, a stop would cancel the start
+    # that brings the unlock page back.
     reload_selected() {
       "$1"
-      if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
-        if ! reload_caddy; then
-          ${pkgs.systemd}/bin/systemctl stop --no-block caddy.service
-          return 1
-        fi
+      if caddy_runs && ! reload_caddy; then
+        ! caddy_runs || ${pkgs.systemd}/bin/systemctl stop --no-block caddy.service
+        return 1
       fi
     }
-    generated_is_current() {
-      [[ -f "$managedPath" && -f "$planPath" && -e "$desiredPath" ]] || return 1
-      local desired_revision head_revision applied_revision
-      desired_revision="$(${pkgs.jq}/bin/jq -er \
-        '.desiredRevision | select(type == "string" and test("^[0-9a-f]{40}$"))' \
-        "$planPath" 2>/dev/null)" || return 1
-      head_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        rev-parse --verify HEAD 2>/dev/null)" || return 1
-      applied_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        rev-parse --verify refs/nas/applied 2>/dev/null)" || return 1
-      [[ "$desired_revision" == "$head_revision" && "$desired_revision" == "$applied_revision" ]] || return 1
-      ${nasInternal.nasV2}/bin/nas-v2 history \
-        --authority "$desiredPath" --repository "$historyRepoPath" --git-bin ${pkgs.git}/bin/git \
-        matches --commit "$desired_revision" >/dev/null
+    # The applications that run are those of the last apply that succeeded. An
+    # edit that waits or failed does not take their routes away.
+    applied_is_selected() {
+      [[ -e "$appliedLink" && "$appliedLink" -ef "$currentLink" ]]
     }
     managed_is_valid() {
       [[ -f "$managedPath" ]] || return 1
@@ -294,38 +292,45 @@ EOCF
     fi
 
     # An unlocked NAS that already serves the full configuration keeps it while
-    # the next one is prepared; every other state starts from the setup pages.
+    # the next one is prepared.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
-      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_setup
-      if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
-        # Share the editor/compiler authority lock while proving and loading the
-        # revision so a concurrent desired-state edit cannot race publication.
-        exec 8<"$authorityLockPath"
-        ${pkgs.util-linux}/bin/flock -x 8
-        # The start is synchronous. Bounded checks tolerate atomic publication
-        # becoming visible just after systemd reports the oneshot complete.
-        for attempt in 1 2 3; do
-          if generated_is_current && managed_is_valid; then
-            select_full
-            if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service \
-              && ! reload_caddy; then
-              reload_setup
-              exit 1
-            fi
-            exit 0
-          fi
-          ${pkgs.coreutils}/bin/sleep "$attempt"
-        done
-      fi
-      # A desired state that does not apply must not take down the applications
-      # that Caddy still serves from the last configuration that did.
-      if [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath")" == "$fullImport" ]] && managed_is_valid; then
-        echo "The desired state did not apply; the previous application routes stay in use." >&2
+      full=false
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" != "$fullImport" ]] || full=true
+      if ! caddy_runs; then
+        "$full" && managed_is_valid || select_base
         exit 0
       fi
-      echo "The application routes are not current; serving only the sign-in routes." >&2
+      "$full" || reload_selected select_base
+      # A start of Caddy waits for this unit, and an application can need Caddy
+      # to start: its sign-in asks Authentik over the name of the NAS. So this
+      # run never waits for an apply. Every apply that succeeds queues the other.
+      if (($# == 0)); then
+        exec ${pkgs.systemd}/bin/systemctl start --no-block nas-caddy-select-applications.service
+      fi
+      # An apply publishes its generation under this lock, so Caddy cannot load
+      # one that is not applied yet. Before the first apply there is no lock.
+      if [[ -e "$authorityLockPath" ]]; then
+        exec 8<"$authorityLockPath"
+        ${pkgs.util-linux}/bin/flock -x 8
+      fi
+      if applied_is_selected && managed_is_valid; then
+        select_full
+        # Without --force Caddy keeps an unchanged configuration, and with it the
+        # open connections of every application.
+        if ! ${caddyPackage}/bin/caddy reload ${runOptions}; then
+          reload_selected select_base
+          exit 1
+        fi
+      elif "$full"; then
+        # A desired state that does not apply must not take down the applications
+        # that Caddy still serves from the last configuration that did.
+        echo "The last apply is not selected; the application routes in use stay." >&2
+      else
+        echo "No apply has succeeded yet; serving only the pages of the NAS." >&2
+      fi
+      exit 0
     fi
-    reload_setup
+    reload_selected select_setup
   '';
 in
 {
@@ -366,6 +371,22 @@ in
       ProtectSystem = "strict";
       ReadWritePaths = [ "/run/nas-control" "-${config.services.caddy.logDir}" ];
       UMask = "0022";
+    };
+  };
+
+  systemd.services.nas-caddy-select-applications = {
+    # Not part of the protected target: a rollback can start it while an activation
+    # of the secrets waits until every member has stopped. The lock of the script
+    # orders it before the run that selects the locked pages.
+    description = "Serve the applications of the last apply";
+    after = [ "caddy.service" "nas-managed-services-reconcile.service" ];
+    unitConfig = {
+      ConditionPathExists = [ "${secretRoot}/ready" "/var/lib/nas-setup/state.json" ];
+      # A skipped run would leave the applications without routes.
+      StartLimitIntervalSec = 0;
+    };
+    serviceConfig = config.systemd.services.nas-caddy-select.serviceConfig // {
+      ExecStart = "${renderActive} applications";
     };
   };
 

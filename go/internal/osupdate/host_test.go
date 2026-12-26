@@ -24,6 +24,7 @@ type layout struct {
 	Root, Ready, Management string
 	Signers                 string
 	Probe                   string
+	Answer                  time.Duration
 }
 
 const helperVariable = "OSUPDATE_TEST_LAYOUT"
@@ -44,6 +45,7 @@ func (l layout) adjust(cfg *config) {
 	at := func(name string) string { return filepath.Join(l.Root, name) }
 	cfg.Paths = Paths{Journal: at("state/journal.json"), CurrentSystem: at("current"), SystemProfile: at("profiles/system")}
 	cfg.directory = at("checkout")
+	cfg.machine = at("machine")
 	cfg.stateRoot = at("state")
 	cfg.cacheDir = at("cache")
 	cfg.desiredState = []string{at("services")}
@@ -61,6 +63,8 @@ func (l layout) adjust(cfg *config) {
 	cfg.cockpitSocket = at("cockpit.sock")
 	cfg.settle = 2 * time.Second
 	cfg.poll = 10 * time.Millisecond
+	cfg.runtime = at("run")
+	cfg.answer = l.Answer
 }
 
 // host is a small model of a NAS: two systems, the links that name the running
@@ -84,6 +88,14 @@ switch)
   ln -sfn system-8-link "$R/profiles/system"
   ln -sfn "$3" "$R/current" ;;
 esac`,
+	"runuser": `shift 3
+case "$1 $*" in
+psql*migrations*) cat "$R/migrations" ;;
+pg_dump*) echo tables ;;
+pg_restore*) cat > "$R/restored" ;;
+psql*RENAME*) echo first > "$R/migrations" ;;
+esac`,
+	"psql": `:`, "pg_dump": `:`,
 	"nix-env": `ln -sfn "system-$4-link" "$2"`,
 	"systemctl": `[ "$1" = is-active ] || exit 0
 state=$(cat "$R/units/$3" 2>/dev/null || echo inactive)
@@ -118,6 +130,7 @@ func newHost(t *testing.T) *host {
 	h.link("system-7-link", "profiles/system")
 	h.write("pools", "tank\tONLINE\t40%\n")
 	h.write("zone", "nas-lan\n")
+	h.write("migrations", "first\n")
 	h.write("sockets", "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 *:443 *:*\n")
 	h.write("v2.json", `{"schemaVersion":1,"startUnits":["app.service","app-ready.service","copyparty.service"],"readinessUnits":["app-ready.service"]}`)
 	h.write("services/app.yaml", "")

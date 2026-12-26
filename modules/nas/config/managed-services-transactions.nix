@@ -15,6 +15,8 @@ let
   budgetFile = "/run/nas-control/apply-budget.json";
   currentLink = "/run/nas-control/current";
   appliedLink = "/run/nas-control/applied";
+  appliedBeforeLink = "/run/nas-control/applied-before";
+  settledLink = "/run/nas-control/settled";
   guardStateDir = "/run/nas-control/rollback-guard";
   guardCurrentFile = "${guardStateDir}/current-guard-unit";
   newerEditFile = "${guardStateDir}/newer-edit";
@@ -40,6 +42,8 @@ let
     "nmstate-reconcile"
     "--effective"
     effectivePath
+    "--manifest"
+    systemdManifestPath
     "--nmstatectl"
     "${pkgs.nmstate}/bin/nmstatectl"
   ] ++ lib.optionals (cfg.networking.applicationVlanParent != null) [
@@ -92,19 +96,31 @@ let
     ${pkgs.systemd}/bin/systemctl stop nas-managed-services-reconcile.service >/dev/null 2>&1 || true
     ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
 
-    # The generated files go back first: status, portal, backup and identity
-    # must describe what runs, whatever becomes of the desired state.
-    if [ -L ${lib.escapeShellArg appliedLink} ]; then
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
-        --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
-    fi
-
-    # Prefer the exact compiled revision. If compilation failed before plan.json
-    # was materialized, HEAD is the revision recorded under the authority lock.
+    # The plan of the failed apply is reached through the link that the next step
+    # moves. If compilation failed before plan.json was materialized, HEAD is the
+    # revision recorded under the authority lock.
     failed_head=""
     if [ -r ${lib.escapeShellArg planPath} ]; then
       failed_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath} 2>/dev/null || true)"
     fi
+
+    if [ -e ${lib.escapeShellArg appliedBeforeLink} ]; then
+      ${pkgs.coreutils}/bin/mv -fT ${lib.escapeShellArg appliedBeforeLink} ${lib.escapeShellArg appliedLink}
+    elif [ -L ${lib.escapeShellArg appliedBeforeLink} ]; then
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedLink} ${lib.escapeShellArg appliedBeforeLink}
+    fi
+
+    # The generated files go back before the desired state: status, portal, backup and identity
+    # must describe what runs, whatever becomes of the desired state.
+    if [ -L ${lib.escapeShellArg appliedLink} ]; then
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
+      # An apply that failed before it published has only removed this link.
+      ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg "${currentLink}/plan.json"} ${lib.escapeShellArg planPath}
+      # The failed apply can have kept the applications of this state from Caddy.
+      ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
+    fi
+
     if [ -z "$failed_head" ]; then
       failed_head="$(${pkgs.git}/bin/git \
         --git-dir=${lib.escapeShellArg historyRepoPath} \
@@ -128,11 +144,13 @@ let
     # guess at native cleanup: fail and leave all state untouched.
     outcome="$("''${restore_args[@]}")"
     printf '%s\n' "$outcome"
-    if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
-      # Restored state needs reprojection and a newer edit its own transaction.
-      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
-      ${pkgs.systemd}/bin/systemctl restart nas-managed-services-reconcile.service
-    elif [ -e ${lib.escapeShellArg newerEditFile} ]; then
+    # The state before the failed apply is back, so an apply no longer has to wait.
+    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
+    # Restored state needs reprojection and a newer edit its own transaction. The
+    # marker waits for a lock or a new activation of the secrets: both stop the
+    # apply too, and another one would start again what they stop.
+    if [ -e ${lib.escapeShellArg newerEditFile} ] \
+      || [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
       ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-source-dirty.service
     fi
@@ -149,37 +167,44 @@ let
   rollbackWithGuard = pkgs.writeShellScript "nas-v2-rollback-with-guard" ''
     set -euo pipefail
     guard_file=${lib.escapeShellArg guardCurrentFile}
-    # The apply has failed, so one that runs now is for a newer edit. The
-    # rollback stops it.
-    if [ "$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value nas-managed-services-reconcile.service)" = activating ]; then
-      ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
-    fi
     guard_unit=""
     if [ -r "$guard_file" ]; then
       guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"
     fi
-    if [ -n "$guard_unit" ]; then
-      recovery_timeout=600
-      if [ -r ${lib.escapeShellArg budgetFile} ]; then
-        if observed_timeout="$(${pkgs.jq}/bin/jq -er '.transactionSeconds | select(type == "number" and . >= 0 and floor == .) | . + 30 | if . < 600 then 600 else . end' ${lib.escapeShellArg budgetFile} 2>/dev/null)" \
-          && [[ "$observed_timeout" =~ ^[0-9]+$ ]]; then
-          recovery_timeout="$observed_timeout"
-        fi
-      fi
-      if ${nasInternal.nasV2}/bin/nas-v2 guard \
-        --state-dir ${lib.escapeShellArg guardStateDir} \
-        --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
-        --unit "$guard_unit" \
-        fired --recovery-hook --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
-        ${clearGuardCurrent} "$guard_unit"
-        exit 0
-      else
-        status=$?
-        ${clearGuardCurrent} "$guard_unit"
-        exit $status
+    # The timer can have rolled the failed apply back already. Then the file was
+    # gone, or a later apply that runs now has written its own guard to it.
+    running="$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --property=InvocationID nas-managed-services-reconcile.service)"
+    if [[ -z "$guard_unit" ]] || [[ "$running" == *ActiveState=activating* \
+      && "$running" == *"InvocationID=''${guard_unit#nas-v2-apply-rollback-}"* ]]; then
+      echo "The failed apply has already been rolled back." >&2
+      exit 0
+    fi
+    # The apply has failed, so one that is queued or runs now is for a newer
+    # edit. The rollback stops it.
+    if [ -n "$(${pkgs.systemd}/bin/systemctl show --property=Job --value nas-managed-services-reconcile.service)" ]; then
+      ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
+    fi
+    recovery_timeout=600
+    if [ -r ${lib.escapeShellArg budgetFile} ]; then
+      if observed_timeout="$(${pkgs.jq}/bin/jq -er '.transactionSeconds | select(type == "number" and . >= 0 and floor == .) | . + 30 | if . < 600 then 600 else . end' ${lib.escapeShellArg budgetFile} 2>/dev/null)" \
+        && [[ "$observed_timeout" =~ ^[0-9]+$ ]]; then
+        recovery_timeout="$observed_timeout"
       fi
     fi
-    exec ${rollbackToApplied}
+    if ${nasInternal.nasV2}/bin/nas-v2 guard \
+      --state-dir ${lib.escapeShellArg guardStateDir} \
+      --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
+      --unit "$guard_unit" \
+      fired --recovery-hook --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
+      ${clearGuardCurrent} "$guard_unit"
+      exit 0
+    else
+      status=$?
+      # The timer can have been first. Then its rollback removes the file.
+      ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service' \
+        || ${clearGuardCurrent} "$guard_unit"
+      exit $status
+    fi
   '';
   guardUnitShell = ''
     guard_suffix="$(printf '%s' "$INVOCATION_ID" | ${pkgs.coreutils}/bin/tr -d '-' | ${pkgs.coreutils}/bin/cut -c1-12)"
@@ -244,9 +269,14 @@ in
         Unit = "nas-managed-services-dirty.service";
       };
     };
-    systemd.paths.nas-managed-services-reconcile.pathConfig = lib.mkForce {
-      PathExists = reconcilePendingPath;
-      Unit = "nas-managed-services-reconcile.service";
+    systemd.paths.nas-managed-services-reconcile = {
+      description = "Start the queued Managed Services V2 reconciliation";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      pathConfig = {
+        PathExists = reconcilePendingPath;
+        Unit = "nas-managed-services-reconcile.service";
+      };
     };
 
     # An interrupted apply first restores the units that it changed.
@@ -259,6 +289,15 @@ in
     # arrives from now on writes a new marker. A marker that outlived a failure
     # would start this unit again at once, until systemd gives up on the path.
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
+      # The rollback of a killed run needs what this script removes. systemd queues
+      # it before this run can start. The rollback stops this run, or removes the
+      # file before it starts its own.
+      while [ -e ${lib.escapeShellArg guardCurrentFile} ] && {
+        ${pkgs.systemd}/bin/systemctl list-jobs --plain --no-legend | ${pkgs.gnugrep}/bin/grep -q nas-v2-apply- \
+          || ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service'
+      }; do
+        ${pkgs.coreutils}/bin/sleep 1
+      done
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath} ${lib.escapeShellArg budgetFile} \
         ${lib.escapeShellArg reconcilePendingPath}
       # Establish a real pre-mutation applied revision before the guard can
@@ -266,6 +305,7 @@ in
       # under the authority lock before committing the desired revision.
       ${lib.escapeShellArgs historyArgs} bootstrap
       # An older rollback target belongs to a run that already succeeded.
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
       ${guardUnitShell}
       ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg guardStateDir}
@@ -312,7 +352,7 @@ in
     # objects, nftables filters the connections between applications,
     # systemd/Quadlet own process/container activation, and Caddy's own Admin API
     # transaction owns live route replacement.
-    systemd.services.nas-managed-services-reconcile.postStart = lib.mkForce ''
+    systemd.services.nas-managed-services-reconcile.postStart = ''
       set -euo pipefail
 
       # Pin success to the revision that was compiled, not whatever Git HEAD
@@ -328,6 +368,8 @@ in
       # new network never runs without its rules.
       ${pkgs.nftables}/bin/nft --file ${lib.escapeShellArg "${firewalldProjectionPath}/connections.nft"}
       ''}
+      ${pkgs.systemd}/bin/systemctl start nas-managed-services-sign-in-prepare.service \
+        || echo "Authentik has no entry for the new applications yet. One that needs it to start will fail." >&2
       ${lib.escapeShellArgs systemdReconcileArgs}
 
       # When Caddy is already running, load the complete current active config
@@ -351,17 +393,40 @@ in
         --commit "$desired_head" \
         --pending ${lib.escapeShellArg reconcilePendingPath}
 
+      # While the guard is armed, so that a failure still rolls back. The rollback
+      # then finds the generation before this one in the other link, also after
+      # it killed this script.
+      if [ -L ${lib.escapeShellArg appliedLink} ]; then
+        ${pkgs.coreutils}/bin/cp -Pf --remove-destination ${lib.escapeShellArg appliedLink} ${lib.escapeShellArg appliedBeforeLink}
+      else
+        # The first apply after a boot has no earlier generation.
+        ${pkgs.coreutils}/bin/ln -sfn none ${lib.escapeShellArg appliedBeforeLink}
+      fi
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
+
       ${guardUnitShell}
       ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         cancel
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg settledLink} >/dev/null
+      # Identity follows the settled generation, which no rollback can take back:
+      # an edit that fails must not delete the groups of an application, because
+      # the rollback cannot bring their members back. A path unit does not notice
+      # that a link to a directory is replaced. This job waits for the end of the
+      # apply.
+      ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-authentik-reconcile.service \
+        || echo "Authentik was not told about this apply." >&2
+      # A restart, because a start is lost while an earlier run still looks at the
+      # apply before this one.
+      ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service \
+        || echo "The application routes were not selected." >&2
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
-      # Last, so that a rollback always finds the generation before this one.
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
-        --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
     '';
   };
 }

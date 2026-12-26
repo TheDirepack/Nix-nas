@@ -40,6 +40,7 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 		{"protocol": "tcp", "exposure": object{"port": 8022}, "targetPort": 22},
 		{"protocol": "udp", "exposure": object{"port": 15353}, "targetPort": 5353},
 		{"protocol": "tcp", "exposure": object{"port": 8443}, "targetPort": 443},
+		{"protocol": "tcp", "exposure": object{"port": 8443}, "targetPort": 1016},
 	} {
 		var reserved *DocumentError
 		_, err := registerListener(nil, exposure, "demo", "web", "$.demo", true, false)

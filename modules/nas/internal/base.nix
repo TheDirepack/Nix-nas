@@ -10,6 +10,7 @@ let
   # One browser-facing name: Caddy serves only this host, and every built-in
   # UI is a path under it. A port names an external forward to Caddy's 443.
   siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
+  publicPort = lib.removePrefix ":" (lib.removePrefix siteHost cfg.identity.publicHost);
   # The networks beside the LAN. An ID selects the mark that the zone of a
   # network sets, and the port of Caddy for it (firewallrule.Door).
   overlayNetworks = lib.optionalAttrs (cfg.networking.enable && cfg.networking.firewall.enable)
@@ -24,6 +25,7 @@ let
       ssh = lib.elem "ssh" overlay.management;
       console = lib.elem "console" overlay.management;
     }) (lib.attrNames cfg.networking.overlays)));
+  signInDoor = 1016;
   siteAddresses = [ siteHost ] ++ lib.mapAttrsToList (_: network: "${siteHost}:${toString network.door}") overlayNetworks;
   siteOrigin = "https://${cfg.identity.publicHost}";
   ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
@@ -140,15 +142,33 @@ let
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable) cfg.observability.alertmanagerPort
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable && cfg.observability.ntfy.enable) cfg.observability.alertNtfyBridgePort
     ++ lib.optional (cfg.observability.ntfy.enable) cfg.observability.ntfy.port
-    ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.enable) cfg.power.ups.web.port;
+    ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.enable) cfg.power.ups.web.port
+    ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "standalone") nutUpsdPort;
   loopbackServicePorts = [
     authentikPort
     cockpitPort
   ]
-  ++ lib.optional (authentikOutpostPort != authentikPort) authentikOutpostPort
+  ++ [ authentikOutpostPort ]
   ++ lib.optional cfg.syncthing.enable syncthingGuiPort
   ++ lib.optional cfg.vaultwarden.enable vaultwardenPort
   ++ managementPorts;
+
+  # What the configuration opens on the LAN beside SSH, HTTPS and mDNS.
+  optionalLanPorts = lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "netserver")
+    { service = "nut"; protocol = "tcp"; port = v2Ports.nutUpsdPort; }
+  ++ lib.optional cfg.observability.ntfy.enable
+    { service = "ntfy"; protocol = "tcp"; port = cfg.observability.ntfy.publicPort; };
+  # Every port of the appliance that the configuration decides. V2 keeps
+  # applications off them. tests/nixos/options.nix finds a port option that is
+  # missing here.
+  appliancePorts = optionalLanPorts
+  ++ map (port: { service = "another service"; protocol = "tcp"; inherit port; }) loopbackServicePorts
+  # The way of isolated containers to Authentik goes through this port.
+  ++ lib.optional (publicPort != "") { service = "the public address"; protocol = "tcp"; port = lib.toInt publicPort; }
+  # Caddy also listens there for HTTP/3.
+  ++ lib.optional cfg.observability.ntfy.enable
+    { service = "ntfy"; protocol = "udp"; port = cfg.observability.ntfy.publicPort; }
+  ++ map (port: { service = "SSH"; protocol = "tcp"; inherit port; }) config.services.openssh.ports;
 
   # nas-lan-management keeps the file "closed" here while the administration is
   # closed on the LAN. Must match go/internal/lanmanagement.
@@ -162,7 +182,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
@@ -180,6 +200,6 @@ in
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
     observabilityUidCollisions observabilityGidCollisions managementPorts
-    loopbackServicePorts gpuVendors hasIntelGpu hasAmdGpu hasNvidiaGpu
+    gpuVendors hasIntelGpu hasAmdGpu hasNvidiaGpu
   ;
 }

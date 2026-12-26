@@ -36,6 +36,18 @@
         "type": "github"
       }
     },
+    "machine": {
+      "flake": false,
+      "locked": {
+        "path": "./machine",
+        "type": "path"
+      },
+      "original": {
+        "path": "./machine",
+        "type": "path"
+      },
+      "parent": []
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797808816,
@@ -55,6 +67,7 @@
     "root": {
       "inputs": {
         "copyparty": "copyparty",
+        "machine": "machine",
         "nixpkgs": "nixpkgs"
       }
     }

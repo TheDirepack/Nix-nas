@@ -66,6 +66,8 @@ def flake_inputs(root: pathlib.Path) -> list[dict[str, Any]]:
         if name == lock["root"]:
             continue
         locked = node["locked"]
+        if locked == {"type": "path", "path": "./machine"}:
+            continue  # the settings of one machine, a directory of this repository
         if locked["type"] != "github":
             raise ValueError(f"flake input {name} is not from GitHub")
         result.append(

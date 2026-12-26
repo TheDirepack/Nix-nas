@@ -22,7 +22,7 @@ imports the pool only after you confirm that no other system uses the disks.
 ## 2. Tell the NAS the name of the pool
 
 The NAS uses the pool `tank` and the dataset `tank/nas`. For another pool, set
-both in `local.nix` before setup and rebuild:
+both in `/etc/nixos/machine/local.nix` before setup and run `sudo nas-rebuild switch`:
 
 ```nix
 nas.zfsPool = "main";
@@ -45,7 +45,7 @@ On the console, `sudo nas-setup inspect-pool` and `sudo nas-setup import-pool` d
 
 ## 4. Show your datasets in the share tree
 
-List each dataset in `local.nix` with the name of its folder, then rebuild:
+List each dataset in `/etc/nixos/machine/local.nix` with the name of its folder, then run `sudo nas-rebuild switch`:
 
 ```nix
 nas.existingDatasets = {

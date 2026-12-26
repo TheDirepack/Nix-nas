@@ -26,6 +26,7 @@ from tests.v2_cli import nas_v2_history as history  # noqa: E402
 class V2TransactionFaultTests(unittest.TestCase):
     def render(self, source, replacements):
         source = source.replace("${nasInternal.nasV2}/bin/nas-v2 guard", "guard_command")
+        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 generation select", "select_command")
         for key in sorted(replacements, key=len, reverse=True):
             value = replacements[key]
             source = source.replace("${" + key + "}", value)
@@ -38,12 +39,12 @@ class V2TransactionFaultTests(unittest.TestCase):
 
     def test_transaction_failures_do_not_commit_and_rollback_restores_real_authority(self):
         source = (ROOT / "modules/nas/config/managed-services-transactions.nix").read_text()
-        post = source.split("postStart = lib.mkForce ''", 1)[1].split("    '';", 1)[0]
+        post = source.split("postStart = ''", 1)[1].split("    '';", 1)[0]
         rollback = source.split("rollbackToApplied = pkgs.writeShellScript \"nas-v2-rollback-to-applied\" ''", 1)[
             1
         ].split("  '';", 1)[0]
         clear_guard = source.split("pkgs.writeShellScript \"nas-v2-clear-current-guard\" ''", 1)[1].split("  '';", 1)[0]
-        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "cancel")
+        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "select", "cancel")
         for established in (False, True):
             for stage in stages:
                 with self.subTest(established=established, stage=stage), tempfile.TemporaryDirectory() as raw:
@@ -60,7 +61,18 @@ class V2TransactionFaultTests(unittest.TestCase):
                     baseline = authority.read_bytes()
                     authority.write_text("schemaVersion: 3\nservices:\n  new: {}\n")
                     failed = history.record_desired(authority=authority, repository=repo)["head"]
+                    # As on the appliance, the link of the current generation leads to the plan.
+                    running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
+                    running.mkdir(parents=True)
+                    trial.mkdir()
+                    applied = subprocess.check_output(
+                        ["git", "--git-dir", repo, "rev-parse", "refs/nas/applied"], text=True
+                    ).strip()
+                    (running / "plan.json").write_text('{"desiredRevision": "' + applied + '"}')
+                    (root / "applied").symlink_to(running)
+                    (root / "current").symlink_to(trial)
                     plan = root / "plan.json"
+                    plan.symlink_to(root / "current/plan.json")
                     plan.write_text('{"desiredRevision": "' + failed + '"}')
                     real_history = shlex.join(
                         [
@@ -93,8 +105,11 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
                         "nasInternal.nasV2": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
+                        'lib.escapeShellArg "${currentLink}/plan.json"': shlex.quote(str(root / "current/plan.json")),
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
                         "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
+                        "lib.escapeShellArg appliedBeforeLink": shlex.quote(str(root / "applied-before")),
+                        "lib.escapeShellArg settledLink": shlex.quote(str(root / "settled")),
                         "lib.escapeShellArg guardStateDir": shlex.quote(str(root / "guard-state")),
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")
@@ -114,11 +129,6 @@ class V2TransactionFaultTests(unittest.TestCase):
                     tools = root / "tools/bin"
                     tools.mkdir(parents=True)
                     (tools / "nas-v2").symlink_to(binary("nas-v2"))
-                    running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
-                    running.mkdir(parents=True)
-                    trial.mkdir()
-                    (root / "applied").symlink_to(running)
-                    (root / "current").symlink_to(trial)
 
                     def executable(name, body):
                         path = tools / name
@@ -145,9 +155,9 @@ class V2TransactionFaultTests(unittest.TestCase):
                     )
                     executable(
                         "systemctl",
-                        'printf "%s\\n" "$*" >> "$LOG"\nif [[ "$1" == restart ]]; then '
+                        'printf "%s\\n" "$*" >> "$LOG"\nif [[ "$*" == "start "*nas-managed-services-source-dirty.service ]]; then '
                         + shlex.join([sys.executable, str(recompile)])
-                        + '; exec bash "$POST"; fi\n',
+                        + '; bash "$POST" || true; fi\n',
                     )
                     for tool in ("caddy", "nft"):
                         executable(tool, f'printf "{tool}\\n" >> "$LOG"\n[[ "${{FAIL_STAGE:-}}" != {tool} ]]\n')
@@ -159,6 +169,7 @@ history_command() {{
   {real_history} "$@"
 }}
 guard_command() {{ dependency cancel; }}
+select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} generation select "$@"; }}
 """
 
                     post_path = root / "post.sh"
@@ -180,27 +191,36 @@ guard_command() {{ dependency cancel; }}
                     compensation = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
                     )
-                    self.assertNotEqual(compensation.returncode, 0)
+                    # The repeated apply fails in its own unit, not in the rollback.
+                    self.assertEqual(compensation.returncode, 0, compensation.stdout + compensation.stderr)
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertFalse(history.history_status(authority=authority, repository=repo)["inSync"])
                     self.assertEqual((root / "current").resolve(), running.resolve())
+                    # Authentik never sees a generation that a rollback took back.
+                    self.assertFalse((root / "settled").is_symlink())
                     # The state that worked before failed too: another rollback does not loop.
-                    # An edit that arrived meanwhile is applied afterwards.
+                    # An edit that arrived meanwhile is applied afterwards. The start of an
+                    # apply removes the plan, which describes what runs.
                     (root / "calls").unlink()
-                    (root / "pending").touch()
-                    result = subprocess.run(
-                        ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
-                    )
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertNotIn("restart", (root / "calls").read_text())
+                    plan.unlink()
+                    for waiting in (False, True):
+                        if waiting:
+                            (root / "pending").touch()
+                        result = subprocess.run(
+                            ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
+                        )
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        queued = "nas-managed-services-source-dirty.service" in (root / "calls").read_text()
+                        self.assertEqual(queued, waiting)
+                    self.assertEqual(plan.resolve(), running.resolve() / "plan.json")
                     self.assertFalse((root / "pending").exists())
-                    self.assertIn("nas-managed-services-source-dirty.service", (root / "calls").read_text())
                     env.pop("FAIL_STAGE")
                     result = subprocess.run(
                         ["bash", str(post_path)], env=env, capture_output=True, text=True, timeout=15
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual((root / "applied").resolve(), (root / "current").resolve())
+                    self.assertEqual((root / "settled").resolve(), (root / "current").resolve())
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertTrue(history.history_status(authority=authority, repository=repo)["inSync"])
 
