@@ -144,7 +144,7 @@ in
       ] ++ lib.optional firewalldEnabled "firewalld.service"
         ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
           "nvidia-container-toolkit-cdi-generator.service";
-      wants = lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
+      wants = [ "caddy.service" ] ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
         "nvidia-container-toolkit-cdi-generator.service";
       unitConfig = {
         RequiresMountsFor = [ cfg.zfsRoot ];
