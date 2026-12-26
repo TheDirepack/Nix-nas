@@ -18,7 +18,7 @@ func projectComposeSource(t *testing.T, source string, change func(*ComposeProje
 	t.Helper()
 	root := t.TempDir()
 	path := writeRuntimeProjectionFixture(t, root, "app/compose.yaml", source)
-	model, err := appsource.ReadCompose(root, "app", path)
+	model, err := appsource.ReadCompose(root, "app", path, nil)
 	if err != nil {
 		return nil, err
 	}

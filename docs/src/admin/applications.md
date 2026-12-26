@@ -138,6 +138,51 @@ A container still shares the kernel with the NAS. Run a program that you do not 
 - Removing an application removes its containers, its routes and its Authentik groups with their members. Its volumes, its images and `/var/lib/nas-control/apps/<id>/` stay; delete them yourself.
 - Turn an application off if it is not needed for a while: the groups then keep their members.
 
+## Update an application
+
+Every night the NAS asks the registries whether the images of your applications have a newer version. The card of the application under **Managed services** then shows what is offered, and **Update** installs it:
+
+1. The NAS downloads the new image while the application still runs.
+2. It stops the application and copies its data. A dataset is cloned, which takes a moment and no space. A plain directory is copied, which can take longer and needs the space.
+3. The new version starts on the copy. Until its readiness check passes, a browser gets the answer "This application is being updated".
+4. If the check fails, the present version starts again with its own data, which the new version never saw.
+
+The desired state then names the image with its digest and the new place of the data, so a later restart cannot change the version.
+
+An update stays in the same major version, and below version 1.0 also in the same second number: 1.4.2 can become 1.5.0, and 0.4.2 only 0.4.3. A tag without a version, such as `latest`, is updated when it stands for a newer build. The card offers a new major version separately. Read its release notes first; the confirmation shows the address that the image names.
+
+An application can be updated this way when all of this is true:
+
+- its runtime is `oci` or `compose`, and each image names its registry and a tag (`docker.io/library/redis:8`, not `redis:8`);
+- it always runs, and it has a `readiness` check. Without one, nothing would show that the new version works;
+- its data is in V2 storage and not in a named volume of the Compose file;
+- no other application writes to the same storage.
+
+The NAS copies every resource that the application may write, except caches. For files that no version converts, such as a photo library, set `onUpdate: share`. Both versions then use the same directory, and only the other data returns after a failed update:
+
+```yaml
+storageResources:
+  library:
+    path: /tank/photos
+    stateClass: authoritative
+    onUpdate: share
+```
+
+To install updates within the same major version every night, set this in the application:
+
+```yaml
+updates:
+  automatic: true
+```
+
+A failed automatic update sends an alert and is not tried again until another version appears.
+
+After an update the previous data stays, so that you can go back: put the previous `image`, `path` and `dataset` into the desired state together, never only one of them. What the application wrote since the update is then not visible. The next update removes the copy before the last one. It never removes the place that you chose yourself; delete that one when you do not need it any more.
+
+The routes of the application are closed during an update, but a port that it opens itself (`listeners`) is not. What a client writes there before the check passes is lost if the previous version returns.
+
+On the command line, `nas-managed-services-control check-updates` asks the registries now, and `nas-managed-services-control update-application ID` updates one application; `--major` accepts a new major version.
+
 ## Back up the data of an application
 
 A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: zfs-snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:

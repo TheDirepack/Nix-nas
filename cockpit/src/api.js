@@ -143,3 +143,16 @@ export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpi
   }
   return apiInput(["services-set"], {service: serviceId, mode}, spawn);
 }
+
+// Starts newer images of an application on a copy of its data. major also
+// accepts another major version.
+export function updateManagedService(serviceId, major, spawn = globalThis.cockpit?.spawn) {
+  if (!isApplicationName(serviceId)) {
+    throw new Error("Invalid Managed Services V2 service identifier.");
+  }
+  return apiInput(
+    ["services-update"],
+    {service: serviceId, mode: major ? "major" : "compatible"},
+    spawn,
+  );
+}

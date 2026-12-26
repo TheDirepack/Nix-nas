@@ -322,7 +322,9 @@ func dropExtensions(fields any) {
 	maps.DeleteFunc(mapping, func(name string, _ any) bool { return strings.HasPrefix(name, "x-") })
 }
 
-func ReadCompose(appRoot, id, source string) (ComposeModel, error) {
+// ReadCompose reads the source of an application. images replaces the images of
+// some of its containers.
+func ReadCompose(appRoot, id, source string, images map[string]string) (ComposeModel, error) {
 	var model ComposeModel
 	fault := func(err error) (ComposeModel, error) {
 		return ComposeModel{}, fmt.Errorf("Compose source of %q: %w", id, err)
@@ -361,6 +363,14 @@ func ReadCompose(appRoot, id, source string) (ComposeModel, error) {
 			err = fmt.Errorf("sets %s; declare host access, networks, ports and limits in the V2 document", field)
 		}
 		return fault(err)
+	}
+	for name, image := range images {
+		container, known := model.Services[name]
+		if !known {
+			return fault(fmt.Errorf("has no container %q for the image %s", name, image))
+		}
+		container.Image = image
+		model.Services[name] = container
 	}
 	if err := model.admit(); err != nil {
 		return fault(err)

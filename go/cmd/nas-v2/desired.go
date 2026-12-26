@@ -257,6 +257,10 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
                                                    put a copy of that data in use and keep the
                                                    present data; another version of the
                                                    application is refused unless you accept it
+  check-updates [--automatic]                      look for newer images of the applications, and
+                                                   install them where the desired state allows it
+  update-application APPLICATION [--major]         start the newer images on a copy of the data; the
+                                                   previous version returns when they do not work
   split REVISION                                   give each service its own file
 
 FILE can be - for standard input. Exit status 3 means that the desired state may
@@ -272,7 +276,7 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 		return 2
 	}
 	arguments, known := control.Commands[args[0]]
-	if !known || len(args) < arguments.Min || len(args) > arguments.Max || !control.DataArguments(args) {
+	if !known || len(args) < arguments.Min || len(args) > arguments.Max || !control.OptionArguments(args) {
 		fmt.Fprintln(stderr, controlUsage)
 		return 2
 	}

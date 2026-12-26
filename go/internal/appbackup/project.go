@@ -30,13 +30,19 @@ type backupStorageResource struct {
 
 type backupAttachment struct{ Resource, Access, Target string }
 
+// Images says where the images of an application are named.
+type Images struct {
+	Type, Image, Source string
+	Images              map[string]string
+}
+
 type State struct {
 	SchemaVersion    int
 	StorageResources map[string]backupStorageResource
 	Services         map[string]struct {
 		Enabled, Managed *bool
 		Workload         struct{ Kind string }
-		Runtime          struct{ Type, Image, Source string }
+		Runtime          Images
 		Storage          []backupAttachment
 	}
 	Derived struct {

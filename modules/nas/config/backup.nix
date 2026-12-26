@@ -416,8 +416,8 @@ in
 
       systemd.services.nas-backup-authentik-dump = {
         description = "Create a consistent copy of the Authentik database";
-        requires = [ "postgresql.service" ];
-        after = [ "postgresql.service" ];
+        requires = [ "postgresql-setup.service" ];
+        after = [ "postgresql-setup.service" ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = authentikDump;
@@ -548,8 +548,8 @@ in
         partOf = [ protectedTarget ];
         # Not the reconciler: an application that cannot start must not stop the
         # backup of the others.
-        wants = [ "postgresql.service" ];
-        after = [ "postgresql.service" "nas-managed-services-reconcile.service" ];
+        wants = [ "postgresql-setup.service" ];
+        after = [ "postgresql-setup.service" "nas-managed-services-reconcile.service" ];
         restartIfChanged = false;
         unitConfig = {
           RequiresMountsFor = [ backupStage ];

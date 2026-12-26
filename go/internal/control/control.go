@@ -19,7 +19,9 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
+	"github.com/TheDirepack/Nix-nas/go/internal/caddy"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
@@ -38,6 +40,10 @@ type Control struct {
 	ready string
 	// restore brings application data back from a backup.
 	restore appbackup.Restore
+	appRoot string
+	// held has a file for each application that Caddy must not reach.
+	held   string
+	skopeo string
 }
 
 func Installed() Control {
@@ -54,10 +60,14 @@ func Installed() Control {
 		journalctl: cmp.Or(os.Getenv("NAS_V2_JOURNALCTL"), "journalctl"),
 		ready:      cmp.Or(os.Getenv("NAS_SECRETS_READY"), "/run/nas-secrets/ready"),
 		unit:       cmp.Or(os.Getenv("NAS_V2_RECONCILE_UNIT"), "nas-managed-services-reconcile.service"),
+		appRoot:    cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), appspec.AppRoot),
+		held:       caddy.HeldDirectory,
+		skopeo:     os.Getenv("NAS_V2_SKOPEO"),
 		restore: appbackup.Restore{
 			Applied:     filepath.Join(filepath.Dir(effective), generation.AppliedLink),
 			RecoverySet: cmp.Or(os.Getenv("NAS_V2_RECOVERY_SET"), "/var/lib/nas-backup/staging/recovery-set.json"),
 			Record:      cmp.Or(os.Getenv("NAS_V2_DATA_RESTORE"), "/var/lib/nas-backup/data-restore.json"),
+			Updates:     cmp.Or(os.Getenv("NAS_V2_UPDATES"), "/var/lib/nas-updates"),
 			ZFS:         os.Getenv("NAS_V2_ZFS"), Podman: os.Getenv("NAS_V2_PODMAN"), Copy: os.Getenv("NAS_V2_CP"),
 		},
 	}
@@ -253,6 +263,7 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
 		control.observeCredentials(row)
 	}
+	result["updatesCheckedAt"] = control.observeUpdates(rows)
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = authentik.ConvergenceStatus(
 		cmp.Or(os.Getenv("NAS_V2_BLUEPRINT_STATUS"), authentik.ConvergencePath), appliedLink)
@@ -329,11 +340,17 @@ func controlInput(source string, stdin io.Reader) (io.Reader, *os.File, error) {
 	return file, file, nil
 }
 
+// acquire keeps other operations away. An update waits for a running backup.
+func acquire(classes []string) (*oplock.Operation, error) {
+	return oplock.Acquire("managed-services", classes, oplock.Options{WaitForBackup: 2 * time.Hour,
+		Notice: func(message string) { fmt.Fprintln(os.Stderr, message) }})
+}
+
 func (control Control) Command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
 	action := args[0]
-	if Commands[action].changes {
+	if classes := Commands[action].classes; classes != nil {
 		// Updates, setup and state restores own the same lock.
-		operation, err := oplock.Acquire("managed-services", []string{"runtime"}, oplock.Options{})
+		operation, err := acquire(classes)
 		if err != nil {
 			return nil, err
 		}
@@ -346,6 +363,10 @@ func (control Control) Command(ctx context.Context, args []string, stdin io.Read
 		return control.reviewData(ctx, args[1:])
 	case "restore-data":
 		return control.restoreData(ctx, args[1], args[2], len(args) == 4)
+	case "check-updates":
+		return control.checkUpdates(ctx, len(args) == 2)
+	case "update-application":
+		return control.updateApplication(ctx, args[1], len(args) == 3)
 	case "document":
 		return editor.Inspect(control.Options.Spec, control.Options.Schema)
 	case "reconcile", "apply":
@@ -397,16 +418,23 @@ func (control Control) Command(ctx context.Context, args []string, stdin io.Read
 	return control.complete(ctx, result, false)
 }
 
+var (
+	runtime = []string{"runtime"}
+	// A backup must not read data that an update removes.
+	update = []string{"runtime", "update"}
+)
+
 // Commands maps each command to its argument counts, the position of
-// its revision, or 0, and whether it changes the appliance.
+// its revision, or 0, and the operation classes of a change.
 var Commands = map[string]struct {
 	Min, Max, Revision int
-	changes            bool
+	classes            []string
 }{
-	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
-	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true},
-	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
-	"review-document": {3, 4, 2, false}, "review-json-document": {3, 4, 2, false},
-	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
-	"review-data": {1, 3, 0, false}, "restore-data": {3, 4, 0, true},
+	"status": {1, 1, 0, nil}, "document": {1, 1, 0, nil},
+	"reconcile": {1, 1, 0, runtime}, "apply": {1, 1, 0, runtime}, "set": {3, 3, 0, runtime},
+	"replace-document": {3, 4, 2, runtime}, "replace-json-document": {3, 4, 2, runtime},
+	"review-document": {3, 4, 2, nil}, "review-json-document": {3, 4, 2, nil},
+	"remove-application": {3, 3, 1, runtime}, "split": {2, 2, 1, runtime},
+	"review-data": {1, 3, 0, nil}, "restore-data": {3, 4, 0, runtime},
+	"check-updates": {1, 2, 0, nil}, "update-application": {2, 3, 0, update},
 }

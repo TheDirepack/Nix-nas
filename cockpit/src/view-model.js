@@ -314,6 +314,37 @@ export function managedServiceFacts(service = {}) {
   return facts.map(([term, level, text]) => ({term, level: String(level), text: String(text)}));
 }
 
+const tagOf = (image) => {
+  const [name] = String(image).split("@");
+  return name.slice(name.lastIndexOf("/") + 1);
+};
+
+// What the registries offer for an application, or null without anything newer.
+export function managedServiceUpdate(service = {}) {
+  const offer = service?.update;
+  const images = Array.isArray(offer?.images) ? offer.images : [];
+  const line = (image, next) =>
+    tagOf(image.current) === next ? `${next}: a newer build` : `${tagOf(image.current)} to ${next}`;
+  const compatible = images.filter((image) => image?.next);
+  const major = images.filter((image) => image?.major);
+  if (!compatible.length && !major.length) return null;
+  const changes = (list, next) => list.map((image) => line(image, next(image)));
+  const upgrade = (image) => `${tagOf(image.current).split(":")[0]}:${image.major}`;
+  return {
+    compatible: changes(compatible, (image) => tagOf(image.next)),
+    major: changes(major, upgrade),
+    refused: typeof offer.refused === "string" ? offer.refused : "",
+    failed: offer.failed === true,
+    sources: [
+      ...new Set(
+        images
+          .map((image) => image?.source)
+          .filter((source) => typeof source === "string" && source.startsWith("https://")),
+      ),
+    ],
+  };
+}
+
 export function managedServiceProblems(service = {}) {
   return (Array.isArray(service?.problems) ? service.problems : []).filter(
     (problem) => typeof problem === "string" && problem,

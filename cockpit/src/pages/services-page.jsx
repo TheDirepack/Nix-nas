@@ -22,6 +22,7 @@ import {
   replaceManagedServicesJsonDocument,
   reviewManagedServicesDocument,
   setManagedServiceMode,
+  updateManagedService,
   splitManagedServices,
 } from "../api.js";
 import {SchemaEditor} from "../schema-editor.jsx";
@@ -244,6 +245,18 @@ export function ServicesPage({data, mutate, busy}) {
             <ServiceCard
               service={service}
               disabled={serviceBusy || document !== null}
+              onUpdate={({major, changes, sources}) =>
+                ask({
+                  title: `Update ${service.label || service.id}?`,
+                  text:
+                    (major
+                      ? "A new major version can need changes to the settings. Read its release notes first. "
+                      : "") +
+                    "Nobody can use the application until the new version works. It starts on a copy of the data. If it does not work, the present version returns with its own data.",
+                  facts: [...changes, ...sources.map((source) => `Release notes: ${source}`)],
+                  action: () => mutate(() => updateManagedService(service.id, major)),
+                })
+              }
               onMode={(serviceId, mode) => {
                 const change = () => mutate(() => setManagedServiceMode(serviceId, mode));
                 if (mode !== "off") {

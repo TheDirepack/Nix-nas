@@ -91,6 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Cockpit shows newer versions of the applications and installs them on a copy of their data. If the new version does not pass its readiness check, the previous one returns with its own data. Automatic updates within the same major version are a choice of each application (#333).
 - An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables. A container reaches only Authentik for this, also without access to other networks (#339).
 - The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
 - **Erase and test** checks a new disk before it holds data: its own long self-test, then a write and a read of every place (#331).
@@ -168,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The migration of the Authentik database waits until its database exists. At the first boot it could start too early, and Authentik then stayed off.
 - Authentik gets the access rules and sign-ins of an application right after its apply. The NAS did not notice most applies and imported them only by chance or after a restart.
 - `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.
 - A page that is only for a network beside the LAN no longer appears on the LAN after the last such network is removed.

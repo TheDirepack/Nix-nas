@@ -41,3 +41,36 @@ func (b Backend) DestroyVolume(volume string) error {
 	_, err := b.answer("zfs", "destroy", "-r", volume)
 	return err
 }
+
+// Clone makes a volume that starts with the content of a snapshot. Both share
+// their blocks until one of them changes.
+func (b Backend) Clone(volume, name, clone, mountpoint string, settings []string) error {
+	command := []string{"zfs", "clone"}
+	for _, setting := range slices.Concat([]string{"mountpoint=" + mountpoint}, settings) {
+		command = append(command, "-o", setting)
+	}
+	_, err := b.answer(append(command, volume+"@"+name, clone)...)
+	return err
+}
+
+// ClonedFrom reports whether the volume needs a snapshot of the other one.
+func (b Backend) ClonedFrom(clone, volume string) (bool, error) {
+	origin, err := b.answer("zfs", "get", "-H", "-o", "value", "origin", clone)
+	return strings.HasPrefix(origin, volume+"@"), err
+}
+
+// Promote moves the shared snapshots to the clone, which then needs its origin
+// no more.
+func (b Backend) Promote(clone string) error {
+	_, err := b.answer("zfs", "promote", clone)
+	return err
+}
+
+// Children lists the volumes below the volume.
+func (b Backend) Children(volume string) ([]string, error) {
+	out, err := b.answer("zfs", "list", "-H", "-o", "name", "-t", "filesystem,volume", "-r", volume)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(strings.Fields(out), func(name string) bool { return name == volume }), nil
+}

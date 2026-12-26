@@ -125,6 +125,7 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"first-start-reconcile"}, input: `{"note":"reviewed ✓"}`, want: reconcilePayload{"reviewed ✓"}},
 		{args: []string{"services-document"}, want: emptyPayload{}},
 		{args: []string{"services-set"}, input: `{"service":"demo","mode":"off"}`, want: modePayload{"demo", "off"}},
+		{args: []string{"services-update"}, input: `{"service":"demo","mode":"major"}`, want: modePayload{"demo", "major"}},
 		{args: []string{"services-replace"}, input: `{"revision":"r","yaml":"a: 1\n"}`, want: replacePayload{revision: "r", content: "a: 1\n"}},
 		{args: []string{"services-replace"}, input: `{"revision":"r","application":"demo","document":{"n":1.50}}`, want: replacePayload{"r", "demo", `{"n":1.50}`, true}},
 		{args: []string{"services-remove"}, input: `{"revision":"r","application":"demo"}`, want: removePayload{"r", "demo"}},

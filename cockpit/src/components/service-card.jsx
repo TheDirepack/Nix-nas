@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Button,
   Card,
   CardBody,
   CardHeader,
@@ -15,12 +16,45 @@ import {
   managedServiceFacts,
   managedServiceProblems,
   managedServiceRuntimeText,
+  managedServiceUpdate,
   mib,
   modeLabel,
 } from "../view-model.js";
 import {StatusLabel} from "./status-label.jsx";
 
-export function ServiceCard({service, onMode, disabled}) {
+function UpdateOffer({update, onUpdate, disabled}) {
+  const offer = (label, changes, major) =>
+    changes.length ? (
+      <>
+        <ul>
+          {changes.map((change) => (
+            <li key={change}>{change}</li>
+          ))}
+        </ul>
+        {update.refused ? null : (
+          <Button
+            variant="secondary"
+            isDisabled={disabled}
+            onClick={() => onUpdate({major, changes, sources: update.sources})}
+          >
+            {label}
+          </Button>
+        )}
+      </>
+    ) : null;
+  return (
+    <div className="nas-field">
+      <span>Update available</span>
+      {update.failed ? <p>The automatic update to these versions did not work.</p> : null}
+      {offer("Update", update.compatible, false)}
+      {offer("Update to the new major version", update.major, true)}
+      {update.refused ? <p>{update.refused}</p> : null}
+    </div>
+  );
+}
+
+export function ServiceCard({service, onMode, onUpdate, disabled}) {
+  const update = managedServiceUpdate(service);
   const modes = Array.isArray(service.allowedModes) ? service.allowedModes : ["off", "always"];
   return (
     <Card isCompact>
@@ -43,6 +77,7 @@ export function ServiceCard({service, onMode, disabled}) {
           <p key={problem}>{problem}</p>
         ))}
         <p className="nas-muted">{managedServiceRuntimeText(service)}</p>
+        {update ? <UpdateOffer update={update} onUpdate={onUpdate} disabled={disabled} /> : null}
         {service.managed === false ? (
           <p className="nas-muted">
             This entry is visible to V2 for dependencies/routes; its native lifecycle is

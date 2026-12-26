@@ -66,6 +66,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `installrule` | the disk that the installer may erase, and the answers that may enter `local.nix` |
 | `setuprule`, `storageplanrule`, `firststartrule` | what a storage backend can do and which disks it accepts, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore; the version of restored application data and which data is in use |
+| `updaterule` | which image tag follows another, which application may be updated, what is copied for it, and which copy is no longer needed |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `cloudsyncrule` | whether a cloud sync task may run, and how many files it may delete |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area, with the facts from `systemctl show` |
@@ -101,7 +102,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 
 | Workflow | Purpose |
 |---|---|
-| `appbackup` | Backup list, preparation, clean-up, recovery set, check, and the copy of a data restore |
+| `appbackup` | Backup list, preparation, clean-up, recovery set, check, and the copies for a data restore and for an update |
 | `projection` | All files of one generation, and their check by the native tools |
 | `reconcile` | Moves systemd from one generation to the next, and back |
 | `guard` | Rollback of a change that is not confirmed in time |

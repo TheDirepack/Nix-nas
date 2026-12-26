@@ -48,6 +48,24 @@ func ServicesMode(service, mode string) (ServicesRequest, error) {
 	return ServicesRequest{argv: []string{servicesControl, "set", id.String(), mode}}, nil
 }
 
+// ServicesUpdate installs newer images of one application. The mode major also
+// accepts another major version.
+func ServicesUpdate(service, mode string) (ServicesRequest, error) {
+	id, err := NewServiceID(service)
+	if err != nil {
+		return ServicesRequest{}, err
+	}
+	argv := []string{servicesControl, "update-application", id.String()}
+	switch mode {
+	case "compatible":
+	case "major":
+		argv = append(argv, "--major")
+	default:
+		return ServicesRequest{}, errors.New("Unsupported update mode")
+	}
+	return ServicesRequest{argv: argv}, nil
+}
+
 // ServicesReplace replaces one application file, or everything when
 // application is empty. The content travels over stdin only.
 func ServicesReplace(revision, application, content string, isJSON bool) (ServicesRequest, error) {

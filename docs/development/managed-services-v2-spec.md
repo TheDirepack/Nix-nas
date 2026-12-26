@@ -463,6 +463,8 @@ services:
 
 The compiled list names for each resource the containers that write it (`writers`) with their images. The recovery set adds the build of each image. `nas-v2 control restore-data` compares both with the applied state (`restorerule`, `appbackup.Restore`) and moves `path` and `dataset` of the resource to a new place.
 
+`onUpdate` is `copy` (default) or `share`. `nas-v2 control update-application` gives a new version a copy of every `authoritative` or `derived` resource that the application may write, and leaves a shared one in place. It writes the new image and the new places in one edit. `runtime.images` of a Compose application replaces images of its source by container; the update writes it, and the source stays unchanged. `updates.automatic` lets the nightly check install what stays in the same major version.
+
 Paths of the appliance and of the system, such as `/etc`, `/nix`, `/run` and the control plane, cannot be attached.
 
 ## 10. Credentials

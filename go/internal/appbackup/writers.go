@@ -57,7 +57,7 @@ func (inventory backupInventory) NameWriters(state State, appRoot string) {
 					continue
 				}
 				writer := Writer{Application: id, Container: attachment.Target}
-				writer.Image = image(appRoot, id, service.Runtime.Type, service.Runtime.Image, service.Runtime.Source, attachment.Target)
+				writer.Image = service.Runtime.Of(appRoot, id, attachment.Target)
 				if !slices.Contains(resource.Writers, writer) {
 					resource.Writers = append(resource.Writers, writer)
 				}
@@ -66,21 +66,21 @@ func (inventory backupInventory) NameWriters(state State, appRoot string) {
 	}
 }
 
-// image returns nothing for a source that cannot be read. The renderer of the
-// application reports that error.
-func image(appRoot, id, kind, declared, source, container string) string {
-	switch kind {
+// Of returns the image of one container, or nothing for a source that cannot be
+// read. The renderer of the application reports that error.
+func (images Images) Of(appRoot, id, container string) string {
+	switch images.Type {
 	case "oci":
-		return declared
+		return images.Image
 	case "python":
 		// The declared image is only the base of the build.
 		return podman.PythonImage(id)
 	case "quadlet":
-		if text, err := appsource.ReadQuadlet(appRoot, id, source); err == nil {
+		if text, err := appsource.ReadQuadlet(appRoot, id, images.Source); err == nil {
 			return appsource.QuadletImage(text)
 		}
 	case "compose":
-		if model, err := appsource.ReadCompose(appRoot, id, source); err == nil {
+		if model, err := appsource.ReadCompose(appRoot, id, images.Source, images.Images); err == nil {
 			return model.Services[container].Image
 		}
 	}
