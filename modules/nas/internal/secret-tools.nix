@@ -48,6 +48,7 @@ let
       export NAS_V2_TEST_SCHEMA=${../../../schemas/managed-services-v3.schema.json}
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
       export NAS_V2_TEST_EXAMPLES=${../../../spec/managed-services/examples}
+      export NAS_V2_TEST_PRESETS=${../../../presets}
     '';
     # buildGoModule tests only the command, not the packages that it consists of.
     # The build sandbox refuses the setgid bit that the tests of oplock need.
@@ -76,6 +77,17 @@ let
       export NAS_V2_CP=${pkgs.coreutils}/bin/cp
       export NAS_V2_RECOVERY_SET=${lib.escapeShellArg "${cfg.backup.stagingPath}/recovery-set.json"}
       exec ${nasV2}/bin/nas-v2 control "$@"
+    '';
+  };
+  nasInstallPreset = pkgs.writeShellApplication {
+    name = "nas-install-preset";
+    runtimeInputs = [ pkgs.coreutils pkgs.diffutils pkgs.gnused pkgs.jq pkgs.util-linux pkgs.zfs nasV2 nasManagedServicesControl ];
+    text = ''
+      export NAS_PRESET_DIRECTORY=${../../../presets}
+      export NAS_PRESET_ROOT=${lib.escapeShellArg cfg.zfsRoot}
+      export NAS_PRESET_DATASET=${lib.escapeShellArg cfg.zfsDataset}
+      export NAS_PRESET_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
+      exec ${pkgs.runtimeShell} "$NAS_PRESET_DIRECTORY/install.sh" "$@"
     '';
   };
   nasManagedSession = pkgs.writeShellApplication {
@@ -132,5 +144,5 @@ let
   };
 in
 {
-  inherit buildNasGoModule nasKeepass nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
+  inherit buildNasGoModule nasKeepass nasSecrets nasSecretsConfig nasV2 nasManagedSession nasInstallPreset nasManagedServicesControl;
 }

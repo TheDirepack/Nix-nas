@@ -1,0 +1,56 @@
+# Preset immich. This copy is yours: a newer preset never changes it.
+schemaVersion: 3
+storageResources:
+  immich-library:
+    path: /tank/apps/immich/library
+    dataset: tank/nas/apps/immich/library
+    stateClass: authoritative
+    capabilities: [read, write]
+    backup: {enabled: true, consistency: zfs-snapshot}
+  immich-database:
+    path: /tank/apps/immich/database
+    dataset: tank/nas/apps/immich/database
+    stateClass: authoritative
+    capabilities: [read, write]
+    backup: {enabled: true, consistency: zfs-snapshot}
+  immich-cache:
+    path: /tank/apps/immich/cache
+    stateClass: cache
+    capabilities: [read, write]
+  immich-models:
+    path: /tank/apps/immich/models
+    stateClass: cache
+    capabilities: [read, write]
+services:
+  immich:
+    name: Immich
+    description: Photos and videos, with apps for phones
+    workload: {kind: daemon}
+    runtime: {type: compose, source: /var/lib/nas-control/apps/immich/compose.yaml}
+    # The images start as root and change to a user of their own.
+    sandbox: {addCapabilities: [own-files, switch-user]}
+    storage:
+      - {resource: immich-library, target: server, mountPath: /data, access: write}
+      - {resource: immich-cache, target: server, mountPath: /cache, access: write}
+      - {resource: immich-models, target: machine-learning, mountPath: /cache, access: write}
+      - {resource: immich-database, target: database, mountPath: /var/lib/postgresql/data, access: write}
+    readiness:
+      timeoutSeconds: 150
+      probes: [{type: http, url: "http://127.0.0.1:2283/api/server/ping"}]
+    # The phone app cannot pass a sign-in in front of the page.
+    identity:
+      sso: oidc
+      target: server
+      callbackPaths: [/auth/login, /user-settings, /api/oauth/mobile-redirect]
+      environment:
+        issuer: IMMICH_CONFIG_OAUTH_ISSUER_URL
+        clientId: IMMICH_CONFIG_OAUTH_CLIENT_ID
+        clientSecret: IMMICH_CONFIG_OAUTH_CLIENT_SECRET
+    routes:
+      # Immich works only at the root of a name.
+      web:
+        runtimeTarget: server
+        target: {type: http, port: 2283}
+        exposure: {type: hostname, hostnames: [immich.local]}
+        auth: {mode: upstream}
+        portal: {visible: true, title: Immich, category: Media, icon: image}

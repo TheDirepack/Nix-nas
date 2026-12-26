@@ -7,6 +7,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Invariants](invariants.md): rules that every change must keep.
 - [Architecture](architecture.md): components, trust boundaries and data flow.
 - [Code map](code-map.md): where a change belongs.
+- [Application presets](presets.md): how to add one.
 - [Managed Services V2 specification](managed-services-v2-spec.md): the contract for applications.
 - [Testing](testing.md) and [QEMU and installer tests](vm-testing.md); [CI pipeline and caches](../../.github/CI_CACHE_POLICY.md).
 - [Gobra requirements](gobra-requirements.md): what is proved and what is trusted.

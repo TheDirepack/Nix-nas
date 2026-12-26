@@ -75,7 +75,7 @@ fi
 printf '\n==> shell syntax\n'
 while IFS= read -r -d '' script; do
   bash -n "$script"
-done < <(find scripts tests/vm -type f -name '*.sh' -print0 | sort -z)
+done < <(find scripts presets tests/vm -type f -name '*.sh' -print0 | sort -z)
 printf 'shell syntax ok\n'
 
 if command -v node >/dev/null 2>&1; then
@@ -129,7 +129,7 @@ else
   fi
 
   if command -v shellcheck >/dev/null 2>&1; then
-    mapfile -d '' shell_files < <(find scripts tests/vm -type f -name '*.sh' -print0 | sort -z)
+    mapfile -d '' shell_files < <(find scripts presets tests/vm -type f -name '*.sh' -print0 | sort -z)
     # Follow explicitly annotated local sources so preflight and the dedicated
     # static CI branch apply the same ShellCheck semantics.
     step "ShellCheck" shellcheck -x "${shell_files[@]}"

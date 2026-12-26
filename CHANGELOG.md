@@ -91,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `nas-install-preset immich` installs Immich with its database, its storage and the sign-in of the NAS (#318). `--diff` shows how a newer preset differs from the installed copy.
+- The NAS announces the names in `.local` that applications use, so `https://immich.local/` works without a DNS server.
 - Cockpit shows newer versions of the applications and installs them on a copy of their data. If the new version does not pass its readiness check, the previous one returns with its own data. Automatic updates within the same major version are a choice of each application (#333).
 - An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables. A container reaches only Authentik for this, also without access to other networks (#339).
 - The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
@@ -169,6 +171,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Devices in the LAN find the names `*.local` of applications. Avahi refused to announce every one of them.
+- The status calls Compose, native and virtual-machine applications and manual jobs healthy after their check passed. systemd had forgotten the result, so it stayed unknown.
+- The first setup waits until Authentik has created its first token. On a slow machine it failed with HTTP 403 a few seconds after Authentik was ready.
 - The migration of the Authentik database waits until its database exists. At the first boot it could start too early, and Authentik then stayed off.
 - Authentik gets the access rules and sign-ins of an application right after its apply. The NAS did not notice most applies and imported them only by chance or after a restart.
 - `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.

@@ -17,6 +17,27 @@ Only files with the name `<id>.yaml` are read; others are ignored with a warning
 
 A command that is none of these belongs in the NixOS configuration as a unit.
 
+## Install a ready preset
+
+Some applications come with a tested description, so that you need not write one. Run this on the NAS:
+
+```bash
+sudo nas-install-preset            # lists the presets
+sudo nas-install-preset immich
+```
+
+The command creates the storage below `nas.zfsRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+
+The copy is yours. Change it like every other application; a newer preset never touches it. After an update of the NAS, `sudo nas-install-preset --diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
+
+If the installation fails, correct the cause and run the command again. To remove the application, use Cockpit. Its storage and `/var/lib/nas-control/apps/<id>/` stay until you delete them.
+
+| Preset | Application | Sign-in | Address |
+| --- | --- | --- | --- |
+| `immich` | Photos and videos, with apps for phones | Its own page, with the accounts of the NAS. Create the first account right after the installation: until then, anyone in your network can do that and becomes its administrator. | `https://immich.local/` |
+
+Immich needs a name of its own. A NAS with a name in `.local` announces it in the network. With another name, such as `nas.example.org`, the address is `https://immich.nas.example.org/`, and your DNS server must know it.
+
 ## Add a Python application
 
 1. Put the program in `/var/lib/nas-control/apps/<id>/src`.

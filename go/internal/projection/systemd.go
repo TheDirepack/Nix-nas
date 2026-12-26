@@ -52,11 +52,13 @@ type systemdProjector struct {
 	files                                        map[string][]byte
 	links, quadletLinks, readiness, fingerprints map[string]string
 	owned, start, stop, protected                unitplan.Set
-	members                                      map[string][]string
-	vm                                           libvirt.State
-	network                                      appmodel.Network
-	quadlet                                      podman.QuadletInput
-	attachments                                  systemd.AttachmentInput
+	// remembered holds the units whose last run the status reads after they ended.
+	remembered  unitplan.Set
+	members     map[string][]string
+	vm          libvirt.State
+	network     appmodel.Network
+	quadlet     podman.QuadletInput
+	attachments systemd.AttachmentInput
 }
 
 func (projector *systemdProjector) owner(id string) (string, error) {
@@ -475,6 +477,12 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 
 func (projector *systemdProjector) recordLifecycle(owner, ready string, service systemd.Service, enabled bool) {
 	projector.owned[owner] = true
+	if ready != "" {
+		projector.remembered[ready] = true
+	}
+	if service.Workload.Kind == "job" {
+		projector.remembered[owner] = true
+	}
 	if !enabled {
 		projector.stop[owner] = true
 		if ready != "" {
@@ -519,7 +527,7 @@ func (projector *systemdProjector) maps() []*map[string]string {
 }
 
 func (projector *systemdProjector) sets() []*unitplan.Set {
-	return []*unitplan.Set{&projector.owned, &projector.start, &projector.stop, &projector.protected}
+	return []*unitplan.Set{&projector.owned, &projector.start, &projector.stop, &projector.protected, &projector.remembered}
 }
 
 // snapshot returns a copy that shares no map with the projector.
@@ -561,7 +569,7 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 	projector := systemdProjector{
 		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
-		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{},
+		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{}, remembered: unitplan.Set{},
 		members: map[string][]string{},
 	}
 	skipped := map[string]string{}
@@ -609,8 +617,16 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 	if len(options.Skipped) > len(skipped) {
 		return ProjectSystemd(raw, options)
 	}
-	if len(projector.protected) != 0 {
-		content := "[Unit]\nWants=" + strings.Join(projector.protected.Sorted(), " ") + "\n"
+	if len(projector.protected)+len(projector.remembered) != 0 {
+		content := "[Unit]\n"
+		if len(projector.protected) != 0 {
+			content += "Wants=" + strings.Join(projector.protected.Sorted(), " ") + "\n"
+		}
+		// systemd forgets the result of a finished unit that no loaded unit names.
+		// This names them and does nothing else, as a target is never reloaded.
+		if len(projector.remembered) != 0 {
+			content += "PropagatesReloadTo=" + strings.Join(projector.remembered.Sorted(), " ") + "\n"
+		}
 		if err := projector.link("nas-protected-services.target.d/50-nas-v2.conf", []byte(content), false); err != nil {
 			return result, err
 		}

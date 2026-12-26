@@ -26,6 +26,11 @@ reports `route-auth`. The application then signs its users in itself
 (`mode: upstream`), or everyone on the network may use it (`mode: public`). An
 on-demand application needs `mode: identity` and therefore a path.
 
+The NAS announces such a name in the LAN if it ends in `.local`, for example
+`immich.local`. Use only one part before `.local`: many computers look up no
+longer name there. Any other name needs an entry in your DNS server that leads
+to the NAS. The certificate comes from the CA of the NAS in both cases.
+
 Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
 route.
 
@@ -55,7 +60,7 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 22/tcp | SSH |
 | 80/tcp | HTTP (Caddy redirects to HTTPS) |
 | 443/tcp, 443/udp | HTTPS and HTTP/3 through Caddy |
-| 5353/udp | mDNS (`<nas-hostname>.local`) |
+| 5353/udp | mDNS (`<nas-hostname>.local` and the `.local` names of applications) |
 | 2443/tcp | ntfy through Caddy, with `nas.observability.ntfy.enable` (`nas.observability.ntfy.publicPort`) |
 | 3493/tcp | NUT, with `nas.power.ups.mode = "netserver"` |
 
