@@ -107,6 +107,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
                         "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
                         "lib.escapeShellArg appliedBeforeLink": shlex.quote(str(root / "applied-before")),
+                        "lib.escapeShellArg settledLink": shlex.quote(str(root / "settled")),
                         "lib.escapeShellArg guardStateDir": shlex.quote(str(root / "guard-state")),
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")
@@ -192,6 +193,8 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertFalse(history.history_status(authority=authority, repository=repo)["inSync"])
                     self.assertEqual((root / "current").resolve(), running.resolve())
+                    # Authentik never sees a generation that a rollback took back.
+                    self.assertFalse((root / "settled").is_symlink())
                     # The state that worked before failed too: another rollback does not loop.
                     # An edit that arrived meanwhile is applied afterwards.
                     (root / "calls").unlink()
@@ -209,6 +212,7 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual((root / "applied").resolve(), (root / "current").resolve())
+                    self.assertEqual((root / "settled").resolve(), (root / "current").resolve())
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertTrue(history.history_status(authority=authority, repository=repo)["inSync"])
 

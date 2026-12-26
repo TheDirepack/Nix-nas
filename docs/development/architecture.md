@@ -56,7 +56,7 @@ An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or 
 |---|---|---|
 | desired | The files in `/var/lib/nas-control/services`, with one revision for all of them | Data pool, with the Git history of applied revisions |
 | published | The generated state was compiled from this revision | `/run/nas-control/current`, lost at a restart |
-| applied | An apply of this revision ended successfully; `/run/nas-control/applied` is the last known good generation | `/run`, lost at a restart |
+| applied | An apply of this revision ended successfully; `/run/nas-control/applied` is the last known good generation. `settled` follows it when no rollback can take it back, and Authentik follows `settled` | `/run`, lost at a restart |
 | converged | Each expected unit has the state it must have now | Read from systemd each time |
 | healthy | A check passed after the last start: the readiness gate, or the last run of a job | Read from systemd each time |
 

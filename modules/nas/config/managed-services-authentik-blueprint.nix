@@ -3,7 +3,7 @@
 let
   cfg = config.nas;
   v2Go = "${nasInternal.nasV2}/bin/nas-v2";
-  effectivePath = "/run/nas-control/applied/effective.json";
+  effectivePath = "/run/nas-control/settled/effective.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
   blueprintName = "nas-managed-services-v2.yaml";
@@ -95,17 +95,7 @@ let
     for attempt in 1 2 3; do
       ${pkgs.util-linux}/bin/flock -x 9
       generation_name=""
-      # The link can still return to the generation before it. An import of the
-      # later one would delete groups, and the rollback cannot bring back their members.
-      for _ in {1..60}; do
-        [[ -L /run/nas-control/applied-before ]] || break
-        ${pkgs.coreutils}/bin/sleep 1
-      done
-      if [[ -L /run/nas-control/applied-before ]]; then
-        record failed select-generation 1
-        exit 1
-      fi
-      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)" && [[ -f "$generation/effective.json" ]]; then
+      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/settled)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"
       else
         code=$?
@@ -120,7 +110,7 @@ let
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
-        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)"; then
+        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/settled)"; then
           if [[ "$generation" == "$current" ]]; then
             record converged
             exit 0
@@ -235,16 +225,15 @@ in
       };
     };
 
-    # The applied link selects the generation of the last successful apply.
-    # Identity follows it and not the generation that is still being tried: an
-    # edit that fails must not delete the groups of an application, because the
-    # rollback cannot bring their members back.
+    # The settled link selects the last generation that no rollback can take
+    # back. Identity follows it: an edit that fails must not delete the groups of
+    # an application, because the rollback cannot bring their members back.
     systemd.paths.nas-managed-services-authentik-reconcile = {
       description = "Watch V2 generation changes for Authentik projection";
       wantedBy = [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       pathConfig = {
-        PathChanged = "/run/nas-control/applied";
+        PathChanged = "/run/nas-control/settled";
         Unit = "nas-managed-services-authentik-reconcile.service";
       };
     };

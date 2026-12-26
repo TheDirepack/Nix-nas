@@ -28,8 +28,6 @@ class BlueprintConvergenceTests(unittest.TestCase):
             ("permanent", 1, ["applying", "retrying", "applying", "retrying", "applying", "exhausted"]),
             ("superseded", 0, ["applying", "superseded", "applying", "converged"]),
             ("generate_failure", 19, ["applying", "failed"]),
-            # An apply that can still be rolled back must not delete groups.
-            ("unfinished", 1, ["failed"]),
         ):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 root = pathlib.Path(temporary)
@@ -39,10 +37,8 @@ class BlueprintConvergenceTests(unittest.TestCase):
                     (generation / "effective.json").touch()
                 current = root / "current"
                 current.symlink_to(first)
-                if mode == "unfinished":
-                    (root / "current-before").symlink_to("none")
                 records = root / "records"
-                rendered = template.replace("/run/nas-control/applied", shlex.quote(str(current)))
+                rendered = template.replace("/run/nas-control/settled", shlex.quote(str(current)))
                 rendered = rendered.replace("/run/nas-control/authentik-v2.lock", str(root / "lock"))
                 rendered = rendered.replace("${v2Go}", "fixture_v2")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/flock", "flock")
