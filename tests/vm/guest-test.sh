@@ -1158,7 +1158,10 @@ done
 ip netns del nas-untrusted-test >/dev/null 2>&1 || true
 ip link del nust-host >/dev/null 2>&1 || true
 ip netns add nas-untrusted-test
+# udev gives a new interface its lasting MAC address. A peer that has seen the first
+# one keeps sending to it for up to a minute, so every pair waits for udev.
 ip link add nust-host type veth peer name nust-peer
+udevadm settle
 ip link set nust-peer netns nas-untrusted-test
 ip addr add 198.18.0.1/30 dev nust-host
 ip link set nust-host up
@@ -1673,6 +1676,7 @@ pass "OCI applications share a container port behind Caddy, closed to each other
 # The routes cover these two addresses alone, so SSH keeps its own.
 ip netns add nas-home-test
 ip link add nhome-host type veth peer name nhome-peer netns nas-home-test
+udevadm settle
 ip addr add 10.250.0.1/30 dev nhome-host
 ip link set nhome-host up
 ip -n nas-home-test link set lo up
@@ -1688,20 +1692,8 @@ namespace_reaches() {
 ! namespace_reaches nas-home-test 10.250.0.1 18999 ||
   fail "an interface that nobody trusts reaches the published port of an application"
 firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
-# A reload of firewalld forgets an interface that was added at run time. Those of
-# the NAS come back from NetworkManager; this one does not.
-home_reaches() {
-  local deadline=$((SECONDS + 20))
-  until namespace_reaches nas-home-test 10.250.0.1 "$1"; do
-    if ! firewall-cmd --zone="$trusted_zone" --query-interface=nhome-host >/dev/null; then
-      printf 'firewalld was reloaded and forgot the test interface\n' >&2
-      firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
-    fi
-    ((SECONDS < deadline)) || return 1
-  done
-}
 for port in 18998 18999; do
-  home_reaches "$port" || {
+  namespace_reaches nas-home-test 10.250.0.1 "$port" || {
     { firewall-cmd --get-active-zones; nft list table inet nas-published; podman ps; ip route; ip neigh
       journalctl -b -n 80 --no-pager -u firewalld -u NetworkManager -u 'nas-managed-services-*' -u nas-v2-vm-oci-twin; } >&2 || true
     fail "the local network does not reach the published port $port"
@@ -1735,6 +1727,7 @@ pass "applications and image builds reach the internet, but neither the local ne
 # where it names the network, and the administration not at all.
 ip netns add nas-net-test
 ip link add nasnet0 type veth peer name nnet-peer netns nas-net-test
+udevadm settle
 ip addr add 10.251.0.1/30 dev nasnet0
 ip link set nasnet0 up
 ip -n nas-net-test link set lo up
