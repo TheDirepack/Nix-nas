@@ -240,12 +240,7 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	if err != nil {
 		return nil, err
 	}
-	// An application that is left out must not stop the others because of its network.
-	admitted, err := served(effective, options.Systemd.Skipped)
-	if err != nil {
-		return nil, err
-	}
-	bound, err := projection.BindVLANParent(admitted, options.VLANParent)
+	bound, err := projection.BindVLANParent(effective, options.VLANParent, options.Systemd.Skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -253,15 +248,18 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	if err := json.Unmarshal(bound, &network); err != nil {
 		return nil, err
 	}
+	// An application that is left out must not stop the others because of its network.
+	for id := range options.Systemd.Skipped {
+		service := network.Services[id]
+		service.Enabled = new(bool)
+		network.Services[id] = service
+	}
 	firewall, err := network.RequiresFirewall()
 	if err != nil {
 		return nil, err
 	}
 	if firewall && !options.firewalld {
 		return nil, errors.New("desired state requires V2 firewalld policy, but this apply transaction has no firewalld projection")
-	}
-	if bound, err = projection.BindVLANParent(effective, options.VLANParent); err != nil {
-		return nil, err
 	}
 	systemdOptions := options.Systemd
 	systemdOptions.Output = options.Output.systemd

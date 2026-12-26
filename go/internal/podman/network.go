@@ -150,7 +150,7 @@ func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit,
 		}
 	}
 	for id, signIn := range effective.Derived.SignIns {
-		if !signIn.Isolated {
+		if !signIn.Isolated || !appmodel.Enabled(effective.Services[id].Enabled) {
 			continue
 		}
 		if !firewalld {

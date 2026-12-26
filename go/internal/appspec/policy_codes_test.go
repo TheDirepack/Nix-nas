@@ -272,7 +272,7 @@ func TestPlatformCapabilitiesAreRequired(t *testing.T) {
 
 func TestNetworksAndPortsOfTheAppliance(t *testing.T) {
 	const listener = "    listeners: {sync: {protocol: tcp, exposure: {port: 7000}, networks: [lan, vpn]}}\n"
-	reserved := Platform{Ports: []Port{{"VictoriaMetrics", "tcp", 8428}}}
+	reserved := Platform{PublicHost: "NAS.test:8443", Ports: []Port{{"VictoriaMetrics", "tcp", 8428}}}
 	vpn := map[string]firewallrule.Network{"vpn": {Zone: "nas-net2", ID: 2}}
 	for _, tc := range []struct {
 		body     string
@@ -288,6 +288,9 @@ func TestNetworksAndPortsOfTheAppliance(t *testing.T) {
 		{publicationPair("host", routeOn("127.0.0.1", 8428), "host", ""), reserved, "port-reserved"},
 		{publicationPair("host", routeOn("LocalHost.", 8428), "host", ""), reserved, "port-reserved"},
 		{publicationPair("host", routeOn("127.1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("127.0x1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("nas.test", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("192.0.2.7", 8428), "host", ""), reserved, ""},
 		{publicationPair("host", routeOn("::ffff:127.0.0.1", 8428), "host", ""), reserved, "port-reserved"},
 		{publicationPair("host", routeOn("printer.lan", 8428), "host", ""), reserved, ""},
 		{publicationPair("isolated", routeOn("127.0.0.1", 8428), "host", ""), reserved, ""},

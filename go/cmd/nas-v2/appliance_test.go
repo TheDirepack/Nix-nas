@@ -152,6 +152,7 @@ func TestReferenceApplianceProjection(t *testing.T) {
 func TestAnIdleVLANApplicationDoesNotStopTheOthers(t *testing.T) {
 	options, effective := referenceAppliance(t)
 	options.Systemd.Skipped["camera"] = "its device is missing"
+	options.VLANParent = ""
 	if _, err := apply.Files(t.Context(), options, effective); err != nil {
 		t.Errorf("left out: %v", err)
 	}

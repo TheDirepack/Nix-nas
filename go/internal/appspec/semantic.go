@@ -402,13 +402,13 @@ func requireNetworks(location string, service object, platform Platform) error {
 
 // requirePorts keeps an enabled application off the ports that the configuration
 // of the appliance gives to its own services.
-func requirePorts(location string, service, profiles object, ports []Port) error {
+func requirePorts(location string, service, profiles object, platform Platform) error {
 	if service["enabled"] == false {
 		return nil
 	}
 	mode := servicePolicy(service, profiles)["mode"]
 	claim := func(location string, wanted ...workloadrule.PortClaim) error {
-		for _, port := range ports {
+		for _, port := range platform.Ports {
 			if workloadrule.Overlap(wanted, workloadrule.PortClaim{Protocol: port.Protocol, First: port.Port, Last: port.Port}) >= 0 {
 				return policyError("port-reserved", location, fmt.Sprintf("%s of the NAS uses port %d/%s", port.Service, port.Port, port.Protocol))
 			}
@@ -421,7 +421,7 @@ func requirePorts(location string, service, profiles object, ports []Port) error
 		for _, id := range slices.Sorted(maps.Keys(service["routes"].(object))) {
 			target := service["routes"].(object)[id].(object)["target"].(object)
 			host, _ := target["host"].(string)
-			if port := portNumber(target["port"]); port != 0 && onHost(host) {
+			if port := portNumber(target["port"]); port != 0 && onHost(host, platform.PublicHost) {
 				if err := claim(location+".routes."+id, workloadrule.PortClaim{Protocol: "tcp", First: port, Last: port}); err != nil {
 					return err
 				}

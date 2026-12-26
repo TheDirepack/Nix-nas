@@ -149,7 +149,9 @@ func FirewalldFiles(network appmodel.Network, path, zone string) ([]rootedfs.Fil
 	return []rootedfs.File{manifest, {Path: filepath.Join(path, "connections.nft"), Data: connections, Mode: 0o640}}, nil
 }
 
-func BindVLANParent(state map[string]any, parent string) ([]byte, error) {
+// BindVLANParent gives the running VLAN applications their parent interface. An
+// application that is left out needs none, like a disabled one.
+func BindVLANParent(state map[string]any, parent string, skipped map[string]string) ([]byte, error) {
 	servicesValue := state["services"]
 	services, _ := servicesValue.(map[string]any)
 	networkProfilesValue := state["networkProfiles"]
@@ -159,7 +161,7 @@ func BindVLANParent(state map[string]any, parent string) ([]byte, error) {
 	modified["services"], modified["networkProfiles"] = modifiedServices, modifiedProfiles
 	for id, value := range services {
 		service, _ := value.(map[string]any)
-		if service["enabled"] == false || service["managed"] == false {
+		if service["enabled"] == false || service["managed"] == false || skipped[id] != "" {
 			continue
 		}
 		networkProfileValue := service["networkProfile"]

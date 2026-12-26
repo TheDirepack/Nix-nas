@@ -121,6 +121,17 @@ func decoded[T any](t *testing.T, raw string) (value T) {
 	return value
 }
 
+func TestOnlyARunningSignInNeedsTheFirewall(t *testing.T) {
+	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{"app":{"isolated":true}}}}`)
+	if _, err := ProjectNetworks(network, false); err == nil {
+		t.Error("the sign-in network exists without a firewall")
+	}
+	network.Services["app"] = appmodel.NetworkService{Enabled: new(bool), Runtime: network.Services["app"].Runtime}
+	if units, err := ProjectNetworks(network, false); err != nil || len(units) != 0 {
+		t.Errorf("an application that is left out: %v, %v", units, err)
+	}
+}
+
 func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
 	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{
 		"app":{"container":true,"isolated":true,"host":"nas.test:8443","target":"web"},"unit":{}}}}`)
