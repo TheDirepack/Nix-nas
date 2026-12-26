@@ -115,16 +115,17 @@ func open(paths Paths) (*record, error) {
 
 func (r *record) describe(running, persistent osupdaterule.Place) string {
 	interrupted := "The update was interrupted during the step \"" + r.Step + "\". "
+	database := ""
+	if dump := text(r.journal.Document(), fieldDatabase); dump != "" {
+		database = " If Authentik does not start, restore its database of before the update from " + dump + "."
+	}
 	switch r.left {
 	case osupdaterule.Reverted:
 		reason := interrupted + "The NAS runs the previous system again, but settings that the new system changed were not restored."
 		if r.StateSnapshot != "" {
 			reason += " They are in " + r.StateSnapshot + "."
 		}
-		if dump := text(r.journal.Document(), fieldDatabase); dump != "" {
-			reason += " If Authentik does not start, restore its database of before the update from " + dump + "."
-		}
-		return reason + " Check the NAS, then run nas-update --acknowledge-recovery, or start the next update."
+		return reason + database + " Check the NAS, then run nas-update --acknowledge-recovery, or start the next update."
 	case osupdaterule.Unconfirmed:
 		return interrupted + "The new system runs and is persistent, but did not pass every check. Run the same nas-update command again to check it, or return to the previous system with nixos-rebuild switch --rollback."
 	case osupdaterule.Manual:
@@ -132,10 +133,10 @@ func (r *record) describe(running, persistent osupdaterule.Place) string {
 		steps, _ := r.journal.Document()["steps"].(map[string]any)
 		rollback, _ := steps[stepName(osupdaterule.Rollback)].(map[string]any)
 		if failure := text(rollback, "error"); failure != "" {
-			return "Automatic rollback was incomplete: " + failure + ". " + repair
+			return "Automatic rollback was incomplete: " + failure + "." + database + " " + repair
 		}
 		if r.last == osupdaterule.Rollback {
-			return "The rollback was interrupted. " + repair
+			return "The rollback was interrupted." + database + " " + repair
 		}
 		if running == osupdaterule.Candidate && persistent == osupdaterule.Previous {
 			return interrupted + "The new system runs unchecked, but is not persistent. Restart the NAS to return to the previous system."
