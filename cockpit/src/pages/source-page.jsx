@@ -12,7 +12,7 @@ import {
   Spinner,
   Title,
 } from "@patternfly/react-core";
-import {apiInput} from "../api.js";
+import {api, apiInput} from "../api.js";
 import {OutputBlock} from "../components/output-block.jsx";
 import {useConfirm} from "../hooks/use-confirm.jsx";
 import {pretty} from "../lib/format.js";
@@ -35,7 +35,7 @@ const UPDATE_OPS = [
 ];
 
 const APPLY_WARNING =
-  "The NAS switches to the validated candidate and restarts its services. If a health check fails, it returns to the current system by itself. Databases are not returned: if the new version changed one, restore it from the last backup.";
+  "The NAS switches to the validated candidate and restarts its services. If a health check fails, it returns to the current system by itself. Without nas.update.externalProbeCommand you confirm on this page within 15 minutes that you reach the new system. The database of Authentik returns too. If the new version changed another database, restore that one from the last backup.";
 
 export function SourcePage({data, mutate, busy}) {
   const revision = revisionModel(data?.update || {});
@@ -114,7 +114,27 @@ export function SourcePage({data, mutate, busy}) {
               Inspect {failed.join(", ")} in the system logs.
             </Alert>
           ) : null}
-          {applianceBusy ? (
+          {update.waitsForAnswer ? (
+            <Alert variant="warning" isInline title="Does the new version work?">
+              <p>
+                You reached this page over the network, so the new system answers. Without your
+                confirmation by {new Date(update.waitsForAnswer).toLocaleTimeString()} the previous
+                system returns.
+              </p>
+              <Button
+                isDisabled={busy}
+                onClick={() =>
+                  quietly(
+                    mutate(() => api(["update-keep"]), {
+                      notice: "The update continues with the new version.",
+                    }),
+                  )
+                }
+              >
+                Keep the new version
+              </Button>
+            </Alert>
+          ) : applianceBusy ? (
             <Alert variant="info" isInline title="Update in progress">
               nas-update is running. Progress, health checks, and journal are available in system
               logs.

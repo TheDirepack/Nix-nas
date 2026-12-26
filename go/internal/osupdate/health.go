@@ -400,7 +400,10 @@ func probeCommand(raw string) ([]string, error) {
 func (u *updater) externalProbe(launch bool) error {
 	if u.probe == "" {
 		if !u.opts.localHealthOnly {
-			return errors.New("Persistent deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON (nas.update.externalProbeCommand) from an independent management path, or --allow-local-health-only for recovery.")
+			if !launch {
+				return nil
+			}
+			return u.askAdministrator()
 		}
 		u.warn("WARNING: persisting after local-only management checks by explicit override.")
 		return nil

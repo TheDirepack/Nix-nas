@@ -6,7 +6,7 @@
 - **Authentik:** users, groups, MFA, application/provider policy, user attributes, application bindings, and superuser accounts.
 - **CopyParty:** mutable volumes, paths, ACLs, flags, quotas, indexes, and share links.
 - **Syncthing:** global device/folder inspection and advanced settings.
-- **`local.nix`:** installation-specific declarative options.
+- **`/etc/nixos/machine/local.nix`:** the NixOS options of this machine. `sudo nas-rebuild switch` applies a change, `sudo nas-rebuild boot` at the next start.
 
 ## Installation checklist
 
@@ -29,7 +29,7 @@ The base NAS module keeps optional applications disabled. Import the focused pro
 - TFTP is anonymous and disabled by default. Enabling writes is appropriate only on an isolated provisioning network.
 - The NUT monitor password must be readable at boot because UPS shutdown cannot depend on KeePassXC activation.
 - `autoUpdate.apply = false` fetches and validates reviewed revisions without deploying them automatically.
-- `autoUpdate.apply = true` and every manual Apply require `update.externalProbeCommand`, an independent reachability probe. Automatic Apply also requires `update.allowedSigners`. See [Maintenance](maintenance.md#updates).
+- `autoUpdate.apply = true` requires `update.externalProbeCommand`, an independent reachability probe, and `update.allowedSigners`. A manual Apply without the probe waits for the confirmation of an administrator. See [Maintenance](maintenance.md#updates).
 - `backup.enable` installs Hangar. Repositories, passwords and schedules are set there and not in Nix. Production readiness requires `backup.enable` or ZFS replication; the health overview then says whether a backup exists and where. See [Backups](backups.md#set-up-the-backup).
 - `backup.restoreVerification` controls the scheduled isolated restore test and must point to disk-backed scratch storage outside `/run`.
 

@@ -32,8 +32,11 @@ Options:
                 Settings cannot be captured then, so a rollback leaves them as they are.
   --allow-local-health-only
                 Advanced recovery override: persist after local-only health checks.
-                Normal deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON,
-                which the installed command sets from nas.update.externalProbeCommand.
+                Without it, the probe of nas.update.externalProbeCommand or an
+                administrator (--keep) decides.
+  --keep        Keep the new system. An update without a probe waits 15 minutes
+                for this answer, and returns to the previous system without it.
+                Give it from another device, to show that you reach the NAS.
   --acknowledge-recovery
                 Close an update that was interrupted or not rolled back, after
                 you checked the NAS. It changes nothing else.
@@ -77,7 +80,7 @@ func exitCode(err error) int {
 
 type options struct {
 	sync, apply, nonInteractive, allowInactive, localHealthOnly bool
-	acknowledge, status, json, help                             bool
+	acknowledge, keep, status, json, help                       bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -85,7 +88,7 @@ func parseArgs(args []string) (options, error) {
 	flags := map[string]*bool{
 		"--sync": &opts.sync, "--apply": &opts.apply, "--non-interactive": &opts.nonInteractive,
 		"--allow-inactive-protected-stack": &opts.allowInactive, "--allow-local-health-only": &opts.localHealthOnly,
-		"--acknowledge-recovery": &opts.acknowledge, "--status": &opts.status, "--json": &opts.json,
+		"--acknowledge-recovery": &opts.acknowledge, "--keep": &opts.keep, "--status": &opts.status, "--json": &opts.json,
 		"-h": &opts.help, "--help": &opts.help,
 	}
 	for _, arg := range args {
@@ -103,6 +106,9 @@ func parseArgs(args []string) (options, error) {
 	}
 	if opts.acknowledge && (opts.apply || opts.sync || opts.status) {
 		return opts, &exitError{2, "--acknowledge-recovery cannot be combined with another operation."}
+	}
+	if opts.keep && len(args) != 1 {
+		return opts, &exitError{2, "--keep cannot be combined with another option."}
 	}
 	return opts, nil
 }
@@ -123,6 +129,8 @@ type updater struct {
 	protected bool
 	// broken are the applications that were down before the update.
 	broken map[string]bool
+	// kept says that an administrator keeps the new system.
+	kept bool
 }
 
 // Run executes the command and returns its exit status.
@@ -154,6 +162,9 @@ func run(args []string, lookup Lookup, stdin io.Reader, stdout, stderr io.Writer
 		if opts.status {
 			u.setEnvironment()
 			return u.status()
+		}
+		if opts.keep {
+			return u.keep()
 		}
 		return u.locked()
 	}()

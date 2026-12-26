@@ -16,6 +16,7 @@ const workflow = "os-update"
 const (
 	fieldCandidate = "candidateSystem"
 	fieldSnapshot  = "stateSnapshot"
+	fieldDatabase  = "databaseDump"
 )
 
 // steps are the names of the steps in the journal, in their order.

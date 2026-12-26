@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -39,6 +40,9 @@ type statusDocument struct {
 	AuthorVerified   bool        `json:"authorVerified"`
 	ApplyBlockers    []blocker   `json:"applyBlockers"`
 	ManualRecovery   *Pending    `json:"manualRecovery,omitempty"`
+	// WaitsForAnswer is when an update returns to the previous system, unless an
+	// administrator keeps the new one.
+	WaitsForAnswer *time.Time `json:"waitsForAnswer,omitempty"`
 }
 
 // Running reports whether nas-update holds the lock of the appliance.
@@ -65,9 +69,10 @@ func (u *updater) status() error {
 	block := func(code, message string) {
 		document.ApplyBlockers = append(document.ApplyBlockers, blocker{code, message})
 	}
-	if u.probe == "" {
-		block("external-probe-unconfigured", "Applying an update requires an independent management probe. Set nas.update.externalProbeCommand in the NixOS configuration.")
-	} else {
+	if waiting, err := u.question(); err == nil {
+		document.WaitsForAnswer = &waiting.Until
+	}
+	if u.probe != "" {
 		_, err := probeCommand(u.probe)
 		valid := err == nil
 		document.ExternalProbe = probeStatus{Configured: true, Valid: &valid}
@@ -177,7 +182,7 @@ func (u *updater) describeCheckout() (statusDocument, error) {
 }
 
 func (u *updater) printStatus(document statusDocument) {
-	probe := "not configured"
+	probe := "not configured; an administrator confirms each update"
 	if document.ExternalProbe.Configured {
 		probe = "configured"
 		if document.ExternalProbe.Error != nil {

@@ -38,6 +38,7 @@ func DefaultPaths() Paths {
 type config struct {
 	Paths
 	directory     string
+	machine       string
 	configuration string
 	stateRoot     string
 	cacheDir      string
@@ -60,8 +61,12 @@ type config struct {
 	copypartySocket   string
 	cockpitSocket     string
 
+	// runtime holds the question to the administrator and the answer.
+	runtime string
+
 	settle time.Duration
 	poll   time.Duration
+	answer time.Duration
 	retain int
 }
 
@@ -95,6 +100,7 @@ func configFrom(lookup Lookup) (config, error) {
 	return config{
 		Paths:          paths,
 		directory:      get("NAS_CONFIG_DIR", "/etc/nixos/nixos-nas"),
+		machine:        get("NAS_MACHINE_DIR", "/etc/nixos/machine"),
 		configuration:  get("NAS_NIXOS_CONFIGURATION", "nas"),
 		stateRoot:      filepath.Dir(paths.Journal),
 		cacheDir:       get("NAS_UPDATE_CACHE_DIR", "/var/cache/nas-update"),
@@ -116,6 +122,8 @@ func configFrom(lookup Lookup) (config, error) {
 		cockpitSocket:     "/run/nas-cockpit-sso/ws.sock",
 		settle:            time.Duration(settle) * time.Second,
 		poll:              2 * time.Second,
+		answer:            15 * time.Minute,
+		runtime:           "/run/nas-update",
 		retain:            retain,
 	}, nil
 }

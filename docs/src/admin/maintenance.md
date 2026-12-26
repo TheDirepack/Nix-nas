@@ -95,13 +95,26 @@ to bypass the error.
 `nas-update` separates review/validation from deployment. Without `--apply` it only builds the candidate. With `--apply` it runs these steps and writes each one to `/var/lib/nas-update/journal.json` before it starts:
 
 1. `validate`: build the reviewed commit and check the application files against it;
-2. `capture`: save the settings of applications, CopyParty and the network;
+2. `capture`: save the settings of applications, CopyParty and the network, and copy the Authentik database;
 3. `apply`: activate the candidate until the next reboot;
 4. `verify`: check the NAS from inside and from outside;
 5. `persist`: make the candidate the system of the next boot;
 6. `confirm`: check again.
 
 A failure in the first two steps changes nothing. A failure after that starts the `rollback`. The exit status is 70 when the rollback was incomplete. The [Recovery runbook](../reference/project-RECOVERY.md) says what to do then, and after a power cut.
+
+The checkout in `/etc/nixos/nixos-nas` follows the main branch of the project, and
+your settings are in `/etc/nixos/machine`. Never edit the checkout: `--sync` only
+accepts a clean one that it can fast-forward. `sudo nas-rebuild switch` applies a
+change of your settings without an update.
+
+If the installer could not clone the project, `--sync` reports that it requires a
+Git checkout. Replace the files with a clone; your settings stay:
+
+```bash
+sudo mv /etc/nixos/nixos-nas /etc/nixos/nixos-nas.old
+sudo git clone --branch main https://github.com/TheDirepack/Nix-nas.git /etc/nixos/nixos-nas
+```
 
 Use `sudo nas-update --status --json` to inspect the source checkout and current
 generation link without requiring deployment tools. Status does not build,
@@ -124,9 +137,16 @@ the working tree, and only the system that was built is activated. An `http://`
 or `git://` upstream is always refused, and `nas-update` runs no script of the
 fetched revision before activation.
 
-Persistent deployment requires an independent management probe. Declare it in
-the NixOS configuration as an argument vector whose first element is an absolute
-executable path:
+The checks from inside cannot see whether you still reach the NAS. So the update
+waits up to 15 minutes for you after the activation: open Cockpit from another
+device and select **Keep the new version** on the **Source & updates** page, or
+run `sudo nas-update --keep` over SSH. Without an answer the previous system
+returns. Your browser may have to sign in again, because the update can restart
+Cockpit.
+
+An independent management probe replaces this answer, and automatic updates
+require one. Declare it in the NixOS configuration as an argument vector whose
+first element is an absolute executable path:
 
 ```nix
 nas.update.externalProbeCommand = [
@@ -144,7 +164,6 @@ probe rolls the update back.
 `nas-update --status --json` lists every reason `--apply` would refuse in
 `applyBlockers`:
 
-- no probe is configured;
 - the configured probe is invalid, including a first element that is not an
   existing executable;
 - protected services are stopped;
@@ -157,8 +176,8 @@ probe rolls the update back.
 `nas.autoUpdate.apply` cannot be enabled without a probe and
 `nas.update.allowedSigners`. Validation and fetching
 remain available. Status never launches the probe or contacts applications.
-`--allow-local-health-only` is a recovery-plane override for an absent probe, not
-permission to ignore an invalid one; Cockpit never passes it.
+`--allow-local-health-only` skips the answer of an administrator. It is no
+permission to ignore an invalid probe, and Cockpit never passes it.
 
 ### Health checks after activation
 

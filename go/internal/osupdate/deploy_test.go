@@ -301,6 +301,31 @@ func TestUnreadableJournalStopsTheUpdate(t *testing.T) {
 	}
 }
 
+func TestRollbackRestoresAMigratedDatabase(t *testing.T) {
+	h := newHost(t)
+	h.hook("probe", "exit 5")
+	h.ended(h.apply(), 5, "cancelled", "rolled back")
+	if log := h.log(); strings.Contains(log, "pg_restore") {
+		t.Errorf("replaced an unchanged database:\n%s", log)
+	}
+	h.forget()
+	h.hook("nixos-rebuild", `[ "$1" != test ] || echo second > "$R/migrations"`)
+	h.ended(h.apply(), 5, "cancelled", "rolled back")
+	log := h.log()
+	stopped, restored := strings.Index(log, "systemctl stop authentik.service"), strings.Index(log, "pg_restore")
+	if activated := strings.LastIndex(log, "switch-to-configuration switch"); stopped < 0 || restored < stopped || activated < restored {
+		t.Errorf("order of the rollback:\n%s", log)
+	}
+	if raw, err := os.ReadFile(h.at("restored")); err != nil || string(raw) != "tables\n" {
+		t.Errorf("restored %q: %v", raw, err)
+	}
+	h.hook("runuser", `case "$*" in *pg_restore*) exit 3 ;; esac`)
+	h.ended(h.apply(), exitRollbackFailed, "manual-recovery-required", "Authentik database restore failed")
+	if strings.Contains(h.log()[len(log):], "DROP DATABASE") {
+		t.Error("dropped the database without a complete copy")
+	}
+}
+
 func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	h := newHost(t)
 	h.write("units/"+protectedTarget, "inactive\n")
@@ -320,7 +345,7 @@ func TestSnapshotsAreLimited(t *testing.T) {
 		h.write("state/pre-activation-170000000"+name+"-x.tar.gz", "x")
 	}
 	h.ended(h.apply(), 0, "complete")
-	left, _ := filepath.Glob(h.at("state/pre-activation-*"))
+	left, _ := filepath.Glob(h.at("state/pre-activation-*.tar.gz"))
 	if len(left) != 3 || filepath.Base(left[0]) != "pre-activation-1700000003-x.tar.gz" {
 		t.Errorf("kept %v", left)
 	}
