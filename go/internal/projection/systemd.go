@@ -579,6 +579,7 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 	if projector.effective.Services == nil {
 		return result, errors.New("effective systemd state is missing services")
 	}
+	projector.network.LeaveOut(skipped)
 	sessions, err := podman.ProjectSessions(projector.quadlet.State, projector.network, options.Systemctl, options.Podman)
 	if err != nil {
 		return result, err
@@ -607,11 +608,6 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 	}
 	if len(options.Skipped) > len(skipped) {
 		return ProjectSystemd(raw, options)
-	}
-	for i := range sessions {
-		if skipped[sessions[i].ServiceID] != "" {
-			sessions[i].Descriptor = nil
-		}
 	}
 	if len(projector.protected) != 0 {
 		content := "[Unit]\nWants=" + strings.Join(projector.protected.Sorted(), " ") + "\n"

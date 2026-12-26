@@ -248,12 +248,7 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	if err := json.Unmarshal(bound, &network); err != nil {
 		return nil, err
 	}
-	// An application that is left out must not stop the others because of its network.
-	for id := range options.Systemd.Skipped {
-		service := network.Services[id]
-		service.Enabled = new(bool)
-		network.Services[id] = service
-	}
+	network.LeaveOut(options.Systemd.Skipped)
 	firewall, err := network.RequiresFirewall()
 	if err != nil {
 		return nil, err

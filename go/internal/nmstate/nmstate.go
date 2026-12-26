@@ -94,7 +94,8 @@ func compileVLANs(effective State, defaultParent string) (links, error) {
 			parent = defaultParent
 		}
 		if parent == "" {
-			return links{}, errors.New("network.vlanId requires nas.networking.applicationVlanParent")
+			// The apply refuses this for an application that runs, so this one is left out.
+			continue
 		}
 		if !inputrule.Interface(parent) {
 			return links{}, errors.New("network vlanParent is not a safe interface name")

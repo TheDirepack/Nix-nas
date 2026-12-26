@@ -151,12 +151,15 @@ func TestReferenceApplianceProjection(t *testing.T) {
 // The VLAN of an application that does not run has no parent interface.
 func TestAnIdleVLANApplicationDoesNotStopTheOthers(t *testing.T) {
 	options, effective := referenceAppliance(t)
-	options.Systemd.Skipped["camera"] = "its device is missing"
+	mutateDocument(t, effective, "services/desk/network", fields{"mode": "isolated", "vlanId": 42})
 	options.VLANParent = ""
+	options.Systemd.Skipped["desk"] = "its GPU is missing"
+	options.Systemd.Skipped["camera"] = "its device is missing"
 	if _, err := apply.Files(t.Context(), options, effective); err != nil {
 		t.Errorf("left out: %v", err)
 	}
-	delete(options.Systemd.Skipped, "camera")
+	clear(options.Systemd.Skipped)
+	mutateDocument(t, effective, "services/desk/enabled", false)
 	mutateDocument(t, effective, "services/camera/enabled", false)
 	if _, err := apply.Files(t.Context(), options, effective); err != nil {
 		t.Errorf("disabled: %v", err)

@@ -111,13 +111,15 @@ class V2NmstateTests(unittest.TestCase):
         self.assertFalse(vlan["ipv6"]["auto-dns"])
         self.assertEqual(self.trace.read_text().splitlines(), ["show --json", "apply -", "show --json"])
 
-    def test_missing_or_unsafe_vlan_parent_fails_before_native_command(self) -> None:
-        for parent, message in ((None, "applicationVlanParent"), ("--unsafe-interface", "safe interface")):
-            with self.subTest(parent=parent):
-                result = self.run_reconcile(parent)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(message, result.stderr)
-                self.assertFalse(self.trace.exists())
+    def test_unsafe_vlan_parent_fails_before_native_command(self) -> None:
+        result = self.run_reconcile("--unsafe-interface")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("safe interface", result.stderr)
+        self.assertFalse(self.trace.exists())
+
+    def test_an_application_without_a_vlan_parent_is_left_out(self) -> None:
+        result = self.run_reconcile(None)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_removes_only_owned_objects_with_vrf_first(self) -> None:
         self.show.write_text(
