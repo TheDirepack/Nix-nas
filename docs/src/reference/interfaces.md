@@ -18,7 +18,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/versions/` | `application.copyparty.files` or admin | Older versions of files from the snapshots, read-only and with CopyParty's present access rules. |
 | `/shares/dav/` | `application.copyparty.webdav` | CopyParty WebDAV endpoint. `/shares/dav/admin` needs `application.copyparty.admin` or `nas_admin` instead. |
 | `/syncthing/` | `application.syncthing.admin` or `nas_admin` | Global upstream Syncthing UI. |
-| `/vault/` | `application.vaultwarden.access` | Vaultwarden web vault. The paths of the Bitwarden apps (`/vault/api`, `/vault/attachments`, `/vault/identity`, `/vault/icons`, `/vault/notifications`) are authenticated by Vaultwarden itself. |
+| `/vault/` | Vaultwarden's own sign-in through Authentik, for `application.vaultwarden.access` or `nas_admin` | Vaultwarden web vault and the Bitwarden apps. `/vault/admin` needs `application.vaultwarden.admin` or `nas_admin` instead. |
 | `/ups/` | `application.ups-web.admin` or `nas_admin` | NUT web interface, when enabled. |
 | `/metrics/` | `nas_admin` | Grafana dashboards. |
 | `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |

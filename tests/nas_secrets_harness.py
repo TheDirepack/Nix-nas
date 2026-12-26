@@ -195,6 +195,7 @@ def entries(**overrides: str | None) -> dict[str, str]:
     values: dict[str, str | None] = {
         "authentik-secret-key": "a" * 128,
         "authentik-api-token": "scoped-api-token-0123456789",
+        "application-sign-in-key": "a" * 64,
         "authentik-outpost-token": "outpost-token-0123456789",
         "state-bundle-signing-key": "b" * 64,
         "zfs-dataset-key": "c" * 64,

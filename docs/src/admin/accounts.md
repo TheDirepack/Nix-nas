@@ -54,7 +54,7 @@ Disabling an account:
 
 It does not end the public share links that the user created in CopyParty: they work without a sign-in. [Delete them](copyparty.md#native-shares).
 
-With Vaultwarden, also disable the user in `/vault/admin`: the Bitwarden apps sign in to Vaultwarden itself and not to Authentik. When you delete the account, delete the user there too.
+With Vaultwarden, also disable the user in `/vault/admin`: a browser or a Bitwarden app that is signed in already does not ask Authentik again. When you delete the account, delete the user there too.
 
 The earlier roles are gone, so name them when you enable the account again:
 

@@ -63,6 +63,27 @@ The file describes the containers only. Move the rest to the V2 document:
 
 Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored unencrypted on the system disk and in the system backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
 
+## Let an application use the accounts of the NAS
+
+There are two ways:
+
+- **The NAS checks the sign-in in front of the application.** Set `auth: {mode: identity, capability: access}` on the route. This works for every application with a web page. The application can read the user name from the request header `X-Authentik-Username`.
+- **The application signs its users in itself**, if it supports OpenID Connect. Use this for an application with a mobile app, because an app cannot pass the check in front of the page. Set `mode: upstream` on the route and add a block `identity`:
+
+  ```yaml
+  identity:
+    sso: oidc
+    callbackPaths: [/notes/oauth/callback]
+    environment:
+      issuer: OIDC_ISSUER
+      clientId: OIDC_CLIENT_ID
+      clientSecret: OIDC_CLIENT_SECRET
+  ```
+
+`callbackPaths` are the addresses to which Authentik sends the user back, and `environment` names the variables in which the application expects the three values. Both are in the documentation of the application. The NAS creates the entry in Authentik and the client secret, and passes the values on. Only members of `application.<id>.access` and `nas_admin` can sign in.
+
+The block works only for an application on the network of the NAS: one with `network.mode: host`, or a unit of the NixOS configuration. An application with a network of its own cannot reach Authentik yet, and is refused. A Compose application also needs `target`, the name of the service that gets the variables.
+
 ## Before you save
 
 If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses, to ports of the NAS or to other applications, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.

@@ -27,7 +27,7 @@ func unitArea(unit string) string {
 	switch unit {
 	case "caddy.service", "nas-authentik-proxy-outpost.service", "nas-cockpit-sso.service", "nas-cockpit-gate.service":
 		return "access"
-	case "postgresql.service", "nas-identity-sync.timer", "nas-vaultwarden-identity.service":
+	case "postgresql.service", "nas-identity-sync.timer":
 		return "identity"
 	}
 	for _, prefix := range []struct{ prefix, area string }{

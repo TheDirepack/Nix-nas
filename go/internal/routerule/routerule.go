@@ -556,3 +556,40 @@ func GroupsGrant(groups, capability, admin string) (res bool) {
 	}
 	return false
 }
+
+// SignInName names the provider, the application and the client of a service in
+// Authentik. Portal tiles start with "v2-", so none of them has such a name.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> name == "sso-" + service
+// @ decreases
+func SignInName(service string) (name string, ok bool) {
+	if !ValidID(service) {
+		return "", false
+	}
+	return "sso-" + service, true
+}
+
+// SignInOwner returns the service of a sign-in and refuses every other name.
+//
+// @ ensures ok ==> IDSpec(service) && len(name) > 4 && name[:4] == "sso-" && service == name[4:]
+// @ decreases
+func SignInOwner(name string) (service string, ok bool) {
+	if len(name) <= 4 || name[:4] != "sso-" || !ValidID(name[4:]) {
+		return "", false
+	}
+	return name[4:], true
+}
+
+// Serves reports whether a route at base also answers at path: at base itself
+// and below it, but not at a longer name that only starts the same way.
+//
+// @ ensures ok ==> len(base) > 0 && len(base) <= len(path) && path[:len(base)] == base
+// @ ensures ok ==> len(path) == len(base) || base[len(base)-1] == '/' || path[len(base)] == '/'
+// @ decreases
+func Serves(base, path string) (ok bool) {
+	if len(base) == 0 || len(path) < len(base) || path[:len(base)] != base {
+		return false
+	}
+	return len(path) == len(base) || base[len(base)-1] == '/' || path[len(base)] == '/'
+}

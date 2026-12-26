@@ -433,6 +433,9 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateAttachments(location, service, resources, credentials); err != nil {
 			return err
 		}
+		if err := validateIdentity(location, service, profiles); err != nil {
+			return err
+		}
 	}
 	if err := validateHostIDs(services, serviceIDs); err != nil {
 		return err

@@ -86,8 +86,6 @@ let
   caddyInternalCaPath = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt";
   caddyCaExportDir = "/run/nas-caddy-ca";
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
-  vaultwardenOidcClientId = "vaultwarden";
-  vaultwardenOidcAuthority = "${siteOrigin}${cfg.identity.authentikPath}application/o/vaultwarden/";
   shareRoot = "${cfg.zfsRoot}/shares";
   copypartyMountRoot = "${copypartyDataDir}/shares";
   tftpMountRoot = "${copypartyMountRoot}/tftp";
@@ -175,7 +173,7 @@ in
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
     zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
-    caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
+    caddyCaExportDir caddyCaExportPath
     shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     lanManagementRuntime oldVersionsSocket

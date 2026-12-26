@@ -1,6 +1,6 @@
 # ADR-0008: Applications declare their sign-in
 
-Status: accepted for #339. Not implemented yet.
+Status: accepted for #339. Step 1 of the work below is implemented.
 
 ## Context
 
@@ -11,17 +11,17 @@ V2 creates the groups of an application and can put the sign-in of Authentik in 
 A service may have a block `identity`. It names what the application supports; V2 derives everything else.
 
 - **Authentik does the work.** The generated blueprint gets the provider, its application and the bindings. V2 implements no login, no token handling and no account list.
-- **Access is not a setting.** Only `application.<service>.access` and `nas_admin` are bound. A document cannot name a group.
+- **Access is not a setting.** Only `application.<service>.access` and `nas_admin` are bound. A document cannot name a group. The application learns only its own capabilities, as the claim `groups`.
 - **Redirect addresses are derived.** The document gives paths. V2 joins each one with the address of a route of the same service, and refuses a path that no such route serves. Matching is always strict.
-- **Secrets are derived, not stored one by one.** KeePassXC holds one key for all applications. The client secret is HMAC-SHA-256 of that key over the kind of secret and the service ID, so an application that is added while the NAS runs needs no write to the vault. A new key changes the secrets of all applications together.
+- **Secrets are derived, not stored one by one.** KeePassXC holds one key for all applications. The client secret is HMAC-SHA-256 of that key over the kind of secret and the name of the provider, so an application that is added while the NAS runs needs no write to the vault. A new key changes the secrets of all applications together.
 - **The document names environment variables, not values.** V2 writes the issuer, the client ID and the client secret into a root-only file under `/run`, with the variable names that the document gives. The file never enters a generation or the Nix store.
 - **The appliance's own pages stay as they are.** Grafana, Cockpit and the monitoring pages are no V2 services. They keep the sign-in of the appliance.
 
 ## Order of work
 
-1. `sso: oidc` with `provisioning: on-login`, and Vaultwarden as its first user.
+1. `sso: oidc`, where the application creates an account at the first sign-in, and Vaultwarden as its first user.
 2. The way from an isolated container to Authentik: name, certificate and the one port it needs. Without it OIDC works only for applications that run on the host.
-3. `scim` for applications that take accounts from Authentik.
+3. `provisioning: scim` for applications that take accounts from Authentik.
 4. `ldap`, which needs one more outpost, and Syncthing's page as its first user.
 5. `proxy-basic`. The existing identity routes already are `proxy-headers` and `gate`, so these two need no new block.
 

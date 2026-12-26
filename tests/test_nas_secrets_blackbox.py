@@ -276,7 +276,6 @@ class OptionalConsumerTests(Base):
                     "ntfy-admin-password": "n" * 24,
                     "ntfy-alert-topic": "topic_0123",
                     "nut-webgui-server-key": "nut-key",
-                    "vaultwarden-oidc-client-secret": "client-secret-01",
                     "vaultwarden-admin": "admin-token-0123",
                     "backup-secrets-key": "d" * 64,
                 }
@@ -288,9 +287,8 @@ class OptionalConsumerTests(Base):
         ntfy = (self.app.secret_root / "observability/ntfy-environment").read_text(encoding="utf-8")
         self.assertRegex(ntfy, r"^NTFY_AUTH_USERS=admin:\$2a\$12\$[./A-Za-z0-9]{53}:admin\n")
         vault = (self.app.secret_root / "vaultwarden/environment").read_text(encoding="utf-8")
-        self.assertRegex(
-            vault, r"^ADMIN_TOKEN='\$argon2id\$v=19\$m=65536,t=3,p=4\$[^']+'\nSSO_CLIENT_SECRET='client-secret-01'\n$"
-        )
+        self.assertRegex(vault, r"^ADMIN_TOKEN='\$argon2id\$v=19\$m=65536,t=3,p=4\$[^']+'\n$")
+        self.assertEqual((self.app.secret_root / "sign-in/key").read_text(), "a" * 64)
         self.assertEqual((self.app.secret_root / "power/nut-webgui-server-key").read_text(), "nut-key")
         self.assertEqual((self.app.secret_root / "backup/secrets-key").read_text(), "d" * 64)
         for key, value in (("ntfy-alert-topic", "topic/../../admin"), ("vaultwarden-admin", "bad'quote-value")):

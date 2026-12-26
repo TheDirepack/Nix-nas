@@ -17,6 +17,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
@@ -47,8 +48,10 @@ type Apply struct {
 	Systemd                                          projection.Options
 	Validators                                       projection.ValidationTools
 	History, Git, budget, Group, VLANParent, LANZone string
-	firewalld                                        bool
-	SyncDirectory                                    func(string) error
+	// PublicHost is the name of the appliance, with its port if it has one.
+	PublicHost    string
+	firewalld     bool
+	SyncDirectory func(string) error
 }
 
 func absoluteTool(path string) string {
@@ -100,6 +103,7 @@ func Installed() Apply {
 		VLANParent: os.Getenv("NAS_V2_VLAN_PARENT"),
 		LANZone:    cmp.Or(os.Getenv("NAS_V2_LAN_ZONE"), "nas-lan"),
 		firewalld:  os.Getenv("NAS_V2_FIREWALLD_ENABLED") == "1",
+		PublicHost: os.Getenv("NAS_V2_PUBLIC_HOST"),
 
 		SyncDirectory: nascommon.FsyncDirectory,
 	}
@@ -275,6 +279,13 @@ func (options Apply) publish(ctx context.Context, effective, plan map[string]any
 			return fmt.Errorf("generated runtime path must remain beneath %s: %s", root, *path)
 		}
 		compatibility[*path] = relative
+	}
+	signIns, ok := effective["derived"].(map[string]any)["signIns"].(map[string]appmodel.SignIn)
+	if !ok {
+		return errors.New("the compiled state does not name the sign-ins of its applications")
+	}
+	if err := authentik.WriteSignIns(signIns, appmodel.SignInDirectory, options.PublicHost, options.Caddy.AuthentikPath); err != nil {
+		return fmt.Errorf("write the sign-ins of the applications: %w", err)
 	}
 	storage, err := serviceStorageDirectories(effective, options.Systemd.AppRoot)
 	if err != nil {

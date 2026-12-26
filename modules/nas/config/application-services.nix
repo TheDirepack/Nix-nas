@@ -42,8 +42,6 @@ let
     syncthingGuiPort
     vaultwardenBackupDir
     vaultwardenDataDir
-    vaultwardenOidcAuthority
-    vaultwardenOidcClientId
     vaultwardenPort
     vaultwardenSecretDir
   ;
@@ -616,12 +614,12 @@ in
         SIGNUPS_ALLOWED = false;
         SIGNUPS_DOMAINS_WHITELIST = "";
         INVITATIONS_ALLOWED = true;
+        # The desired state declares the provider, and its variables arrive in a
+        # file of their own (managed-services-seed-v2.nix).
         SSO_ENABLED = true;
         SSO_ONLY = cfg.vaultwarden.ssoOnly;
         SSO_SIGNUPS_MATCH_EMAIL = true;
         SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION = false;
-        SSO_AUTHORITY = vaultwardenOidcAuthority;
-        SSO_CLIENT_ID = vaultwardenOidcClientId;
         SSO_SCOPES = "profile email offline_access";
         SSO_PKCE = true;
         SSO_AUTH_ONLY_NOT_SESSION = false;

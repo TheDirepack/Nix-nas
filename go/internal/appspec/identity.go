@@ -1,0 +1,120 @@
+package appspec
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
+)
+
+func validateIdentity(location string, service, profiles object) error {
+	identity, declared := service["identity"].(object)
+	if !declared {
+		return nil
+	}
+	location += ".identity"
+	runtime, _ := service["runtime"].(object)["type"].(string)
+	if runtime == "vm" {
+		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
+	}
+	if servicePolicy(service, profiles)["mode"] == "isolated" {
+		return policyError("sign-in-network", location, "an application with a network of its own cannot reach Authentik yet")
+	}
+	if !workloadrule.ComposeTarget(runtime, identity["target"] != nil) {
+		return policyError("compose-target", location+".target", "the sign-in of a Compose application requires a target service")
+	}
+	variables := identity["environment"].(object)
+	var names []string
+	for _, field := range slices.Sorted(maps.Keys(variables)) {
+		name := variables[field].(string)
+		if claimrule.Contains(names, name) {
+			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own")
+		}
+		names = append(names, name)
+	}
+	location += ".callbackPaths"
+	for _, path := range stringItems(identity, "callbackPaths") {
+		canonical, err := canonicalRoute(path, location)
+		if err != nil {
+			return err
+		}
+		// Authentik compares the address byte by byte, so it stays as it is written.
+		if strings.ToLower(strings.TrimSuffix(path, "/")) != strings.TrimSuffix(canonical, "/") {
+			return policyError("route-path", location, "a callback path is written without escapes and without empty segments")
+		}
+		if len(callbacks(service, path)) == 0 {
+			return policyError("sign-in-callback", location, "no route of this application answers at a callback path")
+		}
+	}
+	return nil
+}
+
+// callbacks returns every address at which a route of the service answers for
+// path. The document names no host, so it cannot send a user elsewhere.
+func callbacks(service object, path string) []appmodel.SignInCallback {
+	var found []appmodel.SignInCallback
+	routes := service["routes"].(object)
+	for _, id := range slices.Sorted(maps.Keys(routes)) {
+		exposure := routes[id].(object)["exposure"].(object)
+		hosts, bases := []string{""}, stringItems(exposure, "paths")
+		if exposure["type"] == "hostname" {
+			hosts, bases = stringItems(exposure, "hostnames"), []string{exposure["path"].(string)}
+		}
+		for _, base := range bases {
+			canonical, err := canonicalRoute(base, "")
+			if err != nil || !routerule.Serves(canonical, strings.ToLower(path)) {
+				continue
+			}
+			for _, host := range hosts {
+				if callback := (appmodel.SignInCallback{Host: host, Path: path}); !slices.Contains(found, callback) {
+					found = append(found, callback)
+				}
+			}
+		}
+	}
+	return found
+}
+
+// deriveSignIns returns the sign-in of each enabled application, and gives the
+// application the file with its variables as a credential.
+func deriveSignIns(effective object) map[string]appmodel.SignIn {
+	signIns := make(map[string]appmodel.SignIn)
+	services := effective["services"].(object)
+	for id, value := range services {
+		service := value.(object)
+		identity, declared := service["identity"].(object)
+		name, valid := routerule.SignInName(id)
+		if !declared || !valid || service["enabled"] == false {
+			continue
+		}
+		signIn := appmodel.SignIn{Name: name}
+		variables := identity["environment"].(object)
+		signIn.Environment.Issuer = variables["issuer"].(string)
+		signIn.Environment.ClientID = variables["clientId"].(string)
+		signIn.Environment.ClientSecret = variables["clientSecret"].(string)
+		for _, path := range stringItems(identity, "callbackPaths") {
+			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, path)...)
+		}
+		// Only a changed unit restarts, so other variables need another file.
+		digest := sha256.Sum256([]byte(signIn.Environment.Issuer + "\n" + signIn.Environment.ClientID + "\n" + signIn.Environment.ClientSecret))
+		signIn.File = filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
+		signIns[id] = signIn
+
+		// The dot keeps the credential apart from every ID in a document.
+		credential := "sign-in." + id
+		effective["credentials"].(object)[credential] = object{"path": signIn.File, "required": true}
+		attachment := object{"credential": credential, "use": "environment-file"}
+		if target := identity["target"]; target != nil {
+			attachment["target"] = target
+		}
+		service["credentials"] = append(items(service, "credentials"), attachment)
+	}
+	return signIns
+}

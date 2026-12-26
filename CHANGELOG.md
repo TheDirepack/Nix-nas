@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
 - ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
 - **Breaking:** Hangar in Cockpit now manages the backups: repositories, jobs, schedules, retention and restores. The ready job "NAS" needs only a repository and a schedule. The options `nas.backup.repositoryFile`, `localRepository`, `passwordFile`, `rcloneConfigFile`, `prune` and `allowSamePoolRepository` are gone.
@@ -81,6 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables (#339).
 - The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
 - **Erase and test** checks a new disk before it holds data: its own long self-test, then a write and a read of every place (#331).
 - Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).

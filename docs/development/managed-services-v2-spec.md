@@ -700,6 +700,29 @@ service reserves neither paths nor ports.
 
 Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, changed path prefixes, and request and response headers. `proxy.stripPrefix` removes a prefix before the request reaches the application, and `proxy.addPrefix` then puts one in front, also in the `Destination` header of WebDAV. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
 
+### 13.1 Sign-in of an application
+
+```yaml
+identity:
+  sso: oidc
+  callbackPaths: [/vault/identity/connect/oidc-signin]
+  environment:
+    issuer: SSO_AUTHORITY
+    clientId: SSO_CLIENT_ID
+    clientSecret: SSO_CLIENT_SECRET
+```
+
+[ADR-0008](adr-0008-application-sign-in.md) gives the reasons. From this block V2 derives, for an enabled service:
+
+- the provider and the application `sso-<service>` in the blueprint of Authentik, bound to `application.<service>.access` and `nas_admin`;
+- one strict redirect address for each callback path and each route of the service that answers there. A path that no route serves is refused (`sign-in-callback`);
+- the client secret, HMAC-SHA-256 of `application-sign-in-key` over the name of the provider;
+- the file `sign-in/<service>.<hash>.env` in the secret tree under `/run`, attached to the service as an environment file. It is written before a generation is published. An older file stays until the NAS is locked, because a rollback needs it.
+
+Refused are virtual machines (`sign-in-runtime`), services with an isolated network (`sign-in-network`) and two values with the same variable (`sign-in-environment`). A Compose service names its container in `target`.
+
+The first visible route with another mode than `identity` supplies the title, the icon and the address of the entry in Authentik.
+
 ## 14. Editor
 
 Cockpit edits one application at a time. `nas-cockpit-api services-review` compiles the draft without saving it. If the draft adds access that the saved state does not have, Cockpit lists it and asks before it writes the file with the expected revision and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.

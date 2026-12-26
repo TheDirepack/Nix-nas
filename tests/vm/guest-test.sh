@@ -1056,14 +1056,14 @@ pass "users get deleted files and folders back from snapshots, but only what the
 
 # The Bitwarden apps start their sign-in without a browser session. The redirect
 # proves that Vaultwarden reached its Authentik provider over the public name.
-wait_oneshot_completed nas-vaultwarden-identity.service
+wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 sign_in="$(curl --silent --show-error --insecure --output /dev/null --write-out '%{redirect_url}' \
   --max-time 30 --resolve "$PUBLIC_HOST:443:127.0.0.1" --get \
   --data-urlencode client_id=web --data-urlencode "redirect_uri=https://$PUBLIC_HOST/vault/sso-connector.html" \
   --data-urlencode state=vm-test --data-urlencode code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM \
   --data-urlencode code_challenge_method=S256 \
   "https://$PUBLIC_HOST/vault/identity/connect/authorize" || true)"
-[[ "$sign_in" == https://"$PUBLIC_HOST"*/identity/application/o/authorize/*client_id=vaultwarden* ]] \
+[[ "$sign_in" == https://"$PUBLIC_HOST"*/identity/application/o/authorize/*client_id=sso-vaultwarden* ]] \
   || fail "Vaultwarden does not offer the Authentik sign-in: ${sign_in:-no redirect}"
 
 for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do

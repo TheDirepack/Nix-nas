@@ -83,7 +83,7 @@ func readBlueprintFile(t *testing.T, path string) (string, bool) {
 
 func stageBlueprint(t *testing.T, effectivePath, blueprintPath, manifestPath, stagedPath string) {
 	t.Helper()
-	if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
+	if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test", "", filepath.Join(filepath.Dir(blueprintPath), "import.env")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -94,7 +94,7 @@ func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
 			effective, blueprint, manifest, staged := blueprintFixture(t)
 			writeBlueprintSource(t, effective, strings.Replace(blueprintEffectiveSource(), "Demo UI", "Demo"+escaped+"UI", 1))
 			writeBlueprintSource(t, blueprint, "existing blueprint")
-			err := Generate(effective, blueprint, manifest, staged, "nas.example.test")
+			err := Generate(effective, blueprint, manifest, staged, "nas.example.test", "", filepath.Join(filepath.Dir(blueprint), "import.env"))
 			if err == nil || !strings.Contains(err.Error(), "control character") {
 				t.Fatalf("expected control-character refusal, got %v", err)
 			}
@@ -216,7 +216,7 @@ func TestStagedManifestRejectsUnsafeRecoveryBlocks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			writeBlueprintSource(t, stagedPath, staged)
 			prior, _ := readBlueprintFile(t, stagedPath)
-			if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err == nil {
+			if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test", "", filepath.Join(filepath.Dir(blueprintPath), "import.env")); err == nil {
 				t.Fatal("an unsafe staged manifest was accepted")
 			}
 			if body, _ := readBlueprintFile(t, stagedPath); body != prior {
@@ -241,7 +241,7 @@ func TestCommitBlueprintRejectsAnUnsafeStagedManifest(t *testing.T) {
 func TestBlueprintRenderPassesTheAdminBindingToAuthentik(t *testing.T) {
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
-	if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test"); err != nil {
+	if err := Generate(effectivePath, blueprintPath, manifestPath, stagedPath, "nas.example.test", "", filepath.Join(filepath.Dir(blueprintPath), "import.env")); err != nil {
 		t.Fatal(err)
 	}
 	blueprint, ok := readBlueprintFile(t, blueprintPath)

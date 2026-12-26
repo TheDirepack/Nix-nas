@@ -69,6 +69,31 @@ type Service struct {
 	Credentials  []struct{ Credential, Use, MountPath, Target string }
 }
 
+// SignInDirectory holds the key of the application sign-ins and what is derived
+// from it. It belongs to the secrets that a lock removes.
+const SignInDirectory = "/run/nas-secret-runtime/live/sign-in"
+
+// SignIn is the derived sign-in of one application in Authentik.
+type SignIn struct {
+	// Name is the slug, the client ID and the name of the provider.
+	Name string `json:"name"`
+	// File receives the variables that Environment names.
+	File        string           `json:"file"`
+	Callbacks   []SignInCallback `json:"callbacks"`
+	Environment struct {
+		Issuer       string `json:"issuer"`
+		ClientID     string `json:"clientId"`
+		ClientSecret string `json:"clientSecret"`
+	} `json:"environment"`
+}
+
+// SignInCallback is an address to which Authentik may return the browser. An
+// empty host is the name of the appliance.
+type SignInCallback struct {
+	Host string `json:"host"`
+	Path string `json:"path"`
+}
+
 type Dependency struct{ Service, Condition string }
 
 type State struct {

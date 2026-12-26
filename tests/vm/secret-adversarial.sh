@@ -131,9 +131,9 @@ exercise_rejected_vault_value \
   "ntfy alert topic has an unsafe or unexpected format"
 
 exercise_rejected_vault_value \
-  vaultwarden-oidc-client-secret \
-  "safe-client-secret'attacker" \
-  "Vaultwarden OIDC client secret has an unsafe or unexpected format"
+  application-sign-in-key \
+  "safe-key-of-the-application-sign-ins'attacker" \
+  "Key of the application sign-ins has an unsafe or unexpected format"
 
 exercise_rejected_vault_value \
   vaultwarden-admin \

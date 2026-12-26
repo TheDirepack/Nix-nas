@@ -1057,6 +1057,33 @@ def run_account(
         close_browser(driver)
 
 
+def verify_vault_sign_in(origin: str, username: str, password: str, allowed: bool) -> None:
+    """Vaultwarden has no sign-in in front of it. Authentik decides who may use its own."""
+    query = urllib.parse.urlencode(
+        {
+            "client_id": "web",
+            "redirect_uri": f"{origin}/vault/sso-connector.html",
+            "state": "browser-test",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+        }
+    )
+    driver = browser()
+    try:
+        login(driver, origin, username, password)
+        driver.get(f"{origin}/vault/identity/connect/authorize?{query}")
+        deadline = time.monotonic() + (60 if allowed else 10)
+        returned = False
+        while not returned and time.monotonic() < deadline:
+            address = urllib.parse.urlsplit(driver.current_url)
+            returned = address.path == "/vault/sso-connector.html" and "code=" in address.query
+            time.sleep(0.5)
+        if returned != allowed:
+            raise RuntimeError(f"Vaultwarden sign-in of {username}: returned={returned}, page {address.path}")
+    finally:
+        close_browser(driver)
+
+
 def read_secret(path: str) -> str:
     flags = os.O_RDONLY | os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
@@ -1124,7 +1151,6 @@ def capability_routes() -> dict[str, str]:
     return {
         "files": "/shares/",
         "webdav": "/shares/dav/",
-        "vault": "/vault/",
         "syncthing": "/settings/syncthing",
     }
 
@@ -1259,7 +1285,6 @@ def main() -> int:
     routes = capability_routes()
     common_allowed = [
         RouteExpectation(routes["files"], True),
-        RouteExpectation(routes["vault"], True),
     ]
     operator_expectations = common_allowed + [
         RouteExpectation(routes["webdav"], True),
@@ -1310,6 +1335,8 @@ def main() -> int:
         ],
         False,
     )
+    verify_vault_sign_in(args.origin, "alice", alice_password, True)
+    verify_vault_sign_in(args.origin, "baseline", baseline_password, False)
     denied_expectations = [RouteExpectation(path, False) for path in routes.values()] + [
         RouteExpectation("/syncthing/", False),
         RouteExpectation("/cockpit/", False),
