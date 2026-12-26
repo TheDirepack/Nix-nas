@@ -10,7 +10,6 @@ let
     hasNvidiaGpu
     hostSystem
     isX86_64
-    loopbackServicePorts
     observabilityGidCollisions
     observabilityUidCollisions
     supportedHostSystems
@@ -33,6 +32,7 @@ let
   within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
+  appliancePorts = map (owned: owned.port) nasInternal.appliancePorts;
 in
 {
   config = {
@@ -151,11 +151,9 @@ in
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
       }
       {
-        assertion = lib.all (port: port < 1000 || port > nasInternal.signInDoor) (loopbackServicePorts
-          ++ config.services.openssh.ports
-          ++ lib.optional cfg.observability.ntfy.enable cfg.observability.ntfy.publicPort
-          ++ lib.optional cfg.power.ups.enable cfg.power.ups.web.upsdPort
-          ++ lib.optionals cfg.tftp.enable [ cfg.tftp.port cfg.tftp.internalPort ]);
+        assertion = lib.all (port: port < 1000 || port > nasInternal.signInDoor) (appliancePorts
+          ++ lib.optionals cfg.tftp.enable [ cfg.tftp.port cfg.tftp.internalPort ])
+          && (!cfg.tftp.enable || cfg.tftp.responsePortStart > nasInternal.signInDoor || cfg.tftp.responsePortEnd < 1000);
         message = "Caddy uses the ports 1000 to ${toString nasInternal.signInDoor}; no other service of the NAS may have one of them.";
       }
       {
@@ -181,8 +179,8 @@ in
         message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
       }
       {
-        assertion = loopbackServicePorts == lib.unique loopbackServicePorts;
-        message = "NAS loopback listeners must use unique ports across Cockpit, identity, observability, UPS, Syncthing, and Vaultwarden.";
+        assertion = appliancePorts == lib.unique appliancePorts;
+        message = "Each service of the NAS needs a port of its own; these are taken: ${lib.concatMapStringsSep ", " toString (lib.sort lib.lessThan appliancePorts)}.";
       }
       {
         assertion = cfg.observability.thresholds.filesystemCriticalPercent < cfg.observability.thresholds.filesystemWarningPercent;

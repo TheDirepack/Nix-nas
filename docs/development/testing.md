@@ -81,6 +81,23 @@ Use a browser only when the property needs one. Check status codes, headers and 
 
 The same run checks the unit graph of each configuration with `tests/nixos/unit-graph.nix`: ordering cycles, the requirements of the essential units, conditions that would hide a fault, and units that would start a seeded application. `unit-graph-eval.nix` proves that each of these rules can fail.
 
+It also refuses an option that nothing reads, a document that names a missing option, and a port option that `nasInternal.appliancePorts` does not list (`scripts/check-options.py`).
+
+### Kinds of defects that the checks look for
+
+The review of the whole project (#462) found mostly omissions between two parts that are each correct. Prefer a rule that finds the next one to a test of the single case.
+
+| Defect | What finds the next one |
+|---|---|
+| A service gets a port, but applications can still claim it | One list, `appliancePorts`, feeds the firewall, the assertions and V2; `options.nix` compares it with every port option |
+| A unit uses the pool or the secrets and keeps running after locking | `unit-graph.nix` |
+| An option without effect; a document with a wrong option, program or unit | `check-options.py`, `validate-doc-links.py` |
+| Two values decide the contents of a file, but only one is in its name | Name the file by the digest of the whole structure that it is made from, as `signInFile` does |
+| A proxy gives up before the program behind it | `ProxyLimitTests` |
+| A step fails after the change took effect | `tests/test_v2_transaction_faults.py` breaks every step in turn; new steps go into its list |
+| A rule that chooses between keeping and deleting data | A pure function in a `*rule` package with a Gobra contract |
+| Concurrent code without the race detector, a command without a test | CI runs `-race` on every package; `go-coverage.py` refuses commands that no test runs |
+
 ## VM tests
 
 [QEMU and installer tests](vm-testing.md) describes the VMs. Two jobs share the work, so no step runs twice:

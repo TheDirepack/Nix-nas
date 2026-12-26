@@ -8,10 +8,10 @@ import (
 )
 
 func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) (map[string]any, error) {
-	return s.compile(document, capabilities, "")
+	return s.compile(document, capabilities, Platform{})
 }
 
-func (s *Schema) compile(document map[string]any, capabilities map[string]bool, publicHost string) (map[string]any, error) {
+func (s *Schema) compile(document map[string]any, capabilities map[string]bool, platform Platform) (map[string]any, error) {
 	document, err := RetireBackupRemote(document)
 	if err != nil {
 		return nil, err
@@ -23,7 +23,7 @@ func (s *Schema) compile(document map[string]any, capabilities map[string]bool, 
 	if err := validateSemantics(effective, capabilities); err != nil {
 		return nil, err
 	}
-	derive(effective, publicHost)
+	derive(effective, platform)
 	return effective, nil
 }
 
@@ -34,7 +34,7 @@ type Tolerate func(id string, reason error) bool
 // CompileAvailable compiles like Compile, but lets the caller leave out an
 // application whose capability or network is absent.
 func (s *Schema) CompileAvailable(document map[string]any, platform Platform, tolerate Tolerate) (map[string]any, error) {
-	effective, err := s.compile(document, nil, platform.PublicHost)
+	effective, err := s.compile(document, nil, platform)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Schema) CompileAvailable(document map[string]any, platform Platform, to
 	return effective, nil
 }
 
-func derive(effective object, publicHost string) {
+func derive(effective object, platform Platform) {
 	services, profiles := effective["services"].(object), effective["networkProfiles"].(object)
 	authorization := make(object, len(services))
 	runtimes := make(object, len(services))
@@ -129,7 +129,7 @@ func derive(effective object, publicHost string) {
 	}
 	effective["derived"] = object{
 		"authorization": authorization, "runtime": runtimes, "routes": routes, "backupResources": backup,
-		"readiness": readiness, "signIns": deriveSignIns(effective, profiles, publicHost),
+		"readiness": readiness, "signIns": deriveSignIns(effective, profiles, platform),
 	}
 }
 

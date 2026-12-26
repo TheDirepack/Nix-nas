@@ -46,6 +46,8 @@ type Platform struct {
 	Ports []Port `json:"ports,omitempty"`
 	// PublicHost is the name of the appliance, with its port if it has one.
 	PublicHost string `json:"publicHost,omitempty"`
+	// AuthentikPath is the path of Authentik below this name.
+	AuthentikPath string `json:"authentikPath,omitempty"`
 }
 
 // IsCDISelector reports whether a value is a fully qualified CDI device name.

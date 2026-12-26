@@ -44,6 +44,9 @@ const SignInDirectory = "/run/nas-secret-runtime/live/sign-in"
 type SignIn struct {
 	// Name is the slug, the client ID and the name of the provider.
 	Name string `json:"name"`
+	// Issuer is the address of the provider, which the application compares with
+	// the one that Authentik names.
+	Issuer string `json:"issuer"`
 	// File receives the variables that Environment names.
 	File      string           `json:"file"`
 	Callbacks []SignInCallback `json:"callbacks"`

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,7 +52,7 @@ func secretVariable(service string) string {
 
 // WriteSignIns gives every application its provider and client. A file is
 // never removed here, because a rollback can return to the units that name it.
-func WriteSignIns(signIns map[string]appmodel.SignIn, directory, publicHost, authentikPath string) error {
+func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 	if len(signIns) == 0 {
 		return nil
 	}
@@ -64,12 +65,11 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory, publicHost, aut
 		if name, ok := routerule.SignInName(service); !ok || signIn.Name != name || filepath.Dir(signIn.File) != directory {
 			return fmt.Errorf("the sign-in of %q does not belong to it", service)
 		}
-		issuer, err := blueprintLaunch(publicHost, "/"+strings.Trim(authentikPath, "/")+"/application/o/"+signIn.Name+"/")
-		if err != nil {
-			return err
+		if issuer, err := url.Parse(signIn.Issuer); err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" {
+			return fmt.Errorf("the sign-in of %q has no address of Authentik", service)
 		}
 		variables := signIn.Environment
-		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=%s\n", variables.Issuer, issuer, variables.ClientID, signIn.Name, variables.ClientSecret, clientSecret(key, signIn.Name))
+		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=%s\n", variables.Issuer, signIn.Issuer, variables.ClientID, signIn.Name, variables.ClientSecret, clientSecret(key, signIn.Name))
 		if signIn.Container {
 			for _, name := range appmodel.CAVariables {
 				text += name + "=" + appmodel.ContainerCABundle + "\n"

@@ -146,6 +146,7 @@ main() {
 
   require_command nix
   require_command grep
+  require_command python3
 
   cd -- "$ROOT"
   TEMPORARY_DIRECTORY="$(mktemp -d)"
@@ -166,6 +167,9 @@ main() {
   installer_drv="$(nix eval --raw --no-write-lock-file "$FLAKE_REF#nixosConfigurations.installer.config.system.build.isoImage.drvPath")"
   [[ $installer_drv == /nix/store/*.drv ]] || die "the installer image returned an invalid derivation path: $installer_drv"
   printf 'Installer image evaluation ok\n'
+
+  nix eval --impure --json --file tests/nixos/options.nix >"$TEMPORARY_DIRECTORY/options.json"
+  python3 "$ROOT/scripts/check-options.py" <"$TEMPORARY_DIRECTORY/options.json"
 
   verify_placeholder_is_not_bootable "$TEMPORARY_DIRECTORY/operator-placeholder.log"
 

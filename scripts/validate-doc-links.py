@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check relative links in hand-written root and repository documentation."""
+"""Check relative links, and the names of programs and units, in the hand-written documentation."""
 
 from __future__ import annotations
 
@@ -8,6 +8,10 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Programs and units such as nas-doctor or nas-syncoid.service.
+NAME_RE = re.compile(r"(?<![\w./-])nas-[a-z0-9]+(?:-[a-z0-9]+)*")
+CODE = ("modules", "go", "scripts", "cockpit/src", "setup", "web", "tests", "flake.nix")
+EXAMPLES = {"nas-hostname"}
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SOURCES = [
     ROOT / "README.md",
@@ -22,11 +26,24 @@ SOURCES = [
 GENERATED = (ROOT / "modules/nas/internal/documentation-tools.nix").read_text(encoding="utf-8")
 
 
+def code_names() -> set[str]:
+    names = set(EXAMPLES)
+    for entry in CODE:
+        path = ROOT / entry
+        for source in [path] if path.is_file() else path.rglob("*"):
+            if source.is_file() and not {"node_modules", "dist"} & set(source.parts):
+                names.update(re.findall(r"nas-[a-z0-9]+(?:-[a-z0-9]+)*", source.read_text(errors="ignore")))
+    return names
+
+
 def main() -> int:
     errors: list[str] = []
+    known = code_names()
     checked = 0
     for source in SOURCES:
         content = source.read_text(encoding="utf-8")
+        for name in sorted(set(NAME_RE.findall(content)) - known):
+            errors.append(f"{source.relative_to(ROOT)}: nothing is called {name}")
         for raw_target in LINK_RE.findall(content):
             target = raw_target.strip().split(maxsplit=1)[0].strip("<>")
             if not target or target.startswith(("#", "http://", "https://", "mailto:")):

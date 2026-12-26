@@ -3,8 +3,9 @@ package appspec
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"encoding/json"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,18 +85,18 @@ func callbacks(service object, path string) []appmodel.SignInCallback {
 	return found
 }
 
-// signInFile names the file by what it holds. Only a changed unit restarts, and
-// a rollback starts the old unit with the old file, so other contents need
-// another file.
-func signInFile(id string, signIn appmodel.SignIn, publicHost string) string {
-	digest := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%t\n%s", signIn.Environment.Issuer, signIn.Environment.ClientID,
-		signIn.Environment.ClientSecret, signIn.Container, publicHost))
+// signInFile names the file by everything that decides what it holds. Only a
+// changed unit restarts, and a rollback starts the old unit with the old file,
+// so other contents need another file.
+func signInFile(id string, signIn appmodel.SignIn) string {
+	contents, _ := json.Marshal(signIn)
+	digest := sha256.Sum256(contents)
 	return filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
 }
 
 // deriveSignIns returns the sign-in of each enabled application, and gives the
 // application the file with its variables as a credential.
-func deriveSignIns(effective, profiles object, publicHost string) map[string]appmodel.SignIn {
+func deriveSignIns(effective, profiles object, platform Platform) map[string]appmodel.SignIn {
 	signIns := make(map[string]appmodel.SignIn)
 	services := effective["services"].(object)
 	for id, value := range services {
@@ -107,18 +108,19 @@ func deriveSignIns(effective, profiles object, publicHost string) map[string]app
 		}
 		runtime, _ := service["runtime"].(object)["type"].(string)
 		signIn := appmodel.SignIn{Name: name, Container: runtime != "systemd", Isolated: servicePolicy(service, profiles)["mode"] == "isolated"}
+		signIn.Issuer = "https://" + platform.PublicHost + path.Join("/", platform.AuthentikPath, "application/o", name) + "/"
 		signIn.Target, _ = identity["target"].(string)
 		variables := identity["environment"].(object)
 		signIn.Environment.Issuer = variables["issuer"].(string)
 		signIn.Environment.ClientID = variables["clientId"].(string)
 		signIn.Environment.ClientSecret = variables["clientSecret"].(string)
-		for _, path := range stringItems(identity, "callbackPaths") {
-			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, path)...)
+		for _, callback := range stringItems(identity, "callbackPaths") {
+			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, callback)...)
 		}
 		if signIn.Isolated {
-			signIn.Host = publicHost
+			signIn.Host = platform.PublicHost
 		}
-		signIn.File = signInFile(id, signIn, publicHost)
+		signIn.File = signInFile(id, signIn)
 		signIns[id] = signIn
 
 		// The dot keeps the credential apart from every ID in a document.

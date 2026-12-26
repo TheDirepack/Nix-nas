@@ -284,7 +284,7 @@ func (options Apply) publish(ctx context.Context, effective, plan map[string]any
 	if !ok {
 		return errors.New("the compiled state does not name the sign-ins of its applications")
 	}
-	if err := authentik.WriteSignIns(signIns, appmodel.SignInDirectory, options.PublicHost, options.Caddy.AuthentikPath); err != nil {
+	if err := authentik.WriteSignIns(signIns, appmodel.SignInDirectory); err != nil {
 		return fmt.Errorf("write the sign-ins of the applications: %w", err)
 	}
 	storage, err := serviceStorageDirectories(effective, options.Systemd.AppRoot)

@@ -164,7 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A page that is only for a network beside the LAN no longer appears on the LAN after the last such network is removed.
 - When an apply fails at its last steps, the rollback starts the applied version again instead of leaving the new one running.
 - Cockpit closes when any browser session from the time of the sign-in ends, also when it expires.
-- Applications cannot use the ports of ntfy and of the NUT server.
+- Applications cannot use a port of any service of the NAS, also when the configuration changes it. Before, those of ntfy, the NUT server, the monitoring and a public address with a port were free.
+- An application gets the new address of Authentik when `nas.identity.authentikPath` changes.
 - The backup reports a file system below the storage of an application that is missing in its snapshot.
 - A firewall that is active is no longer reported as failed because old files could not be removed.
 - Every rejected edit of an application is kept. A second one replaced the first.

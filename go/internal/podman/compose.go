@@ -167,7 +167,8 @@ func (project ComposeProject) container(name string) (string, error) {
 	if signIn, _ := project.Network.ContainerSignIn(project.ID, name); signIn.Isolated {
 		if host, _, err := signIn.Address(); err == nil {
 			for name := range source.ExtraHosts {
-				if strings.EqualFold(name, host) {
+				// Podman takes several names, divided by semicolons.
+				if slices.Contains(strings.Split(strings.ToLower(name), ";"), strings.ToLower(host)) {
 					return "", fmt.Errorf("extra_hosts of the source names %s: remove it, because the NAS leads this name to Authentik for the sign-in", host)
 				}
 			}

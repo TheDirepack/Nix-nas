@@ -48,9 +48,9 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 
 	// The application gets the same secret as Authentik.
-	signIn := appmodel.SignIn{Name: "sso-demo", File: filepath.Join(root, "demo.env")}
+	signIn := appmodel.SignIn{Name: "sso-demo", Issuer: "https://nas.example.test/identity/application/o/sso-demo/", File: filepath.Join(root, "demo.env")}
 	signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret = "ISSUER", "ID", "SECRET"
-	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
 		t.Fatal(err)
 	}
 	want := "ISSUER=https://nas.example.test/identity/application/o/sso-demo/\nID=sso-demo\nSECRET=" + secret + "\n"
@@ -63,7 +63,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 
 	// A container also gets the authority of the NAS.
 	signIn.Container = true
-	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := readBlueprintFile(t, signIn.File); !strings.HasPrefix(got, want+"SSL_CERT_FILE="+appmodel.ContainerCABundle+"\n") {
@@ -95,8 +95,8 @@ func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env"); err == nil {
 		t.Error("a service signs its users in as another one")
 	}
-	signIn := appmodel.SignIn{Name: "sso-other", File: filepath.Join(filepath.Dir(key), "demo.env")}
-	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key), "nas.example.test", "/identity/") == nil {
+	signIn := appmodel.SignIn{Name: "sso-other", Issuer: "https://nas.example.test/identity/application/o/sso-other/", File: filepath.Join(filepath.Dir(key), "demo.env")}
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key)) == nil {
 		t.Error("a service gets the client of another one")
 	}
 }
