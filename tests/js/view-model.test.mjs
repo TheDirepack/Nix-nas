@@ -6,6 +6,7 @@ import {
   healthAreas,
   managedApplicationLinks,
   managedServiceFacts,
+  managedServiceUpdate,
   managedServiceMap,
   managedServiceOperationsBusy,
   managedServiceRuntimeText,
@@ -286,4 +287,33 @@ test("a confirmation keeps its error and never repeats an action of unknown outc
   );
   assert.equal(confirmationReducer(refused, {type: "run"}).error, "");
   assert.equal(run(ask, {type: "run"}, {type: "unknown", error: "closed"}).phase, "unknown");
+});
+
+test("an offered update names what changes and keeps only web links", () => {
+  assert.equal(managedServiceUpdate({}), null);
+  assert.equal(managedServiceUpdate({update: {images: [{current: "r.io/app:1@sha256:0"}]}}), null);
+  const update = managedServiceUpdate({
+    update: {
+      images: [
+        {
+          current: "r.io:5000/a/app:1.0@sha256:0",
+          next: "r.io:5000/a/app:1.1@sha256:1",
+          major: "2.0",
+          source: "https://example.com/app",
+        },
+        {
+          current: "r.io/db:16@sha256:0",
+          next: "r.io/db:16@sha256:1",
+          source: "javascript:alert(1)",
+        },
+      ],
+    },
+  });
+  assert.deepEqual(update, {
+    compatible: ["app:1.0 to app:1.1", "db:16: a newer build"],
+    major: ["app:1.0 to app:2.0"],
+    refused: "",
+    failed: false,
+    sources: ["https://example.com/app"],
+  });
 });

@@ -86,6 +86,7 @@ let
       "nas-authentik-bootstrap-secrets.service"
       "nas-control-plane-prepare.service"
       "nas-caddy-select.service"
+      "postgresql-setup.service"
       "postgresql.service"
     ]
     # Only a disposable account of a NAS without setup; it is skipped afterwards.
@@ -175,5 +176,10 @@ let
     (lib.filter (path: lib.any (link: path == link || lib.hasPrefix "${link}/" path) generationLinks)
       (lib.concatMap (kind: lib.toList (systemd.paths.${name}.pathConfig.${kind} or [ ])) [ "PathChanged" "PathModified" ])))
     (lib.attrNames systemd.paths);
+  # postgresql.service is ready before postgresql-setup.service has created the
+  # databases and their owners.
+  earlyClients = map (name: "${name} may start before its database exists; depend on postgresql-setup.service")
+    (lib.filter (name: !lib.elem name [ "postgresql-setup.service" "postgresql.target" "nas-protected-services.target" ])
+      (startersOf "postgresql.service"));
 in
-blindWatches ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts
+earlyClients ++ blindWatches ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

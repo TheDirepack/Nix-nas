@@ -306,40 +306,74 @@ func EditModes(modes map[string]string, options compiler.Options) (map[string]an
 	return result, nil
 }
 
-// MoveStorage names another place for the data of a resource. The resource must
-// still name the previous one.
-func MoveStorage(options compiler.Options, id string, previous, next appbackup.Place) (map[string]any, error) {
+// Move replaces the place of a storage resource.
+type Move struct{ Previous, Next appbackup.Place }
+
+// Rewrite names other places for storage resources, and other images for the
+// containers of one application, in one step. Each resource must still name the
+// previous place. An application of one container has the name "" for it.
+func Rewrite(options compiler.Options, application string, images map[string]string, moves map[string]Move) (map[string]any, error) {
 	current, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		return nil, err
 	}
 	return changeDesiredState(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+		files, open := maps.Clone(current.Files), maps.Clone(moves)
+		named := len(images) == 0
 		for name, raw := range current.Files {
 			document, err := appspec.Parse(raw)
 			if err != nil {
 				return nil, err
 			}
-			resource := statusMap(statusMap(document["storageResources"])[id])
-			if resource == nil {
+			changed := false
+			for id, move := range moves {
+				resource := statusMap(statusMap(document["storageResources"])[id])
+				if resource == nil || StoragePlace(resource) != move.Previous {
+					continue
+				}
+				resource["path"] = move.Next.Path
+				if move.Next.Dataset != "" {
+					resource["dataset"] = move.Next.Dataset
+				}
+				delete(open, id)
+				changed = true
+			}
+			if runtime := statusMap(statusMap(statusMap(document["services"])[application])["runtime"]); runtime != nil && !named {
+				setImages(runtime, images)
+				named, changed = true, true
+			}
+			if !changed {
 				continue
-			}
-			if StoragePlace(resource) != previous {
-				break
-			}
-			resource["path"] = next.Path
-			if next.Dataset != "" {
-				resource["dataset"] = next.Dataset
 			}
 			edited, ok := desiredstate.Edit(raw, document)
 			if !ok {
-				return nil, fmt.Errorf("the YAML of storage resource %q shares its place through an anchor; write the place out first", id)
+				return nil, fmt.Errorf("the YAML in %s shares the place of the storage or the image through an anchor; write it out first", name)
 			}
-			files := maps.Clone(current.Files)
 			files[name] = edited
-			return files, nil
 		}
-		return nil, fmt.Errorf("the place of storage resource %q was changed meanwhile", id)
+		for id := range open {
+			return nil, fmt.Errorf("the place of storage resource %q was changed meanwhile", id)
+		}
+		if !named {
+			return nil, fmt.Errorf("application %q was removed meanwhile", application)
+		}
+		return files, nil
 	})
+}
+
+func setImages(runtime Object, images map[string]string) {
+	if runtime["type"] != "compose" {
+		runtime["image"] = images[""]
+		return
+	}
+	named := statusMap(runtime["images"])
+	if named == nil {
+		named = Object{}
+	}
+	for container, image := range images {
+		named[container] = image
+	}
+	runtime["images"] = named
 }
 
 // StoragePlace is where a resource of the desired state keeps its data.

@@ -40,4 +40,5 @@ internal/storageplanrule 54
 internal/syspath 13
 internal/txn 49
 internal/unlockapi 92
+internal/updaterule 8
 internal/workloadrule 23

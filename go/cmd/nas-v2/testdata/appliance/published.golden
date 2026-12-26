@@ -8,6 +8,12 @@
   }
   handle @v2_photos_admin_path_0 {
     route {
+      @v2_photos_admin_held file {
+        root /run/nas-control/held
+        try_files /photos
+      }
+      header @v2_photos_admin_held Retry-After 30
+      respond @v2_photos_admin_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -88,6 +94,12 @@
   }
   handle @v2_reports_main_path_1 {
     route {
+      @v2_reports_main_held file {
+        root /run/nas-control/held
+        try_files /reports
+      }
+      header @v2_reports_main_held Retry-After 30
+      respond @v2_reports_main_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -165,6 +177,12 @@
   }
   handle @v2_office_main_path_2 {
     route {
+      @v2_office_main_held file {
+        root /run/nas-control/held
+        try_files /office
+      }
+      header @v2_office_main_held Retry-After 30
+      respond @v2_office_main_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -242,6 +260,12 @@
   }
   handle @v2_photos_main_path_3 {
     route {
+      @v2_photos_main_held file {
+        root /run/nas-control/held
+        try_files /photos
+      }
+      header @v2_photos_main_held Retry-After 30
+      respond @v2_photos_main_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -331,6 +355,12 @@ https://console.nas.test:443, https://console.nas.test:1002 {
   }
   handle @v2_console_main_hostpath_0 {
     route {
+      @v2_console_main_held file {
+        root /run/nas-control/held
+        try_files /console
+      }
+      header @v2_console_main_held Retry-After 30
+      respond @v2_console_main_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -374,6 +404,12 @@ https://share.nas.test:443 {
   }
   handle @v2_photos_share_hostpath_1 {
     route {
+      @v2_photos_share_held file {
+        root /run/nas-control/held
+        try_files /photos
+      }
+      header @v2_photos_share_held Retry-After 30
+      respond @v2_photos_share_held "This application is being updated. Try again in a few minutes." 503
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name

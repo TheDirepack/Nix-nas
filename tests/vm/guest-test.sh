@@ -2025,7 +2025,7 @@ authz_secret_dir=""
 pass "dynamic OCI route enforces administrator access, capability grants, unrelated denial and fresh-login revocation"
 
 oci_restored_datasets() {
-  zfs list -H -o name | grep "^$oci_dataset\.restored-" || true
+  zfs list -H -o name | grep "^$oci_dataset\.copy-" || true
 }
 ! change_applications restore-data vm-oci-state "$oci_backup_tree" >/tmp/nas-v2-oci-mismatch.log 2>&1 ||
   fail "data of another application version was restored without a warning"
@@ -2052,7 +2052,7 @@ bash /run/nas-v2-slow-control restore-data vm-oci-state "$oci_backup_tree" --acc
   >/tmp/nas-v2-oci-interrupted.log 2>&1 &
 oci_restore=$!
 deadline=$((SECONDS + 120))
-until ls /tank/vm-oci-state.restored-*/app.db >/dev/null 2>&1; do
+until ls /tank/vm-oci-state.copy-*/app.db >/dev/null 2>&1; do
   ((SECONDS < deadline)) || { cat /tmp/nas-v2-oci-interrupted.log >&2; fail "the restore copied nothing"; }
   sleep 0.5
 done
@@ -2097,6 +2097,75 @@ nas-managed-services-control document | jq -e '
   ]
 ' >/dev/null || fail "OCI restore changed the desired credential reference"
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
+
+# A registry offers a version that works, and one that spoils its data.
+oci_registry_dir=/run/nas-vm-registry
+oci_registry=127.0.0.1:5005
+stop_oci_registry() {
+  rm -rf -- "$oci_registry_dir" /etc/containers/registries.conf.d/nas-vm-registry.conf
+  [[ -n "${oci_registry_process:-}" ]] || return 0
+  nas_vm_stop_process "$oci_registry_process" "$(nas_vm_kill_after_seconds)" || true
+  oci_registry_process=""
+}
+nas_vm_cleanup_add stop_oci_registry
+install -d /etc/containers/registries.conf.d "$oci_registry_dir"
+printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "$oci_registry" \
+  >/etc/containers/registries.conf.d/nas-vm-registry.conf
+python3 /var/lib/nas-test/repo/tests/vm/registry.py "${oci_registry##*:}" "$oci_registry_dir" \
+  >/tmp/nas-v2-oci-registry.log 2>&1 &
+oci_registry_process=$!
+wait_http "http://$oci_registry/v2/"
+podman push --quiet localhost/nas-v2-vm-probe:v2 "dir:$oci_registry_dir/1.0.0"
+podman pull --quiet "$oci_registry/probe:1.0.0"
+oci_revision="$(nas-managed-services-control document | jq -er .revision)"
+nas-managed-services-control document | jq --arg image "$oci_registry/probe:1.0.0" \
+  '.document | .services["vm-oci-probe"].runtime.image = $image' >/tmp/nas-v2-oci-registry.json
+change_applications replace-json-document - "$oci_revision" \
+  </tmp/nas-v2-oci-registry.json >/tmp/nas-v2-oci-registry-result.json
+wait_active nas-v2-vm-oci-probe.service
+
+podman push --quiet localhost/nas-v2-vm-probe:v1 "dir:$oci_registry_dir/1.1.0"
+systemctl start nas-application-updates.service || fail "the search for application updates failed"
+nas-managed-services-control status | jq -e --arg next "$oci_registry/probe:1.1.0@sha256:" '
+  .services[] | select(.id == "vm-oci-probe") | .update.images[0].next | startswith($next)
+' >/dev/null || fail "the status does not offer the newer image"
+oci_before_update="$oci_state"
+change_applications update-application vm-oci-probe >/tmp/nas-v2-oci-app-update.json ||
+  fail "the application update failed"
+oci_state="$(jq -er '.update.moves[0].copy.path' /tmp/nas-v2-oci-app-update.json)"
+[[ "$oci_state" != "$oci_before_update" && -f "$oci_before_update/app.db" ]] ||
+  fail "the updated application did not get a copy of its data"
+wait_active nas-v2-vm-oci-probe.service
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == nas-v2-oci-v1 ]] ||
+  fail "the updated application does not run the offered image"
+[[ -z "$(ls -A /run/nas-control/held)" ]] || fail "the updated application stays closed"
+assert_oci_durable_state "task-1"
+touch /run/nas-control/held/vm-oci-probe
+[[ "$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")" == 503 ]] ||
+  fail "Caddy does not close the route of an application during its update"
+rm /run/nas-control/held/vm-oci-probe
+pass "an application update runs on a copy of the data and keeps users away until it works"
+
+podman create --name nas-vm-broken localhost/nas-v2-vm-probe:v2 >/dev/null
+podman commit --quiet --change 'CMD ["/bin/sh", "-c", "echo spoiled >/state/app.db; exec /bin/sleep 600"]' \
+  nas-vm-broken localhost/nas-v2-vm-probe:broken >/dev/null
+podman rm nas-vm-broken >/dev/null
+podman push --quiet localhost/nas-v2-vm-probe:broken "dir:$oci_registry_dir/1.2.0"
+oci_datasets="$(oci_restored_datasets)"
+! change_applications update-application vm-oci-probe >/tmp/nas-v2-oci-app-broken.log 2>&1 ||
+  fail "an update to an image that never becomes ready succeeded"
+grep -F 'the previous version returns with its data' /tmp/nas-v2-oci-app-broken.log >/dev/null ||
+  { cat /tmp/nas-v2-oci-app-broken.log >&2; fail "the failed update does not say what runs now"; }
+wait_active nas-v2-vm-oci-probe.service
+wait_http "http://$oci_backend"
+[[ "$(curl --fail --silent --show-error "http://$oci_backend")" == nas-v2-oci-v1 ]] ||
+  fail "the previous version does not run after a failed update"
+assert_oci_durable_state "task-1"
+[[ "$(oci_restored_datasets)" == "$oci_datasets" ]] || fail "the failed update left its copy"
+[[ -z "$(ls -A /run/nas-control/held)" ]] || fail "the application stays closed after a failed update"
+stop_oci_registry
+pass "a failed application update returns the previous version together with its data"
 
 # Two callers share the network of one target. Each may use one of its two ports.
 link_network=nas-v2.ifc-vm-link-tool
@@ -2242,12 +2311,13 @@ pass "unknown OCI service removal cleaned native runtime, route, and authorizati
 assert_oci_retained_state
 pass "OCI definition removal retained authoritative data and credential source"
 # Sanoid may snapshot either fixture during the drill. Exercise that case even
-# when no timer fires; -r stays within these test-owned datasets, unlike -R.
+# when no timer fires; -r stays within these test-owned datasets, unlike -R. The
+# copy of an update is a clone, so the newest goes first.
 while read -r oci_owned; do
   zfs snapshot "$oci_owned@cleanup-probe"
   zfs destroy -r "$oci_owned"
-done < <(oci_restored_datasets; echo "$oci_dataset")
-rm -rf -- "$oci_backup_tree" /var/lib/nas-backup/data-restore.json
+done < <(oci_restored_datasets | sort -r; echo "$oci_dataset")
+rm -rf -- "$oci_backup_tree" /var/lib/nas-backup/data-restore.json /var/lib/nas-updates
 rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 

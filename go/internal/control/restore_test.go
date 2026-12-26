@@ -112,7 +112,7 @@ func (fixture restoreFixture) used() string {
 
 func (fixture restoreFixture) copies() []string {
 	fixture.t.Helper()
-	copies, err := filepath.Glob(fixture.path("data.restored-*"))
+	copies, err := filepath.Glob(fixture.path("data.copy-*"))
 	if err != nil {
 		fixture.t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestFailedRestoreKeepsThePreviousData(t *testing.T) {
 
 func TestInterruptedRestoreIsSettledByTheNextOne(t *testing.T) {
 	fixture := newRestoreFixture(t)
-	partial := fixture.path("data.restored-20260102T030405Z")
+	partial := fixture.path("data.copy-20260102T030405Z")
 	record := func(complete string) {
 		fixture.write("state/restore.json", `{"schemaVersion":1,"resource":"data","complete":`+complete+`,"previous":{"path":"`+
 			fixture.path("data")+`"},"restored":{"path":"`+partial+`"}}`)
@@ -237,7 +237,8 @@ func TestInterruptedRestoreIsSettledByTheNextOne(t *testing.T) {
 	// Interrupted between the change of the desired state and the apply.
 	fixture.write(filepath.Base(partial)+"/record", "saved")
 	record("true")
-	if _, err := editor.MoveStorage(fixture.control.Options, "data", appbackup.Place{Path: fixture.path("data")}, appbackup.Place{Path: partial}); err != nil {
+	if _, err := editor.Rewrite(fixture.control.Options, "", nil, map[string]editor.Move{
+		"data": {Previous: appbackup.Place{Path: fixture.path("data")}, Next: appbackup.Place{Path: partial}}}); err != nil {
 		t.Fatal(err)
 	}
 	fixture.expect(fixture.restore(true), "this state is not applied yet")

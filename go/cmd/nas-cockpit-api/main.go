@@ -119,6 +119,7 @@ func failureStatus(err error) (res int) {
 // @ 		name == "services-review" ||
 // @ 		name == "services-remove" ||
 // @ 		name == "services-split" ||
+// @ 		name == "services-update" ||
 // @ 		name == "disks" ||
 // @ 		name == "disks-review" ||
 // @ 		name == "disks-change" ||
@@ -155,7 +156,7 @@ func lookupAction(name string) (argument string, known bool) {
 	case "serve":
 		return "[--socket-path SOCKET_PATH]", true
 	case "overview", "operations", "first-start-status", "first-start-reconcile", "source-control", "update-control",
-		"services-document", "services-set", "services-replace", "services-review", "services-remove", "services-split",
+		"services-document", "services-set", "services-replace", "services-review", "services-remove", "services-split", "services-update",
 		"disks", "disks-review", "disks-change", "disks-stop-test",
 		"database-copy", "ca-certificate", "update-keep":
 		return "", true
@@ -163,14 +164,14 @@ func lookupAction(name string) (argument string, known bool) {
 	return "", false
 }
 
-// @ ensures len(res) == 22
+// @ ensures len(res) == 23
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j]) && isAction(res[j])
 // @ decreases
 func actionNames() (res []string) {
 	return []string{
 		"action", "ca-certificate", "database-copy", "disks", "disks-change", "disks-review", "disks-stop-test", "first-start-job-status", "first-start-reconcile", "first-start-status", "operations", "overview",
 		"serve", "services-document", "services-remove", "services-replace", "services-review", "services-set",
-		"services-split", "source-control", "update-control", "update-keep",
+		"services-split", "services-update", "source-control", "update-control", "update-keep",
 	}
 }
 

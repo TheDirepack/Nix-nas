@@ -28,7 +28,8 @@ let
       nas-control-plane-prepare = needs [ "nas-authentik-bootstrap-secrets.service" ];
       nas-authentik-blueprints = unit;
       postgresql = needs [ "nas-control-plane-prepare.service" ];
-      authentik-migrate = needs [ "postgresql.service" "nas-authentik-blueprints.service" ];
+      postgresql-setup = needs [ "postgresql.service" ];
+      authentik-migrate = needs [ "postgresql-setup.service" "nas-authentik-blueprints.service" ];
       authentik-worker = needs [ "authentik-migrate.service" ];
       authentik = needs [ "authentik-worker.service" ];
       syncthing = unit;
@@ -78,6 +79,9 @@ let
     };
     openAfterLock = finds "nas-syncthing-sync.service uses the pool or the secrets but keeps running" {
       services.nas-syncthing-sync = unit // { serviceConfig.ReadWritePaths = [ "/tank/syncthing" ]; };
+    };
+    earlyClient = finds "nas-dump.service may start before its database exists" {
+      services.nas-dump = needs [ "postgresql.service" ];
     };
     blindWatch = finds "nas-follow.path cannot notice that /run/nas-control/settled" {
       paths.nas-follow = unit // { pathConfig.PathChanged = "/run/nas-control/settled"; };

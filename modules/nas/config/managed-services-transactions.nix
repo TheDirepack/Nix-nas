@@ -144,6 +144,8 @@ let
     # guess at native cleanup: fail and leave all state untouched.
     outcome="$("''${restore_args[@]}")"
     printf '%s\n' "$outcome"
+    # An update that was killed does not release its application.
+    ${pkgs.coreutils}/bin/rm -f /run/nas-control/held/*
     # The state before the failed apply is back, so an apply no longer has to wait.
     ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
     # Restored state needs reprojection and a newer edit its own transaction. The
@@ -411,6 +413,7 @@ in
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         cancel
+      ${pkgs.coreutils}/bin/rm -f /run/nas-control/held/*
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg settledLink} >/dev/null
       # Identity follows the settled generation, which no rollback can take back:

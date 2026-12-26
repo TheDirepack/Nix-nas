@@ -35,7 +35,9 @@ type Restore struct {
 	// RecoverySet is its path in the backup.
 	RecoverySet string
 	// Record names the last restore. It outlives a restart.
-	Record            string
+	Record string
+	// Updates is the directory with a record for each updated application.
+	Updates           string
 	ZFS, Podman, Copy string
 }
 
@@ -84,16 +86,16 @@ type Comparison struct {
 
 // A restored copy has the name of its original, the mark and the time.
 const (
-	restoredMark = ".restored-"
-	restoredTime = "20060102T150405Z"
+	copyMark = ".copy-"
+	copyTime = "20060102T150405Z"
 )
 
 // original is the name before an earlier restore marked it.
 func original(name string) string {
-	if i := strings.LastIndex(name, restoredMark); i > 0 {
+	if i := strings.LastIndex(name, copyMark); i > 0 {
 		// Parse also takes a fraction of a second, which no restore writes.
-		mark := name[i+len(restoredMark):]
-		if at, err := time.Parse(restoredTime, mark); err == nil && at.Format(restoredTime) == mark {
+		mark := name[i+len(copyMark):]
+		if at, err := time.Parse(copyTime, mark); err == nil && at.Format(copyTime) == mark {
 			return name[:i]
 		}
 	}
@@ -363,7 +365,7 @@ func (restore Restore) Settle(ctx context.Context, desired func(id string) strin
 // beside reports whether Prepare can have made the place for the other one.
 func (place Place) beside(previous Place) bool {
 	own := func(name, base string) bool {
-		mark, found := strings.CutPrefix(name, original(base)+restoredMark)
+		mark, found := strings.CutPrefix(name, original(base)+copyMark)
 		return found && mark != "" && !strings.ContainsAny(mark, "/.")
 	}
 	path, err := syspath.NewAbs(place.Path)
@@ -374,6 +376,13 @@ func (place Place) beside(previous Place) bool {
 
 // Discard removes a copy that no state names, and the record of it.
 func (restore Restore) Discard(ctx context.Context, place Place) error {
+	if err := restore.remove(ctx, place); err != nil {
+		return err
+	}
+	return statefile.Remove(restore.Record)
+}
+
+func (restore Restore) remove(ctx context.Context, place Place) error {
 	ctx = context.WithoutCancel(ctx)
 	if place.Dataset != "" {
 		// Only snapshots can be below a dataset that Prepare made, for example from
@@ -399,7 +408,7 @@ func (restore Restore) Discard(ctx context.Context, place Place) error {
 			return err
 		}
 	}
-	return statefile.Remove(restore.Record)
+	return nil
 }
 
 func (restore Restore) persist(record restoreRecord) error {
@@ -410,47 +419,56 @@ func (restore Restore) persist(record restoreRecord) error {
 	return statefile.WritePrivate(restore.Record, append(raw, '\n'))
 }
 
+// reserve names an unused place beside the previous one and returns the settings
+// of its dataset.
+func (restore Restore) reserve(ctx context.Context, resource string, previous Place, now time.Time) (place Place, settings []string, err error) {
+	suffix := copyMark + now.Format(copyTime)
+	place.Path = original(previous.Path) + suffix
+	backend := openStorage(ctx, restore.ZFS)
+	if previous.Dataset != "" {
+		place.Dataset = original(previous.Dataset) + suffix
+		mountpoint, err := backend.Mountpoint(previous.Dataset)
+		if err != nil {
+			return place, nil, err
+		}
+		if mountpoint != previous.Path {
+			return place, nil, fmt.Errorf("dataset %s is mounted at %s, not at %s", previous.Dataset, mountpoint, previous.Path)
+		}
+		if settings, err = backend.VolumeSettings(previous.Dataset); err != nil {
+			return place, nil, err
+		}
+	} else if mounted, err := isMountpoint(previous.Path); err != nil || mounted {
+		return place, nil, errors.Join(err, fmt.Errorf("resource %q needs its dataset in the desired state when its path is a mount point", resource))
+	}
+	if !place.beside(previous) {
+		return place, nil, fmt.Errorf("no safe name for a copy beside %s", previous.Path)
+	}
+	// A name that exists is not ours to remove.
+	if _, err := os.Lstat(place.Path); !errors.Is(err, os.ErrNotExist) {
+		return place, nil, errors.Join(err, fmt.Errorf("%s exists already", place.Path))
+	}
+	if place.Dataset != "" {
+		if found, err := backend.VolumePresent(place.Dataset); err != nil || found {
+			return place, nil, errors.Join(err, fmt.Errorf("dataset %s exists already", place.Dataset))
+		}
+	}
+	return place, settings, nil
+}
+
 // Prepare copies the data to a new place and returns it after the copy is on
 // the disk. A failure leaves no copy.
 func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (place Place, err error) {
 	previous := comparison.Current
 	now := time.Now().UTC()
-	suffix := restoredMark + now.Format(restoredTime)
-	place.Path = original(previous.Path) + suffix
-	backend := openStorage(ctx, restore.ZFS)
-	var settings []string
-	if previous.Dataset != "" {
-		place.Dataset = original(previous.Dataset) + suffix
-		mountpoint, err := backend.Mountpoint(previous.Dataset)
-		if err != nil {
-			return place, err
-		}
-		if mountpoint != previous.Path {
-			return place, fmt.Errorf("dataset %s is mounted at %s, not at %s", previous.Dataset, mountpoint, previous.Path)
-		}
-		if settings, err = backend.VolumeSettings(previous.Dataset); err != nil {
-			return place, err
-		}
-	} else if mounted, err := isMountpoint(previous.Path); err != nil || mounted {
-		return place, errors.Join(err, fmt.Errorf("resource %q needs its dataset in the desired state when its path is a mount point", comparison.Resource))
-	}
-	if !place.beside(previous) {
-		return place, fmt.Errorf("no safe name for a copy beside %s", previous.Path)
+	place, settings, err := restore.reserve(ctx, comparison.Resource, previous, now)
+	if err != nil {
+		return place, err
 	}
 	if rootedfs.Beneath(comparison.Source, place.Path) {
 		return place, fmt.Errorf("the backup in %s must not hold the place of the copy, %s", comparison.Source, place.Path)
 	}
 	record := restoreRecord{SchemaVersion: 1, Resource: comparison.Resource, Source: comparison.Source,
 		StartedAt: now.Format(time.RFC3339), Previous: previous, Restored: place}
-	// A name that exists is not ours to remove.
-	if _, err := os.Lstat(place.Path); !errors.Is(err, os.ErrNotExist) {
-		return place, errors.Join(err, fmt.Errorf("%s exists already", place.Path))
-	}
-	if place.Dataset != "" {
-		if found, err := backend.VolumePresent(place.Dataset); err != nil || found {
-			return place, errors.Join(err, fmt.Errorf("dataset %s exists already", place.Dataset))
-		}
-	}
 	if err := restore.persist(record); err != nil {
 		return place, err
 	}
@@ -460,7 +478,7 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 		}
 	}()
 	if place.Dataset != "" {
-		err = backend.CreateVolume(place.Dataset, place.Path, settings)
+		err = openStorage(ctx, restore.ZFS).CreateVolume(place.Dataset, place.Path, settings)
 	} else {
 		err = os.Mkdir(place.Path, 0o700)
 	}
