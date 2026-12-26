@@ -103,7 +103,8 @@ let
           record retrying "$phase" "$code"
         fi
       fi
-      if [[ "$attempt" != 3 ]]; then
+      # A newer generation is imported at once, a failed import after a while.
+      if [[ "$attempt" != 3 && "$phase" == import ]]; then
         # On a new appliance the worker first has to import Authentik's own flows.
         ${pkgs.coreutils}/bin/sleep $((attempt * 30))
       fi
