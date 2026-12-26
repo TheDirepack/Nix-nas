@@ -172,6 +172,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The status calls Compose, native and virtual-machine applications and manual jobs healthy after their check passed. systemd had forgotten the result, so it stayed unknown.
+- The first setup waits until Authentik has created its first token. On a slow machine it failed with HTTP 403 a few seconds after Authentik was ready.
 - The migration of the Authentik database waits until its database exists. At the first boot it could start too early, and Authentik then stayed off.
 - Authentik gets the access rules and sign-ins of an application right after its apply. The NAS did not notice most applies and imported them only by chance or after a restart.
 - `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.

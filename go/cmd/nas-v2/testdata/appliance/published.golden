@@ -1105,6 +1105,7 @@ NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/units/nas-protected-services.target.d/50-nas-v2.conf 0644 --
 [Unit]
 Wants=nas-v2-camera.service nas-v2-database.service nas-v2-photos.service nas-v2-ready-database.service nas-v2-ready-photos.service nas-v2-reports.service
+PropagatesReloadTo=nas-v2-migrate.service nas-v2-nightly.service nas-v2-ready-database.service nas-v2-ready-office.service nas-v2-ready-photos.service
 -- @ROOT@/runtime/systemd/units/nas-v2-activate-office-main.service 0644 --
 [Unit]
 Description=Managed Services V2 socket proxy for office.main
