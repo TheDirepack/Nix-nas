@@ -148,6 +148,7 @@ services:
     workload: {kind: daemon, activation: persistent}
     runtime: {type: systemd, unit: native.service}
     resources: {memoryHighBytes: 4096}
+    readiness: {probes: [{type: systemd}]}
   box:
     name: OCI daemon
     workload: {kind: daemon, activation: persistent}
@@ -193,6 +194,19 @@ func TestGeneratedTimersAndQuadletCarryTheProtectedScope(t *testing.T) {
 	assertProtectedScope(t, "quadlet workload", unitSection(container, "[Container]"))
 }
 
+// The status reads the last run of a gate and of a job, which systemd forgets
+// unless a loaded unit names them. A native gate has no other unit that does.
+func TestSystemdRemembersTheRunsThatTheStatusReads(t *testing.T) {
+	output, projection := protectedScopeFixture(t)
+	dropin := string(projection.Files[filepath.Join(output, "units", "nas-protected-services.target.d/50-nas-v2.conf")])
+	if !strings.Contains(dropin, "\nPropagatesReloadTo=nas-v2-job.service nas-v2-ready-native.service\n") {
+		t.Fatalf("the results are lost:\n%s", dropin)
+	}
+	if !strings.Contains(dropin, "\nWants=nas-v2-box.service\n") {
+		t.Fatalf("a job or a native application starts with the target:\n%s", dropin)
+	}
+}
+
 func TestNativeUnitsKeepTheirNixOSLifecycleDeclarations(t *testing.T) {
 	output, projection := protectedScopeFixture(t)
 	// NixOS owns native units' lifecycle declarations; V2 adds only explicit
@@ -231,7 +245,7 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 		},
 		files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
-		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{},
+		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{}, remembered: unitplan.Set{},
 	}
 	if err := json.Unmarshal([]byte(`{"services":{"demo":{"runtime":{"type":"vm","source":`+strconv.Quote(source)+`},
 		"workload":{"kind":"daemon"},"sandbox":{"mode":"inherit"}}}}`), &projector.vm); err != nil {

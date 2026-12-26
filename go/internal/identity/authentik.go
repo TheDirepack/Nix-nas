@@ -3,6 +3,7 @@ package identity
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -12,8 +13,9 @@ import (
 
 // Waits and retry budgets; tests shorten them.
 var (
-	defaultFlowWait   = 90 * time.Second
-	bootstrapAttempts = 4
+	defaultFlowWait    = 90 * time.Second
+	bootstrapTokenWait = 5 * time.Minute
+	bootstrapAttempts  = 4
 )
 
 const (
@@ -45,21 +47,26 @@ type BootstrapResult struct {
 // BootstrapIdentity converges bootstrap objects after Authentik's
 // asynchronous blueprint startup.
 func BootstrapIdentity(a Authentik, host PublicHost, authentikPath string) (BootstrapResult, error) {
-	var lastErr error
-	for attempt := 1; attempt <= bootstrapAttempts; attempt++ {
+	deadline := now().Add(bootstrapTokenWait)
+	for attempt := 1; ; {
 		result, err := bootstrapOnce(a, host, authentikPath)
 		if err == nil {
 			return result, nil
 		}
-		lastErr = err
+		// The server answers before the worker of Authentik has created the
+		// bootstrap token, by minutes on a slow machine.
+		if status := HTTPStatus(err); (status == http.StatusUnauthorized || status == http.StatusForbidden) && now().Before(deadline) {
+			sleep(time.Second)
+			continue
+		}
 		if !IsSyncError(err) || attempt >= bootstrapAttempts {
 			return BootstrapResult{}, err
 		}
+		attempt++
 		diagnostic(fmt.Sprintf("nas-identity-sync: Authentik bootstrap reconciliation raced with startup; "+
-			"retrying attempt %d/%d", attempt+1, bootstrapAttempts))
-		sleep(retryDelay(attempt, ""))
+			"retrying attempt %d/%d", attempt, bootstrapAttempts))
+		sleep(retryDelay(attempt-1, ""))
 	}
-	return BootstrapResult{}, lastErr
 }
 
 func bootstrapOnce(a Authentik, host PublicHost, authentikPath string) (BootstrapResult, error) {

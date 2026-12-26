@@ -32,7 +32,10 @@ install_preset() {
     journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2
     fail "the preset $app does not start"
   }
-  wait_until "the status does not call $app healthy" healthy "$app"
+  (wait_until "the status does not call $app healthy" healthy "$app") || {
+    nas-managed-services-control status | jq -c --arg app "$app" '.services[] | select(.id == $app)' >&2
+    exit 1
+  }
   [[ -z "$(nas-install-preset --diff "$app")" ]] || fail "the installed copy of $app differs from its preset"
 }
 healthy() {
