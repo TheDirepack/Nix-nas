@@ -117,6 +117,8 @@ let
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
       # An apply that failed before it published has only removed this link.
       ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg "${currentLink}/plan.json"} ${lib.escapeShellArg planPath}
+      # The failed apply can have kept the applications of this state from Caddy.
+      ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
     fi
 
     if [ -z "$failed_head" ]; then
@@ -144,8 +146,6 @@ let
     printf '%s\n' "$outcome"
     # The state before the failed apply is back, so an apply no longer has to wait.
     ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
-    # The failed apply can have kept the applications of this state from Caddy.
-    ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
     # Restored state needs reprojection and a newer edit its own transaction. The
     # marker waits for a lock or a new activation of the secrets: both stop the
     # apply too, and another one would start again what they stop.

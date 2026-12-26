@@ -372,8 +372,10 @@ in
   };
 
   systemd.services.nas-caddy-select-applications = {
+    # Not part of the protected target: a rollback can start it while an activation
+    # of the secrets waits until every member has stopped. The lock of the script
+    # orders it before the run that selects the locked pages.
     description = "Serve the applications of the last apply";
-    partOf = [ "nas-protected-services.target" ];
     after = [ "caddy.service" "nas-managed-services-reconcile.service" ];
     unitConfig = {
       ConditionPathExists = [ "${secretRoot}/ready" "/var/lib/nas-setup/state.json" ];
