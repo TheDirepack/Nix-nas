@@ -213,7 +213,7 @@ def _login_once(driver: webdriver.Chrome, origin: str, username: str, password: 
 def transient_authentik_login_error(diagnostics: dict[str, Any]) -> bool:
     # Chromium drops what it loads when its certificate verifier changes, shortly
     # after its start: the page itself, or in-flight assets as below.
-    if "ERR_CERT_VERIFIER_CHANGED" in str(diagnostics.get("body", "")):
+    if any("ERR_CERT_VERIFIER_CHANGED" in str(diagnostics.get(source, "")) for source in ("body", "error")):
         return True
     location = urllib.parse.urlsplit(str(diagnostics.get("url", "")))
     if location.path == "/identity/if/user/" and not str(diagnostics.get("body", "")).strip():
@@ -258,7 +258,7 @@ def login(driver: webdriver.Chrome, origin: str, username: str, password: str, p
             _login_once(driver, origin, username, password, path)
             return
         except WebDriverException as error:
-            diagnostics = browser_diagnostics(driver)
+            diagnostics = {**browser_diagnostics(driver), "error": str(error)}
             if attempt + 1 < AUTHENTIK_LOGIN_ATTEMPTS and transient_authentik_login_error(diagnostics):
                 reset_browser_session(driver, origin)
                 time.sleep(1)
