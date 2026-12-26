@@ -3,7 +3,7 @@
 let
   cfg = config.nas;
   v2Go = "${nasInternal.nasV2}/bin/nas-v2";
-  effectivePath = "/run/nas-control/applied/effective.json";
+  effectivePath = "/run/nas-control/settled/effective.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
   blueprintName = "nas-managed-services-v2.yaml";
@@ -44,17 +44,7 @@ let
     # Persist possible object ownership before the importer runs (including reboot).
     for attempt in 1 2 3; do
       generation_name=""
-      # The link can still return to the generation before it. An import of the
-      # later one would delete groups, and the rollback cannot bring back their members.
-      for _ in {1..60}; do
-        [[ -L /run/nas-control/applied-before ]] || break
-        ${pkgs.coreutils}/bin/sleep 1
-      done
-      if [[ -L /run/nas-control/applied-before ]]; then
-        record failed select-generation 1
-        exit 1
-      fi
-      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)" && [[ -f "$generation/effective.json" ]]; then
+      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/settled)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"
       else
         code=$?
@@ -91,7 +81,7 @@ let
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
-        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)"; then
+        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/settled)"; then
           if [[ "$generation" == "$current" ]]; then
             record converged
             exit 0

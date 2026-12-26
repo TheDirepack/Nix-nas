@@ -16,6 +16,7 @@ let
   currentLink = "/run/nas-control/current";
   appliedLink = "/run/nas-control/applied";
   appliedBeforeLink = "/run/nas-control/applied-before";
+  settledLink = "/run/nas-control/settled";
   guardStateDir = "/run/nas-control/rollback-guard";
   guardCurrentFile = "${guardStateDir}/current-guard-unit";
   newerEditFile = "${guardStateDir}/newer-edit";
@@ -137,6 +138,8 @@ let
     # guess at native cleanup: fail and leave all state untouched.
     outcome="$("''${restore_args[@]}")"
     printf '%s\n' "$outcome"
+    # The state before the failed apply is back, so an apply no longer has to wait.
+    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
     if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       # Restored state needs reprojection and a newer edit its own transaction.
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
@@ -268,10 +271,13 @@ in
     # arrives from now on writes a new marker. A marker that outlived a failure
     # would start this unit again at once, until systemd gives up on the path.
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
-      # The rollback of a killed run needs what this script removes. It moves the
-      # link first and stops this run, which starts again afterwards.
-      for _ in {1..60}; do
-        [ -L ${lib.escapeShellArg appliedBeforeLink} ] && [ -e ${lib.escapeShellArg guardCurrentFile} ] || break
+      # The rollback of a killed run needs what this script removes. systemd queues
+      # it before this run can start. The rollback stops this run, or removes the
+      # file before it starts its own.
+      while [ -e ${lib.escapeShellArg guardCurrentFile} ] && {
+        ${pkgs.systemd}/bin/systemctl list-jobs --plain --no-legend | ${pkgs.gnugrep}/bin/grep -q nas-v2-apply- \
+          || ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service'
+      }; do
         ${pkgs.coreutils}/bin/sleep 1
       done
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath} ${lib.escapeShellArg budgetFile} \
@@ -385,6 +391,8 @@ in
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         cancel
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg settledLink} >/dev/null
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied

@@ -6,12 +6,11 @@
       "d /run/nas-control/generations 0755 root root -"
     ];
 
-    # The applied link selects the generation of the last successful apply.
-    # Identity follows it and not the generation that is still being tried: an
-    # edit that fails must not delete the groups of an application, because the
-    # rollback cannot bring their members back.
+    # The settled link selects the last generation that no rollback can take
+    # back. Identity follows it: an edit that fails must not delete the groups of
+    # an application, because the rollback cannot bring their members back.
     systemd.paths.nas-managed-services-authentik-reconcile.pathConfig = lib.mkForce {
-      PathChanged = "/run/nas-control/applied";
+      PathChanged = "/run/nas-control/settled";
       Unit = "nas-managed-services-authentik-reconcile.service";
     };
   };
