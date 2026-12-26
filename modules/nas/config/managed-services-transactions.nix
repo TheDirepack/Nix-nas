@@ -115,6 +115,8 @@ let
     if [ -L ${lib.escapeShellArg appliedLink} ]; then
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
+      # An apply that failed before it published has only removed this link.
+      ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg "${currentLink}/plan.json"} ${lib.escapeShellArg planPath}
     fi
 
     if [ -z "$failed_head" ]; then

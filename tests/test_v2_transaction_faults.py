@@ -71,7 +71,8 @@ class V2TransactionFaultTests(unittest.TestCase):
                     (running / "plan.json").write_text('{"desiredRevision": "' + applied + '"}')
                     (root / "applied").symlink_to(running)
                     (root / "current").symlink_to(trial)
-                    plan = root / "current/plan.json"
+                    plan = root / "plan.json"
+                    plan.symlink_to(root / "current/plan.json")
                     plan.write_text('{"desiredRevision": "' + failed + '"}')
                     real_history = shlex.join(
                         [
@@ -104,6 +105,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
                         "nasInternal.nasV2": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
+                        'lib.escapeShellArg "${currentLink}/plan.json"': shlex.quote(str(root / "current/plan.json")),
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
                         "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
                         "lib.escapeShellArg appliedBeforeLink": shlex.quote(str(root / "applied-before")),
@@ -197,8 +199,10 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     # Authentik never sees a generation that a rollback took back.
                     self.assertFalse((root / "settled").is_symlink())
                     # The state that worked before failed too: another rollback does not loop.
-                    # An edit that arrived meanwhile is applied afterwards.
+                    # An edit that arrived meanwhile is applied afterwards. The start of an
+                    # apply removes the plan, which the selection of the routes needs again.
                     (root / "calls").unlink()
+                    plan.unlink()
                     (root / "pending").touch()
                     result = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
@@ -207,6 +211,7 @@ select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} ge
                     self.assertNotIn(
                         "restart --no-block nas-managed-services-reconcile.service", (root / "calls").read_text()
                     )
+                    self.assertEqual(plan.resolve(), running.resolve() / "plan.json")
                     self.assertFalse((root / "pending").exists())
                     self.assertIn("nas-managed-services-source-dirty.service", (root / "calls").read_text())
                     env.pop("FAIL_STAGE")
