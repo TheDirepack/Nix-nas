@@ -84,9 +84,18 @@ func callbacks(service object, path string) []appmodel.SignInCallback {
 	return found
 }
 
+// signInFile names the file by what it holds. Only a changed unit restarts, and
+// a rollback starts the old unit with the old file, so other contents need
+// another file.
+func signInFile(id string, signIn appmodel.SignIn, publicHost string) string {
+	digest := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%t\n%s", signIn.Environment.Issuer, signIn.Environment.ClientID,
+		signIn.Environment.ClientSecret, signIn.Container, publicHost))
+	return filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
+}
+
 // deriveSignIns returns the sign-in of each enabled application, and gives the
 // application the file with its variables as a credential.
-func deriveSignIns(effective, profiles object) map[string]appmodel.SignIn {
+func deriveSignIns(effective, profiles object, publicHost string) map[string]appmodel.SignIn {
 	signIns := make(map[string]appmodel.SignIn)
 	services := effective["services"].(object)
 	for id, value := range services {
@@ -106,10 +115,10 @@ func deriveSignIns(effective, profiles object) map[string]appmodel.SignIn {
 		for _, path := range stringItems(identity, "callbackPaths") {
 			signIn.Callbacks = append(signIn.Callbacks, callbacks(service, path)...)
 		}
-		// Only a changed unit restarts, and a rollback starts the old unit with
-		// the old file, so other contents need another file.
-		digest := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%t", signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret, signIn.Container))
-		signIn.File = filepath.Join(appmodel.SignInDirectory, id+"."+hex.EncodeToString(digest[:6])+".env")
+		if signIn.Isolated {
+			signIn.Host = publicHost
+		}
+		signIn.File = signInFile(id, signIn, publicHost)
 		signIns[id] = signIn
 
 		// The dot keeps the credential apart from every ID in a document.

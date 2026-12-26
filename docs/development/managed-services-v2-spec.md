@@ -625,7 +625,7 @@ listeners:
 The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
-network, where remapping becomes a firewalld forward to a host port. TCP ports
+network, where remapping becomes a firewalld forward to a host port. The ports
 1000 to 1016 are reserved for publications (section 13), for the networks
 beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.

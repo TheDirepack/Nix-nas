@@ -952,7 +952,7 @@ After=nas-caddy-ca-export.service
 AssertFileNotEmpty=/run/nas-caddy-ca/ca-bundle.crt
 AssertFileNotEmpty=/run/nas-secrets/api-key
 AssertFileNotEmpty=/run/nas-secrets/photos.env
-AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.eecb53c57e16.env
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.bbc8c68388cb.env
 
 [Container]
 Image="example.invalid/photos:1"
@@ -972,7 +972,7 @@ Volume=/srv/the catalogue 100%%:/catalogue:ro,idmap
 Volume=/srv/thumbs:/thumbs:rw,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 EnvironmentFile="/run/nas-secrets/photos.env"
-EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.eecb53c57e16.env"
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.bbc8c68388cb.env"
 PodmanArgs=--cpus=1.5
 PodmanArgs=--memory-reservation=1000000b
 Memory=2000000b
