@@ -15,6 +15,7 @@ let
   budgetFile = "/run/nas-control/apply-budget.json";
   currentLink = "/run/nas-control/current";
   appliedLink = "/run/nas-control/applied";
+  appliedBeforeLink = "/run/nas-control/applied-before";
   guardStateDir = "/run/nas-control/rollback-guard";
   guardCurrentFile = "${guardStateDir}/current-guard-unit";
   newerEditFile = "${guardStateDir}/newer-edit";
@@ -98,6 +99,10 @@ let
     failed_head=""
     if [ -r ${lib.escapeShellArg planPath} ]; then
       failed_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath} 2>/dev/null || true)"
+    fi
+
+    if [ -L ${lib.escapeShellArg appliedBeforeLink} ]; then
+      ${pkgs.coreutils}/bin/mv -fT ${lib.escapeShellArg appliedBeforeLink} ${lib.escapeShellArg appliedLink}
     fi
 
     # The generated files go back before the desired state: status, portal, backup and identity
@@ -262,7 +267,7 @@ in
     # would start this unit again at once, until systemd gives up on the path.
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath} ${lib.escapeShellArg budgetFile} \
-        ${lib.escapeShellArg reconcilePendingPath}
+        ${lib.escapeShellArg reconcilePendingPath} ${lib.escapeShellArg appliedBeforeLink}
       # Establish a real pre-mutation applied revision before the guard can
       # observe a first-boot failure. The apply repeats this check
       # under the authority lock before committing the desired revision.
@@ -354,23 +359,21 @@ in
         --pending ${lib.escapeShellArg reconcilePendingPath}
 
       # While the guard is armed, so that a failure still rolls back. The rollback
-      # must then find the generation before this one.
-      applied_before="$(${pkgs.coreutils}/bin/readlink ${lib.escapeShellArg appliedLink} || true)"
+      # then finds the generation before this one in the other link, also after
+      # it killed this script.
+      if [ -L ${lib.escapeShellArg appliedLink} ]; then
+        ${pkgs.coreutils}/bin/cp -Pf --remove-destination ${lib.escapeShellArg appliedLink} ${lib.escapeShellArg appliedBeforeLink}
+      fi
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
 
       ${guardUnitShell}
-      if ! ${nasInternal.nasV2}/bin/nas-v2 guard \
+      ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
-        cancel; then
-        ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedLink}
-        if [ -n "$applied_before" ]; then
-          ${pkgs.coreutils}/bin/ln -s "$applied_before" ${lib.escapeShellArg appliedLink}
-        fi
-        exit 1
-      fi
+        cancel
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
     '';

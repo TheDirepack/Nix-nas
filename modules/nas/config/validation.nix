@@ -33,6 +33,8 @@ let
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
   appliancePorts = map (owned: owned.port) nasInternal.appliancePorts;
+  # A router can forward the public port to 443, so another service may listen on it.
+  listenerPorts = map (owned: owned.port) (lib.filter (owned: owned.service != "the public address") nasInternal.appliancePorts);
 in
 {
   config = {
@@ -179,8 +181,8 @@ in
         message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
       }
       {
-        assertion = appliancePorts == lib.unique appliancePorts;
-        message = "Each service of the NAS needs a port of its own; these are taken: ${lib.concatMapStringsSep ", " toString (lib.sort lib.lessThan appliancePorts)}.";
+        assertion = listenerPorts == lib.unique listenerPorts;
+        message = "Each service of the NAS needs a port of its own; these are taken: ${lib.concatMapStringsSep ", " toString (lib.sort lib.lessThan listenerPorts)}.";
       }
       {
         assertion = cfg.observability.thresholds.filesystemCriticalPercent < cfg.observability.thresholds.filesystemWarningPercent;

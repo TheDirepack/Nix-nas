@@ -116,7 +116,9 @@ func TestTheProjectedWayToAuthentikIsAdmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	var objects []nativeObject
+	projected := false
 	for name, value := range projection.objects {
+		projected = projected || strings.Contains(name, signInPolicy)
 		raw, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
@@ -127,7 +129,7 @@ func TestTheProjectedWayToAuthentikIsAdmitted(t *testing.T) {
 		}
 		objects = append(objects, object)
 	}
-	if err := admitFirewall(objects, "nas-lan", nil); err != nil {
-		t.Fatal(err)
+	if err := admitFirewall(objects, "nas-lan", nil); err != nil || !projected {
+		t.Fatalf("projected %v: %v", projected, err)
 	}
 }

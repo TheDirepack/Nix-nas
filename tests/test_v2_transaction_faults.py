@@ -106,6 +106,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
                         "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
+                        "lib.escapeShellArg appliedBeforeLink": shlex.quote(str(root / "applied-before")),
                         "lib.escapeShellArg guardStateDir": shlex.quote(str(root / "guard-state")),
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")

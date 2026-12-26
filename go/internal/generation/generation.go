@@ -22,7 +22,7 @@ import (
 )
 
 // AppliedLink is the link to the last generation that was started
-// completely. The unit selects it as its last step.
+// completely.
 const AppliedLink = "applied"
 
 func name(revision string, slot int) string {

@@ -211,14 +211,16 @@ def _login_once(driver: webdriver.Chrome, origin: str, username: str, password: 
 
 
 def transient_authentik_login_error(diagnostics: dict[str, Any]) -> bool:
+    # Chromium drops what it loads when its certificate verifier changes, shortly
+    # after its start: the page itself, or in-flight assets as below.
+    if "ERR_CERT_VERIFIER_CHANGED" in str(diagnostics.get("body", "")):
+        return True
     location = urllib.parse.urlsplit(str(diagnostics.get("url", "")))
     if location.path == "/identity/if/user/" and not str(diagnostics.get("body", "")).strip():
         asset_prefix = urllib.parse.urlunsplit((location.scheme, location.netloc, "/identity/static/", "", ""))
         for entry in diagnostics.get("console", []):
             message = str(entry.get("message", ""))
-            # Chromium drops in-flight asset requests when its certificate verifier
-            # changes, shortly after its start, and names one of these errors. A
-            # server that is down has other names, and a fresh navigation must
+            # A server that is down has other names, and a fresh navigation must
             # still pass every gate.
             if message.startswith(asset_prefix) and message.endswith(
                 ("net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_FAILED")
