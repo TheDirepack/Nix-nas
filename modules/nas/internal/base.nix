@@ -165,6 +165,9 @@ let
   ++ map (port: { service = "another service"; protocol = "tcp"; inherit port; }) loopbackServicePorts
   # The way of isolated containers to Authentik goes through this port.
   ++ lib.optional (publicPort != "") { service = "the public address"; protocol = "tcp"; port = lib.toInt publicPort; }
+  # Caddy also listens there for HTTP/3.
+  ++ lib.optional cfg.observability.ntfy.enable
+    { service = "ntfy"; protocol = "udp"; port = cfg.observability.ntfy.publicPort; }
   ++ map (port: { service = "SSH"; protocol = "tcp"; inherit port; }) config.services.openssh.ports;
 
   # nas-lan-management keeps the file "closed" here while the administration is

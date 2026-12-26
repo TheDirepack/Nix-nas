@@ -113,7 +113,7 @@ func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 
 		// Routes and the portal.
 		{path: "derived/routes", want: "compiled route office.main is missing"},
-		{path: "services", want: "missing services"},
+		{path: "services", want: "no applications"},
 		{path: "schemaVersion", value: 2, want: "schema version 3"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {

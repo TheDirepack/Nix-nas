@@ -34,7 +34,7 @@ let
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
   appliancePorts = map (owned: owned.port) nasInternal.appliancePorts;
   # A router can forward the public port to 443, so another service may listen on it.
-  listenerPorts = map (owned: owned.port) (lib.filter (owned: owned.service != "the public address") nasInternal.appliancePorts);
+  listenerPorts = map (owned: owned.port) (lib.filter (owned: owned.protocol == "tcp" && owned.service != "the public address") nasInternal.appliancePorts);
 in
 {
   config = {
