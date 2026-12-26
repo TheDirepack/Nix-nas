@@ -3,7 +3,6 @@ from __future__ import annotations
 import pathlib
 import fcntl
 import json
-import os
 import re
 import select
 import shlex
@@ -87,7 +86,9 @@ class GuardedApplyTests(unittest.TestCase):
                     "${lib.escapeShellArg newerEditFile}": shlex.quote(str(root / "newer-edit")),
                     '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}': "/systemctl",
                     "${nasInternal.nasV2}/bin/nas-v2 guard": shlex.quote(str(observer)),
-                    "${pkgs.systemd}/bin/systemctl show": "state() { echo activating; }; state",
+                    "${pkgs.systemd}/bin/systemctl show": "state() { printf 'ActiveState=activating\\nInvocationID=%s\\n' "
+                    + "a" * 32
+                    + "; }; state",
                     "${pkgs.systemd}/bin/systemctl is-active": "false",
                     "${rollbackToApplied}": "/rollback",
                     "${clearGuardCurrent}": "true",
@@ -101,21 +102,19 @@ class GuardedApplyTests(unittest.TestCase):
                     values[f"${{pkgs.{package}}}/bin/{tool}"] = shlex.quote(shutil.which(tool) or tool)
                 for key, value in values.items():
                     script = script.replace(key, value)
-                self.assertNotRegex(script, r"\$\{(?!MONITOR_INVOCATION_ID)")
+                self.assertNotRegex(script, r"\$\{(?!guard_unit#)")
                 subprocess.run(["bash", "-c", script], check=True, timeout=5)
                 arguments = json.loads(captured.read_text())
                 self.assertEqual(arguments[arguments.index("--rollback-timeout") + 1], str(expected))
                 self.assertIn("fired", arguments)
                 self.assertIn("--recovery-hook", arguments)
                 self.assertTrue((root / "newer-edit").exists())
-                # A later apply has armed its own guard before this hook runs.
-                captured.unlink()
-                late = {**os.environ, "MONITOR_INVOCATION_ID": "a" * 32}
-                subprocess.run(["bash", "-c", script], check=True, timeout=5, env=late)
-                self.assertFalse(captured.exists())
-                marker.write_text("nas-v2-apply-rollback-" + "a" * 12)
-                subprocess.run(["bash", "-c", script], check=True, timeout=5, env=late)
-                self.assertTrue(captured.exists())
+                # A guard of the apply that runs now is not that of the failed one.
+                for guard, claimed in (("nas-v2-apply-rollback-" + "a" * 12, False), ("nas-v2-apply-rollback-0", True)):
+                    marker.write_text(guard)
+                    captured.unlink(missing_ok=True)
+                    subprocess.run(["bash", "-c", script], check=True, timeout=5)
+                    self.assertEqual(captured.exists(), claimed)
 
     def test_only_the_recovery_hook_claims_without_an_armed_record(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

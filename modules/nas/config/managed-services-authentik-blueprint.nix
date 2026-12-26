@@ -125,6 +125,7 @@ let
             exit 0
           fi
           record superseded generation-changed
+          attempt=1
           ${pkgs.util-linux}/bin/flock -u 9
           continue
         else

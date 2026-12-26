@@ -169,10 +169,12 @@ let
     if [ -r "$guard_file" ]; then
       guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"
     fi
-    # systemd names the run that failed. If the file is gone or belongs to a
-    # later run, the timer has already rolled that one back.
-    if [ -n "''${MONITOR_INVOCATION_ID:-}" ] && [ "$guard_unit" != "nas-v2-apply-rollback-''${MONITOR_INVOCATION_ID:0:12}" ]; then
-      echo "The rollback of this apply has already run." >&2
+    # The timer can have rolled the failed apply back already. Then the file is
+    # gone, or a later apply that runs now has written its own guard to it.
+    running="$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --property=InvocationID nas-managed-services-reconcile.service)"
+    if [ ! -e "$guard_file" ] || [[ -n "$guard_unit" && "$running" == *ActiveState=activating* \
+      && "$running" == *"InvocationID=''${guard_unit#nas-v2-apply-rollback-}"* ]]; then
+      echo "The failed apply has already been rolled back." >&2
       exit 0
     fi
     # The apply has failed, so one that is queued or runs now is for a newer
