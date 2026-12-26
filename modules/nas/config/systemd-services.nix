@@ -617,7 +617,7 @@ in
       wants = caddyBackendUnits;
       # Caddy must come up before secret activation, and before applications that
       # need its sign-in to start. So it does not require the reconcile, and
-      # nas-caddy-select-applications adds their routes once Caddy runs.
+      # nas-caddy-select-applications adds their routes after each apply.
       requires = [ "nas-caddy-select.service" ];
       after = caddyBackendUnits ++ [
         "nas-caddy-select.service"

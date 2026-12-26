@@ -142,6 +142,8 @@ let
     printf '%s\n' "$outcome"
     # The state before the failed apply is back, so an apply no longer has to wait.
     ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
+    # The failed apply can have kept the applications of this state from Caddy.
+    ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
     if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       # Restored state needs reprojection and a newer edit its own transaction.
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
@@ -418,6 +420,10 @@ in
       # apply.
       ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-authentik-reconcile.service \
         || echo "Authentik was not told about this apply." >&2
+      # A restart, because a start is lost while an earlier run still looks at the
+      # apply before this one.
+      ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service \
+        || echo "The application routes were not selected." >&2
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied

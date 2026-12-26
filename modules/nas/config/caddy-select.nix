@@ -311,45 +311,33 @@ EOCF
       fi
       "$full" || reload_selected select_base
       # A start of Caddy waits for this unit, and an application can need Caddy
-      # to start: its sign-in asks Authentik over the name of the NAS. So only
-      # nas-caddy-select-applications waits for the applications, without the lock.
+      # to start: its sign-in asks Authentik over the name of the NAS. So this
+      # run never waits for an apply. Every apply that succeeds queues the other.
       if (($# == 0)); then
         exec ${pkgs.systemd}/bin/systemctl start --no-block nas-caddy-select-applications.service
       fi
-      ${pkgs.util-linux}/bin/flock -u 9
-      applied=true
-      ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service || applied=false
-      ${pkgs.util-linux}/bin/flock -x 9
-      # Another run has selected the pages of a NAS that was locked meanwhile.
-      [[ -f ${secretRoot}/ready ]] || exit 0
-      if "$applied"; then
-        # Share the editor/compiler authority lock while proving and loading the
-        # revision so a concurrent desired-state edit cannot race publication.
+      # Share the editor/compiler authority lock while proving and loading the
+      # revision so a concurrent desired-state edit cannot race publication.
+      # Before the first apply there is no lock, and nothing to prove.
+      if [[ -e "$authorityLockPath" ]]; then
         exec 8<"$authorityLockPath"
         ${pkgs.util-linux}/bin/flock -x 8
-        # The start is synchronous. Bounded checks tolerate atomic publication
-        # becoming visible just after systemd reports the oneshot complete.
-        for attempt in 1 2 3; do
-          if generated_is_current && managed_is_valid; then
-            select_full
-            if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service \
-              && ! reload_caddy; then
-              reload_selected select_base
-              exit 1
-            fi
-            exit 0
-          fi
-          ${pkgs.coreutils}/bin/sleep "$attempt"
-        done
       fi
-      # A desired state that does not apply must not take down the applications
-      # that Caddy still serves from the last configuration that did.
-      if [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath")" == "$fullImport" ]] && managed_is_valid; then
-        echo "The desired state did not apply; the previous application routes stay in use." >&2
-        exit 0
+      if generated_is_current && managed_is_valid; then
+        select_full
+        # Without --force Caddy keeps an unchanged configuration, and with it the
+        # open connections of every application.
+        if ! ${caddyPackage}/bin/caddy reload ${runOptions}; then
+          reload_selected select_base
+          exit 1
+        fi
+      elif "$full"; then
+        # A desired state that does not apply must not take down the applications
+        # that Caddy still serves from the last configuration that did.
+        echo "The desired state is not applied; the previous application routes stay in use." >&2
+      else
+        echo "The application routes are not current; serving only the pages of the NAS." >&2
       fi
-      echo "The application routes are not current; serving only the pages of the NAS." >&2
-      reload_selected select_base
       exit 0
     fi
     reload_selected select_setup
@@ -397,11 +385,14 @@ in
   };
 
   systemd.services.nas-caddy-select-applications = {
-    description = "Serve the applications as soon as Caddy runs";
-    wantedBy = [ "caddy.service" "nas-protected-services.target" ];
+    description = "Serve the applications of the last apply";
     partOf = [ "nas-protected-services.target" ];
-    after = [ "caddy.service" ];
-    unitConfig.ConditionPathExists = "${secretRoot}/ready";
+    after = [ "caddy.service" "nas-managed-services-reconcile.service" ];
+    unitConfig = {
+      ConditionPathExists = [ "${secretRoot}/ready" "/var/lib/nas-setup/state.json" ];
+      # A skipped run would leave the applications without routes.
+      StartLimitIntervalSec = 0;
+    };
     serviceConfig = config.systemd.services.nas-caddy-select.serviceConfig // {
       ExecStart = "${renderActive} applications";
     };

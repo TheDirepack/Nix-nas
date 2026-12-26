@@ -216,7 +216,7 @@ func signInLines(network appmodel.Network, id, container string) ([]string, erro
 func startRequirements(state QuadletInput, network appmodel.Network, id, container string, service appmodel.Service) ([]string, error) {
 	var lines []string
 	if _, needed := network.ContainerSignIn(id, container); needed {
-		lines = append(lines, "Wants="+appmodel.CABundleUnit, "After="+appmodel.CABundleUnit, "AssertFileNotEmpty="+appmodel.CABundle)
+		lines = append(lines, "Wants="+appmodel.CABundleUnit, "After=caddy.service "+appmodel.CABundleUnit, "AssertFileNotEmpty="+appmodel.CABundle)
 	}
 	for _, attachment := range service.Credentials {
 		line, err := unittext.RequireCredential(state.Credentials[attachment.Credential].Path)
