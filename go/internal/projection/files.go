@@ -295,6 +295,7 @@ func SystemdFiles(ctx context.Context, raw []byte, network appmodel.Network, opt
 	if err != nil {
 		return nil, nil, err
 	}
+	network.LeaveOut(projection.Manifest.Skipped)
 	if err := augmentV2Networks(&projection, network, options.Output, firewalld); err != nil {
 		return nil, nil, err
 	}
