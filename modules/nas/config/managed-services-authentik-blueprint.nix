@@ -94,6 +94,7 @@ let
     # generation is no failure: the start of its import was merged into this job.
     # Persist possible object ownership before the importer runs (including reboot).
     attempt=1
+    tried=""
     while true; do
       # During an apply, the settled generation does not name the sign-ins that
       # were just prepared, and an import would remove them. The next apply
@@ -111,6 +112,8 @@ let
         record failed select-generation "$code"
         exit "$code"
       fi
+      [[ "$generation_name" == "$tried" ]] || attempt=1
+      tried="$generation_name"
       record applying
       require_step generate ${v2Go} authentik-blueprint generate \
         ${generateArgs "$generation/effective.json"}
@@ -125,7 +128,6 @@ let
             exit 0
           fi
           record superseded generation-changed
-          attempt=1
           ${pkgs.util-linux}/bin/flock -u 9
           continue
         else

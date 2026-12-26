@@ -77,7 +77,6 @@ func (t *transaction) restoreDatabase() error {
 		// Both names change in one transaction, so a power cut leaves one of the
 		// two databases in use.
 		{"psql", "-Xqv", "ON_ERROR_STOP=1",
-			"-c", "ALTER DATABASE " + database + " ALLOW_CONNECTIONS false",
 			"-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "'",
 			"-c", "BEGIN; ALTER DATABASE " + database + " RENAME TO " + failedDatabase + "; ALTER DATABASE " +
 				restoredDatabase + " RENAME TO " + database + "; COMMIT", "postgres"},

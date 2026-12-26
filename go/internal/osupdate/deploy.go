@@ -483,6 +483,10 @@ func (t *transaction) reverse() (problems []string) {
 		try("settings restore failed", t.restoreSettings())
 	}
 	try("protected stack restart failed", t.restartProtected())
+	if t.database != "" {
+		// The restore of the database stopped these. A locked NAS needs its page.
+		try("Caddy start failed", t.updater.run("systemctl", "start", "caddy.service", "nas-caddy-select.path"))
+	}
 	return problems
 }
 

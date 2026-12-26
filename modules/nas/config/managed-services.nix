@@ -136,6 +136,8 @@ in
         "nas-containers-storage-check.service"
       ] ++ lib.optional firewalldEnabled "firewalld.service";
       after = [
+        # An application can ask Authentik for its sign-in while it starts.
+        "caddy.service"
         "nas-managed-services-seed.service"
         "nas-zfs-mount-guard.service"
         "nas-containers-storage-check.service"

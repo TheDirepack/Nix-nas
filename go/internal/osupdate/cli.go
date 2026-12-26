@@ -209,12 +209,12 @@ func (u *updater) locked() error {
 	if err := os.MkdirAll(u.stateRoot, 0o700); err != nil {
 		return err
 	}
-	if u.opts.acknowledge {
-		return u.acknowledge()
-	}
 	// An update that was killed leaves its question behind.
 	if err := statefile.Remove(u.questionPath()); err != nil {
 		return err
+	}
+	if u.opts.acknowledge {
+		return u.acknowledge()
 	}
 	stop := u.watchSignals()
 	defer stop()

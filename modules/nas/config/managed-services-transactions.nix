@@ -169,10 +169,10 @@ let
     if [ -r "$guard_file" ]; then
       guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"
     fi
-    # The timer can have rolled the failed apply back already. Then the file is
+    # The timer can have rolled the failed apply back already. Then the file was
     # gone, or a later apply that runs now has written its own guard to it.
     running="$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --property=InvocationID nas-managed-services-reconcile.service)"
-    if [ ! -e "$guard_file" ] || [[ -n "$guard_unit" && "$running" == *ActiveState=activating* \
+    if [[ -z "$guard_unit" ]] || [[ "$running" == *ActiveState=activating* \
       && "$running" == *"InvocationID=''${guard_unit#nas-v2-apply-rollback-}"* ]]; then
       echo "The failed apply has already been rolled back." >&2
       exit 0
@@ -182,30 +182,27 @@ let
     if [ -n "$(${pkgs.systemd}/bin/systemctl show --property=Job --value nas-managed-services-reconcile.service)" ]; then
       ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
     fi
-    if [ -n "$guard_unit" ]; then
-      recovery_timeout=600
-      if [ -r ${lib.escapeShellArg budgetFile} ]; then
-        if observed_timeout="$(${pkgs.jq}/bin/jq -er '.transactionSeconds | select(type == "number" and . >= 0 and floor == .) | . + 30 | if . < 600 then 600 else . end' ${lib.escapeShellArg budgetFile} 2>/dev/null)" \
-          && [[ "$observed_timeout" =~ ^[0-9]+$ ]]; then
-          recovery_timeout="$observed_timeout"
-        fi
-      fi
-      if ${nasInternal.nasV2}/bin/nas-v2 guard \
-        --state-dir ${lib.escapeShellArg guardStateDir} \
-        --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
-        --unit "$guard_unit" \
-        fired --recovery-hook --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
-        ${clearGuardCurrent} "$guard_unit"
-        exit 0
-      else
-        status=$?
-        # The timer can have been first. Then its rollback removes the file.
-        ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service' \
-          || ${clearGuardCurrent} "$guard_unit"
-        exit $status
+    recovery_timeout=600
+    if [ -r ${lib.escapeShellArg budgetFile} ]; then
+      if observed_timeout="$(${pkgs.jq}/bin/jq -er '.transactionSeconds | select(type == "number" and . >= 0 and floor == .) | . + 30 | if . < 600 then 600 else . end' ${lib.escapeShellArg budgetFile} 2>/dev/null)" \
+        && [[ "$observed_timeout" =~ ^[0-9]+$ ]]; then
+        recovery_timeout="$observed_timeout"
       fi
     fi
-    exec ${rollbackToApplied}
+    if ${nasInternal.nasV2}/bin/nas-v2 guard \
+      --state-dir ${lib.escapeShellArg guardStateDir} \
+      --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
+      --unit "$guard_unit" \
+      fired --recovery-hook --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
+      ${clearGuardCurrent} "$guard_unit"
+      exit 0
+    else
+      status=$?
+      # The timer can have been first. Then its rollback removes the file.
+      ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service' \
+        || ${clearGuardCurrent} "$guard_unit"
+      exit $status
+    fi
   '';
   guardUnitShell = ''
     guard_suffix="$(printf '%s' "$INVOCATION_ID" | ${pkgs.coreutils}/bin/tr -d '-' | ${pkgs.coreutils}/bin/cut -c1-12)"
