@@ -140,6 +140,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
 	completedAt := time.Now()
+	s.Host.Log.Unlock(session.User().String(), result.Outcome == Activated || result.Outcome == CommitCleanupFailed)
 	s.Throttle.SetLastFailure("")
 	switch result.Outcome {
 	case Activated, CommitCleanupFailed:

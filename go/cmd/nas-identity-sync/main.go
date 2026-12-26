@@ -89,13 +89,16 @@ func commandIsMutating(name string) bool {
 	return false
 }
 
-func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
+func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (result any, err error) {
 	if commandIsMutating(cmd.command) {
-		operation, err := oplock.Acquire("identity-"+cmd.command, identityClasses, oplock.Options{})
+		operation, err := oplock.Acquire("identity-"+cmd.command, identityClasses, oplock.Options{Target: cmd.positional})
 		if err != nil {
 			return nil, err
 		}
-		defer operation.Release()
+		defer func() {
+			operation.Ended(err)
+			operation.Release()
+		}()
 	}
 
 	client := func(file syspath.Abs, kind string) (identity.Authentik, error) {
@@ -153,6 +156,13 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 		return identity.ExportAccount(a, cmd.positional)
+	case "admin-events":
+		a, err := runtimeClient()
+		if err != nil {
+			return nil, err
+		}
+		events, err := a.AdminEvents()
+		return map[string]any{"events": events}, err
 	case "verify-token":
 		a, err := runtimeClient()
 		if err != nil {

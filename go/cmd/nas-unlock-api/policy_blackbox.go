@@ -34,4 +34,6 @@ type journal struct{}
 
 func (journal) Notice(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
+func (journal) Unlock(string, bool) {}
+
 func newLogger() journal { return journal{} }

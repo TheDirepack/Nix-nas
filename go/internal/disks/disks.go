@@ -33,7 +33,7 @@ type Manager struct {
 	number func(path string) (string, error)
 	free   func(path string) error
 	verify func(disks []setuprule.DeviceIdentity) error
-	lock   func(fn func() error) error
+	lock   func(target string, fn func() error) error
 }
 
 // New returns a manager for this host.
@@ -42,8 +42,8 @@ func New() *Manager {
 		backend: storage.Open(storageplanrule.ZFS, run), run: run,
 		sysfs: storage.SysBlockRoot, records: Records,
 		number: storage.DeviceNumber, free: free, verify: diskcheck.Verify,
-		lock: func(fn func() error) error {
-			return oplock.WithOperation("disks", []string{"storage"}, oplock.Options{}, func(oplock.ActiveOperation) error { return fn() })
+		lock: func(target string, fn func() error) error {
+			return oplock.WithOperation("disks", []string{"storage"}, oplock.Options{Target: target}, func(oplock.ActiveOperation) error { return fn() })
 		},
 	}
 }
@@ -453,7 +453,7 @@ func (m *Manager) replacementFacts(group storage.Group, member string) []string 
 
 // Change carries out a reviewed request.
 func (m *Manager) Change(request Request) error {
-	return m.lock(func() error {
+	return m.lock(request.Action+" "+request.Pool, func() error {
 		plan, err := m.prepare(request)
 		if err != nil {
 			return err

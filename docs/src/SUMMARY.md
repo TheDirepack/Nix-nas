@@ -16,6 +16,7 @@
 - [User settings](users/settings.md)
 - [Account and permission model](permissions.md)
 - [Accounts and access](admin/accounts.md)
+- [Who changed what](admin/changes.md)
 - [Trusted superusers](admin/superusers.md)
 - [Protection of data and credentials](admin/protection.md)
 - [Authentik administration](admin/authentik.md)

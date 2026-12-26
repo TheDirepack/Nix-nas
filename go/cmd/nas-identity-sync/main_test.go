@@ -96,7 +96,7 @@ func TestEachCommandUsesTheTokenOfItsAuthority(t *testing.T) {
 	t.Cleanup(func() { oplock.OperationRoot = previous })
 	for authority, commands := range map[string][][]string{
 		"bootstrap": {{"bootstrap"}, {"bootstrap-runtime-token"}, {"retire-bootstrap", "alice"}, {"retire-setup-application"}},
-		"runtime":   {{"apply-accounts", "-"}, {"export-account", "alice"}, {"verify-token"}, {"status"}, {"capabilities"}, {"sync-syncthing"}},
+		"runtime":   {{"apply-accounts", "-"}, {"export-account", "alice"}, {"verify-token"}, {"admin-events"}, {"status"}, {"capabilities"}, {"sync-syncthing"}},
 	} {
 		for _, args := range commands {
 			var stdout, stderr bytes.Buffer

@@ -76,6 +76,42 @@ func TestExportValidateAndDiffPreservePrivateStateContract(t *testing.T) {
 	}
 }
 
+// An older state must not shorten the audit log.
+func TestARestoreAddsToTheAuditLog(t *testing.T) {
+	f := newFixture(t, "")
+	log, other := f.path("audit"), f.path("other.txt")
+	month := filepath.Join(log, "2026-12.jsonl")
+	mustNotFail(t, os.MkdirAll(log, 0o700))
+	mustNotFail(t, os.WriteFile(month, []byte("one\ntwo\n"), 0o600))
+	mustNotFail(t, os.WriteFile(other, []byte("old"), 0o640))
+	spec := pathSpec("audit-log", log, false, false, "0700")
+	spec.Strategy = "append-only"
+	registry := registryJSON(t, spec, pathSpec("other", other, false, false, "0640"))
+	f.m.cfg.RegistryJSON = &registry
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, false)
+
+	mustNotFail(t, os.WriteFile(month, []byte("two\nthree\n"), 0o600))
+	mustNotFail(t, os.WriteFile(other, []byte("new"), 0o640))
+	host, err := f.m.hostname()
+	mustNotFail(t, err)
+	_, err = f.m.restoreBundle(bundle, RestoreOptions{ConfirmHost: host})
+	mustNotFail(t, err)
+	if text, _ := os.ReadFile(month); string(text) != "two\nthree\none\n" {
+		t.Fatalf("log = %q", text)
+	}
+	if text, _ := os.ReadFile(other); string(text) != "old" {
+		t.Fatalf("other = %q", text)
+	}
+	// The log only grows, so a longer one is no difference.
+	mustNotFail(t, os.WriteFile(month, []byte("one\ntwo\nthree\nfour\n"), 0o600))
+	result, err := f.m.compareBundle(bundle)
+	mustNotFail(t, err)
+	if result.Drift {
+		t.Fatalf("diff = %v", result.Report)
+	}
+}
+
 func TestHashPathDetectsAnyByteChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "authority.conf")
 	original := []byte("key=value\nother=one\n")

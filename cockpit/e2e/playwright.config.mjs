@@ -6,16 +6,7 @@ const isFinalVm = suite === "vm";
 // Playwright remains appropriate for DOM/XSS execution, layout, interaction,
 // accessibility, and final-VM browser behavior. Protocol-level HTTP probes use
 // curl in the VM harness instead of paying browser startup cost per request.
-const testMatch = isFinalVm
-  ? "final-vm.spec.mjs"
-  : [
-      "ui-security.spec.mjs",
-      "common-xss.spec.mjs",
-      "first-start-wizard.spec.mjs",
-      "schema-editor-a11y.spec.mjs",
-      "cockpit-refresh.spec.mjs",
-      "disks.spec.mjs",
-    ];
+const VM_SPEC = "final-vm.spec.mjs";
 
 const installedMutation = /@installed-mutation/;
 const signOut = /@sign-out/;
@@ -24,7 +15,8 @@ const desktopChrome = {...devices["Desktop Chrome"]};
 
 export default defineConfig({
   testDir: ".",
-  testMatch,
+  testMatch: isFinalVm ? VM_SPEC : "*.spec.mjs",
+  testIgnore: isFinalVm ? undefined : VM_SPEC,
   timeout: isFinalVm ? 90_000 : 45_000,
   expect: {timeout: isFinalVm ? 30_000 : 8_000},
   fullyParallel: true,

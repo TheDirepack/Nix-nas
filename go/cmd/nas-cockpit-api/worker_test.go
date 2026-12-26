@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
@@ -97,5 +98,28 @@ func TestExecuteOperationsReportsLockSnapshot(t *testing.T) {
 	}
 	if _, ok := got["conflictsByAction"].(map[string]any)["protected-restart"]; !ok {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestTheAuditLogSaysWhatChangedAndNotTheDocument(t *testing.T) {
+	for name, wanted := range map[string]bool{"overview": false, "disks-review": false, "services-review": false, "services-set": true, "database-copy": true, "update-keep": true} {
+		if changes(name) != wanted {
+			t.Errorf("%s: %t", name, !wanted)
+		}
+	}
+	for text, request := range map[string]payload{
+		"demo off": modePayload{"demo", "off"}, "zfs": jobActionPayload{"zfs"}, "apply": operationPayload{"apply"},
+		"demo": replacePayload{application: "demo", content: "password: x"}, "old": removePayload{application: "old"},
+		"add tank /dev/disk/by-id/a": disksPayload{`{"action":"add","pool":"tank","disks":["/dev/disk/by-id/a"]}`},
+		"":                           disksPayload{`[]`}, "/dev/a": diskPayload{"/dev/a"},
+	} {
+		if got := target(request); got != text {
+			t.Errorf("%q, not %q", got, text)
+		}
+	}
+	uncertain := &cockpitapi.UncertainError{Message: "x"}
+	if outcome("action", nil) != audit.Started || outcome("services-set", nil) != audit.Done ||
+		outcome("services-set", uncertain) != audit.Unknown || outcome("action", errors.New("x")) != audit.Failed {
+		t.Error("wrong outcome")
 	}
 }

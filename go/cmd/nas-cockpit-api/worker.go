@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -16,7 +17,77 @@ type processWorker struct{}
 
 // @ requires uid == 0 && admits(name, request)
 func (processWorker) run(name string, request payload /*@, ghost uid int @*/) (err error) {
-	return execute(cockpitapi.New(cockpitapi.ConfigFromEnv()), os.Stdout, name, request)
+	app := cockpitapi.New(cockpitapi.ConfigFromEnv())
+	if !changes(name) {
+		return execute(app, os.Stdout, name, request)
+	}
+	entry := audit.Request(name, target(request))
+	err = execute(app, os.Stdout, name, request)
+	entry.End(outcome(name, err))
+	return err
+}
+
+// changes says which actions the audit log gets. An action that is not listed
+// here counts as a change. The download of the password database changes
+// nothing, but hands out a copy.
+//
+// @ ensures !res ==> isReading(name)
+// @ decreases
+func changes(name string) (res bool) {
+	switch name {
+	case "overview", "operations", "first-start-status", "first-start-job-status", "source-control",
+		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "serve":
+		return false
+	}
+	return true
+}
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func isReading(name string) bool {
+// @ 	return name == "overview" || name == "operations" || name == "first-start-status" ||
+// @ 		name == "first-start-job-status" || name == "source-control" || name == "services-document" ||
+// @ 		name == "services-review" || name == "disks" || name == "disks-review" ||
+// @ 		name == "ca-certificate" || name == "audit" || name == "serve"
+// @ }
+
+// target names what a request works on. It never holds the text of a document.
+//
+// @ decreases _
+func target(request payload) string {
+	switch p := request.(type) {
+	case jobActionPayload:
+		return p.name
+	case operationPayload:
+		return p.Operation
+	case modePayload:
+		return p.service + " " + p.mode
+	case replacePayload:
+		return p.application
+	case removePayload:
+		return p.application
+	case disksPayload:
+		return cockpitapi.DisksTarget(p.request)
+	case diskPayload:
+		return p.path
+	}
+	return ""
+}
+
+// outcome is that of the request. Some requests only start a unit.
+//
+// @ decreases _
+func outcome(name string, err error) audit.Outcome {
+	switch {
+	case err == nil && (name == "action" || name == "update-control"):
+		return audit.Started
+	case err == nil:
+		return audit.Done
+	case isUncertain(err):
+		return audit.Unknown
+	}
+	return audit.Failed
 }
 
 // execute runs one allow-listed action in-process and prints its JSON
@@ -66,6 +137,8 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 			return app.UpdateKeep()
 		case "disks":
 			return app.DisksOverview()
+		case "audit":
+			return app.Audit()
 		}
 	case jobPayload:
 		id, err := cockpitapi.NewJobID(p.id)

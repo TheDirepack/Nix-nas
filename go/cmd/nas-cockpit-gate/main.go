@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitgate"
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
@@ -65,6 +66,7 @@ func run(args []string) error {
 		Socket:    upstream.String(),
 		Interval:  checkInterval,
 		Grace:     outageGrace,
+		SignIns:   audit.SignIns,
 	})
 	server := &http.Server{Handler: gate, ReadHeaderTimeout: 10 * time.Second}
 	return server.Serve(listener)

@@ -29,6 +29,24 @@ test("api uses only the fixed privileged Cockpit backend", async () => {
   ]);
 });
 
+test("a request carries the ID of its sign-in, and works without one", async (context) => {
+  const environments = [];
+  const spawn = (_command, options) => {
+    environments.push(options.environ);
+    return Promise.resolve("{}");
+  };
+  const id = "0123456789abcdef0123456789abcdef";
+  for (const answer of [
+    new Response(id),
+    new Response("<html>"),
+    new Response(id, {status: 403}),
+  ]) {
+    context.mock.method(globalThis, "fetch", async () => answer);
+    await api(["overview"], spawn);
+  }
+  assert.deepEqual(environments, [[`NAS_COCKPIT_SIGN_IN=${id}`], undefined, undefined]);
+});
+
 test("structured API mutations send JSON only over stdin", async () => {
   const calls = [];
   const spawn = (command, options) => {
@@ -258,8 +276,8 @@ for (const [name, request] of jsonRequests) {
   });
 }
 
-test("JSON transport still rejects an unavailable Cockpit process API before spawning", () => {
-  assert.throws(() => api(["overview"], null), /Cockpit process API is unavailable/);
+test("JSON transport still rejects an unavailable Cockpit process API before spawning", async () => {
+  await assert.rejects(api(["overview"], null), /Cockpit process API is unavailable/);
 });
 
 test("Cockpit exposes no KeePassXC password transport", () => {

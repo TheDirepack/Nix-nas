@@ -2,11 +2,13 @@ package unlockapi
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -235,6 +237,10 @@ type nopLog struct{ lines []string }
 
 func (n *nopLog) Notice(m string) { n.lines = append(n.lines, m) }
 
+func (n *nopLog) Unlock(user string, succeeded bool) {
+	n.lines = append(n.lines, fmt.Sprintf("audit %s %t", user, succeeded))
+}
+
 type recoveryRunner struct {
 	fakeRunner
 	started chan struct{}
@@ -306,6 +312,9 @@ func TestUnlockKeepsSlotUntilLockedIdentityRecoveryFinishes(t *testing.T) {
 	if response.Code != http.StatusInternalServerError || throttle.Busy() {
 		t.Fatalf("recovery finished with HTTP %d and busy=%v", response.Code, throttle.Busy())
 	}
+	if !slices.Contains(log.lines, "audit fixture false") {
+		t.Errorf("the audit log does not name the user: %q", log.lines)
+	}
 	if !strings.Contains(strings.Join(log.lines, "\n"), "failed to restore locked identity services") {
 		t.Fatal("the failed restart was not recorded")
 	}
@@ -340,5 +349,31 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 		if got := h.Activate(context.Background(), pw); got.Outcome != c.want {
 			t.Errorf("%+v -> %v", c.res, got.Outcome)
 		}
+	}
+}
+
+type instantActivator struct{}
+
+func (instantActivator) Activate(context.Context, secret.KeePassPassword) Result {
+	return Result{Outcome: Activated}
+}
+
+func TestTheAuditLogGetsAnUnlock(t *testing.T) {
+	setup := filepath.Join(t.TempDir(), "setup-state")
+	if err := os.WriteFile(setup, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := &nopLog{}
+	host := &Host{SetupState: syspath.MustAbs(setup), SecretReady: syspath.MustAbs(setup + "-ready"), Log: log}
+	server := &Server{Host: host, Activator: instantActivator{}, Throttle: NewThrottle()}
+	request := httptest.NewRequest(http.MethodPost, "https://nas.local/unlock/api/activate", strings.NewReader("test input"))
+	request.Header.Set("Origin", "https://nas.local")
+	request.Header.Set("Remote-User", "ada")
+	request.Header.Set("Remote-Groups", AdminGroup)
+	request.Header.Set("Content-Type", BodyType)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !slices.Contains(log.lines, "audit ada true") {
+		t.Fatalf("HTTP %d, %q", response.Code, log.lines)
 	}
 }

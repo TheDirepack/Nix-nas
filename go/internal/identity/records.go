@@ -318,6 +318,7 @@ type TokenSettings struct {
 // changes Authentik takes the approval that identityplan issued for exactly
 // that request.
 type Authentik interface {
+	AdminEvents() ([]AdminEvent, error)
 	Users() ([]UserRecord, error)
 	Groups() ([]GroupRecord, error)
 	CreateGroup(*identityplan.Approval) error

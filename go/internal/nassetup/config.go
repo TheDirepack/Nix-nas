@@ -42,6 +42,9 @@ const (
 )
 
 // OperationClasses are the lock classes held by first start.
+// preparations change nothing that lasts, so the audit log leaves them out.
+var preparations = map[string]bool{"create-first-start-plan": true, "inspect-pool": true}
+
 var OperationClasses = []string{"appliance", "first-start", "identity", "runtime", "secrets", "state", "storage", "update"}
 
 // Config holds every path and policy value the wrapper exports.

@@ -3,12 +3,16 @@ package cockpitapi
 import (
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 func TestTheDownloadedDatabaseIsRecorded(t *testing.T) {
@@ -47,5 +51,24 @@ func TestOnlyACertificateIsHandedOut(t *testing.T) {
 		if answer["content"] != test.want || (err == nil) != (test.want != nil) {
 			t.Errorf("%q: %v, %v", test.file, answer, err)
 		}
+	}
+}
+
+func TestTheChangesOfTheNASDoNotNeedAuthentik(t *testing.T) {
+	a := New(Config{})
+	a.Changes = func() (audit.History, error) { return audit.History{Events: []audit.Event{{ID: "a"}}}, nil }
+	answer := nascommon.CommandResult{ReturnCode: 1, Stderr: "locked"}
+	a.Runner = func([]string, nascommon.RunOptions) (nascommon.CommandResult, error) { return answer, nil }
+	view, err := a.Audit()
+	if err != nil || len(view.Events) != 1 || !strings.Contains(string(view.Authentik), "locked") {
+		t.Fatalf("%+v %v", view, err)
+	}
+	answer = nascommon.CommandResult{Stdout: `{"events":[]}`}
+	if view, err = a.Audit(); err != nil || string(view.Authentik) != answer.Stdout {
+		t.Fatalf("%+v %v", view, err)
+	}
+	a.Changes = func() (audit.History, error) { return audit.History{}, errors.New("damaged") }
+	if _, err = a.Audit(); err == nil {
+		t.Fatal("a log that cannot be read looks empty")
 	}
 }

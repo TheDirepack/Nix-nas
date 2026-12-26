@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
@@ -75,6 +76,8 @@ type App struct {
 	// OperationFree is a hint for the caller; the started worker takes the lock.
 	OperationFree func(action string) error
 	Hostname      func() (string, error)
+	// Changes reads the audit log.
+	Changes func() (audit.History, error)
 	// Now is a monotonic clock in nanoseconds.
 	Now func() int64
 	// Policy returns the current peer policy for the setup socket.
@@ -103,9 +106,12 @@ func New(cfg Config) *App {
 		OperationState: oplock.OperationState,
 		OperationFree:  oplock.CheckFree,
 		Hostname:       os.Hostname,
-		Now:            monotonicNanos,
-		ProbeTimeout:   35 * time.Second,
-		Syslog:         defaultSyslog().write,
+
+		Changes: func() (audit.History, error) { return audit.Read(maxAuditEvents) },
+
+		Now:          monotonicNanos,
+		ProbeTimeout: 35 * time.Second,
+		Syslog:       defaultSyslog().write,
 	}
 	a.Policy = a.defaultPolicy
 	return a

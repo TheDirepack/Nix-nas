@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
@@ -414,6 +415,10 @@ type Options struct {
 	// running one. Notice gets one message when the wait begins.
 	WaitForBackup time.Duration
 	Notice        func(message string)
+	// Target tells the audit log what the operation works on. Record puts the
+	// operation there also when a unit started it.
+	Target string
+	Record bool
 }
 
 // Operation is a held lock. Release is idempotent.
@@ -422,6 +427,8 @@ type Operation struct {
 
 	file        *os.File
 	backup      *os.File
+	entry       *audit.Entry
+	outcome     audit.Outcome
 	published   bool
 	previousEnv string
 	hadEnv      bool
@@ -471,6 +478,8 @@ func Acquire(action string, classes []string, options Options) (*Operation, erro
 		file:      file,
 		backup:    backup,
 		published: true,
+		entry:     audit.Operation(action, options.Target, options.OnlyReads, options.Record),
+		outcome:   audit.Unknown,
 	}
 	tokenMu.Lock()
 	currentToken = token
@@ -479,6 +488,10 @@ func Acquire(action string, classes []string, options Options) (*Operation, erro
 	_ = os.Setenv(CoordinationTokenEnv, token)
 	return operation, nil
 }
+
+// Ended tells the audit log how the operation ended. Without it, the log says
+// that the outcome is unknown.
+func (o *Operation) Ended(err error) { o.outcome = audit.Of(err) }
 
 // Release clears the owner record and drops the lock.
 func (o *Operation) Release() {
@@ -489,6 +502,7 @@ func (o *Operation) Release() {
 	if !o.published {
 		return
 	}
+	o.entry.End(o.outcome)
 	if o.hadEnv {
 		_ = os.Setenv(CoordinationTokenEnv, o.previousEnv)
 	} else {
@@ -510,7 +524,9 @@ func WithOperation(action string, classes []string, options Options, fn func(Act
 		return err
 	}
 	defer operation.Release()
-	return fn(operation.Active)
+	err = fn(operation.Active)
+	operation.Ended(err)
+	return err
 }
 
 // ActiveInfo is one entry of State.Active.

@@ -68,6 +68,7 @@ func (a Authority) Source() string               { return a.spec.Source }
 func (a Authority) Kind() Kind                   { return a.spec.Kind }
 func (a Authority) Sensitive() bool              { return a.spec.Sensitive }
 func (a Authority) Optional() bool               { return a.spec.Optional }
+func (a Authority) AppendOnly() bool             { return a.spec.RestoreStrategy == StrategyAppendOnly }
 func (a Authority) MarshalJSON() ([]byte, error) { return json.Marshal(a.spec) }
 
 // decodeStrict decodes exactly one JSON value into target, rejecting unknown

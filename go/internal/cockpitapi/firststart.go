@@ -126,7 +126,7 @@ func (a *App) startFirstStartUnit(job JobID, requestPath, passwordPath string, d
 		"--property=RuntimeDirectory=nas-secret-runtime",
 		"--property=RuntimeDirectoryMode=0700",
 		"--property=RuntimeDirectoryPreserve=yes",
-		"--property=ReadWritePaths=/etc /var/lib/nas-control-plane /var/lib/nas-setup /var/lib/nas-first-start /run/nas-secret-runtime /run/nas-operations /run/lock /run/nas-first-start",
+		"--property=ReadWritePaths=/etc /var/lib/nas-control-plane /var/lib/nas-setup /var/lib/nas-first-start /var/lib/nas-audit /run/nas-secret-runtime /run/nas-operations /run/lock /run/nas-first-start",
 		"--property=ReadWritePaths=-"+a.Cfg.ZFSRoot,
 		"--property=Environment=NAS_PUBLIC_HOST="+a.Cfg.PublicHost,
 		"--property=Environment=NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-secrets/authentik/bootstrap-token",

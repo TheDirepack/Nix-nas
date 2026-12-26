@@ -119,6 +119,7 @@ func parseArgs(args []string) (options, error) {
 type updater struct {
 	config
 	opts           options
+	arguments      string
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	environment    []string
@@ -160,7 +161,7 @@ func run(args []string, lookup Lookup, stdin io.Reader, stdout, stderr io.Writer
 		if adjust != nil {
 			adjust(&cfg)
 		}
-		u := &updater{config: cfg, opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, ctx: context.Background(), terminal: isTerminal(stderr)}
+		u := &updater{config: cfg, opts: opts, arguments: strings.Join(args, " "), stdin: stdin, stdout: stdout, stderr: stderr, ctx: context.Background(), terminal: isTerminal(stderr)}
 		if opts.status {
 			u.setEnvironment()
 			return u.status()
@@ -184,7 +185,7 @@ func (u *updater) setEnvironment() {
 
 // locked runs everything that changes something, or that shares the build
 // directory, as one operation of the appliance.
-func (u *updater) locked() error {
+func (u *updater) locked() (err error) {
 	class := "update"
 	if u.opts.apply || u.opts.sync || u.opts.acknowledge {
 		class = "appliance"
@@ -192,6 +193,8 @@ func (u *updater) locked() error {
 	nested := os.Getenv(oplock.CoordinationTokenEnv) != ""
 	operation, err := oplock.Acquire(lockAction, []string{class}, oplock.Options{
 		WaitForBackup: waitForBackup,
+		Target:        u.arguments,
+		Record:        class == "appliance",
 		Notice:        func(message string) { fmt.Fprintln(os.Stderr, message) },
 	})
 	var busy *oplock.OperationBusyError
@@ -203,7 +206,10 @@ func (u *updater) locked() error {
 	case err != nil:
 		return err
 	}
-	defer operation.Release()
+	defer func() {
+		operation.Ended(err)
+		operation.Release()
+	}()
 	// The children inherit the coordination token from here.
 	u.setEnvironment()
 	if err := os.MkdirAll(u.stateRoot, 0o700); err != nil {

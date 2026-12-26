@@ -98,3 +98,17 @@
 .nas-schema-list > .nas-schema-list-item:first-child {
   margin-top: 0;
 }
+
+.nas-changes {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.nas-changes th,
+.nas-changes td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--pf-t--global--border--color--default);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
