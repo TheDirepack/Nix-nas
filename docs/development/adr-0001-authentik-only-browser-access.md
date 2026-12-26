@@ -39,7 +39,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
   - Every 20 seconds after that it reads the user and their browser sessions with
     the API token of the appliance, because the access token lasts only one hour.
     It closes the connections when the user is no enabled member of `nas_admin`
-    any more, or when one of the sessions from the time of the sign-in ended early.
+    any more, or when one of the sessions from the time of the sign-in ended.
     Authentik does not say which session belongs to a token, so a sign-out in one
     browser also ends the Cockpit connections of the same user in another.
   - While Authentik does not answer, the last good answer counts for ten minutes.

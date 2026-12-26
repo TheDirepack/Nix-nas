@@ -118,6 +118,7 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                     "routes": {
                         "web": {
                             "target": {"type": "http", "port": 8080},
+                            "networks": ["lan"],
                             "exposure": {"type": "path", "paths": ["/demo/"]},
                             "auth": {"mode": "identity", "capability": "admin"},
                         }
@@ -130,6 +131,7 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                     "routes": {
                         "web": {
                             "target": {"type": "http", "port": 8090},
+                            "networks": ["lan"],
                             "exposure": {"type": "path", "paths": ["/public-demo/"]},
                             "auth": {"mode": "public"},
                         }
@@ -153,6 +155,7 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                     "routes": {
                         "web": {
                             "target": {"type": "http", "port": 8100},
+                            "networks": ["lan"],
                             "exposure": {"type": "path", "paths": ["/ondemand/"]},
                             "auth": {"mode": "identity"},
                         }

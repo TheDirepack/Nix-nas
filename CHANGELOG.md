@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
 - **Breaking:** Managed Services V2 holds only applications: CopyParty, Syncthing, Vaultwarden, the UPS web interface and what an administrator adds. Metrics, Grafana, alerts, notifications, backups, replication, ZFS jobs, identity synchronization and Cockpit are plain NixOS services with native timers. The options `nas.scheduler.*` are gone. V2 refuses units and paths of the appliance.
 - **Breaking:** `/cockpit` admits only `nas_admin`. The group `application.cockpit.admin` no longer exists.
+- The options `nas.hostPolicy.mutableLocalPasswords` and `nas.hostPolicy.directCockpitRecovery`, which had no effect, are gone.
 - **Breaking:** the options `nas.identity.userGroup`, `guestGroup`, `disabledGroup`, `nas.webdav.adminEnable` and `nas.networking.firewall.seedDefaults` are gone. Nothing read the first four, and the managed firewall always sets its baseline.
 - A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
 - Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
@@ -159,6 +160,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `restore-data` no longer deletes the copy of an earlier completed restore. An application may have written to it before somebody went back to the previous data.
+- A page that is only for a network beside the LAN no longer appears on the LAN after the last such network is removed.
+- When an apply fails at its last steps, the rollback starts the applied version again instead of leaving the new one running.
+- Cockpit closes when any browser session from the time of the sign-in ends, also when it expires.
+- Applications cannot use the ports of ntfy and of the NUT server.
+- The backup reports a file system below the storage of an application that is missing in its snapshot.
+- A firewall that is active is no longer reported as failed because old files could not be removed.
+- Every rejected edit of an application is kept. A second one replaced the first.
+- The recovery runbook gives the recovery account its password. It restored the file too late.
+- Locking the NAS stops a running replication. The import of a large pool in the setup is not cut off after three minutes. The unlock page follows a restart that answers with an error page.
 - Two containers can no longer share a network because an application is called `ifc-` and the ID of another one.
 - A new user could read and upload files but not delete them until CopyParty was restarted, because its indexing can crash when a user arrives. The NAS now notices the crash and restarts CopyParty.
 - The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.

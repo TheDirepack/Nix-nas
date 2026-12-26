@@ -136,6 +136,8 @@ in
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" "network-online.target" ];
       wants = [ "network-online.target" ];
+      # A running copy holds the dataset, which would keep the NAS from locking.
+      partOf = [ "nas-protected-services.target" ];
       unitConfig = {
         RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
         AssertPathIsMountPoint = cfg.zfsRoot;

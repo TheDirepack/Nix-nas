@@ -13,13 +13,6 @@
         global memory limit and does not include ZFS ARC.
       '';
     };
-    # Older local.nix files set these. They never had an effect.
-    hostPolicy = lib.genAttrs [ "mutableLocalPasswords" "directCockpitRecovery" ] (_: lib.mkOption {
-      type = lib.types.nullOr lib.types.bool;
-      default = null;
-      visible = false;
-      description = "Has no effect.";
-    });
     installationReady = lib.mkOption {
       type = lib.types.bool;
       default = false;

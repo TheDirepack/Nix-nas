@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
@@ -410,10 +412,27 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 	}
 }
 
+// missedMounts lists the file systems below path that no resource names. The
+// snapshot of a dataset holds an empty directory in their place.
+func missedMounts(path string, resources []backupResource, mounts []backupstatus.Mount) []string {
+	missed := []string{}
+	for _, mount := range mounts {
+		// ZFS mounts a snapshot below the dataset when somebody reads it.
+		if mount.Point == path || !rootedfs.Beneath(path, mount.Point) || rootedfs.Beneath(filepath.Join(path, ".zfs"), mount.Point) {
+			continue
+		}
+		if !slices.ContainsFunc(resources, func(other backupResource) bool { return other.Path == mount.Point }) {
+			missed = append(missed, mount.Point)
+		}
+	}
+	return missed
+}
+
 func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInventory, state *runtimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
 	paths := []preparedPath{}
+	mounts := backupstatus.ReadMountinfo(backupstatus.DefaultMountinfoPath)
 	for _, resource := range inventory.Resources {
 		path, err := runtime.preparePath(ctx, resource, state, snapshotPaths)
 		if ctx.Err() != nil {
@@ -426,6 +445,9 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 		prepared := preparedPath{Source: path, Target: path}
 		if resource.Consistency == "zfs-snapshot" {
 			prepared.Target = resource.Path
+			for _, point := range missedMounts(resource.Path, inventory.Resources, mounts) {
+				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: the file system at %s is not in its snapshot; declare it as storage of its own, or move it", resource.ID, point))
+			}
 		}
 		if !slices.Contains(paths, prepared) {
 			paths = append(paths, prepared)

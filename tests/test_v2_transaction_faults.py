@@ -60,7 +60,13 @@ class V2TransactionFaultTests(unittest.TestCase):
                     baseline = authority.read_bytes()
                     authority.write_text("schemaVersion: 3\nservices:\n  new: {}\n")
                     failed = history.record_desired(authority=authority, repository=repo)["head"]
-                    plan = root / "plan.json"
+                    # As on the appliance, the link of the current generation leads to the plan.
+                    running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
+                    running.mkdir(parents=True)
+                    trial.mkdir()
+                    (root / "applied").symlink_to(running)
+                    (root / "current").symlink_to(trial)
+                    plan = root / "current/plan.json"
                     plan.write_text('{"desiredRevision": "' + failed + '"}')
                     real_history = shlex.join(
                         [
@@ -114,11 +120,6 @@ class V2TransactionFaultTests(unittest.TestCase):
                     tools = root / "tools/bin"
                     tools.mkdir(parents=True)
                     (tools / "nas-v2").symlink_to(binary("nas-v2"))
-                    running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
-                    running.mkdir(parents=True)
-                    trial.mkdir()
-                    (root / "applied").symlink_to(running)
-                    (root / "current").symlink_to(trial)
 
                     def executable(name, body):
                         path = tools / name

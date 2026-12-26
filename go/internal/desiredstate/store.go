@@ -222,10 +222,20 @@ func (snapshot Snapshot) SetAside(next Files) ([]string, error) {
 	copies := []string{}
 	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
 		if data := snapshot.Files[name]; !bytes.Equal(data, next[name]) {
-			if err := publish(filepath.Join(directory, name+".rejected"), snapshot.info.Mode().Perm()&^0o111, uid, gid, data); err != nil {
+			// The authority lock is held, so no other copy takes the name.
+			rejected := name + ".rejected"
+			for count := 2; ; count++ {
+				if _, err := os.Lstat(filepath.Join(directory, rejected)); errors.Is(err, os.ErrNotExist) {
+					break
+				} else if err != nil {
+					return nil, err
+				}
+				rejected = fmt.Sprintf("%s.%d.rejected", name, count)
+			}
+			if err := publish(filepath.Join(directory, rejected), snapshot.info.Mode().Perm()&^0o111, uid, gid, data); err != nil {
 				return nil, err
 			}
-			copies = append(copies, name+".rejected")
+			copies = append(copies, rejected)
 		}
 	}
 	return copies, nil

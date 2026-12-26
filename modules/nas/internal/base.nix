@@ -151,6 +151,13 @@ let
   ++ lib.optional cfg.vaultwarden.enable vaultwardenPort
   ++ managementPorts;
 
+  # What the configuration opens on the LAN beside SSH, HTTPS and mDNS.
+  # V2 keeps applications off these ports.
+  optionalLanPorts = lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "netserver")
+    { service = "nut"; protocol = "tcp"; port = v2Ports.nutUpsdPort; }
+  ++ lib.optional cfg.observability.ntfy.enable
+    { service = "ntfy"; protocol = "tcp"; port = cfg.observability.ntfy.publicPort; };
+
   # nas-lan-management keeps the file "closed" here while the administration is
   # closed on the LAN. Must match go/internal/lanmanagement.
   lanManagementRuntime = "/run/nas-lan-management";
@@ -163,7 +170,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses signInDoor overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor optionalLanPorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

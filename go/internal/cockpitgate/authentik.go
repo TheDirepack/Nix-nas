@@ -34,10 +34,10 @@ type Authentik struct {
 // Session is a confirmed sign-in.
 type Session struct {
 	user string
-	// sessions are the browser sessions that the user had at the sign-in, with
-	// the end of each. One of them carries this sign-in. Authentik does not
-	// say which one, so every sign-out of the user counts.
-	sessions map[string]time.Time
+	// sessions are the browser sessions that the user had at the sign-in. One of
+	// them carries this sign-in. Authentik does not say which one, so the end of
+	// any of them counts.
+	sessions map[string]bool
 }
 
 // Admit asks whether the access token of user belongs to a live session of an
@@ -92,25 +92,17 @@ func (a *Authentik) Recheck(ctx context.Context, s *Session) Verdict {
 	if answer == Unknown {
 		return Unknown
 	}
-	now := time.Now()
-	present, ended := make([]bool, 0, len(s.sessions)), make([]bool, 0, len(s.sessions))
-	for id, expires := range s.sessions {
-		renewed, ok := current[id]
-		over := !expires.IsZero() && !now.Before(expires)
-		present, ended = append(present, ok), append(ended, over)
-		if ok {
-			s.sessions[id] = renewed
-		} else if over {
-			delete(s.sessions, id)
-		}
+	present := make([]bool, 0, len(s.sessions))
+	for id := range s.sessions {
+		present = append(present, current[id])
 	}
-	return identityrule.Both(verdict, identityrule.Sessions(present, ended))
+	return identityrule.Both(verdict, identityrule.Sessions(present))
 }
 
-// sessions lists the browser sessions of a user. Refused means that there are
-// none.
-func (a *Authentik) sessions(ctx context.Context, user string) (map[string]time.Time, Verdict) {
-	found := map[string]time.Time{}
+// sessions lists the browser sessions of a user that still run. Refused means
+// that there are none.
+func (a *Authentik) sessions(ctx context.Context, user string) (map[string]bool, Verdict) {
+	found, now := map[string]bool{}, time.Now()
 	for page := 1; page <= maxPages; page++ {
 		query := url.Values{"user__username": {user}, "ordering": {"uuid"}, "page_size": {"100"}, "page": {strconv.Itoa(page)}}
 		var answer struct {
@@ -129,7 +121,10 @@ func (a *Authentik) sessions(ctx context.Context, user string) (map[string]time.
 			if session.ID == "" {
 				return nil, Unknown
 			}
-			found[session.ID] = session.Expires
+			// Authentik keeps a session for a while after its end.
+			if session.Expires.IsZero() || now.Before(session.Expires) {
+				found[session.ID] = true
+			}
 		}
 		if answer.Pagination.Next <= page {
 			if len(found) == 0 {

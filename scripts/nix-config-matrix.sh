@@ -162,6 +162,11 @@ main() {
   [[ $check_drv == /nix/store/*.drv ]] || die "the VM check returned an invalid derivation path: $check_drv"
   printf 'VM check evaluation ok\n'
 
+  local installer_drv
+  installer_drv="$(nix eval --raw --no-write-lock-file "$FLAKE_REF#nixosConfigurations.installer.config.system.build.isoImage.drvPath")"
+  [[ $installer_drv == /nix/store/*.drv ]] || die "the installer image returned an invalid derivation path: $installer_drv"
+  printf 'Installer image evaluation ok\n'
+
   verify_placeholder_is_not_bootable "$TEMPORARY_DIRECTORY/operator-placeholder.log"
 
   local configuration

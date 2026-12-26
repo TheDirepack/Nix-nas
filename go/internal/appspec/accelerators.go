@@ -28,12 +28,22 @@ type GPUInventory struct {
 	AllSelector *GPUSelector   `json:"allSelector,omitempty"`
 }
 
+// Port is a port of a service of the appliance.
+type Port struct {
+	Service  string `json:"service"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
+}
+
 type Platform struct {
 	SchemaVersion int                      `json:"schemaVersion"`
 	Capabilities  map[string]bool          `json:"capabilities"`
 	Accelerators  map[string]*GPUInventory `json:"accelerators"`
 	// Networks are those of the appliance beside the LAN.
 	Networks map[string]firewallrule.Network `json:"networks,omitempty"`
+	// Ports are those that services of the appliance open on the LAN because of
+	// its configuration, beside the fixed ones of firewallrule.
+	Ports []Port `json:"ports,omitempty"`
 	// PublicHost is the name of the appliance, with its port if it has one.
 	PublicHost string `json:"publicHost,omitempty"`
 }

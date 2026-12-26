@@ -13,7 +13,7 @@ Each application is one YAML file in `/var/lib/nas-control/services/`. Edit it i
 | `vm` | A virtual machine |
 | `systemd` | A unit that the NixOS configuration already provides |
 
-Only files with the name `<id>.yaml` are read; others are ignored with a warning. When an edit cannot be applied, the last working version comes back and your edit is kept beside it as `<id>.yaml.rejected`.
+Only files with the name `<id>.yaml` are read; others are ignored with a warning. When an edit cannot be applied, the last working version comes back and your edit is kept beside it as `<id>.yaml.rejected`; further ones get a number.
 
 A command that is none of these belongs in the NixOS configuration as a unit.
 
@@ -61,7 +61,7 @@ The file describes the containers only. Move the rest to the V2 document:
 | `mem_limit`, `cpus`, `pids_limit` | `resources`, for each container |
 | `networks`, `network_mode` | `network` |
 
-Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored unencrypted on the system disk and in the system backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored in the encrypted dataset of the NAS and in the backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
 
 ## Let an application use the accounts of the NAS
 

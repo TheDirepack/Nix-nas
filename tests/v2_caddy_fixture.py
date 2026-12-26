@@ -24,6 +24,7 @@ def caddy_state(
                     "authMode": auth_mode,
                     "requiredCapability": f"application.{service}.access" if auth_mode == "identity" else None,
                     "target": target or {"type": "http", "host": "127.0.0.1", "port": 8080},
+                    "networks": ["lan"],
                     "exposure": {"type": "path", "paths": [path]},
                     "proxy": proxy or {},
                 }

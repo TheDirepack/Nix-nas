@@ -92,19 +92,21 @@ let
     ${pkgs.systemd}/bin/systemctl stop nas-managed-services-reconcile.service >/dev/null 2>&1 || true
     ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
 
-    # The generated files go back first: status, portal, backup and identity
+    # The plan of the failed apply is reached through the link that the next step
+    # moves. If compilation failed before plan.json was materialized, HEAD is the
+    # revision recorded under the authority lock.
+    failed_head=""
+    if [ -r ${lib.escapeShellArg planPath} ]; then
+      failed_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath} 2>/dev/null || true)"
+    fi
+
+    # The generated files go back before the desired state: status, portal, backup and identity
     # must describe what runs, whatever becomes of the desired state.
     if [ -L ${lib.escapeShellArg appliedLink} ]; then
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
     fi
 
-    # Prefer the exact compiled revision. If compilation failed before plan.json
-    # was materialized, HEAD is the revision recorded under the authority lock.
-    failed_head=""
-    if [ -r ${lib.escapeShellArg planPath} ]; then
-      failed_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath} 2>/dev/null || true)"
-    fi
     if [ -z "$failed_head" ]; then
       failed_head="$(${pkgs.git}/bin/git \
         --git-dir=${lib.escapeShellArg historyRepoPath} \

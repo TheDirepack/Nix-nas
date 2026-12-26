@@ -313,6 +313,10 @@ func (restore Restore) Last(desired func(id string) string) (*Outcome, error) {
 		outcome.InUse = "previous"
 		outcome.Message = fmt.Sprintf("The last restore of %s did not take effect: the application uses the previous data in %s",
 			record.Resource, record.Previous.Path)
+		if record.Complete {
+			outcome.Message = fmt.Sprintf("The application uses the previous data of %s in %s; the restored data stays in %s until you remove it",
+				record.Resource, record.Previous.Path, record.Restored.Path)
+		}
 	case restorerule.DataRestored:
 		outcome.InUse = "restored"
 		outcome.Message = fmt.Sprintf("The application uses the restored data of %s in %s; the previous data stays in %s until you remove it",
@@ -329,7 +333,7 @@ func (restore Restore) Last(desired func(id string) string) (*Outcome, error) {
 	return outcome, nil
 }
 
-// Settle finishes the last restore: it removes a copy that nothing uses. It
+// Settle finishes the last restore: it removes a copy that was never completed. It
 // refuses a new restore while the running state is behind the desired one.
 func (restore Restore) Settle(ctx context.Context, desired func(id string) string) (*Outcome, error) {
 	outcome, err := restore.Last(desired)

@@ -53,32 +53,27 @@ type Policy struct {
 type routePlacement struct {
 	route          appmodel.Route
 	hostname, path string
-	// doors are the ports of Caddy on which the route answers, or nil without
-	// networks beside the LAN.
+	// doors are the ports of Caddy on which the route answers, or nil when the
+	// LAN is the only network.
 	doors []int
 }
 
 const lanDoor = 443
 
-// doors lists the ports of Caddy that serve the networks of a route.
-func (state State) doors(route appmodel.Route) ([]int, error) {
-	if len(state.Derived.Networks) == 0 {
-		return nil, nil
-	}
+// doors lists the ports of Caddy that serve the networks of a route. A network
+// that the appliance no longer has serves nothing: the compiler lets such a
+// route through only after a boot, for an application that it leaves out.
+func (state State) doors(route appmodel.Route) []int {
 	doors := []int{}
 	for _, name := range route.Networks {
-		network, known := state.Derived.Networks[name]
-		switch {
-		case name == appmodel.LAN:
-			doors = append(doors, lanDoor)
-		case known:
+		if network, known := state.Derived.Networks[name]; known {
 			doors = append(doors, firewallrule.Door(network.ID))
-		default:
-			return nil, fmt.Errorf("route %s of %q names the unknown network %q", route.Route, route.Service, name)
+		} else if name == appmodel.LAN {
+			doors = append(doors, lanDoor)
 		}
 	}
 	slices.Sort(doors)
-	return doors, nil
+	return doors
 }
 
 func (p routePlacement) matcher(suffix string) string {
@@ -382,9 +377,12 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 		if !routerule.ValidID(route.Service) || !routerule.ValidID(route.Route) {
 			return nil, errors.New("invalid service or route identifier")
 		}
-		doors, err := state.doors(route)
-		if err != nil {
-			return nil, err
+		doors := state.doors(route)
+		if len(doors) == 0 {
+			continue
+		}
+		if len(state.Derived.Networks) == 0 {
+			doors = nil
 		}
 		switch route.Exposure.Type {
 		case "path":

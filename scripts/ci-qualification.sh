@@ -43,7 +43,7 @@ case "$section" in
       ./cmd/nas-backup-secrets ./cmd/nas-v2 ./internal/appbackup ./internal/apply ./internal/control ./internal/editor \
       ./internal/firewalld ./internal/guard ./internal/history ./internal/nativetool \
       ./internal/projection ./internal/reconcile ./internal/rootedfs ./internal/appspec \
-      ./internal/unlockapi ./internal/cockpitapi ./internal/oplock ./internal/nassecrets
+      ./internal/unlockapi ./internal/cockpitapi ./internal/cockpitgate ./internal/oldversions ./internal/cloudsync ./internal/disks ./internal/oplock ./internal/nassecrets
     nix_check go-fuzz ./scripts/go-fuzz-check.sh
     nix_check semgrep semgrep --config .semgrep.yml --error scripts cockpit/src setup/first-start-wizard/src web
     nix_check bandit bandit -q -c .bandit -r scripts -ll -ii

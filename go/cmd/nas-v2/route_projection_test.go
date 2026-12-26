@@ -37,12 +37,12 @@ const routeFixture = `{
  "schemaVersion":3,"services":{"demo":{"enabled":true,"name":"Demo"},"off":{"enabled":false}},
  "derived":{"routes":[
  {"service":"demo","route":"web","authMode":"identity","requiredCapability":"application.demo.access",
- "exposure":{"type":"path","paths":["/demo","/demo/admin/"]},"target":{"type":"https","host":"::1","port":8443},
+ "networks":["lan"],"exposure":{"type":"path","paths":["/demo","/demo/admin/"]},"target":{"type":"https","host":"::1","port":8443},
  "proxy":{"requestHeaders":{"X-Origin":"{http.request.host}"},"responseHeaders":{"X-Frame-Options":"DENY"},
  "requireHeaders":{"X-Test":"yes"},"removeRequestHeaders":["X-Untrusted"],"trustedIdentityHeaders":["Remote-User"],"stripPrefix":"/demo"},
  "portal":{"visible":true,"order":2}},
  {"service":"demo","route":"ui","authMode":"upstream",
- "exposure":{"type":"hostname","hostnames":["ui.example.test"],"path":"/"},"target":{"type":"unix-http","socket":"/run/demo.sock"},
+ "networks":["lan"],"exposure":{"type":"hostname","hostnames":["ui.example.test"],"path":"/"},"target":{"type":"unix-http","socket":"/run/demo.sock"},
  "portal":{"visible":true,"order":1,"title":"UI"}},
  {"service":"off","route":"unused","portal":{"visible":true}}
  ]}}`
@@ -74,8 +74,8 @@ func TestRouteProjections(t *testing.T) {
 
 func TestUnicodeChildMatcherPrecedesPublicParent(t *testing.T) {
 	const packet = `{"schemaVersion":3,"services":{"demo":{"enabled":true}},"derived":{"routes":[
-{"service":"demo","route":"public","authMode":"public","exposure":{"type":"path","paths":["/demo"]},"target":{"type":"http","host":"127.0.0.1","port":8080}},
-{"service":"demo","route":"staff","authMode":"identity","requiredCapability":"application.demo.access","exposure":{"type":"path","paths":["/demo/café"]},"target":{"type":"http","host":"127.0.0.1","port":8081}}]}}`
+{"service":"demo","route":"public","authMode":"public","networks":["lan"],"exposure":{"type":"path","paths":["/demo"]},"target":{"type":"http","host":"127.0.0.1","port":8080}},
+{"service":"demo","route":"staff","authMode":"identity","requiredCapability":"application.demo.access","networks":["lan"],"exposure":{"type":"path","paths":["/demo/café"]},"target":{"type":"http","host":"127.0.0.1","port":8081}}]}}`
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	output := projectionOutput(t, 0, packet, "caddy-project",
 		"--identity-headers", filepath.Join(dir, "identity-headers.json"))

@@ -195,10 +195,18 @@ func TestFailedRestoreKeepsThePreviousData(t *testing.T) {
 	if err := os.Remove(fixture.path("fail")); err != nil {
 		t.Fatal(err)
 	}
+	// The copy was complete, so an application may have used it. It stays.
+	left := fixture.copies()
+	if len(left) != 1 {
+		t.Fatalf("copies: %q", left)
+	}
+	if err := os.Rename(left[0], fixture.path("kept")); err != nil {
+		t.Fatal(err)
+	}
 	result, err := fixture.control.restoreData(t.Context(), "data", fixture.path("backup"), false)
 	fixture.expect(err, "")
 	earlier, _ := result["earlier"].(*appbackup.Outcome)
-	if earlier == nil || !strings.Contains(earlier.Message, "uses the previous data") || !strings.Contains(earlier.Message, "copy was removed") || fixture.used() != "saved" {
+	if earlier == nil || !strings.Contains(earlier.Message, "uses the previous data") || !strings.Contains(earlier.Message, "stays in "+left[0]) || fixture.used() != "saved" {
 		t.Fatalf("%v", result)
 	}
 }

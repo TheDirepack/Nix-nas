@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 )
 
 func TestBackupNativeDumpPersistsBeforeStartAndCleansFailedRuntime(t *testing.T) {
@@ -703,4 +705,13 @@ func v2TestExecutable(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
+	mounts := []backupstatus.Mount{{Point: "/tank"}, {Point: "/tank/immich"}, {Point: "/tank/immich/.zfs/snapshot/daily"},
+		{Point: "/tank/immich/upload"}, {Point: "/tank/immich/db"}, {Point: "/tank/immich2"}}
+	missed := missedMounts("/tank/immich", []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db"}}, mounts)
+	if !slices.Equal(missed, []string{"/tank/immich/upload"}) {
+		t.Fatalf("missed = %q", missed)
+	}
 }

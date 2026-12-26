@@ -21,6 +21,8 @@ nas.zfsReplication = {
 
 When replication is enabled, the **Operations** page of Cockpit offers **Replicate ZFS now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
 
+Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. Run Sanoid there with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want.
+
 ## Set up the backup
 
 Open **Hangar** in Cockpit while the NAS is unlocked. `nas.backup.enable` (on by default in `local.nix`) installs it with a ready job named **NAS**.

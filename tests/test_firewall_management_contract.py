@@ -20,7 +20,7 @@ FIREWALLD_SERVICES = {
 def nix_management() -> set[tuple[str, str]]:
     text = NIX.read_text(encoding="utf-8")
     services = re.search(r"ownedServices = \[([^\]]*)\];", text)
-    ports = re.search(r"ownedPorts = \[(.*?)\n  \];", text, re.S)
+    ports = re.search(r"ownedPorts = \[(.*?)\n  \]", text, re.S)
     assert services and ports, "network-firewall.nix no longer declares ownedServices/ownedPorts"
     owned: set[tuple[str, str]] = set()
     for name in re.findall(r'"([a-z0-9-]+)"', services.group(1)):

@@ -45,6 +45,9 @@ func (s *Schema) CompileAvailable(document map[string]any, platform Platform, to
 		if err == nil {
 			err = requireNetworks(location, service, platform)
 		}
+		if err == nil {
+			err = requirePorts(location, service, effective["networkProfiles"].(object), platform.Ports)
+		}
 		if signIn := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)[id]; err == nil && signIn.Isolated && !appmodel.NamedHost(signIn.Host) {
 			err = policyError("sign-in-network", location+".identity", "a container with a network of its own reaches Authentik only by name: set nas.identity.publicHost to a name instead of an address")
 		}

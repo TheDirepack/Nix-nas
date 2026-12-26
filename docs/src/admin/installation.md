@@ -142,7 +142,7 @@ These steps replace steps 1 and 2 for another partition layout, a system disk th
 
 2. Confirm the network works (`ping -c1 nixos.org`). On a wired LAN it normally works through DHCP; for Wi-Fi follow the NixOS installer manual.
 
-3. Enable flakes for this shell and put the source somewhere under `/root`. The release archive contains a single top-level directory, `nixos-nas-<version>/`, so extract it and move that directory into place rather than extracting into `/root/nixos-nas` directly:
+3. Enable flakes for this shell and put the source somewhere under `/root`. The release archive contains a single top-level directory, `nixos-nas-<version>-source-only-unverified/`, so extract it and move that directory into place rather than extracting into `/root/nixos-nas` directly:
 
    ```console
    export NIX_CONFIG="experimental-features = nix-command flakes"

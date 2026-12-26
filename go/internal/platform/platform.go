@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
-	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
@@ -97,10 +96,8 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 
 func LoadBase(path string) (Inventory, error) {
 	var raw struct {
-		SchemaVersion int                             `json:"schemaVersion"`
-		Capabilities  map[string]*bool                `json:"capabilities"`
-		Networks      map[string]firewallrule.Network `json:"networks"`
-		PublicHost    string                          `json:"publicHost"`
+		Inventory
+		Capabilities map[string]*bool `json:"capabilities"`
 	}
 	if err := statefile.ReadDescriptor(path, &raw); err != nil {
 		return Inventory{}, err
@@ -108,7 +105,8 @@ func LoadBase(path string) (Inventory, error) {
 	if raw.SchemaVersion != 1 || raw.Capabilities == nil {
 		return Inventory{}, errors.New("base platform inventory must be a schemaVersion 1 object with capabilities")
 	}
-	base := Inventory{SchemaVersion: 1, Capabilities: make(map[string]bool), Networks: raw.Networks, PublicHost: raw.PublicHost}
+	base := raw.Inventory
+	base.Capabilities = make(map[string]bool)
 	for key, value := range raw.Capabilities {
 		if value == nil {
 			return Inventory{}, errors.New("base platform inventory capabilities must be boolean")

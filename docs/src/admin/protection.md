@@ -44,7 +44,7 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 | Optional KeePassXC key file | `nas.secrets.keepassKeyFile` | With the password | In KeePassXC, then replace the file | Never | From its own copy; the backup has one too |
 | Administrator password in Authentik | Authentik (hash) | Browser sign-in, Cockpit | In Authentik | Disable the account | Another `nas_admin`, or the Authentik database |
 | Administrator password in Linux | `/etc/shadow` (hash) | Console, `sudo` | `passwd` | With the account | From the recovery login |
-| Recovery login | `/var/lib/nas/recovery-password-hash` or your SSH key in the configuration | Console or SSH when Authentik is down | Replace the file or the key, then rebuild | Remove it from the configuration | From the backup or your key |
+| Recovery login | `/var/lib/nas/recovery-password-hash` or your SSH key in the configuration | Console or SSH when Authentik is down | Change the password with `passwd` as that user; the file only sets it when the account is created. Replace the key in the configuration, then rebuild | Remove it from the configuration | From the backup or your key |
 
 ### Credentials of the first start
 

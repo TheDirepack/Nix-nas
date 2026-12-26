@@ -11,10 +11,6 @@ import unittest
 from repo_test_utils import text
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RuntimeSelectRelinkTests(unittest.TestCase):
     """The boot-side selector must not delete pre-existing service data."""
 
@@ -189,3 +185,7 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "run/api-token").resolve(), authentik / "api-token")
             self.assertFalse((root / "run/outpost-token").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

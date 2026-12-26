@@ -400,6 +400,34 @@ func requireNetworks(location string, service object, platform Platform) error {
 	return nil
 }
 
+// requirePorts keeps an enabled application off the ports that the configuration
+// of the appliance gives to its own services.
+func requirePorts(location string, service, profiles object, ports []Port) error {
+	if service["enabled"] == false {
+		return nil
+	}
+	mode := servicePolicy(service, profiles)["mode"]
+	for _, id := range slices.Sorted(maps.Keys(service["listeners"].(object))) {
+		listener := service["listeners"].(object)[id].(object)
+		exposure := listener["exposure"].(object)
+		protocol, _ := listener["protocol"].(string)
+		wanted := []workloadrule.PortClaim{{Protocol: protocol, First: portNumber(exposure["start"]), Last: portNumber(exposure["end"])}}
+		if exposure["port"] != nil {
+			wanted[0].First, wanted[0].Last = portNumber(exposure["port"]), portNumber(exposure["port"])
+		}
+		// On the network of the NAS, targetPort is another port of the NAS.
+		if target := portNumber(listener["targetPort"]); target != 0 && mode != "isolated" {
+			wanted = append(wanted, workloadrule.PortClaim{Protocol: protocol, First: target, Last: target})
+		}
+		for _, port := range ports {
+			if workloadrule.Overlap(wanted, workloadrule.PortClaim{Protocol: port.Protocol, First: port.Port, Last: port.Port}) >= 0 {
+				return policyError("listener-reserved", location+".listeners."+id, fmt.Sprintf("%s of the NAS uses port %d/%s", port.Service, port.Port, port.Protocol))
+			}
+		}
+	}
+	return nil
+}
+
 func validateSemantics(document object, platform map[string]bool) error {
 	resources, credentials := document["storageResources"].(object), document["credentials"].(object)
 	if err := validateResources(resources, credentials); err != nil {
