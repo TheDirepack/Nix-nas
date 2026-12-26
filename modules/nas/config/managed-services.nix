@@ -223,6 +223,9 @@ in
     systemd.services.nas-application-updates = {
       description = "Look for newer images of the applications and install the automatic ones";
       onFailure = nasInternal.failureAlert;
+      # A lock stops the applications too. The apply after the unlock starts them
+      # with the data that the desired state names.
+      partOf = [ "nas-protected-services.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" "nas-managed-services-reconcile.service" ];
       unitConfig.ConditionPathExists = [
@@ -232,6 +235,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasInternal.nasManagedServicesControl}/bin/nas-managed-services-control check-updates --automatic";
+        SuccessExitStatus = [ "SIGTERM" ];
         UMask = "0077";
       };
     };
