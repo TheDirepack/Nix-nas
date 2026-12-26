@@ -123,7 +123,7 @@ def main() -> int:
             running = {pool.submit(run_file, path, args.timeout, env, args.quiet): path.name for path in files}
             for future in concurrent.futures.as_completed(running):
                 name, (title, output) = running[future], future.result()
-                print(f"FAIL {name}: {title}" if title else f"PASS {name}: {output}")
+                print(f"FAIL {name}: {title}" if title else f"PASS {name}: {output}", flush=True)
                 if title:
                     failures[name] = (title, output)
     for name, (title, output) in sorted(failures.items()):

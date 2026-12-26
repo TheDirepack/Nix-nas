@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ type nas struct {
 	now    time.Time
 	claims string
 	status int
+	mu     sync.Mutex // The overview runs its commands at the same time.
 	ran    []string
 	inputs []string
 	audit  string
@@ -99,7 +101,9 @@ func (n *nas) set(change func(*agents.Agent)) {
 
 func (n *nas) run(argv []string, options nascommon.RunOptions) (nascommon.CommandResult, error) {
 	command := strings.Join(argv, " ")
+	n.mu.Lock()
 	n.ran, n.inputs = append(n.ran, command), append(n.inputs, options.Input)
+	n.mu.Unlock()
 	answer := `{"ok":true}`
 	switch {
 	case command == "nas-managed-services-control document":

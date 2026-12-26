@@ -57,7 +57,7 @@ class GoToolingTests(unittest.TestCase):
     def test_panicking_path_constructors_take_only_valid_literals(self) -> None:
         # A Must constructor stops the program on bad input, so input must never reach one.
         valid = {
-            "Abs": r"/|(?:/[\w@+-][\w.@+-]*)+",
+            "Abs": r"/|(?:/(?!\.{1,2}(?:/|\Z))[\w.@+-]+)+",
             "Name": r"[\w@+-][\w.@+-]*",
             "Unit": r"[\w@-][\w.@-]*\.(?:service|socket|target|timer|path|mount)",
             "Account": r"[a-z_][a-z0-9_-]{0,31}",
@@ -100,7 +100,7 @@ class GoToolingTests(unittest.TestCase):
         self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
         self.assertNotIn("main.workerPath", accounts)
         self.assertNotIn("nas-cockpit-api-worker", accounts)
-        self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
+        self.assertIn("program = nasCockpitApiScript;", accounts)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
@@ -265,6 +265,7 @@ class GoToolingTests(unittest.TestCase):
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
             "internal/statefile": {"cleanup.go"},
+            "internal/hardening": {"peer.go", "process.go"},
             "internal/healthrule": {"credential.go", "healthrule.go", "unit.go"},
             "internal/cockpitapi": {"auth.go", "ids.go", "surrogates.go"},
         }
