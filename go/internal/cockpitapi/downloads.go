@@ -1,12 +1,11 @@
 package cockpitapi
 
 import (
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
@@ -37,13 +36,11 @@ func (a *App) CACertificate() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(raw)
-	if block == nil {
+	const begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
+	_, rest, begun := strings.Cut(string(raw), begin)
+	certificate, _, ended := strings.Cut(rest, end)
+	if !begun || !ended {
 		return nil, errors.New("the CA file of Caddy holds no certificate")
 	}
-	certificate, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, errors.New("the CA file of Caddy holds no certificate")
-	}
-	return download("nas-ca.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})), nil
+	return download("nas-ca.crt", []byte(begin+certificate+end+"\n")), nil
 }
