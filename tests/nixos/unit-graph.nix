@@ -156,9 +156,11 @@ let
     # It unlocks the NAS.
     nas-unlock-api = true;
     # They only test whether the NAS is unlocked.
-    nas-caddy-select-applications = true;
     nas-managed-services-dirty = true;
     nas-managed-services-source-dirty = true;
+    # It holds the lock of the desired state on the pool only while Caddy loads
+    # its configuration. The lock of the pool tries again until it can unmount.
+    nas-caddy-select-applications = true;
     # It has ended long before, and no process of it remains.
     nas-managed-services-seed = true;
   };
