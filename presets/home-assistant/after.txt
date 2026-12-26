@@ -1,0 +1,5 @@
+Open Home Assistant now and create the first account. Until then, anyone in
+your network can do that and becomes the owner of Home Assistant.
+
+Home Assistant has accounts of its own; create one for each person there. It
+runs on the network of the NAS, so that it finds the devices in your home.

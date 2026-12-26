@@ -10,6 +10,7 @@ A preset is a description of an application that works as it is. `nas-install-pr
 |---|---|
 | `service.yaml` | The V2 document with one service, whose ID is the name of the directory, and its storage |
 | `compose.yaml` | The containers, for an application with more than one |
+| `files/<resource>/` | The first files of a storage resource. They are copied only while it is empty. |
 | `after.txt` | What the user must do next, if anything |
 
 ## Write one
@@ -17,6 +18,7 @@ A preset is a description of an application that works as it is. `nas-install-pr
 1. Start from the official installation of the application, at a released version. Try the containers with `podman run --read-only --cap-drop all --security-opt no-new-privileges` first; that is close to what V2 does. Add `own-files` and `switch-user` to `sandbox.addCapabilities` only if the log says that they are missing.
 2. Name each image with its registry, its version and its digest.
 3. Put everything that must survive into storage below `/tank/apps/<app>`. Data that belongs to a backup gets `stateClass: authoritative`, a dataset `tank/nas/apps/<app>/<name>` and `consistency: zfs-snapshot`. Downloads and other files that come back by themselves get `stateClass: cache` and no dataset. Use no named volume, because such an application cannot be updated.
+   An application that reads the shares gets a folder below `/tank/shares`, with `access: read`. A new folder there gets the owner and the mode of its parent.
 4. Add a `readiness` check that fails when the database does not work. It also decides whether an update succeeded.
 5. Choose the sign-in ([ADR-0008](adr-0008-application-sign-in.md)):
    - an application that only a browser uses: `auth: {mode: identity}` on a path;

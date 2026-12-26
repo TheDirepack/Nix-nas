@@ -1,0 +1,32 @@
+# Preset home-assistant. This copy is yours: a newer preset never changes it.
+schemaVersion: 3
+storageResources:
+  home-assistant-config:
+    path: /tank/apps/home-assistant/config
+    dataset: tank/nas/apps/home-assistant/config
+    stateClass: authoritative
+    capabilities: [read, write]
+    backup: {enabled: true, consistency: zfs-snapshot}
+services:
+  home-assistant:
+    name: Home Assistant
+    description: Home automation
+    workload: {kind: daemon}
+    runtime:
+      type: oci
+      image: ghcr.io/home-assistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae
+    # It finds devices by the messages that they send to the whole network, and
+    # those do not reach a container with a network of its own.
+    network: {mode: host}
+    storage:
+      - {resource: home-assistant-config, mountPath: /config, access: write}
+    readiness:
+      timeoutSeconds: 150
+      probes: [{type: http, url: "http://127.0.0.1:8123/manifest.json"}]
+    routes:
+      web:
+        target: {type: http, port: 8123}
+        exposure: {type: hostname, hostnames: [home-assistant.local]}
+        # The apps cannot pass a sign-in in front of the page.
+        auth: {mode: upstream}
+        portal: {visible: true, title: Home Assistant, category: Home, icon: home}

@@ -105,6 +105,22 @@ esac""",
         self.assertIn("+    restart: always", difference)
         self.assertNotIn(secret, difference)
 
+    def test_first_files_and_shared_folders(self):
+        self.install("home-assistant")
+        config = self.pool / "apps/home-assistant/config"
+        self.assertIn("trusted_proxies: [127.0.0.1]", (config / "configuration.yaml").read_text())
+        (self.files / "home-assistant.yaml").unlink()
+        (config / "configuration.yaml").write_text("mine")
+        self.install("home-assistant")
+        self.assertEqual((config / "configuration.yaml").read_text(), "mine")
+
+        shares = self.pool / "shares"
+        shares.mkdir()
+        shares.chmod(0o2770)
+        self.install("jellyfin")
+        self.assertEqual((shares / "media").stat().st_mode & 0o7777, 0o2770)
+        self.assertEqual((self.pool / "apps/jellyfin/cache").stat().st_mode & 0o777, 0o755)
+
     def test_a_new_dataset_hides_no_files(self):
         (self.pool / "apps").mkdir()
         (self.pool / "apps/mine").touch()

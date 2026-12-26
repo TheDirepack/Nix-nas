@@ -1,0 +1,14 @@
+# The integrations that Home Assistant enables by itself. Do not remove this.
+default_config:
+
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+# Caddy of the NAS passes the browser on.
+http:
+  use_x_forwarded_for: true
+  trusted_proxies: [127.0.0.1]

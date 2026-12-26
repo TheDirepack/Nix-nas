@@ -47,6 +47,12 @@ remove_preset() {
   rm -rf -- "/var/lib/nas-control/apps/$app"
 }
 
+# through Caddy, as a browser in the LAN: app_curl NAME ARGUMENT...
+app_curl() {
+  curl --silent --show-error --max-time 60 --cacert /run/nas-caddy-ca/ca-bundle.crt \
+    --resolve "$1.local:443:127.0.0.1" "${@:2}"
+}
+
 name=${public_host%%:*}
 [[ "$name" == *.local ]] || fail "this test needs a NAS with a name in .local"
 
@@ -54,13 +60,10 @@ install_preset immich
 announced() { [[ "$(avahi-resolve --name -4 immich.local 2>/dev/null)" == immich.local* ]]; }
 wait_until "the name of the application is not announced in the network" announced
 
-immich() {
-  curl --silent --show-error --max-time 60 --cacert /run/nas-caddy-ca/ca-bundle.crt \
-    --resolve immich.local:443:127.0.0.1 "$@"
-}
+immich() { app_curl immich "$@"; }
 api=https://immich.local/api json='Content-Type: application/json'
-served() { immich --fail "$api/server/ping" >/dev/null 2>&1; }
-wait_until "Caddy does not serve Immich under its name" served
+immich_served() { immich --fail "$api/server/ping" >/dev/null 2>&1; }
+wait_until "Caddy does not serve Immich under its name" immich_served
 immich --fail "$api/server/features" | jq -e '.oauth and .smartSearch' >/dev/null || fail "Immich did not take the settings of the NAS"
 
 # Immich reads the provider in Authentik to answer this.
@@ -100,3 +103,28 @@ wait_until "Immich makes no thumbnail of an uploaded photo" thumbnail
 remove_preset immich
 gone() { ! announced; }
 wait_until "the name of a removed application is still announced" gone
+
+install -d -m 2770 -o copyparty -g copyparty /tank/shares/media/Films
+install -m 0660 -o copyparty -g copyparty "$work/photo.png" /tank/shares/media/Films/poster.png
+install_preset jellyfin
+jellyfin_served() { app_curl jellyfin --fail https://jellyfin.local/System/Info/Public 2>/dev/null | jq -e '.StartupWizardCompleted == false' >/dev/null; }
+wait_until "Caddy does not serve Jellyfin under its name" jellyfin_served
+podman exec systemd-nas-v2-jellyfin cat /media/Films/poster.png | cmp - "$work/photo.png" ||
+  fail "Jellyfin cannot read the media of the shares"
+! podman exec systemd-nas-v2-jellyfin sh -c 'touch /media/Films/new || chown 1 /config' 2>/dev/null ||
+  fail "Jellyfin may change the shares, or the owner of files"
+[[ -n "$(find /tank/apps/jellyfin/config -name '*.db')" ]] || fail "Jellyfin has no database"
+remove_preset jellyfin
+[[ -s /tank/shares/media/Films/poster.png ]] || fail "removing Jellyfin removed the media"
+rm -r /tank/shares/media
+
+install_preset home-assistant
+home_served() { app_curl home-assistant --fail https://home-assistant.local/api/onboarding 2>/dev/null | jq -e 'any(.[]; .step == "user" and .done == false)' >/dev/null; }
+# Home Assistant refuses a request of a proxy that it does not trust.
+wait_until "Home Assistant does not accept requests through Caddy" home_served
+app_curl home-assistant --fail https://home-assistant.local/api/onboarding/users --header "$json" --data '{"client_id": "https://home-assistant.local/", "name": "Admin",
+  "username": "admin", "password": "vm-home-password", "language": "en"}' | jq -e .auth_code >/dev/null ||
+  fail "the first account of Home Assistant cannot be created"
+home_stored() { grep -qs admin /tank/apps/home-assistant/config/.storage/auth; }
+wait_until "Home Assistant does not write into its dataset" home_stored
+remove_preset home-assistant
