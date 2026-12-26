@@ -117,7 +117,7 @@ func derive(effective object) {
 	}
 	effective["derived"] = object{
 		"authorization": authorization, "runtime": runtimes, "routes": routes, "backupResources": backup,
-		"readiness": readiness,
+		"readiness": readiness, "signIns": deriveSignIns(effective),
 	}
 }
 

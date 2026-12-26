@@ -1,0 +1,93 @@
+package authentik
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+)
+
+const signInKey = "00112233445566778899aabbccddeeff"
+
+func signInSource(service string) string {
+	source := strings.Replace(blueprintEffectiveSource(), `"authMode": "identity",
+        "requiredCapability": "application.demo.access"`, `"authMode": "upstream", "requiredCapability": null`, 1)
+	return strings.Replace(source, `"routes": [`, `"signIns": {"`+service+`": {"name": "sso-demo", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]}},
+    "routes": [`, 1)
+}
+
+func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	root := filepath.Dir(effective)
+	key, secrets := filepath.Join(root, "key"), filepath.Join(root, "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, effective, signInSource("demo"))
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	for _, want := range []string{
+		`client_id: "sso-demo"`, "client_secret: !Env NAS_SIGN_IN_DEMO\n", `slug: "sso-demo"`, `name: "Demo UI"`,
+		`url: "https://nas.example.test/demo/cb"`, `url: "https://demo.example.test/cb"`,
+		`meta_launch_url: "https://nas.example.test/demo/"`,
+		`capabilities = {"access": "application.demo.access", "admin": "application.demo.admin", }`,
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("the blueprint does not contain %q once", want)
+		}
+	}
+	if strings.Contains(text, "v2-demo-web") || strings.Count(text, "authentik_policies.policybinding") != 2 {
+		t.Error("the sign-in is not the only application of the service")
+	}
+	variables, _ := readBlueprintFile(t, secrets)
+	secret, found := strings.CutPrefix(strings.TrimSpace(variables), "NAS_SIGN_IN_DEMO=")
+	if !found || len(secret) != 64 || strings.Contains(text, secret) {
+		t.Errorf("the importer gets %d characters instead of a secret that only it sees", len(variables))
+	}
+
+	// The application gets the same secret as Authentik.
+	signIn := appmodel.SignIn{Name: "sso-demo", File: filepath.Join(root, "demo.env")}
+	signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret = "ISSUER", "ID", "SECRET"
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
+		t.Fatal(err)
+	}
+	want := "ISSUER=https://nas.example.test/identity/application/o/sso-demo/\nID=sso-demo\nSECRET=" + secret + "\n"
+	if got, _ := readBlueprintFile(t, signIn.File); got != want {
+		t.Error("the application gets other values than Authentik")
+	}
+	if info, err := os.Stat(signIn.File); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file of the application is not private: %v", err)
+	}
+
+	// Without the application, everything of its sign-in goes.
+	if err := Commit(staged, manifest); err != nil {
+		t.Fatal(err)
+	}
+	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = readBlueprintFile(t, blueprint)
+	if strings.Count(text, "state: absent") != 5 || strings.Contains(text, "state: present") {
+		t.Errorf("the sign-in stays behind:\n%s", text)
+	}
+	if left, _ := readBlueprintFile(t, secrets); left != "" {
+		t.Error("the importer still gets a secret")
+	}
+}
+
+func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	key := filepath.Join(filepath.Dir(effective), "key")
+	writeBlueprintSource(t, key, signInKey)
+	writeBlueprintSource(t, effective, strings.Replace(signInSource("demo"), "sso-demo", "sso-other", 1))
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env"); err == nil {
+		t.Error("a service signs its users in as another one")
+	}
+	signIn := appmodel.SignIn{Name: "sso-other", File: filepath.Join(filepath.Dir(key), "demo.env")}
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key), "nas.example.test", "/identity/") == nil {
+		t.Error("a service gets the client of another one")
+	}
+}

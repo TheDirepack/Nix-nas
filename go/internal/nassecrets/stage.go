@@ -32,6 +32,7 @@ pure func inTable(f staged) bool {
 		(f.dir == "power" && f.name == "nut-webgui-server-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "zfs" && f.name == "dataset-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "backup" && f.name == "secrets-key" && f.owner == accRoot && f.group == accRoot) ||
+		(f.dir == "sign-in" && f.name == "key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "vaultwarden" && f.name == "environment" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "cloud-sync" && f.name == "rclone-config" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "remote-access" && (f.name == "tailscale-auth-key" || f.name == "netbird-setup-key") && f.owner == accRoot && f.group == accRoot)
@@ -119,7 +120,7 @@ func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.
 func (v *activation) initStagingDirs(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
-	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync", "remote-access", "backup"}
+	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync", "remote-access", "backup", "sign-in"}
 	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
@@ -456,21 +457,29 @@ func (v *activation) prepareZFS(ctx context.Context) error {
 
 // @ requires ctx != nil
 // @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
-func (v *activation) prepareVaultwarden(ctx context.Context) error {
-	rawClient, err := v.fetch(ctx, keepass.VaultwardenOIDCClientSecret)
+func (v *activation) prepareSignIn(ctx context.Context) error {
+	raw, err := v.fetch(ctx, keepass.ApplicationSignInKey)
 	if err != nil {
 		return err
 	}
+	// @ unfold acc(v.heldMem(), 1/8)
+	key, err := secret.NewAtom(raw, "Key of the application sign-ins", 32, 4096)
+	// @ fold acc(v.heldMem(), 1/8)
+	if err != nil {
+		return formatFail(err)
+	}
+	// @ assert reveal inTable(staged{dir: "sign-in", name: "key", owner: accRoot, group: accRoot})
+	return v.stage("sign-in", "key", key, accRoot, accRoot)
+}
+
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+func (v *activation) prepareVaultwarden(ctx context.Context) error {
 	rawAdmin, err := v.fetch(ctx, keepass.VaultwardenAdmin)
 	if err != nil {
 		return err
 	}
 	// @ unfold acc(v.heldMem(), 1/8)
-	client, err := secret.NewAtom(rawClient, "Vaultwarden OIDC client secret", 8, 4096)
-	if err != nil {
-		// @ fold acc(v.heldMem(), 1/8)
-		return formatFail(err)
-	}
 	admin, err := secret.NewAtom(rawAdmin, "Vaultwarden administrator token", 8, 4096)
 	if err != nil {
 		// @ fold acc(v.heldMem(), 1/8)
@@ -483,7 +492,7 @@ func (v *activation) prepareVaultwarden(ctx context.Context) error {
 	}
 	v.keep(hash)
 	// @ unfold acc(v.heldMem(), 1/8)
-	env := secret.Join(secret.Lit("ADMIN_TOKEN='"), hash, secret.Lit("'\nSSO_CLIENT_SECRET='"), client, secret.Lit("'\n"))
+	env := secret.Join(secret.Lit("ADMIN_TOKEN='"), hash, secret.Lit("'\n"))
 	// @ fold acc(v.heldMem(), 1/8)
 	v.keep(env)
 	// @ assert reveal inTable(staged{dir: "vaultwarden", name: "environment", owner: accRoot, group: accRoot})
@@ -574,6 +583,9 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err := v.prepareBackup(ctx); err != nil {
 			return err
 		}
+	}
+	if err := v.prepareSignIn(ctx); err != nil {
+		return err
 	}
 	if f.Vaultwarden {
 		if err := v.prepareVaultwarden(ctx); err != nil {

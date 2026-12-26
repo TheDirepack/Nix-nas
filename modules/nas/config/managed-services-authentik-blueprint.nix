@@ -14,6 +14,7 @@ let
   nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json";
   convergenceStatus = "/var/lib/nas-control/authentik-v2-convergence.json";
   stagedBlueprint = "/run/nas-control/authentik-v2-blueprint.next.yaml";
+  importSecrets = "/run/nas-control/authentik-v2-import.env";
   authentikEnvironment = nasInternal.authentikRuntimeEnvironmentFile;
   populateNativeBlueprints = pkgs.writeShellScript "nas-authentik-blueprints-populate" ''
     set -euo pipefail
@@ -56,7 +57,14 @@ let
         --blueprint ${lib.escapeShellArg stagedBlueprint} \
         --manifest ${lib.escapeShellArg objectManifest} \
         --next-manifest ${lib.escapeShellArg nextManifest} \
-        --public-host ${lib.escapeShellArg cfg.identity.publicHost}
+        --public-host ${lib.escapeShellArg cfg.identity.publicHost} \
+        --secrets ${lib.escapeShellArg importSecrets}
+      # Only the importer gets the client secrets that the blueprint names.
+      set -a
+      # shellcheck source=/dev/null
+      . ${lib.escapeShellArg importSecrets}
+      set +a
+      ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg importSecrets}
       require_step publish ${pkgs.util-linux}/bin/runuser --user authentik -- \
         ${v2Go} authentik-blueprint publish \
         --source ${lib.escapeShellArg stagedBlueprint} \

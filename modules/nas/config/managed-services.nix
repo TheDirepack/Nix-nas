@@ -159,6 +159,7 @@ in
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
         NAS_V2_LAN_HOST = nasInternal.siteHost;
+        NAS_V2_PUBLIC_HOST = cfg.identity.publicHost;
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
         # Generated units name this path. With a store path in them, every release
@@ -195,6 +196,7 @@ in
           "/var/lib/nas-control"
           "/run/nas-control"
           "/run/systemd/system"
+          "${nasInternal.secretRoot}/sign-in"
           quadletRuntimePath
         ] ++ lib.optional firewalldEnabled "/var/lib/nas-firewall";
       };

@@ -90,15 +90,19 @@ let
         (capability "access" "Use Vaultwarden")
         (capability "admin" "Access Vaultwarden administration")
       ];
+      identity = {
+        sso = "oidc";
+        callbackPaths = [ "/vault/identity/connect/oidc-signin" ];
+        environment = { issuer = "SSO_AUTHORITY"; clientId = "SSO_CLIENT_ID"; clientSecret = "SSO_CLIENT_SECRET"; };
+      };
       # Vaultwarden limits and logs sign-in attempts by this address.
       routes = lib.mapAttrs (_: route: route // {
         proxy.requestHeaders.X-Real-IP = "{http.request.remote.host}";
       }) {
         admin = (pathRoute [ "/vault/admin" ] (httpTarget vaultwardenPort) (identity "admin")) // { portal.visible = false; };
-        # The Bitwarden apps and extensions cannot complete a browser sign-in in
-        # front of the server. Vaultwarden authenticates these paths itself.
-        clients = (pathRoute [ "/vault/api" "/vault/attachments" "/vault/identity" "/vault/icons" "/vault/notifications" ] (httpTarget vaultwardenPort) { mode = "upstream"; }) // { portal.visible = false; };
-        web = (pathRoute [ "/vault" ] (httpTarget vaultwardenPort) (identity "access")) // {
+        # Vaultwarden signs its users in with Authentik itself. A sign-in in front
+        # of it would stop the Bitwarden apps and extensions.
+        web = (pathRoute [ "/vault" ] (httpTarget vaultwardenPort) { mode = "upstream"; }) // {
           portal = portal "Vaultwarden" "Home" "lock" 30;
         };
       };

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
@@ -66,7 +67,8 @@ func validateBlueprintObjects(groups, applications []string) error {
 	}
 	seenApplications := make(map[string]bool)
 	for _, app := range applications {
-		if !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
+		_, signIn := routerule.SignInOwner(app)
+		if !signIn && !nativerule.OwnsBlueprintApplication(app) || seenApplications[app] {
 			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
 		seenApplications[app] = true
@@ -100,6 +102,7 @@ type State struct {
 	Derived struct {
 		Authorization map[string]struct{ Capabilities map[string]string }
 		Routes        []*stateRoute
+		SignIns       map[string]appmodel.SignIn
 	}
 }
 
@@ -117,6 +120,8 @@ type stateRoute struct {
 
 type application struct {
 	name, launch, capability string
+	// signIn is the service whose users sign in through this application.
+	signIn string
 }
 
 func quotedBlueprint(value string) (string, error) {
@@ -171,14 +176,21 @@ func blueprintObjects(effective State, publicHost string) (map[string]string, ma
 			return nil, nil, errors.New("compiled routes must contain objects")
 		}
 		service := effective.Services[route.Service]
-		if route.AuthMode != "identity" || !service.Enabled || !route.Portal.Visible {
+		if !service.Enabled || !route.Portal.Visible {
 			continue
 		}
-		if route.Service == "" || route.Route == "" || groups[route.RequiredCapability] != route.Service {
+		// An application that signs its users in itself has its sign-in as the
+		// tile of its first visible route without the sign-in of the NAS.
+		signIn, slug := "", "v2-"+route.Service+"-"+route.Route
+		if route.AuthMode != "identity" {
+			name := effective.Derived.SignIns[route.Service].Name
+			if _, found := applications[name]; name == "" || found {
+				continue
+			}
+			signIn, slug = route.Service, name
+		} else if route.Service == "" || route.Route == "" || groups[route.RequiredCapability] != route.Service {
 			return nil, nil, errors.New("compiled identity route has an invalid service capability")
-		}
-		slug := "v2-" + route.Service + "-" + route.Route
-		if !nativerule.OwnsBlueprintApplication(slug) {
+		} else if !nativerule.OwnsBlueprintApplication(slug) {
 			return nil, nil, errors.New("generated Authentik application slug is unsafe")
 		}
 		if _, found := applications[slug]; found {
@@ -210,7 +222,16 @@ func blueprintObjects(effective State, publicHost string) (map[string]string, ma
 		if title == "" {
 			title = "NAS " + route.Service + " (" + route.Route + ")"
 		}
-		applications[slug] = application{name: title, launch: full, capability: route.RequiredCapability}
+		applications[slug] = application{name: title, launch: full, capability: route.RequiredCapability, signIn: signIn}
+	}
+	for service, signIn := range effective.Derived.SignIns {
+		app, visible := applications[signIn.Name]
+		if !visible {
+			// Authentik shows no tile for this address.
+			app = application{name: service + " sign-in", launch: "blank://blank", signIn: service}
+		}
+		app.capability = effective.Derived.Authorization[service].Capabilities["access"]
+		applications[signIn.Name] = app
 	}
 	return groups, applications, nil
 }
@@ -258,6 +279,9 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
         nasManagedService: %s
 `, group, name)
 	}
+	if len(effective.Derived.SignIns) != 0 {
+		rendered.WriteString(signInEmail)
+	}
 	for _, slug := range manifest.Applications {
 		app := applications[slug]
 		title, err := quotedBlueprint(app.name)
@@ -268,7 +292,13 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 		if err != nil {
 			return nil, Manifest{}, err
 		}
-		fmt.Fprintf(&rendered, `  - model: authentik_core.application
+		if app.signIn != "" {
+			capabilities := effective.Derived.Authorization[app.signIn].Capabilities
+			if err := renderSignIn(&rendered, app.signIn, publicHost, effective.Derived.SignIns[app.signIn], capabilities, title, launch); err != nil {
+				return nil, Manifest{}, err
+			}
+		} else {
+			fmt.Fprintf(&rendered, `  - model: authentik_core.application
     state: present
     identifiers:
       slug: %q
@@ -277,6 +307,7 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
       meta_launch_url: %s
       provider: null
 `, slug, title, launch)
+		}
 		for index, group := range []string{fmt.Sprintf("%q", app.capability), admin} {
 			fmt.Fprintf(&rendered, `  - model: authentik_policies.policybinding
     state: present
@@ -291,7 +322,12 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 		}
 	}
 	for _, slug := range previous.Applications {
-		if _, present := applications[slug]; !present {
+		if _, present := applications[slug]; present {
+			continue
+		}
+		if _, signIn := routerule.SignInOwner(slug); signIn {
+			retireSignIn(&rendered, slug)
+		} else {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.application\n    state: absent\n    identifiers:\n      slug: %q\n", slug)
 		}
 	}
@@ -303,7 +339,9 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	return rendered.Bytes(), manifest, nil
 }
 
-func Generate(effectivePath, blueprint, manifestPath, next, host string) error {
+// Generate writes the blueprint, and for its importer the file secrets with the
+// variables that the blueprint names.
+func Generate(effectivePath, blueprint, manifestPath, next, host, signInKey, secrets string) error {
 	var effective State
 	if err := statefile.ReadDescriptor(effectivePath, &effective); err != nil {
 		var field *json.UnmarshalTypeError
@@ -342,6 +380,13 @@ func Generate(effectivePath, blueprint, manifestPath, next, host string) error {
 		SchemaVersion: 1,
 		Groups:        unionBlueprintObjects(recovered.Groups, manifest.Groups),
 		Applications:  unionBlueprintObjects(recovered.Applications, manifest.Applications),
+	}
+	variables, err := signInSecrets(effective.Derived.SignIns, signInKey)
+	if err != nil {
+		return err
+	}
+	if err := statefile.WritePrivate(secrets, []byte(variables)); err != nil {
+		return err
 	}
 	if err := statefile.WriteJSON(next, manifest, 0o640); err != nil {
 		return err

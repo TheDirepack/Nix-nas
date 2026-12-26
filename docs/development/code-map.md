@@ -19,7 +19,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Cloud sync | `config/cloud-sync.nix` |
 | Page with previous versions | `config/old-versions.nix` |
 | Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
-| Vaultwarden sign-in | `config/vaultwarden-identity.nix` |
+| Sign-in of an application that supports OIDC | `appspec/identity.go`, `authentik/signin.go` |
 | Packages of the commands | `internal/*-tools.nix` |
 
 `caddy-select.nix` chooses what Caddy serves: the first-start pages before setup; Authentik sign-in and `/unlock/` while the secrets are locked, or a static notice when Authentik is down; and the managed configuration after activation.

@@ -45,6 +45,9 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("state")), 0o700, accRoot); err != nil {
 		return err
 	}
+	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("sign-in")), 0o700, accRoot); err != nil {
+		return err
+	}
 	if f.Vaultwarden {
 		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("vaultwarden")), 0o700, accRoot); err != nil {
 			return err

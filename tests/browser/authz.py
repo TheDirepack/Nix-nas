@@ -1057,6 +1057,68 @@ def run_account(
         close_browser(driver)
 
 
+def verify_vault_sign_in(origin: str, username: str, password: str, allowed: bool) -> None:
+    """Vaultwarden has no sign-in in front of it. Authentik decides who may use its own."""
+    connector = "/vault/sso-connector.html"
+    query = urllib.parse.urlencode(
+        {
+            "client_id": "web",
+            "redirect_uri": f"{origin}{connector}",
+            # With this state the page keeps its address and does not open the vault.
+            "state": "test:clientId=browser",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+        }
+    )
+    driver = browser()
+    try:
+        login(driver, origin, username, password)
+        driver.get(f"{origin}/vault/identity/connect/authorize?{query}")
+        deadline = time.monotonic() + (60 if allowed else 10)
+        returned = False
+        while not returned and time.monotonic() < deadline:
+            address = urllib.parse.urlsplit(driver.current_url)
+            returned = address.path == connector and "code=" in address.query
+            time.sleep(0.5)
+        if returned != allowed:
+            raise RuntimeError(f"Vaultwarden sign-in of {username}: returned={returned}, page {address.path}")
+        if not allowed:
+            return
+        # Vaultwarden redeems the code with its client secret. The verifier
+        # belongs to the challenge above (RFC 7636, appendix B).
+        form = urllib.parse.urlencode(
+            {
+                "grant_type": "authorization_code",
+                "client_id": "web",
+                "scope": "api offline_access",
+                "code": urllib.parse.parse_qs(address.query)["code"][0],
+                "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                "device_identifier": "5f0c1d5e-6a53-4c35-9f0e-2d1f6a7b8c9d",
+                "device_name": "browser-test",
+                "device_type": "9",
+            }
+        )
+        driver.set_script_timeout(60)
+        answer = driver.execute_async_script(
+            """
+            const done = arguments[1];
+            fetch('/vault/identity/connect/token', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: arguments[0],
+            }).then(async response => {
+              const body = await response.json();
+              done({signedIn: Boolean(body.access_token), status: response.status, message: body.message});
+            }).catch(error => done({signedIn: false, message: String(error)}));
+            """,
+            form,
+        )
+        if not answer["signedIn"]:
+            raise RuntimeError(f"Vaultwarden did not sign in {username}: {answer}")
+    finally:
+        close_browser(driver)
+
+
 def read_secret(path: str) -> str:
     flags = os.O_RDONLY | os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
@@ -1124,7 +1186,6 @@ def capability_routes() -> dict[str, str]:
     return {
         "files": "/shares/",
         "webdav": "/shares/dav/",
-        "vault": "/vault/",
         "syncthing": "/settings/syncthing",
     }
 
@@ -1259,7 +1320,6 @@ def main() -> int:
     routes = capability_routes()
     common_allowed = [
         RouteExpectation(routes["files"], True),
-        RouteExpectation(routes["vault"], True),
     ]
     operator_expectations = common_allowed + [
         RouteExpectation(routes["webdav"], True),
@@ -1310,6 +1370,8 @@ def main() -> int:
         ],
         False,
     )
+    verify_vault_sign_in(args.origin, "alice", alice_password, True)
+    verify_vault_sign_in(args.origin, "baseline", baseline_password, False)
     denied_expectations = [RouteExpectation(path, False) for path in routes.values()] + [
         RouteExpectation("/syncthing/", False),
         RouteExpectation("/cockpit/", False),

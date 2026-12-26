@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/guard"
@@ -289,7 +290,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	command := args[0]
 	flags := flag.NewFlagSet("nas-v2 authentik-blueprint "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var effective, blueprint, manifest, next, host, source string
+	var effective, blueprint, manifest, next, host, source, signInKey, secrets string
 	var statusPath, phase string
 	var exitCode int
 	var observation authentik.Convergence
@@ -299,6 +300,8 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 			flags.StringVar(&effective, "effective", "", "compiled effective state")
 			flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
 			flags.StringVar(&host, "public-host", "", "appliance hostname")
+			flags.StringVar(&signInKey, "sign-in-key", filepath.Join(appmodel.SignInDirectory, "key"), "key of the application sign-ins")
+			flags.StringVar(&secrets, "secrets", "", "private output with the variables of the blueprint")
 		}
 		flags.StringVar(&manifest, "manifest", "", "applied object manifest")
 		flags.StringVar(&next, "next-manifest", "", "staged object manifest")
@@ -322,7 +325,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	missing := command == "generate" && (effective == "" || blueprint == "" || host == "") ||
+	missing := command == "generate" && (effective == "" || blueprint == "" || host == "" || secrets == "") ||
 		(command == "generate" || command == "commit") && (manifest == "" || next == "" || manifest == next) ||
 		command == "publish" && (source == "" || blueprint == "") ||
 		command == "record-convergence" && (statusPath == "" || exitCode < 0 || exitCode > 255)
@@ -333,7 +336,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch command {
 	case "generate":
-		err = authentik.Generate(effective, blueprint, manifest, next, host)
+		err = authentik.Generate(effective, blueprint, manifest, next, host, signInKey, secrets)
 	case "commit":
 		err = authentik.Commit(next, manifest)
 	case "publish":

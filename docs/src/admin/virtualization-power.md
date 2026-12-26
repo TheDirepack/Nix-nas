@@ -22,9 +22,9 @@ NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown p
 
 ## Vaultwarden
 
-Vaultwarden owns per-user vault data and clients; Authentik provides OIDC. The admin route requires administrator MFA. Revoking NAS proxy access does not necessarily revoke an already-issued application session, so session revocation must also be performed in Authentik/Vaultwarden when required.
+Vaultwarden owns per-user vault data and clients; Authentik provides OIDC. The admin route requires administrator MFA. The web vault and the Bitwarden apps talk to Vaultwarden directly, without a sign-in of the NAS in front; only `/vault/admin` has one.
 
-The Bitwarden apps talk to Vaultwarden directly, without the sign-in of the NAS in front. To cut off a person, disable the account in Authentik and also select **Disable** for the user in `/vault/admin`. Removing `application.vaultwarden.access` alone only closes the web page.
+To cut off a person, disable the account in Authentik and also select **Disable** for the user in `/vault/admin`. Without `application.vaultwarden.access` a person cannot sign in again, but a browser or an app that is signed in already can stay so.
 
 ## TFTP
 

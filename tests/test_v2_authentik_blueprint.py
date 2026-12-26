@@ -51,6 +51,7 @@ imports=0
 fixture_v2() {{
   if [[ "$2" == record-convergence ]]; then printf '%s\\n' "$*" >> {shlex.quote(str(records))}; fi
   if [[ "$2" == generate && {mode} == generate_failure ]]; then return 19; fi
+  if [[ "$2" == generate ]]; then touch {shlex.quote(str(root / "unused"))}; fi
 }}
 fixture_runuser() {{
   if [[ "$*" != *--preserve-environment* ]]; then return 0; fi
@@ -102,6 +103,7 @@ def generate(
         manifest=manifest_path,
         next_manifest=next_manifest_path,
         public_host=public_host,
+        secrets=next_manifest_path.with_name("import.env"),
     )
 
 

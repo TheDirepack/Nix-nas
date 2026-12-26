@@ -21,6 +21,14 @@ The seed also declares an administrator capability group for each application, s
 
 Use [Accounts and access](accounts.md) for the guarded NAS account CLI and [Account and permission model](../permissions.md) for the full authorization model.
 
+## Applications that sign users in themselves
+
+Some applications, such as Vaultwarden, use Authentik for their own sign-in. The NAS sets this up; [Managed applications](applications.md#let-an-application-use-the-accounts-of-the-nas) shows how to do it for your own. In Authentik such an application has an entry and a provider with the name `sso-<service>`. Do not edit them: the next change of an application writes them again.
+
+Such an application identifies a person by the email address, and the NAS reports that address as verified. Leave **Allow users to change email** off in the system settings of Authentik. Otherwise a user could enter the address of somebody else and get into that person's account in the application.
+
+If you take the access group away from a person, Authentik refuses the next sign-in. A session that is already open in the application ends when the application says so.
+
 ## Managed Services blueprint status
 
 Run `sudo nas-managed-services-control status` and inspect `authentikProjection`.

@@ -11,7 +11,7 @@ An ordinary account receives **no NAS application capability merely by belonging
 | `application.copyparty.files` | CopyParty file UI and file-scoped access |
 | `application.copyparty.webdav` | CopyParty WebDAV route |
 | `application.syncthing.access` | Own Syncthing-device settings and managed personal sync |
-| `application.vaultwarden.access` | Vaultwarden web and OIDC access |
+| `application.vaultwarden.access` | Sign-in to Vaultwarden, in the browser and in the Bitwarden apps |
 
 These four are the ordinary-user access groups of the default V2 seed and are not the whole capability set; the Syncthing and Vaultwarden groups exist only while `nas.syncthing.enable` and `nas.vaultwarden.enable` are enabled. The seed also declares an administrator capability group per application (below), and any service or capability added to the desired state declares its own `application.<service>.<capability>` names. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules, and `nas_disabled` marks an account that `nas-setup account disable` deactivated. Do not assign it by hand: only the inactive state in Authentik ends access.
 
