@@ -3,6 +3,7 @@ package identity
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -352,6 +353,40 @@ func TestBootstrapIdentityKeepsPermanentFailuresBounded(t *testing.T) {
 	if attempts != bootstrapAttempts || len(record.durations) != bootstrapAttempts-1 { // one Groups call per failed attempt
 		t.Fatalf("attempts=%d sleeps=%d", attempts, len(record.durations))
 	}
+}
+
+// tokenlessAK refuses the token until its worker has created it.
+type tokenlessAK struct {
+	*fakeAK
+	refusals int
+}
+
+func (a *tokenlessAK) Groups() ([]GroupRecord, error) {
+	if a.refusals > 0 {
+		a.refusals--
+		return nil, &SyncError{Status: http.StatusForbidden, Msg: "Token invalid/expired"}
+	}
+	return a.fakeAK.Groups()
+}
+
+func TestBootstrapIdentityWaitsForTheToken(t *testing.T) {
+	record := noSleep(t)
+	f := newFakeAK(t)
+	baseRoleGroups(f)
+	addUser(f, 1, "admin", true, "nas_admin")
+	slow := &tokenlessAK{fakeAK: f, refusals: 60}
+	if _, err := BootstrapIdentity(slow, testHost, "/identity"); err != nil {
+		t.Fatal(err)
+	}
+	if len(record.durations) != 60 {
+		t.Fatalf("waited %d times", len(record.durations))
+	}
+
+	previous := bootstrapTokenWait
+	bootstrapTokenWait = 0
+	t.Cleanup(func() { bootstrapTokenWait = previous })
+	_, err := BootstrapIdentity(&tokenlessAK{fakeAK: f, refusals: 1 << 30}, testHost, "/identity")
+	wantError(t, err, "Token invalid")
 }
 
 type brokenGroups struct {
