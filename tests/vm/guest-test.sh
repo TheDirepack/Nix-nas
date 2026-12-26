@@ -323,6 +323,33 @@ retry_when_operation_busy() {
   return "$status"
 }
 
+# Takes the operation lock in the background until FILE is removed, and leaves
+# the process in OPERATION_LOCK_HOLDER. A timer can take the lock between the
+# idle check and the launch; the holder then ends at once and is launched again.
+hold_operation_lock() {
+  local action=$1 file=$2 output="/tmp/nas-$1.log" status deadline=$((SECONDS + TEST_TIMEOUT))
+  rm -f "$file"
+  while :; do
+    wait_operation_lock_idle
+    # shellcheck disable=SC2016  # The child expands its own argument.
+    nas-operation-run --action "$action" --class runtime -- \
+      sh -c 'touch "$1"; while [ -e "$1" ]; do sleep 1; done' _ "$file" >"$output" 2>&1 &
+    OPERATION_LOCK_HOLDER=$!
+    while [[ ! -e "$file" ]] && kill -0 "$OPERATION_LOCK_HOLDER" 2>/dev/null; do
+      sleep 0.2
+    done
+    [[ ! -e "$file" ]] || return 0
+    status=0
+    wait "$OPERATION_LOCK_HOLDER" || status=$?
+    OPERATION_LOCK_HOLDER=""
+    if ((status != 75 || SECONDS >= deadline)); then
+      cat "$output" >&2
+      fail "$action could not take the operation lock (exit $status)"
+    fi
+    printf 'Relaunching after an operation-lock conflict: %s\n' "$action" >&2
+  done
+}
+
 run_as_admin_with_stdin() {
   local timeout_seconds=$1 administrator home
   shift
@@ -1277,12 +1304,8 @@ stop_sync_lock_holder() {
   sync_lock_holder=""
 }
 nas_vm_cleanup_add stop_sync_lock_holder
-rm -f /run/nas-vm-syncthing-lock-held
-nas-operation-run --action vm-syncthing-lock-collision --class runtime -- \
-  sh -c 'touch /run/nas-vm-syncthing-lock-held; while [ -e /run/nas-vm-syncthing-lock-held ]; do sleep 1; done' &
-sync_lock_holder=$!
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$TEST_TIMEOUT" bash -c 'until [[ -e /run/nas-vm-syncthing-lock-held ]]; do sleep 1; done'
+hold_operation_lock vm-syncthing-lock-collision /run/nas-vm-syncthing-lock-held
+sync_lock_holder=$OPERATION_LOCK_HOLDER
 systemctl start --no-block nas-syncthing-sync.service
 sync_deadline=$((SECONDS + TEST_TIMEOUT))
 while [[ "$(systemctl show nas-syncthing-sync.service --property=ExecMainStatus --value)" != 75 ]]; do
@@ -2440,6 +2463,10 @@ protected_restart_worker_finished() {
   journalctl --after-cursor="$cursor" -u nas-protected-restart.service --no-pager >&2 || true
   fail "timed out waiting for the protected-restart worker"
 }
+# The API fails with status 1 for every reason; the retry reads the message.
+request_protected_restart() {
+  nas-cockpit-api action protected-restart >/tmp/nas-protected-restart.json || return 75
+}
 activate_wrong_password() {
   printf '%s\n' wrong-password | run_as_admin nas-secrets activate-stdin
 }
@@ -2453,14 +2480,9 @@ nas_vm_cleanup_add stop_protected_restart_holder
 protected_restart_ready
 copyparty_invocation="$(systemctl show copyparty.service --property=InvocationID --value)"
 [[ -n "$copyparty_invocation" ]] || fail "CopyParty has no invocation before protected restart"
-wait_operation_lock_idle
 restart_cursor="$(protected_restart_cursor)"
-rm -f /run/nas-vm-protected-restart-lock-held
-nas-operation-run --action vm-protected-restart-collision --class runtime -- \
-  sh -c 'touch /run/nas-vm-protected-restart-lock-held; while [ -e /run/nas-vm-protected-restart-lock-held ]; do sleep 1; done' &
-protected_restart_holder=$!
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$TEST_TIMEOUT" bash -c 'until [[ -e /run/nas-vm-protected-restart-lock-held ]]; do sleep 1; done'
+hold_operation_lock vm-protected-restart-collision /run/nas-vm-protected-restart-lock-held
+protected_restart_holder=$OPERATION_LOCK_HOLDER
 if nas-cockpit-api action protected-restart >/tmp/nas-protected-restart-busy.json 2>/tmp/nas-protected-restart-busy.err; then
   fail "protected restart ran while another privileged operation held the appliance lock"
 fi
@@ -2476,9 +2498,9 @@ restart_results="$(protected_restart_job_results "$restart_cursor")" ||
   fail "busy protected restart restarted protected services"
 pass "Cockpit protected restart refuses a conflicting privileged operation before starting its worker"
 
-wait_operation_lock_idle
 restart_cursor="$(protected_restart_cursor)"
-nas-cockpit-api action protected-restart >/tmp/nas-protected-restart.json
+retry_when_operation_busy /tmp/nas-protected-restart.log request_protected_restart ||
+  fail "the protected restart was not accepted"
 jq -e '.ok == true and .action == "protected-restart" and .commands[0].returncode == 0' \
   /tmp/nas-protected-restart.json >/dev/null
 protected_restart_worker_finished "$restart_cursor"
