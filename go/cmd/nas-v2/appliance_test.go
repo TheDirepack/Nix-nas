@@ -150,7 +150,8 @@ func TestReferenceApplianceProjection(t *testing.T) {
 
 // The port of an application that is left out can belong to a service of the NAS
 // now, so neither Caddy nor the firewall may lead to it. The compiler leaves out
-// console, and the unit projection finds that media is broken.
+// console, the unit projection finds that media is broken, and photos needs
+// console. office and the session desk need photos.
 func TestApplicationsLeftOutOpenNothing(t *testing.T) {
 	options, effective := referenceAppliance(t)
 	caddy, portal := options.Output.Paths()[2], options.Output.Paths()[3]
@@ -170,12 +171,10 @@ func TestApplicationsLeftOutOpenNothing(t *testing.T) {
 	}
 	before := openings()
 	options.Systemd.Skipped["console"] = "its port is taken"
-	options.Systemd.Skipped["photos"] = "its port is taken"
-	options.Systemd.Skipped["office"] = "it needs photos"
-	options.Systemd.Tolerated = func(id string) bool { return id == "media" }
+	options.Systemd.Tolerated = func(id string) bool { return true }
 	mutateDocument(t, effective, "services/media/runtime/source", "/nonexistent/compose.yaml")
 	after := openings()
-	for _, opening := range []string{"9090", "9300", "9200", `"id": "console.main"`, appmodel.SignInBridge} {
+	for _, opening := range []string{"9090", "9300", "9200", "9001", "8090", `"id": "console.main"`, appmodel.SignInBridge} {
 		if !strings.Contains(before, opening) || strings.Contains(after, opening) {
 			t.Errorf("%s: opened normally %v, opened when left out %v", opening, strings.Contains(before, opening), strings.Contains(after, opening))
 		}

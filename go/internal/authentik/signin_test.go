@@ -87,6 +87,47 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 }
 
+func TestANewSignInComesBeforeTheApplication(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	key, secrets := filepath.Join(filepath.Dir(effective), "key"), filepath.Join(filepath.Dir(effective), "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, manifest, `{"schemaVersion": 1, "groups": ["application.old.access"], "applications": ["sso-old"]}`)
+	writeBlueprintSource(t, effective, signInSource("demo"))
+	if err := Prepare(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	if !strings.Contains(text, `client_id: "sso-demo"`) || strings.Contains(text, "state: absent") {
+		t.Errorf("the preparation does more than add the sign-in:\n%s", text)
+	}
+	if variables, _ := readBlueprintFile(t, secrets); !strings.HasPrefix(variables, "NAS_SIGN_IN_DEMO=") {
+		t.Error("the importer gets no secret")
+	}
+
+	// The apply failed, so the applied state knows nothing of the application.
+	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = readBlueprintFile(t, blueprint)
+	if !strings.Contains(text, "state: absent\n    identifiers:\n      client_id: \"sso-demo\"") {
+		t.Errorf("the sign-in of a failed apply stays behind:\n%s", text)
+	}
+
+	// Authentik has the sign-in already.
+	writeBlueprintSource(t, manifest, `{"schemaVersion": 1, "groups": [], "applications": ["sso-demo"]}`)
+	writeBlueprintSource(t, effective, signInSource("demo"))
+	if err := os.Remove(blueprint); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prepare(effective, blueprint, manifest, staged, "nas.example.test", key, secrets); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := readBlueprintFile(t, blueprint); found {
+		t.Error("the preparation touches a sign-in that exists")
+	}
+}
+
 func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	effective, blueprint, manifest, staged := blueprintFixture(t)
 	key := filepath.Join(filepath.Dir(effective), "key")

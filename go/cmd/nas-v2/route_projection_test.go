@@ -108,7 +108,7 @@ func TestApplyBudgetSnapshotCLI(t *testing.T) {
 	}
 	var budget unitplan.Budget
 	raw := projectionOutput(t, 0, "", "apply-budget", "--desired", desired, "--state", state)
-	if err := json.Unmarshal([]byte(raw), &budget); err != nil || budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(document))) || budget.CommandSeconds != 420 || budget.TransactionSeconds != 1890 {
+	if err := json.Unmarshal([]byte(raw), &budget); err != nil || budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(document))) || budget.CommandSeconds != 420 || budget.TransactionSeconds != 2070 {
 		t.Fatal(raw, err)
 	}
 	packet := `{"document":` + document + `,"previous":{"ownedUnits":["old.service"],"activationTimeoutSeconds":500}}`

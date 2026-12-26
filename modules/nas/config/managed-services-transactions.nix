@@ -253,9 +253,14 @@ in
         Unit = "nas-managed-services-dirty.service";
       };
     };
-    systemd.paths.nas-managed-services-reconcile.pathConfig = lib.mkForce {
-      PathExists = reconcilePendingPath;
-      Unit = "nas-managed-services-reconcile.service";
+    systemd.paths.nas-managed-services-reconcile = {
+      description = "Start the queued Managed Services V2 reconciliation";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      pathConfig = {
+        PathExists = reconcilePendingPath;
+        Unit = "nas-managed-services-reconcile.service";
+      };
     };
 
     # An interrupted apply first restores the units that it changed.
@@ -321,7 +326,7 @@ in
     # objects, nftables filters the connections between applications,
     # systemd/Quadlet own process/container activation, and Caddy's own Admin API
     # transaction owns live route replacement.
-    systemd.services.nas-managed-services-reconcile.postStart = lib.mkForce ''
+    systemd.services.nas-managed-services-reconcile.postStart = ''
       set -euo pipefail
 
       # Pin success to the revision that was compiled, not whatever Git HEAD
@@ -337,6 +342,8 @@ in
       # new network never runs without its rules.
       ${pkgs.nftables}/bin/nft --file ${lib.escapeShellArg "${firewalldProjectionPath}/connections.nft"}
       ''}
+      ${pkgs.systemd}/bin/systemctl start nas-managed-services-sign-in-prepare.service \
+        || echo "Authentik has no entry for the new applications yet. One that needs it to start will fail." >&2
       ${lib.escapeShellArgs systemdReconcileArgs}
 
       # When Caddy is already running, load the complete current active config

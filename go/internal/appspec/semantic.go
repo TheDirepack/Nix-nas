@@ -407,6 +407,27 @@ func requirePorts(location string, service, profiles object, ports []Port) error
 		return nil
 	}
 	mode := servicePolicy(service, profiles)["mode"]
+	claim := func(location string, wanted ...workloadrule.PortClaim) error {
+		for _, port := range ports {
+			if workloadrule.Overlap(wanted, workloadrule.PortClaim{Protocol: port.Protocol, First: port.Port, Last: port.Port}) >= 0 {
+				return policyError("port-reserved", location, fmt.Sprintf("%s of the NAS uses port %d/%s", port.Service, port.Port, port.Protocol))
+			}
+		}
+		return nil
+	}
+	// A route to the port of a service of the NAS would show that service under
+	// the access rules of the application. Only an adopted unit can be one.
+	if mode != "isolated" && service["runtime"].(object)["type"] != "systemd" {
+		for _, id := range slices.Sorted(maps.Keys(service["routes"].(object))) {
+			target := service["routes"].(object)[id].(object)["target"].(object)
+			host, _ := target["host"].(string)
+			if port := portNumber(target["port"]); port != 0 && Loopback(host) {
+				if err := claim(location+".routes."+id, workloadrule.PortClaim{Protocol: "tcp", First: port, Last: port}); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(service["listeners"].(object))) {
 		listener := service["listeners"].(object)[id].(object)
 		exposure := listener["exposure"].(object)
@@ -419,10 +440,8 @@ func requirePorts(location string, service, profiles object, ports []Port) error
 		if target := portNumber(listener["targetPort"]); target != 0 && mode != "isolated" {
 			wanted = append(wanted, workloadrule.PortClaim{Protocol: protocol, First: target, Last: target})
 		}
-		for _, port := range ports {
-			if workloadrule.Overlap(wanted, workloadrule.PortClaim{Protocol: port.Protocol, First: port.Port, Last: port.Port}) >= 0 {
-				return policyError("listener-reserved", location+".listeners."+id, fmt.Sprintf("%s of the NAS uses port %d/%s", port.Service, port.Port, port.Protocol))
-			}
+		if err := claim(location+".listeners."+id, wanted...); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -339,6 +339,65 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	return rendered.Bytes(), manifest, nil
 }
 
+// newSignIns keeps only the applications whose sign-in Authentik does not have
+// yet. known are the objects of the applied manifest.
+func newSignIns(effective State, known []string) State {
+	keep := effective
+	keep.Derived.SignIns = maps.Clone(effective.Derived.SignIns)
+	maps.DeleteFunc(keep.Derived.SignIns, func(_ string, signIn appmodel.SignIn) bool { return slices.Contains(known, signIn.Name) })
+	keep.Derived.Authorization = maps.Clone(effective.Derived.Authorization)
+	maps.DeleteFunc(keep.Derived.Authorization, func(service string, _ struct{ Capabilities map[string]string }) bool {
+		_, added := keep.Derived.SignIns[service]
+		return !added
+	})
+	keep.Derived.Routes = []*stateRoute{}
+	return keep
+}
+
+// Prepare writes a blueprint that only adds the new sign-ins, because an
+// application may refuse to start without its entry in Authentik. It changes no
+// other object, and writes nothing without a new sign-in. The staged manifest
+// remembers the objects, so Generate removes them if the apply fails.
+func Prepare(effectivePath, blueprint, manifestPath, next, host, signInKey, secrets string) error {
+	var effective State
+	if err := statefile.ReadDescriptor(effectivePath, &effective); err != nil {
+		return err
+	}
+	previous, err := readBlueprintManifest(manifestPath, true)
+	if err != nil {
+		return err
+	}
+	pending, err := readBlueprintManifest(next, true)
+	if err != nil {
+		return err
+	}
+	effective = newSignIns(effective, previous.Applications)
+	if len(effective.Derived.SignIns) == 0 {
+		return nil
+	}
+	raw, added, err := Render(effective, host, Manifest{})
+	if err != nil {
+		return err
+	}
+	variables, err := signInSecrets(effective.Derived.SignIns, signInKey)
+	if err != nil {
+		return err
+	}
+	if err := statefile.WritePrivate(secrets, []byte(variables)); err != nil {
+		return err
+	}
+	pending.SchemaVersion = 1
+	pending.Groups = unionBlueprintObjects(pending.Groups, added.Groups)
+	pending.Applications = unionBlueprintObjects(pending.Applications, added.Applications)
+	if err := statefile.WriteJSON(next, pending, 0o640); err != nil {
+		return err
+	}
+	return statefile.Publish(blueprint, 0o644, func(writer io.Writer) error {
+		_, err := writer.Write(raw)
+		return err
+	})
+}
+
 // Generate writes the blueprint, and for its importer the file secrets with the
 // variables that the blueprint names.
 func Generate(effectivePath, blueprint, manifestPath, next, host, signInKey, secrets string) error {

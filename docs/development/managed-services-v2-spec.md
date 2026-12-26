@@ -630,6 +630,14 @@ network, where remapping becomes a firewalld forward to a host port. The ports
 beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
+The configuration of the appliance names the ports of its other services. An
+application that takes one of them with a listener, or on the network of the
+host with the target of a route, is rejected with `port-reserved`. A route of an
+adopted `systemd` unit is exempt, because the unit can be that service.
+
+After a boot such an application is left out instead, and so is every
+application that depends on one that is left out.
+
 Listeners use TCP or UDP. An exposed port is in 1–65535. A range has
 inclusive, ordered bounds. Only a single-port exposure can remap to a target
 port.

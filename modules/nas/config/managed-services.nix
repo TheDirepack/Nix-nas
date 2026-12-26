@@ -16,6 +16,7 @@ let
   backupInventoryPath = "/run/nas-control/backup-resources.json";
   resticPathsPath = "/run/nas-control/restic-v2-paths";
   quadletRuntimePath = "/run/containers/systemd";
+  vlanParent = cfg.networking.applicationVlanParent;
   authentikOutpostPort = nasInternal.authentikOutpostPort;
   v2Source = nasInternal.v2Source;
   podmanEnabled = lib.attrByPath [ "virtualisation" "podman" "enable" ] false config;
@@ -65,11 +66,19 @@ let
 in
 {
   config = {
+    assertions = [
+      {
+        assertion = vlanParent == null || cfg.networking.enable;
+        message = "nas.networking.applicationVlanParent requires nas.networking.enable so NetworkManager can own the 802.1Q trunk.";
+      }
+    ];
+
     systemd.tmpfiles.rules = [
       "L+ /var/lib/nas-control - - - - ${zfsControlRoot}"
       "d ${zfsControlRoot} 0750 root nas-operations -"
       "d ${zfsControlRoot}/apps 0750 root nas-operations -"
       "d /run/nas-control 0755 root root -"
+      "d /run/nas-control/generations 0755 root root -"
       "d /run/containers 0755 root root -"
       "d /run/containers/systemd 0755 root root -"
     ];
@@ -116,8 +125,7 @@ in
     };
 
     # This unit is intentionally only the finite compile entry point. Native
-    # subsystem activation/rollback belongs to managed-services-transactions;
-    # generation publication belongs to managed-services-generations.
+    # subsystem activation/rollback belongs to managed-services-transactions.
     systemd.services.nas-managed-services-reconcile = {
       description = "Compile and activate Managed Services V2 desired state";
       wantedBy = [ "nas-protected-services.target" ];
@@ -174,6 +182,8 @@ in
         # Sealed generations must stay readable by the account group that
         # imports the managed Caddyfile; follow the configured Caddy group.
         NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;
+      } // lib.optionalAttrs (vlanParent != null) {
+        NAS_V2_VLAN_PARENT = vlanParent;
       } // lib.optionalAttrs cfg.virtualization.enable {
         # The unit of a running VM keeps this path, also after an update has
         # removed the libvirt that started it.
@@ -201,56 +211,6 @@ in
           "${nasInternal.secretRoot}/sign-in"
           quadletRuntimePath
         ] ++ lib.optional firewalldEnabled "/var/lib/nas-firewall";
-      };
-    };
-
-    systemd.paths.nas-managed-services-reconcile = {
-      description = "Watch the Managed Services V2 desired-state authority";
-      wantedBy = [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      pathConfig = {
-        PathChanged = desiredPath;
-        Unit = "nas-managed-services-reconcile.service";
-      };
-    };
-
-    # The concrete Authentik implementation is supplied by the blueprint
-    # adapter module. Keep only lifecycle/hardening shared by that finite job.
-    systemd.services.nas-managed-services-authentik-reconcile = {
-      description = "Apply Managed Services V2 Authentik projection";
-      wantedBy = [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      requires = [ "nas-identity-sync.service" ];
-      after = [
-        "nas-identity-sync.service"
-        "nas-managed-services-reconcile.service"
-      ];
-      serviceConfig = {
-        Type = "oneshot";
-        UMask = "0077";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectHome = true;
-        ProtectSystem = "strict";
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        LockPersonality = true;
-      };
-    };
-
-    systemd.paths.nas-managed-services-authentik-reconcile = {
-      description = "Watch V2 generation changes for Authentik projection";
-      wantedBy = [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      pathConfig = {
-        PathChanged = effectivePath;
-        Unit = "nas-managed-services-authentik-reconcile.service";
       };
     };
 

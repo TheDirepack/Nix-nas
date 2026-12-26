@@ -534,6 +534,28 @@ func (projector systemdProjector) snapshot() systemdProjector {
 	return projector
 }
 
+// dependents adds the applications that need one of skipped. Their units would
+// name a unit that does not exist, and systemd would refuse all of them.
+func (projector *systemdProjector) dependents(skipped map[string]string) (map[string]string, error) {
+	all := maps.Clone(skipped)
+	for _, id := range slices.Sorted(maps.Keys(projector.effective.Services)) {
+		if skipped[id] != "" || projector.absent(id) {
+			continue
+		}
+		for _, dependency := range projector.quadlet.Services[id].Dependencies {
+			if skipped[dependency.Service] == "" {
+				continue
+			}
+			if projector.options.Tolerated == nil || !projector.options.Tolerated(id) {
+				return nil, fmt.Errorf("service %q needs %q, which cannot run: %s", id, dependency.Service, skipped[dependency.Service])
+			}
+			all[id] = "it needs " + dependency.Service + ", which is left out"
+			break
+		}
+	}
+	return all, nil
+}
+
 func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 	var result Systemd
 	projector := systemdProjector{
@@ -578,6 +600,17 @@ func ProjectSystemd(raw []byte, options Options) (Systemd, error) {
 				return result, fmt.Errorf("service %q: %w", id, err)
 			}
 			projector, skipped[id] = before, err.Error()
+		}
+	}
+	if options.Skipped, err = projector.dependents(skipped); err != nil {
+		return result, err
+	}
+	if len(options.Skipped) > len(skipped) {
+		return ProjectSystemd(raw, options)
+	}
+	for i := range sessions {
+		if skipped[sessions[i].ServiceID] != "" {
+			sessions[i].Descriptor = nil
 		}
 	}
 	if len(projector.protected) != 0 {

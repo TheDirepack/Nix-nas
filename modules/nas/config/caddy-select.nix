@@ -147,8 +147,6 @@ ${caddySiteHeaders}
   handle /setup/api/* {
     route {
       ${caddyForwardAuth}
-      # Setup retires its Authentik application before the final V2 transition;
-      # a later fallback to these routes must still enforce appliance administration.
       @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
       ${setupApi.submissionProxy}
@@ -190,6 +188,14 @@ EOCF
   } ''
     ${setupCaddyfileGen} > $out
   '';
+  # The full configuration without the routes of the applications, for a NAS
+  # that is set up but has nothing applied yet: every network keeps its pages,
+  # and a container that starts reaches Authentik.
+  baseCaddyfile = pkgs.runCommand "base-caddyfile" { } ''
+    ${pkgs.gnused}/bin/sed 's|^import ${managedPath}$|(nas_v2_managed_paths) {\n}|' ${config.services.caddy.configFile} > "$out"
+    ${pkgs.gnugrep}/bin/grep -q '^(nas_v2_managed_paths) {$' "$out"
+    ! ${pkgs.gnugrep}/bin/grep -F ${managedPath} "$out"
+  '';
   fullCaddyImport = "import /etc/caddy/caddy_config";
   caddyPackage = config.services.caddy.package;
   runOptions = "--config ${activeCaddyPath} --adapter caddyfile";
@@ -209,6 +215,7 @@ EOCF
     historyRepoPath="${historyRepoPath}"
     setupImport="import ${setupCaddyfile}"
     lockedImport="import ${lockedCaddyfile}"
+    baseImport="import ${baseCaddyfile}"
     fullImport=${lib.escapeShellArg fullCaddyImport}
 
     exec 9>${lib.escapeShellArg selectorLockPath}
@@ -228,6 +235,9 @@ EOCF
     select_setup() {
       write_active "$setupImport"
     }
+    select_base() {
+      write_active "$baseImport"
+    }
     select_locked() {
       write_active "$lockedImport"
     }
@@ -236,9 +246,6 @@ EOCF
     }
     reload_caddy() {
       ${caddyPackage}/bin/caddy reload ${runOptions} --force
-    }
-    reload_setup() {
-      reload_selected select_setup
     }
     # A failed reload cannot safely leave other routes in memory, so stop Caddy.
     reload_selected() {
@@ -294,9 +301,9 @@ EOCF
     fi
 
     # An unlocked NAS that already serves the full configuration keeps it while
-    # the next one is prepared; every other state starts from the setup pages.
+    # the next one is prepared.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
-      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_setup
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_selected select_base
       if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
@@ -309,7 +316,7 @@ EOCF
             select_full
             if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service \
               && ! reload_caddy; then
-              reload_setup
+              reload_selected select_base
               exit 1
             fi
             exit 0
@@ -323,9 +330,11 @@ EOCF
         echo "The desired state did not apply; the previous application routes stay in use." >&2
         exit 0
       fi
-      echo "The application routes are not current; serving only the sign-in routes." >&2
+      echo "The application routes are not current; serving only the pages of the NAS." >&2
+      reload_selected select_base
+      exit 0
     fi
-    reload_setup
+    reload_selected select_setup
   '';
 in
 {

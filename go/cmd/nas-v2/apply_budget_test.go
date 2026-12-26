@@ -59,11 +59,11 @@ func TestApplyBudgetCountsDiamondDependenciesOnceAndRejectsMalformedServices(t *
 	if again := documentBudget(t, fmt.Sprintf(diamond, `,{"service":"a"}`)); again != expected {
 		t.Fatalf("a repeated transitive dependency changed the budget: %+v != %+v", again, expected)
 	}
-	if expected.CommandSeconds != 940 || expected.TransactionSeconds != 5250 {
+	if expected.CommandSeconds != 940 || expected.TransactionSeconds != 5430 {
 		t.Fatalf("diamond budget %+v lost the dependency-derived cost", expected)
 	}
 	baseline := documentBudget(t, `{"services":{"a":{"readiness":{"timeoutSeconds":100}},"b":{},"c":{},"d":{}}}`)
-	if baseline.CommandSeconds != 290 || baseline.TransactionSeconds != 2140 {
+	if baseline.CommandSeconds != 290 || baseline.TransactionSeconds != 2320 {
 		t.Fatalf("dependency-free baseline %+v changed", baseline)
 	}
 	if expected.CommandSeconds <= baseline.CommandSeconds || expected.TransactionSeconds <= baseline.TransactionSeconds {
@@ -77,11 +77,11 @@ func TestApplyBudgetOrderedGatesAndSequentialOwnersFit(t *testing.T) {
 		`"b":{"readiness":{"timeoutSeconds":100},"dependencies":[{"service":"a","condition":"ready"}]},` +
 		`"c":{"dependencies":[{"service":"b"%s}]}}}`
 	limits := documentBudget(t, fmt.Sprintf(chain, `,"condition":"ready"`))
-	if limits.CommandSeconds != 980 || limits.TransactionSeconds != 4320 {
+	if limits.CommandSeconds != 980 || limits.TransactionSeconds != 4500 {
 		t.Fatalf("chain budget %+v lost the dependency-derived cost", limits)
 	}
 	baseline := documentBudget(t, `{"services":{"a":{"readiness":{"timeoutSeconds":100}},"b":{"readiness":{"timeoutSeconds":100}},"c":{}}}`)
-	if baseline.CommandSeconds != 400 || baseline.TransactionSeconds != 2000 {
+	if baseline.CommandSeconds != 400 || baseline.TransactionSeconds != 2180 {
 		t.Fatalf("dependency-free baseline %+v changed", baseline)
 	}
 	if limits.CommandSeconds <= baseline.CommandSeconds || limits.TransactionSeconds <= baseline.TransactionSeconds {

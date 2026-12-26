@@ -39,7 +39,7 @@ class V2TransactionFaultTests(unittest.TestCase):
 
     def test_transaction_failures_do_not_commit_and_rollback_restores_real_authority(self):
         source = (ROOT / "modules/nas/config/managed-services-transactions.nix").read_text()
-        post = source.split("postStart = lib.mkForce ''", 1)[1].split("    '';", 1)[0]
+        post = source.split("postStart = ''", 1)[1].split("    '';", 1)[0]
         rollback = source.split("rollbackToApplied = pkgs.writeShellScript \"nas-v2-rollback-to-applied\" ''", 1)[
             1
         ].split("  '';", 1)[0]

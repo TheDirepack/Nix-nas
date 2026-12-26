@@ -44,18 +44,6 @@ class AuthentikBlueprintAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "database unavailable"):
                 ADAPTER(path, [contextlib.nullcontext()], factory)
 
-    def test_commit_follows_native_import_and_generated_file_is_hidden(self):
-        module = (ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix").read_text()
-        self.assertIn('managedBlueprintDir = "${nasInternal.authentikDataDir}/nas-managed"', module)
-        self.assertIn('nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json"', module)
-        self.assertIn("for attempt in 1 2 3; do", module)
-        self.assertIn(' --effective "$generation/effective.json"', module)
-        self.assertLess(
-            module.index("${nasInternal.nasApplyAuthentikBlueprint}"),
-            module.index("${v2Go} authentik-blueprint commit"),
-        )
-        self.assertIn("NAS_AUTHENTIK_BLUEPRINT_PATH=", module)
-
 
 if __name__ == "__main__":
     unittest.main()

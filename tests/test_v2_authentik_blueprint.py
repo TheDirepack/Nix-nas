@@ -16,10 +16,13 @@ class BlueprintConvergenceTests(unittest.TestCase):
         module = (
             pathlib.Path(__file__).resolve().parents[1] / "modules/nas/config/managed-services-authentik-blueprint.nix"
         )
-        template = module.read_text().split(
-            "reconcileScript = pkgs.writeShellScript \"nas-v2-authentik-blueprint-apply\" ''\n", 1
-        )[1]
+        source = module.read_text()
+        template = source.split("reconcileScript = pkgs.writeShellScript \"nas-v2-authentik-blueprint-apply\" ''\n", 1)[
+            1
+        ]
         template = template.split("\n  '';", 1)[0]
+        functions = source.split("importFunctions = ''\n", 1)[1].split("\n  '';", 1)[0]
+        template = template.replace("${importFunctions}", functions)
         for mode, code, statuses in (
             ("transient", 0, ["applying", "retrying", "applying", "converged"]),
             ("permanent", 1, ["applying", "retrying", "applying", "retrying", "applying", "exhausted"]),
@@ -36,7 +39,9 @@ class BlueprintConvergenceTests(unittest.TestCase):
                 current.symlink_to(first)
                 records = root / "records"
                 rendered = template.replace("/run/nas-control/applied", shlex.quote(str(current)))
+                rendered = rendered.replace("/run/nas-control/authentik-v2.lock", str(root / "lock"))
                 rendered = rendered.replace("${v2Go}", "fixture_v2")
+                rendered = rendered.replace("${pkgs.util-linux}/bin/flock", "flock")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/runuser", "fixture_runuser")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", ":")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/", "")
@@ -44,6 +49,7 @@ class BlueprintConvergenceTests(unittest.TestCase):
                     '${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}', "${obsoleteBlueprint}"
                 )
                 rendered = rendered.replace("''${", "DOLLAR_BRACE")
+                rendered = re.sub(r"\$\{generateArgs [^\n]*\}", "", rendered)
                 rendered = re.sub(r"\$\{[^\n]*?\}", shlex.quote(str(root / "unused")), rendered)
                 rendered = rendered.replace("DOLLAR_BRACE", "${")
                 setup = f"""

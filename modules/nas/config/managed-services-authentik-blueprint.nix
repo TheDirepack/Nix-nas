@@ -24,8 +24,58 @@ let
     rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
     cp -a --no-preserve=ownership,mode ${lib.escapeShellArg "${nativeBlueprintDir}/."} ${lib.escapeShellArg blueprintDir}/
   '';
-  reconcileScript = pkgs.writeShellScript "nas-v2-authentik-blueprint-apply" ''
+  # The steps that both importers share. Only the importer gets the client
+  # secrets that the blueprint names.
+  importFunctions = ''
     set -euo pipefail
+    exec 9>/run/nas-control/authentik-v2.lock
+    import_blueprint() {
+      case "$1" in
+        publish)
+          # A caller that tests the result turns "set -e" off in here.
+          set -a
+          # shellcheck source=/dev/null
+          . ${lib.escapeShellArg importSecrets} || return
+          set +a
+          ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg importSecrets} || return
+          ${pkgs.util-linux}/bin/runuser --user authentik -- \
+            ${v2Go} authentik-blueprint publish \
+            --source ${lib.escapeShellArg stagedBlueprint} \
+            --blueprint ${lib.escapeShellArg blueprintPath}
+          ;;
+        import)
+          ${pkgs.util-linux}/bin/runuser \
+            --user authentik \
+            --preserve-environment \
+            -- ${pkgs.coreutils}/bin/env \
+              HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
+              AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
+              NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
+              ${nasInternal.nasApplyAuthentikBlueprint}
+          ;;
+      esac
+    }
+  '';
+  generateArgs = effective: ''
+    --effective "${effective}" \
+        --blueprint ${lib.escapeShellArg stagedBlueprint} \
+        --manifest ${lib.escapeShellArg objectManifest} \
+        --next-manifest ${lib.escapeShellArg nextManifest} \
+        --public-host ${lib.escapeShellArg cfg.identity.publicHost} \
+        --secrets ${lib.escapeShellArg importSecrets}'';
+  # The apply runs this before it starts the containers.
+  prepareScript = pkgs.writeShellScript "nas-v2-sign-in-prepare" ''
+    ${importFunctions}
+    ${pkgs.util-linux}/bin/flock -x -w 60 9
+    ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg stagedBlueprint}
+    ${v2Go} authentik-blueprint prepare \
+      ${generateArgs "/run/nas-control/current/effective.json"}
+    [[ -e ${lib.escapeShellArg stagedBlueprint} ]] || exit 0
+    import_blueprint publish
+    import_blueprint import
+  '';
+  reconcileScript = pkgs.writeShellScript "nas-v2-authentik-blueprint-apply" ''
+    ${importFunctions}
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
     record() {
       ${v2Go} authentik-blueprint record-convergence \
@@ -43,6 +93,7 @@ let
     # A bounded retry covers transient native import failures and generation changes.
     # Persist possible object ownership before the importer runs (including reboot).
     for attempt in 1 2 3; do
+      ${pkgs.util-linux}/bin/flock -x 9
       generation_name=""
       if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"
@@ -53,31 +104,9 @@ let
       fi
       record applying
       require_step generate ${v2Go} authentik-blueprint generate \
-        --effective "$generation/effective.json" \
-        --blueprint ${lib.escapeShellArg stagedBlueprint} \
-        --manifest ${lib.escapeShellArg objectManifest} \
-        --next-manifest ${lib.escapeShellArg nextManifest} \
-        --public-host ${lib.escapeShellArg cfg.identity.publicHost} \
-        --secrets ${lib.escapeShellArg importSecrets}
-      # Only the importer gets the client secrets that the blueprint names.
-      set -a
-      # shellcheck source=/dev/null
-      . ${lib.escapeShellArg importSecrets}
-      set +a
-      ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg importSecrets}
-      require_step publish ${pkgs.util-linux}/bin/runuser --user authentik -- \
-        ${v2Go} authentik-blueprint publish \
-        --source ${lib.escapeShellArg stagedBlueprint} \
-        --blueprint ${lib.escapeShellArg blueprintPath}
-
-      if ${pkgs.util-linux}/bin/runuser \
-        --user authentik \
-        --preserve-environment \
-        -- ${pkgs.coreutils}/bin/env \
-          HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
-          AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
-          NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
-          ${nasInternal.nasApplyAuthentikBlueprint}; then
+        ${generateArgs "$generation/effective.json"}
+      require_step publish import_blueprint publish
+      if import_blueprint import; then
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
@@ -104,6 +133,7 @@ let
         fi
       fi
       if [[ "$attempt" != 3 ]]; then
+        ${pkgs.util-linux}/bin/flock -u 9
         # On a new appliance the worker first has to import Authentik's own flows.
         ${pkgs.coreutils}/bin/sleep $((attempt * 30))
       fi
@@ -155,22 +185,69 @@ in
     systemd.services.authentik-worker.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-migrate.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
 
-    # Replace the REST CRUD reconciler. A normal lower-priority override is
-    # sufficient here; unlike mkForce it does not bypass the repository's
-    # audited module merge policy. No API token, HTTP access, pagination,
-    # provider CRUD, outpost mutation, or membership mutation is required.
+    # The import needs no API token and no network.
     systemd.services.nas-managed-services-authentik-reconcile = {
-      description = lib.mkOverride 900 "Apply Managed Services V2 Authentik blueprint";
+      description = "Apply Managed Services V2 Authentik blueprint";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
       onFailure = nasInternal.failureAlert;
-      requires = [ "nas-authentik-blueprints.service" ];
-      after = [ "nas-authentik-blueprints.service" ];
-      unitConfig.ConditionPathExists = lib.mkOverride 900 [ effectivePath authentikEnvironment ];
+      # First-boot identity uses Authentik's bootstrap token. Apply the V2
+      # capability projection only after that one-time bootstrap has completed.
+      # Applications that need base identity state declare `completed` on the
+      # identity job in the desired state instead.
+      requires = [ "authentik.service" "nas-identity-bootstrap.service" ];
+      after = [
+        "authentik.service"
+        "nas-identity-bootstrap.service"
+        "nas-managed-services-reconcile.service"
+      ];
+      unitConfig.ConditionPathExists = [ effectivePath authentikEnvironment ];
       environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
       serviceConfig = {
-        ExecStart = lib.mkOverride 900 reconcileScript;
+        Type = "oneshot";
+        ExecStart = reconcileScript;
         EnvironmentFile = [ authentikEnvironment "-${nasInternal.authentikUnlockedEnvironmentFile}" ];
+        UMask = "0077";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
         ReadWritePaths = [ blueprintDir managedBlueprintDir "/var/lib/nas-control" "/run/nas-control" ];
-        RestrictAddressFamilies = lib.mkOverride 900 [ "AF_UNIX" ];
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+      };
+    };
+
+    # The applied link selects the generation of the last successful apply.
+    # Identity follows it and not the generation that is still being tried: an
+    # edit that fails must not delete the groups of an application, because the
+    # rollback cannot bring their members back.
+    systemd.paths.nas-managed-services-authentik-reconcile = {
+      description = "Watch V2 generation changes for Authentik projection";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      pathConfig = {
+        PathChanged = "/run/nas-control/applied";
+        Unit = "nas-managed-services-authentik-reconcile.service";
+      };
+    };
+
+    systemd.services.nas-managed-services-sign-in-prepare = {
+      description = "Give new applications their entry in Authentik before they start";
+      partOf = [ "nas-protected-services.target" ];
+      after = [ "authentik.service" ];
+      unitConfig.ConditionPathExists = authentikEnvironment;
+      environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
+      serviceConfig = config.systemd.services.nas-managed-services-authentik-reconcile.serviceConfig // {
+        ExecStart = prepareScript;
+        TimeoutStartSec = "3min";
       };
     };
   };

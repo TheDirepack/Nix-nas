@@ -68,6 +68,7 @@ class SelectorHarness:
             "${authorityLockPath}": str(root / ".services.lock"),
             "${historyRepoPath}": str(root / "history.git"),
             "${setupCaddyfile}": "SETUP",
+            "${baseCaddyfile}": "BASE",
             "${lockedCaddyfile}": "LOCKED",
             "${nasInternal.nasV2}/bin/nas-v2": str(binary("nas-v2")),
             "${lib.escapeShellArg fullCaddyImport}": "'import FULL'",
@@ -160,20 +161,20 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertIn("caddy reload --config active --force active=import FULL", calls)
         self.assertFalse(any("LOCKED" in call for call in calls))
 
-    def test_unlocked_appliance_without_a_current_revision_falls_back_to_setup(self) -> None:
+    def test_unlocked_appliance_without_a_current_revision_serves_the_base(self) -> None:
         harness = self.harness(reconcile_status=1)
         completed = harness.run(setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import SETUP\n")
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
         self.assertFalse(any("LOCKED" in call for call in harness.calls()))
 
-    def test_edited_authority_falls_back_to_setup(self) -> None:
+    def test_edited_authority_serves_the_base(self) -> None:
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
         (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
         completed = harness.run(setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import SETUP\n")
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
         self.assertFalse(any("import FULL" in call for call in harness.calls()))
 
     def test_a_failed_reconcile_keeps_the_routes_in_use(self) -> None:

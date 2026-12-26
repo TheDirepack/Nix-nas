@@ -272,20 +272,24 @@ func TestPlatformCapabilitiesAreRequired(t *testing.T) {
 
 func TestNetworksAndPortsOfTheAppliance(t *testing.T) {
 	const listener = "    listeners: {sync: {protocol: tcp, exposure: {port: 7000}, networks: [lan, vpn]}}\n"
+	reserved := Platform{Ports: []Port{{"VictoriaMetrics", "tcp", 8428}}}
 	vpn := map[string]firewallrule.Network{"vpn": {Zone: "nas-net2", ID: 2}}
 	for _, tc := range []struct {
 		body     string
 		platform Platform
 		code     string
 	}{
-		{listener, Platform{}, ""},
-		{listener, Platform{Capabilities: map[string]bool{}, Networks: vpn}, ""},
-		{listener, Platform{Capabilities: map[string]bool{}}, "network-unknown"},
-		{listener + "    enabled: false\n", Platform{Capabilities: map[string]bool{}}, ""},
-		{listener, Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "udp", 7000}, {"ntfy", "tcp", 7001}}}, ""},
-		{listener, Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "tcp", 7000}}}, "listener-reserved"},
+		{service(listener), Platform{}, ""},
+		{service(listener), Platform{Capabilities: map[string]bool{}, Networks: vpn}, ""},
+		{service(listener), Platform{Capabilities: map[string]bool{}}, "network-unknown"},
+		{service(listener + "    enabled: false\n"), Platform{Capabilities: map[string]bool{}}, ""},
+		{service(listener), Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "udp", 7000}, {"ntfy", "tcp", 7001}}}, ""},
+		{service(listener), Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "tcp", 7000}}}, "port-reserved"},
+		{publicationPair("host", routeOn("127.0.0.1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("isolated", routeOn("127.0.0.1", 8428), "host", ""), reserved, ""},
+		{service(routeOn("127.0.0.1", 8428)), reserved, ""},
 	} {
-		parsed, err := Parse([]byte(policyHead + service(tc.body)))
+		parsed, err := Parse([]byte(policyHead + tc.body))
 		if err != nil {
 			t.Fatal(err)
 		}
