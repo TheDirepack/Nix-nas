@@ -245,14 +245,17 @@ EOCF
     reload_caddy() {
       ${caddyPackage}/bin/caddy reload ${runOptions} --force
     }
+    caddy_runs() {
+      ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service
+    }
     # A failed reload cannot safely leave other routes in memory, so stop Caddy.
+    # When a lock ended Caddy during the reload, a stop would cancel the start
+    # that brings the unlock page back.
     reload_selected() {
       "$1"
-      if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
-        if ! reload_caddy; then
-          ${pkgs.systemd}/bin/systemctl stop --no-block caddy.service
-          return 1
-        fi
+      if caddy_runs && ! reload_caddy; then
+        ! caddy_runs || ${pkgs.systemd}/bin/systemctl stop --no-block caddy.service
+        return 1
       fi
     }
     # The applications that run are those of the last apply that succeeded. An
@@ -293,7 +296,7 @@ EOCF
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
       full=false
       [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" != "$fullImport" ]] || full=true
-      if ! ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
+      if ! caddy_runs; then
         "$full" && managed_is_valid || select_base
         exit 0
       fi

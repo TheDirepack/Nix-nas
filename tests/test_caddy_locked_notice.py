@@ -202,6 +202,22 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("systemctl stop --no-block caddy.service", harness.calls())
 
+    def test_a_lock_during_a_reload_keeps_the_queued_start_of_caddy(self) -> None:
+        harness = self.harness()
+        harness.publish("first")
+        stopped = harness.root / "stopped"
+        for tool, old, new in (
+            ("caddy", "if [ ", f'[ "$1" != reload ] || touch "{stopped}"; if [ -e "{stopped}" ] || [ '),
+            ("systemctl", "is-active) exit 0", f'is-active) [ ! -e "{stopped}" ]; exit'),
+        ):
+            script = harness.root / "bin" / tool
+            text = script.read_text(encoding="utf-8")
+            self.assertIn(old, text)
+            script.write_text(text.replace(old, new).replace("then exit 0", "then exit 1"), encoding="utf-8")
+        completed = harness.run("applications", setup_complete=True, unlocked=True)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertFalse(any("stop" in call.split()[:2] for call in harness.calls()))
+
 
 class NoticeParser(html.parser.HTMLParser):
     def __init__(self) -> None:
