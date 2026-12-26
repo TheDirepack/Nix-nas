@@ -120,6 +120,20 @@ export function splitManagedServices(revision, spawn = globalThis.cockpit?.spawn
   return apiInput(["services-split"], {revision: sha256(revision, "Revision")}, spawn);
 }
 
+// Describes a change of disks without making it.
+export function reviewDisks(request, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["disks-review"], {request}, spawn);
+}
+
+// request also has the reviewed disks and the serial numbers that were typed.
+export function changeDisks(request, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["disks-change"], {request}, spawn);
+}
+
+export function stopDiskTest(disk, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["disks-stop-test"], {disk}, spawn);
+}
+
 export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpit?.spawn) {
   if (!isApplicationName(serviceId)) {
     throw new Error("Invalid Managed Services V2 service identifier.");

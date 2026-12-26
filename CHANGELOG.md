@@ -81,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
+- **Erase and test** checks a new disk before it holds data: its own long self-test, then a write and a read of every place (#331).
 - Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).
 - The NAS can join a Tailscale, Headscale or NetBird network (`nas.remoteAccess`). It connects only while it is unlocked, and nothing is open there until an application or `management` names the network (#319).
 - `nas-lan-management close` closes SSH, Cockpit and the monitoring pages on the LAN, so that only a VPN and the console have them. The closure ends after ten minutes unless an administrator keeps it from a new SSH session over the VPN (#319).

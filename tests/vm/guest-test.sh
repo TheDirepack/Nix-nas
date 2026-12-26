@@ -814,6 +814,9 @@ marker="$(zfs list -H -t snapshot -o name -r "$rollback_dataset" | grep '@restor
 zfs destroy -r "$rollback_dataset"
 pass "Cockpit ZFS rollback wrapper restores data and creates a source marker"
 
+bash "$CONFIG_DIR/tests/vm/disks.sh" || fail "the test of the disk changes failed"
+pass "a disk is tested, added to a pool, and replaced after it was pulled out"
+
 ! nas-zfs-lock >/tmp/nas-zfs-lock-disabled.log 2>&1 || fail "nas-zfs-lock succeeded with encryption disabled"
 grep -q 'is not encrypted' /tmp/nas-zfs-lock-disabled.log
 nas-zfs-unlock

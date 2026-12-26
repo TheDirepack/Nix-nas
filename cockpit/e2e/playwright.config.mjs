@@ -14,6 +14,7 @@ const testMatch = isFinalVm
       "first-start-wizard.spec.mjs",
       "schema-editor-a11y.spec.mjs",
       "cockpit-refresh.spec.mjs",
+      "disks.spec.mjs",
     ];
 
 const installedMutation = /@installed-mutation/;

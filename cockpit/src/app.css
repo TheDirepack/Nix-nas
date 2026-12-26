@@ -21,6 +21,25 @@
   white-space: normal;
 }
 
+.nas-disks {
+  list-style: none;
+  margin: var(--pf-t--global--spacer--sm) 0;
+  padding: 0;
+}
+
+.nas-disks > li {
+  align-items: center;
+  border-top: 1px solid var(--pf-t--global--border--color--default);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-t--global--spacer--sm);
+  padding: var(--pf-t--global--spacer--sm) 0;
+}
+
+.nas-disks > li > span:first-child {
+  flex: 1 1 20rem;
+}
+
 .nas-pre {
   max-height: 20rem;
   overflow: auto;

@@ -5,10 +5,8 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,20 +20,24 @@ type Result struct {
 	Stdout, Stderr string
 }
 
-// Run runs one command. The error is for a command that gave no answer.
-type Run func(argv ...string) (Result, error)
+// Run runs one command. The error is for a command that gave no answer. It is an
+// alias because Gobra cannot encode a field of a defined function type.
+type Run = func(argv ...string) (Result, error)
 
 // Backend answers questions about pools and the volumes in them.
-type Backend struct{ run Run }
+type Backend struct {
+	name storageplanrule.Backend
+	run  Run
+}
 
 // Open returns the backend with this name. An unknown one answers no question.
 func Open(name storageplanrule.Backend, run Run) Backend {
 	if name != storageplanrule.ZFS {
-		return Backend{func(...string) (Result, error) {
+		return Backend{name, func(...string) (Result, error) {
 			return Result{}, fmt.Errorf("unknown storage backend %q", name)
 		}}
 	}
-	return Backend{run}
+	return Backend{name, run}
 }
 
 // answer is the output of a command that must succeed.
@@ -50,7 +52,7 @@ func (b Backend) answer(argv ...string) (string, error) {
 	return strings.TrimSpace(result.Stdout), nil
 }
 
-func (b Backend) exists(program, name string) (bool, error) {
+func (b Backend) listed(program, name string) (bool, error) {
 	result, err := b.run(program, "list", "-H", name)
 	if err != nil {
 		return false, err
@@ -66,10 +68,10 @@ func (b Backend) exists(program, name string) (bool, error) {
 }
 
 // PoolPresent reports whether the pool is imported.
-func (b Backend) PoolPresent(pool string) (bool, error) { return b.exists("zpool", pool) }
+func (b Backend) PoolPresent(pool string) (bool, error) { return b.listed("zpool", pool) }
 
 // VolumePresent reports whether the volume exists in an imported pool.
-func (b Backend) VolumePresent(volume string) (bool, error) { return b.exists("zfs", volume) }
+func (b Backend) VolumePresent(volume string) (bool, error) { return b.listed("zfs", volume) }
 
 // VolumeEncryption is the cipher of the volume, or empty for a plain one.
 func (b Backend) VolumeEncryption(volume string) (string, error) {
@@ -160,65 +162,28 @@ type Layout struct {
 	Devices    []string
 }
 
-type vdev struct {
-	Type  string          `json:"vdev_type"`
-	Path  string          `json:"path"`
-	Vdevs map[string]vdev `json:"vdevs"`
-}
-
 // Layout reads the disks of an imported pool. The data needs every group of
 // disks, so the weakest group decides about the redundancy.
 func (b Backend) Layout(pool string) (Layout, error) {
-	out, err := b.answer("zpool", "status", "-j", pool)
+	status, err := b.status(pool)
 	if err != nil {
 		return Layout{}, err
 	}
-	var document struct {
-		Pools map[string]struct {
-			Vdevs   map[string]vdev `json:"vdevs"`
-			Special map[string]vdev `json:"special"`
-			Dedup   map[string]vdev `json:"dedup"`
-		} `json:"pools"`
-	}
-	if err := json.Unmarshal([]byte(out), &document); err != nil {
-		return Layout{}, fmt.Errorf("%w: %w", ErrAnswer, err)
-	}
-	found := document.Pools[pool]
-	var groups []vdev
-	for _, root := range found.Vdevs {
-		groups = slices.AppendSeq(groups, maps.Values(root.Vdevs))
-	}
-	groups = slices.AppendSeq(groups, maps.Values(found.Special))
-	groups = slices.AppendSeq(groups, maps.Values(found.Dedup))
 	layout := Layout{}
-	for _, group := range groups {
-		redundancy := storageplanrule.NoRedundancy
-		switch group.Type {
-		case "mirror":
-			redundancy = storageplanrule.Mirror
-		case "raidz", "draid":
-			redundancy = storageplanrule.Parity
-		case "hole":
-			continue // what remains of a removed disk
+	for _, group := range status[pool].groups() {
+		if group.Role == "logs" {
+			continue
 		}
-		if layout.Redundancy == "" || redundancy == storageplanrule.NoRedundancy {
-			layout.Redundancy = redundancy
+		if layout.Redundancy == "" || group.redundancy == storageplanrule.NoRedundancy {
+			layout.Redundancy = group.redundancy
 		}
-		layout.Devices = group.devices(layout.Devices)
+		for _, member := range group.Members {
+			layout.Devices = append(layout.Devices, member.Path)
+		}
 	}
 	if len(layout.Devices) == 0 {
 		return Layout{}, fmt.Errorf("%w: pool %s has no disks", ErrAnswer, pool)
 	}
 	slices.Sort(layout.Devices)
 	return layout, nil
-}
-
-func (v vdev) devices(found []string) []string {
-	if v.Type == "disk" {
-		return append(found, v.Path)
-	}
-	for _, child := range v.Vdevs {
-		found = child.devices(found)
-	}
-	return found
 }

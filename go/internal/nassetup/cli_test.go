@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 func runCLI(t *testing.T, s *Setup, stdin string, args ...string) (int, string, string) {
@@ -292,8 +293,8 @@ func TestStorageOptionsCommandListsDevices(t *testing.T) {
 		t.Fatalf("%s", stderr)
 	}
 	var out struct {
-		Devices     []blockDevice `json:"devices"`
-		PoolPresent bool          `json:"poolPresent"`
+		Devices     []storage.Device `json:"devices"`
+		PoolPresent bool             `json:"poolPresent"`
 	}
 	mustOK(t, json.Unmarshal([]byte(stdout), &out))
 	if out.PoolPresent || len(out.Devices) != 1 || !out.Devices[0].Available || *out.Devices[0].Size != 8192 {

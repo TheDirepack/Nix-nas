@@ -60,6 +60,8 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		"services-set":          modePayload{"demo", "maybe"}, "services-split": splitPayload{"stale"},
 		"services-replace": replacePayload{revision: strings.Repeat("a", 64), application: "../etc", content: "{}"},
 		"services-review":  replacePayload{revision: "stale", content: "{}"},
+		"disks-change":     disksPayload{`{"command":"destroy"}`},
+		"disks-stop-test":  diskPayload{"/dev/disk/by-id/a;b"},
 		"services-remove":  removePayload{revision: strings.Repeat("a", 64)},
 	} {
 		if _, err := runExecute(t, app, name, request); err == nil {

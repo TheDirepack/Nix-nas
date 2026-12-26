@@ -1,4 +1,4 @@
-{ lib, pkgs, nasInternal, ... }:
+{ config, lib, pkgs, nasInternal, ... }:
 
 let
   inherit (nasInternal)
@@ -94,6 +94,39 @@ in
       notifications.wall.enable = false;
       # A short self-test each night and a long one on the first of the month.
       defaults.monitored = "-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
+    };
+
+    # The instance is the name of the disk in /dev/disk/by-id. The program erases
+    # the disk, so only nas-cockpit-api starts it, after a confirmation.
+    systemd.services."nas-disk-test@" = {
+      description = "Erase and test the disk %i";
+      restartIfChanged = false;
+      onFailure = nasInternal.failureAlert;
+      path = [ config.boot.zfs.package pkgs.e2fsprogs pkgs.smartmontools pkgs.util-linux ];
+      serviceConfig = {
+        Type = "exec";
+        ExecStart = "${nasInternal.nasControl}/bin/nas-disk-test %i";
+        # The program ends badblocks itself and records that it was stopped.
+        KillMode = "mixed";
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        StateDirectory = "nas-disk-test";
+        StateDirectoryMode = "0700";
+        CapabilityBoundingSet = [ "CAP_SYS_ADMIN" "CAP_SYS_RAWIO" ];
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        NoNewPrivileges = true;
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictNamespaces = true;
+        RestrictSUIDSGID = true;
+      };
     };
 
     systemd.services.nas-syncoid = lib.mkIf cfg.zfsReplication.enable {

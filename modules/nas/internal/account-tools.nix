@@ -257,6 +257,7 @@ let
       "cmd/nas-backup-secrets"
       "cmd/nas-backup-status"
       "cmd/nas-cloud-sync"
+      "cmd/nas-disk-test"
       "cmd/nas-old-versions"
       "cmd/nas-operation-run"
     ];
@@ -301,7 +302,7 @@ let
   nasCockpitApi = pkgs.writeShellApplication {
     name = "nas-cockpit-api";
     runtimeInputs = [
-      pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.systemd pkgs.zfs
+      pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.smartmontools pkgs.systemd pkgs.util-linux pkgs.zfs
       nasDoctor nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''

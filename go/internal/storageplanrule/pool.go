@@ -99,6 +99,11 @@ const (
 	DiskHostManaged
 	DiskZonesUnknown
 	SizesDiffer
+	// The verdicts below are about an existing pool.
+	PoolBusy
+	DiskTooSmall
+	GroupDegraded
+	WeakerThanPool
 )
 
 // AllowEncryption reports whether the choice of the operator can be carried
@@ -115,7 +120,7 @@ func AllowEncryption(backend Backend, wanted, offered bool) (res bool) {
 //
 // @ ensures (res == PoolAllowed) == (backend == ZFS && zones == Conventional)
 // @ ensures (res == DiskHostManaged) == (backend == ZFS && zones == HostManaged)
-// @ ensures res != LayoutRefused && res != SizesDiffer
+// @ ensures res != LayoutRefused && res != SizesDiffer && res < PoolBusy
 // @ decreases
 func AllowDisk(backend Backend, zones Zones) (res PoolVerdict) {
 	can, known := CapabilitiesOf(backend)
@@ -150,6 +155,7 @@ const SizeTolerance = 32768
 // @ ensures res == PoolAllowed && (topology == "mirror" || topology == "raidz1" || topology == "raidz2" || topology == "raidz3") ==> forall i, j int :: { &disks[i], &disks[j] } 0 <= i && i < len(disks) && 0 <= j && j < len(disks) ==> disks[i].Sectors - disks[j].Sectors <= SizeTolerance
 // @ ensures res == DiskHostManaged || res == DiskZonesUnknown || res == SizesDiffer ==> 0 <= at && at < len(disks)
 // @ ensures res == DiskHostManaged ==> disks[at].Zones == HostManaged
+// @ ensures res < PoolBusy
 // @ decreases
 func AllowPool(backend Backend, topology string, disks []Disk) (res PoolVerdict, at int) {
 	can, known := CapabilitiesOf(backend)

@@ -43,6 +43,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-backup-secrets` | `backuprule`, `keepass` | File system for the secrets of Hangar and rclone, kept in a KeePass database |
 | `nas-lan-management` | `lanmanagement`, `firewallrule` | Closes and opens SSH and the administration pages on the LAN |
 | `nas-cloud-sync` | `cloudsync` | One cloud sync task with rclone, and the record of its result |
+| `nas-disk-test` | `disks`, `diskcheck`, `storage` | Program of `nas-disk-test@.service`: erases and tests one new disk |
 | `nas-old-versions` | `oldversions`, `storage` | The page `/versions/` with older versions of files from snapshots |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
@@ -50,7 +51,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
-`storage` asks the storage backend about pools, datasets and snapshots, and the kernel about the zones of a disk. `nas-setup`, `nas-doctor`, `nas-update` and the backup of `nas-v2` use it instead of ZFS commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-zfs` change storage and are the ZFS backend themselves.
+`storage` asks the storage backend about pools, datasets and snapshots, and the kernel about the zones of a disk. `nas-setup`, `nas-doctor`, `nas-update` and the backup of `nas-v2` use it instead of ZFS commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-zfs` change storage and are the ZFS backend themselves. `disks` replaces, adds and tests disks for the page of Cockpit; `diskcheck` reads a disk again directly before it is erased.
 
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret` and `lineio` (secret input), `hardening` (no memory dumps; the user at the other end of a socket), `outcome` (a change that is in effect although a later step failed).
 

@@ -144,6 +144,8 @@ User files are in this repository only when you added a job for them. Otherwise 
 
 ## Replace a failed disk
 
+The page **Disks** in Cockpit does steps 1 to 5 after a review ([Replace, add, and test disks](../src/admin/disks.md)). Use the commands when Cockpit is not available. Unlike the page, they do not check that the new disk is the one you mean.
+
 1. Find the disk. `sudo zpool status -v tank` names the member; `ls -l /dev/disk/by-id/` and the serial number on the label identify the drive.
 2. A disk that still answers can be taken out of use first: `sudo zpool offline tank OLD_MEMBER`. Do this only when the layout has redundancy left.
 3. Replace the drive. The new one must be at least as large. Check with `lsblk` that it is empty, because the next command overwrites it.

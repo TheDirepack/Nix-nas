@@ -63,6 +63,13 @@ The NixOS 26.11 release-branch revision in the lock provides Linux 6.18.70 and
 OpenZFS 2.4.5. That OpenZFS release
 supports Linux up to 7.3. Qualify both a fresh boot and a reboot, including ZFS import and protected service readiness.
 
+The page for disks reads `zpool status -j --json-int` (OpenZFS 2.3): the fields
+`vdev_type`, `guid`, `rep_dev_size`, `ex_dev_size`, `scan_stats` and
+`raidz_expand_stats`. It adds a disk to a RAIDZ group with `zpool attach`, which also
+needs OpenZFS 2.3. The test of a disk reads the JSON of `smartctl` 7.4 or later
+(`ata_smart_data`, `nvme_self_test_log`, `scsi_self_test_0`) and the progress line of
+`badblocks -s`.
+
 Connections between applications need `host_interface_name` of Podman and Netavark
 for a stable interface name, and connection tracking for bridges
 (`nf_conntrack_bridge`, Linux 5.3).
@@ -120,6 +127,9 @@ and a NetBird server inside the VM:
   chains only, where the owner flag protects those of firewalld.
 - NetBird asks firewalld to move its interface into the zone `trusted`. firewalld
   refuses this for a user that is not root.
+- The login scripts of both modules wait for the control server without an end.
+  `enrolment` runs them again through `$0` with a time limit, and the script for
+  Tailscale needs a notification socket although its unit no longer waits for it.
 - Both clients ask the router for a port mapping unless `TS_DISABLE_PORTMAPPER` and
   `NB_DISABLE_NAT_MAPPER` are set.
 

@@ -89,6 +89,8 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"services-replace", strings.Repeat(" ", maxServicesInput+1), "input limit"},
 		{"services-remove", `{"revision":"r"}`, "application is required"},
 		{"services-split", `{}`, "revision is required"},
+		{"disks-change", `{"request":["secret"]}`, "request must be an object"},
+		{"disks-stop-test", `{}`, "disk is required"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -127,6 +129,9 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"services-replace"}, input: `{"revision":"r","application":"demo","document":{"n":1.50}}`, want: replacePayload{"r", "demo", `{"n":1.50}`, true}},
 		{args: []string{"services-remove"}, input: `{"revision":"r","application":"demo"}`, want: removePayload{"r", "demo"}},
 		{args: []string{"services-split"}, input: `{"revision":"r"}`, want: splitPayload{"r"}},
+		{args: []string{"disks"}, want: emptyPayload{}},
+		{args: []string{"disks-change"}, input: `{"request":{"action":"grow"}}`, want: disksPayload{`{"action":"grow"}`}},
+		{args: []string{"disks-stop-test"}, input: `{"disk":"/dev/disk/by-id/a"}`, want: diskPayload{"/dev/disk/by-id/a"}},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer

@@ -31,6 +31,8 @@ func ReadZones(root, majorMinor string) (storageplanrule.Zones, error) {
 	return storageplanrule.ParseZones(zoned), err
 }
 
+var errNotBlock = errors.New("not a block device")
+
 // DeviceNumber is the number of the block device at path.
 func DeviceNumber(path string) (string, error) {
 	var stat unix.Stat_t
@@ -38,7 +40,7 @@ func DeviceNumber(path string) (string, error) {
 		return "", &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFBLK {
-		return "", &fs.PathError{Op: "stat", Path: path, Err: errors.New("not a block device")}
+		return "", &fs.PathError{Op: "stat", Path: path, Err: errNotBlock}
 	}
 	return FormatNumber(stat.Rdev), nil
 }
@@ -95,6 +97,14 @@ func Explain(verdict storageplanrule.PoolVerdict) string {
 		return "the kernel does not say whether it is an SMR disk"
 	case storageplanrule.SizesDiffer:
 		return "its size differs by more than 16 MiB from another disk; a ZFS mirror or RAIDZ needs disks of the same size"
+	case storageplanrule.PoolBusy:
+		return "the pool still copies data to another new disk; wait until that is finished"
+	case storageplanrule.DiskTooSmall:
+		return "it is smaller than the disks that it would join"
+	case storageplanrule.GroupDegraded:
+		return "a disk of this group does not work; replace it first"
+	case storageplanrule.WeakerThanPool:
+		return "the new group would survive fewer failed disks than the pool does now, and the pool is lost with any of its groups"
 	}
 	return "it cannot be used"
 }

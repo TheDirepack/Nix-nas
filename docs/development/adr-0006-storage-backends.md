@@ -51,6 +51,7 @@ systemd starts and Gobra proves:
 |---|---|
 | Create the pool and the dataset | `nas-setup-storage`, `nas-zfs-create-encrypted-dataset` |
 | Unlock and lock | `nas-zfs-unlock`, `nas-zfs-lock`, `nas-zfs-unlock.service` |
+| Replace, add and test disks | `nas-cockpit-api disks-change` with the package `disks`, `nas-disk-test@.service` |
 | Guard the mount | `nas-zfs-mount-check`, `nas-zfs-mount-guard.service` |
 
 They keep their names. `storage.Backend` is a struct, not an interface: with one
@@ -60,7 +61,7 @@ an interface with the methods that exist then.
 ## Consequences
 
 - A second backend adds its name to the enum of `nas.storageBackend`, a case in
-  `CapabilitiesOf`, the answers in `storage`, and its own commands for the three
+  `CapabilitiesOf`, the answers in `storage`, and its own commands for the
   tasks. The callers do not change.
 - Cockpit still shows the output of `zpool status` and `zfs list` as text, and
   Sanoid and Syncoid are configured as ZFS tools. They describe ZFS to the operator
