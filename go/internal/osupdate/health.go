@@ -22,6 +22,8 @@ import (
 const (
 	protectedTarget = "nas-protected-services.target"
 	reconcileUnit   = "nas-managed-services-reconcile.service"
+	dirtyUnit       = "nas-managed-services-dirty.service"
+	sourceDirtyUnit = "nas-managed-services-source-dirty.service"
 	copypartyUnit   = "copyparty.service"
 	requestTimeout  = 10 * time.Second
 	probeTimeout    = time.Minute
@@ -56,7 +58,12 @@ func busyState(state string) bool {
 // of the applications that must run.
 func (u *updater) settled() error {
 	_, err := os.Lstat(u.v2Pending)
-	if errors.Is(err, fs.ErrNotExist) && !busyState(u.unitState(reconcileUnit)) {
+	settled := errors.Is(err, fs.ErrNotExist)
+	// The last two write the marker once they get the lock of the secrets.
+	for _, unit := range []string{reconcileUnit, dirtyUnit, sourceDirtyUnit} {
+		settled = settled && !busyState(u.unitState(unit))
+	}
+	if settled {
 		return nil
 	}
 	return errors.New("Managed Services reconciliation is pending or running; retry after it settles, or inspect " + reconcileUnit + ".")

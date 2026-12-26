@@ -21,6 +21,7 @@ func TestUnhealthySystemIsNotUpdated(t *testing.T) {
 		"certificate":       {"ca.crt", "x", "CA certificate of Caddy is invalid"},
 		"reconcile pending": {"pending", "", "reconciliation is pending or running"},
 		"reconcile running": {"units/" + reconcileUnit, "activating", "reconciliation is pending or running"},
+		"edit queued":       {"units/" + sourceDirtyUnit, "activating", "reconciliation is pending or running"},
 		"unknown units":     {"v2.json", "[]", "is invalid"},
 		"no start units":    {"v2.json", `{"schemaVersion":1}`, "is invalid"},
 		"unit name":         {"v2.json", `{"schemaVersion":1,"startUnits":["-x"]}`, "is invalid"},

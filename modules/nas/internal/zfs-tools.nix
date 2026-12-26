@@ -181,7 +181,6 @@ let
     FingerprintProperty = zfsKeyFingerprintProperty;
     ZFS = "${pkgs.zfs}/bin/zfs";
     Zpool = "${pkgs.zfs}/bin/zpool";
-    Systemctl = "${pkgs.systemd}/bin/systemctl";
     MountpointTool = "${pkgs.util-linux}/bin/mountpoint";
     NasSecrets = "${nasSecrets}/bin/nas-secrets";
     ID = "${pkgs.coreutils}/bin/id";
