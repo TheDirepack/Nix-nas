@@ -126,8 +126,8 @@
     {
       "id": "presets",
       "label": "Application presets",
-      "ordinaryWaits": 7,
-      "fixedSeconds": 2700,
+      "ordinaryWaits": 11,
+      "fixedSeconds": 5400,
       "timeoutKeys": []
     },
     {

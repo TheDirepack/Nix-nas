@@ -91,7 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `nas-install-preset immich` installs Immich with its database, its storage and the sign-in of the NAS (#318). `--diff` shows how a newer preset differs from the installed copy.
+- `nas-install-preset` installs Immich with its database, its storage and the sign-in of the NAS, Jellyfin with the films of the shares and the graphics card, and Home Assistant (#318). `--diff` shows how a newer preset differs from the installed copy.
 - The NAS announces the names in `.local` that applications use, so `https://immich.local/` works without a DNS server.
 - Cockpit shows newer versions of the applications and installs them on a copy of their data. If the new version does not pass its readiness check, the previous one returns with its own data. Automatic updates within the same major version are a choice of each application (#333).
 - An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables. A container reaches only Authentik for this, also without access to other networks (#339).

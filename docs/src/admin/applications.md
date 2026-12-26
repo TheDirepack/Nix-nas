@@ -35,8 +35,10 @@ If the installation fails, correct the cause and run the command again. To remov
 | Preset | Application | Sign-in | Address |
 | --- | --- | --- | --- |
 | `immich` | Photos and videos, with apps for phones | Its own page, with the accounts of the NAS. Create the first account right after the installation: until then, anyone in your network can do that and becomes its administrator. | `https://immich.local/` |
+| `jellyfin` | Films, series and music from the folder `media` of the shares, with the graphics card if there is one | Its own accounts. Create the first one right away. | `https://jellyfin.local/` |
+| `home-assistant` | Home automation. It runs on the network of the NAS, so that it finds the devices in your home. USB sticks for Zigbee or Z-Wave are not supported yet. | Its own accounts. Create the first one right away. | `https://home-assistant.local/` |
 
-Immich needs a name of its own. A NAS with a name in `.local` announces it in the network. With another name, such as `nas.example.org`, the address is `https://immich.nas.example.org/`, and your DNS server must know it.
+These applications need a name of their own. A NAS with a name in `.local` announces it in the network. With another name, such as `nas.example.org`, the address is for example `https://immich.nas.example.org/`, and your DNS server must know it.
 
 ## Add a Python application
 
