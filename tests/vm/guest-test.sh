@@ -124,6 +124,16 @@ wait_active() {
   fi
 }
 
+# The unit shows the failure of the first apply until the repeated one starts.
+wait_repeated_apply() {
+  local unit=nas-managed-services-reconcile.service
+  if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" "$TEST_TIMEOUT" bash -c \
+    "until [[ \$(systemctl show '$unit' --property=ActiveState --property=Result) == \$'ActiveState=inactive\nResult=success' ]]; do sleep 2; done"; then
+    systemctl status "$unit" --no-pager >&2 || true
+    fail "timed out waiting for the repeated apply"
+  fi
+}
+
 wait_inactive() {
   local unit=$1
   if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
@@ -1949,7 +1959,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "OCI update with a missing offline image unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
-wait_active nas-managed-services-reconcile.service
+wait_repeated_apply
 wait_active nas-v2-vm-oci-probe.service
 [[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v2 ]] ||
   fail "failed OCI update did not restore the v2 image"
@@ -1970,7 +1980,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "running OCI update without a healthy HTTP endpoint unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
-wait_active nas-managed-services-reconcile.service
+wait_repeated_apply
 [[ "$(cat "$oci_state/unhealthy-started")" == started ]] || fail "unhealthy candidate never ran"
 journalctl --boot --unit=nas-v2-ready-vm-oci-probe.service --no-pager | grep -F 'readiness timed out' >/dev/null || \
   fail "unhealthy update failed without exercising the readiness timeout"

@@ -163,9 +163,9 @@ let
   rollbackWithGuard = pkgs.writeShellScript "nas-v2-rollback-with-guard" ''
     set -euo pipefail
     guard_file=${lib.escapeShellArg guardCurrentFile}
-    # The apply has failed, so one that runs now is for a newer edit. The
-    # rollback stops it.
-    if [ "$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value nas-managed-services-reconcile.service)" = activating ]; then
+    # The apply has failed, so one that is queued or runs now is for a newer
+    # edit. The rollback stops it.
+    if [ -n "$(${pkgs.systemd}/bin/systemctl show --property=Job --value nas-managed-services-reconcile.service)" ]; then
       ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
     fi
     guard_unit=""

@@ -153,6 +153,6 @@ func (history History) restore(ctx context.Context, failed, attempted, message s
 		}
 	}
 	return map[string]any{"ok": true, "changed": changed || next != head, "superseded": false,
-		"retry": changed || next != head || target != applied, "failedCommit": NullRevision(failed), "rejected": rejected,
+		"retry": changed || next != head, "failedCommit": NullRevision(failed), "rejected": rejected,
 		"restoredFrom": target, "head": next}, nil
 }

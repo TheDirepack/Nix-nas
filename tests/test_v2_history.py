@@ -426,6 +426,9 @@ class V2HistoryTests(unittest.TestCase):
             self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["retry"])
             again = history.history_status(**paths)["desired"]
             self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
+            # The same files are no better after they counted as applied.
+            history.mark_applied(commit=again, **paths)
+            self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
 
     def test_restore_requires_last_applied_revision(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
