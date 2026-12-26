@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Install each preset as it is, with the images that it names, and use the application.
+# usage: presets.sh PUBLIC_HOST
+set -Eeuo pipefail
+
+public_host=${1:?usage: presets.sh PUBLIC_HOST}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'printf "presets: line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+
+fail() { printf 'presets: %s\n' "$*" >&2; exit 1; }
+wait_until() {
+  local text=$1 deadline=$((SECONDS + 300))
+  shift
+  until "$@"; do
+    ((SECONDS < deadline)) || fail "$text"
+    sleep 2
+  done
+}
+
+install_preset() {
+  local app=$1 image
+  # A registry on the internet may need a second attempt. That says nothing about the preset.
+  while read -r image; do
+    for attempt in 1 2 3; do
+      ! timeout 600 podman pull --quiet "$image" >/dev/null || break
+      ((attempt < 3)) || fail "the image $image cannot be downloaded"
+      sleep 15
+    done
+  done < <(sed -n 's/^ *image: "\{0,1\}\([a-z0-9.-]*\/[^" ]*\).*/\1/p' "/var/lib/nas-test/repo/presets/$app/"*.yaml)
+  nas-install-preset "$app" || {
+    journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2
+    fail "the preset $app does not start"
+  }
+  wait_until "the status does not call $app healthy" healthy "$app"
+  [[ -z "$(nas-install-preset --diff "$app")" ]] || fail "the installed copy of $app differs from its preset"
+}
+healthy() {
+  nas-managed-services-control status |
+    jq -e --arg app "$1" 'any(.services[]; .id == $app and .milestones.healthy == "yes")' >/dev/null
+}
+
+remove_preset() {
+  local app=$1
+  nas-managed-services-control remove-application "$(nas-managed-services-control document | jq -er .revision)" "$app" >/dev/null
+  zfs destroy -r "tank/nas/apps/$app"
+  rm -rf -- "/var/lib/nas-control/apps/$app"
+}
+
+name=${public_host%%:*}
+[[ "$name" == *.local ]] || fail "this test needs a NAS with a name in .local"
+
+install_preset immich
+announced() { [[ "$(avahi-resolve --name -4 immich.local 2>/dev/null)" == immich.local* ]]; }
+wait_until "the name of the application is not announced in the network" announced
+
+immich() {
+  curl --silent --show-error --max-time 60 --cacert /run/nas-caddy-ca/ca-bundle.crt \
+    --resolve immich.local:443:127.0.0.1 "$@"
+}
+api=https://immich.local/api json='Content-Type: application/json'
+served() { immich --fail "$api/server/ping" >/dev/null 2>&1; }
+wait_until "Caddy does not serve Immich under its name" served
+immich --fail "$api/server/features" | jq -e '.oauth and .smartSearch' >/dev/null || fail "Immich did not take the settings of the NAS"
+
+# Immich reads the provider in Authentik to answer this.
+sign_in_starts() {
+  immich --header "$json" --data '{"redirectUri": "https://immich.local/auth/login"}' "$api/oauth/authorize" >"$work/sign-in" &&
+    jq -e --arg host "https://$name" '.url | startswith($host) and contains("client_id=")' "$work/sign-in" >/dev/null 2>&1
+}
+wait_until "Immich cannot start the sign-in with the NAS" sign_in_starts
+
+account='{"email": "admin@example.com", "name": "Admin", "password": "vm-immich-password"}'
+immich --fail --header "$json" --data "$account" "$api/auth/admin-sign-up" >/dev/null
+immich --fail --header "$json" --data "$account" "$api/auth/login" |
+  jq -er '"header = \"Authorization: Bearer \(.accessToken)\""' >"$work/session"
+python3 - "$work/photo.png" <<'PHOTO'
+import struct
+import sys
+import zlib
+
+rows = b"".join(b"\0" + b"".join(bytes((4 * x, 4 * y, 128)) for x in range(64)) for y in range(64))
+with open(sys.argv[1], "wb") as photo:
+    photo.write(b"\x89PNG\r\n\x1a\n")
+    for kind, data in (
+        (b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)),
+        (b"IDAT", zlib.compress(rows)),
+        (b"IEND", b""),
+    ):
+        photo.write(struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data)))
+PHOTO
+photo="$(immich --fail --config "$work/session" --form "assetData=@$work/photo.png" \
+  --form fileCreatedAt=2026-01-01T00:00:00Z --form fileModifiedAt=2026-01-01T00:00:00Z "$api/assets" | jq -er .id)"
+# The database, the list of jobs and both directories work when this exists.
+thumbnail() { immich --fail --config "$work/session" --output /dev/null "$api/assets/$photo/thumbnail" 2>/dev/null; }
+wait_until "Immich makes no thumbnail of an uploaded photo" thumbnail
+[[ -n "$(find /tank/apps/immich/library/upload -name '*.png')" ]] || fail "the photo is not in the dataset of the library"
+! runuser -u nobody -- ls /tank/apps/immich >/dev/null 2>&1 || fail "every user of the NAS can read the photos"
+
+remove_preset immich
+gone() { ! announced; }
+wait_until "the name of a removed application is still announced" gone

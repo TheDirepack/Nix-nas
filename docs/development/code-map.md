@@ -13,6 +13,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-select.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
 | Clients of Tailscale and NetBird | `config/remote-access.nix` |
+| Names of the applications in the LAN | `config/application-names.nix` |
 | Administration closed on the LAN | `config/lan-management.nix` |
 | Storage, snapshots, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix` |
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
@@ -124,6 +125,7 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 
 - `schemas/`: JSON schemas between processes.
 - `services/nas_policy/`: data that Nix and Go share.
+- `presets/`: tested descriptions of applications, and `install.sh`, which is `nas-install-preset`. See [presets.md](presets.md).
 - `spec/managed-services/examples/`: example documents, used by the tests.
 - `authentik/blueprints/`: our Authentik blueprints.
 - `modules/installer/`: the installer image, `packages.x86_64-linux.installer-iso`. It carries this source, the flake inputs and `prebuiltPackages`, the packages that no binary cache has; the rest comes from cache.nixos.org during the installation.

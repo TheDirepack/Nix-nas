@@ -2321,6 +2321,10 @@ rm -rf -- "$oci_backup_tree" /var/lib/nas-backup/data-restore.json /var/lib/nas-
 rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 
+log "Application presets"
+bash "$CONFIG_DIR/tests/vm/presets.sh" "$PUBLIC_HOST" || fail "a preset does not work as it is"
+pass "every preset installs unchanged, and its application works"
+
 log "Observability and notifications"
 for unit in \
   victoriametrics.service telegraf.service vmalert-nas.service \

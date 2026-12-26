@@ -1,0 +1,55 @@
+# Containers of Immich, from the official docker-compose.yml of release 4.0.1.
+# Ports, storage, sign-in and limits are in the V2 document.
+name: immich
+
+services:
+  server:
+    image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+    environment:
+      DB_HOSTNAME: database
+      DB_PASSWORD: "@SECRET@"
+      REDIS_HOSTNAME: redis
+      IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://machine-learning:3003
+      # The other three values of the sign-in come from the NAS.
+      IMMICH_CONFIG_OAUTH_ENABLED: "true"
+      IMMICH_CONFIG_OAUTH_BUTTON_TEXT: Sign in with the NAS
+      # Authentik takes only https addresses, and the app wants one of its own.
+      IMMICH_CONFIG_OAUTH_MOBILE_OVERRIDE_ENABLED: "true"
+      IMMICH_CONFIG_OAUTH_MOBILE_REDIRECT_URI: https://immich.local/api/oauth/mobile-redirect
+    depends_on:
+      redis: {condition: service_healthy}
+      database: {condition: service_healthy}
+    restart: always
+
+  machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1@sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5
+    restart: always
+
+  redis:
+    image: docker.io/valkey/valkey:9@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+    # It holds only the list of jobs. A dump that cannot be written stops all writes.
+    command: [valkey-server, --save, ""]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 5s
+      retries: 12
+    restart: always
+
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+    environment:
+      POSTGRES_PASSWORD: "@SECRET@"
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    shm_size: 128mb
+    volumes:
+      # The image writes its settings here at each start.
+      - {type: tmpfs, target: /etc/postgresql}
+    # A checkpoint of a large database takes longer than ten seconds.
+    stop_grace_period: 2m
+    healthcheck:
+      test: [CMD, pg_isready, --username=postgres, --dbname=immich, --host=127.0.0.1]
+      interval: 5s
+      retries: 60
+    restart: always

@@ -32,6 +32,7 @@
     ./config/schedules.nix
     ./config/system.nix
     ./config/managed-services.nix
+    ./config/application-names.nix
     ./config/managed-services-transactions.nix
     ./config/managed-services-authentik-blueprint.nix
     ./config/managed-services-seed-v2.nix

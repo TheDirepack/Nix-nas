@@ -1,0 +1,5 @@
+Open Immich now and create the first account. Until then, anyone in your
+network can do that and becomes the administrator of Immich.
+
+Everyone else signs in with "Sign in with the NAS". Add them to the group
+application.immich.access in Authentik first.
