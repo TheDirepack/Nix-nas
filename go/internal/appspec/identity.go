@@ -13,7 +13,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
 func validateIdentity(location string, service, profiles object) error {
@@ -26,12 +25,15 @@ func validateIdentity(location string, service, profiles object) error {
 	if runtime == "vm" {
 		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
 	}
+	if service["workload"].(object)["kind"] == "session" {
+		return policyError("sign-in-workload", location, "a session cannot sign users in")
+	}
 	if policy := servicePolicy(service, profiles); policy["mode"] == "none" || policy["mode"] == "isolated" &&
 		!ownBridge(service, policy, runtime) {
-		return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN; a session cannot sign users in")
+		return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN")
 	}
-	if !workloadrule.ComposeTarget(runtime, identity["target"] != nil) {
-		return policyError("compose-target", location+".target", "the sign-in of a Compose application requires a target service")
+	if (runtime == "compose") != (identity["target"] != nil) {
+		return policyError("compose-target", location+".target", "the sign-in of a Compose application names its target service, and no other application has one")
 	}
 	variables := identity["environment"].(object)
 	names := slices.Clone(appmodel.CAVariables)
