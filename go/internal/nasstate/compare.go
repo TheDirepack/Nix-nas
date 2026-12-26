@@ -83,7 +83,7 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 				return CompareResult{}, err
 			}
 			rowStatus = "match-absent"
-			if exists {
+			if exists && !authority.AppendOnly() {
 				rowStatus = "drift"
 			}
 		case entry.Status != StatusCaptured:
@@ -101,6 +101,15 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 				current = &digest
 			}
 			rowStatus = "drift"
+			if authority.AppendOnly() {
+				holds, err := holdsPayload(staging, entry, authority)
+				if err != nil {
+					return CompareResult{}, err
+				}
+				if holds {
+					rowStatus = "match"
+				}
+			}
 			if current != nil && entry.Digest != nil && *current == entry.Digest.String() {
 				rowStatus = "match"
 			}

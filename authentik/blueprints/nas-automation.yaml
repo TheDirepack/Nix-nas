@@ -21,4 +21,6 @@ entries:
         - authentik_core.view_token
         # nas-cockpit-gate ends a root session when its sign-in ends.
         - authentik_core.view_authenticatedsession
+        # The page Changes of Cockpit shows who changed accounts and settings.
+        - authentik_events.view_event
         - authentik_outposts.view_outpost

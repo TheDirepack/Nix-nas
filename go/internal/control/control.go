@@ -341,20 +341,24 @@ func controlInput(source string, stdin io.Reader) (io.Reader, *os.File, error) {
 }
 
 // acquire keeps other operations away. An update waits for a running backup.
-func acquire(classes []string) (*oplock.Operation, error) {
+func acquire(classes []string, target string, automatic bool) (*oplock.Operation, error) {
 	return oplock.Acquire("managed-services", classes, oplock.Options{WaitForBackup: 2 * time.Hour,
+		Target: target, Record: automatic,
 		Notice: func(message string) { fmt.Fprintln(os.Stderr, message) }})
 }
 
-func (control Control) Command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
+func (control Control) Command(ctx context.Context, args []string, stdin io.Reader) (result map[string]any, err error) {
 	action := args[0]
 	if classes := Commands[action].classes; classes != nil {
 		// Updates, setup and state restores own the same lock.
-		operation, err := acquire(classes)
+		operation, err := acquire(classes, strings.Join(args, " "), false)
 		if err != nil {
 			return nil, err
 		}
-		defer operation.Release()
+		defer func() {
+			operation.Ended(err)
+			operation.Release()
+		}()
 	}
 	switch action {
 	case "status":
@@ -411,7 +415,7 @@ func (control Control) Command(ctx context.Context, args []string, stdin io.Read
 		}
 		return editor.Review(control.Options, request.Revision, change)
 	}
-	result, err := editor.Replace(input, control.Options, request)
+	result, err = editor.Replace(input, control.Options, request)
 	if err != nil {
 		return nil, err
 	}

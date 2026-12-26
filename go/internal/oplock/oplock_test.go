@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 )
 
 var tokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -619,5 +621,29 @@ func TestProductionRootMustBeTheTmpfilesDirectory(t *testing.T) {
 	info, _ = os.Lstat(dir)
 	if err := requireTrustedRoot(info, group); err == nil {
 		t.Fatal("a directory without setgid was accepted")
+	}
+}
+
+func TestAnOperationIsInTheAuditLog(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the Nix sandbox refuses the setgid bit of the lock directory")
+	}
+	setup(t)
+	t.Setenv("NAS_AUDIT_ROOT", t.TempDir())
+	failure := errors.New("x")
+	options := Options{Target: "tank", Record: true}
+	if err := WithOperation("disks", []string{"storage"}, options, func(ActiveOperation) error { return failure }); err != failure {
+		t.Fatal(err)
+	}
+	// Work that ends without a result, such as by a panic, is not a success.
+	operation, err := Acquire("disks", []string{"storage"}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation.Release()
+	history, err := audit.Read(10)
+	if err != nil || len(history.Events) != 2 || history.Events[0].Outcome != audit.Unknown ||
+		history.Events[1].Outcome != audit.Failed || history.Events[1].Target != "tank" {
+		t.Fatalf("%+v %v", history, err)
 	}
 }

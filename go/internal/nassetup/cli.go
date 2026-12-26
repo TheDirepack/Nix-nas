@@ -331,6 +331,7 @@ func (s *Setup) accountCommand(args []string, stderr io.Writer) (any, error) {
 			return nil, setupErrorf("Choose only one of --set-password or --password-stdin")
 		}
 		var result accountApplyResult
+		s.subject = apply.Username
 		err := s.Acquire("account-apply", []string{"identity", "runtime"}, true, func() (err error) {
 			result, err = s.oneAccount(apply)
 			return err
@@ -343,6 +344,7 @@ func (s *Setup) accountCommand(args []string, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		var result json.RawMessage
+		s.subject = positional[0]
 		err = s.Acquire("account-disable", []string{"identity", "runtime"}, true, func() (err error) {
 			result, err = s.disableAccount(positional[0])
 			return err

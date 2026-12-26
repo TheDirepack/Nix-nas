@@ -68,7 +68,7 @@ func newMachine(t *testing.T) *machine {
 			m.calls = append(m.calls, fmt.Sprint("verify ", len(disks)))
 			return nil
 		},
-		lock: func(fn func() error) error { return fn() },
+		lock: func(_ string, fn func() error) error { return fn() },
 	}
 	return m
 }

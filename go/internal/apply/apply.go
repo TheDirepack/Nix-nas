@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
@@ -428,6 +429,9 @@ func (options Apply) Run(ctx context.Context, stderr io.Writer) (err error) {
 	revision, ok := headValue.(string)
 	if !ok || !inputrule.Revision(revision) {
 		return errors.New("Git history returned an invalid V2 desired revision")
+	}
+	if record["changed"] == true {
+		audit.Note("applications-revision", revision)
 	}
 	plan["desiredRevision"] = revision
 	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), stderr)

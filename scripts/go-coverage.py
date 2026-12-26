@@ -70,6 +70,7 @@ FLOORS = {
     "internal/appmodel": 92.0,
     "internal/appsource": 88.0,
     "internal/appspec": 75.0,
+    "internal/audit": 85.0,
     "internal/authentik": 86.0,
     "internal/backupstatus": 92.0,
     "internal/caddy": 84.0,

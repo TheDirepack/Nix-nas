@@ -109,10 +109,10 @@ let
     owner ? "root",
     group ? "root",
     rootMode ? (if sensitive then "0700" else "0750"),
+    restoreStrategy ? "path-policy",
   }: {
-    inherit name source sensitive optional owner group rootMode;
+    inherit name source sensitive optional owner group rootMode restoreStrategy;
     kind = "path";
-    restoreStrategy = "path-policy";
   };
 
   # State bundles are deliberately small: they move runtime-editable control
@@ -133,6 +133,12 @@ let
       owner = "copyparty";
       group = "copyparty";
       rootMode = "0770";
+    })
+    (mkPathAuthority {
+      name = "audit-log";
+      source = "/var/lib/nas-audit";
+      rootMode = "0700";
+      restoreStrategy = "append-only";
     })
   ]
   ++ lib.optionals cfg.networking.enable [

@@ -255,6 +255,8 @@ func (f *fakeAK) hook(op string, arg any) (skip bool, after func() error, err er
 	}, nil
 }
 
+func (f *fakeAK) AdminEvents() ([]AdminEvent, error) { return nil, nil }
+
 func (f *fakeAK) Users() ([]UserRecord, error) {
 	f.calls = append(f.calls, "Users")
 	return append([]UserRecord{}, f.users...), nil

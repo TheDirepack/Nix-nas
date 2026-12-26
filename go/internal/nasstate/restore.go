@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
@@ -50,6 +51,9 @@ func (m *Manager) authorityRootPolicy(authority Authority) (pathPolicy, error) {
 }
 
 func (m *Manager) restorePath(source, destination string, authority Authority) error {
+	if authority.AppendOnly() {
+		return audit.Merge(destination, source)
+	}
 	policy, err := m.authorityRootPolicy(authority)
 	if err != nil {
 		return err
@@ -115,7 +119,7 @@ func (m *Manager) preflightRestoreAbsence(manifest *Manifest, restoreAbsence boo
 		if err != nil {
 			return err
 		}
-		if entry.Status != StatusAbsent || authority.Kind() != KindPath {
+		if entry.Status != StatusAbsent || authority.Kind() != KindPath || authority.AppendOnly() {
 			continue
 		}
 		exists, err := pathExists(authority.Source())
@@ -158,7 +162,7 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			if err != nil {
 				return err
 			}
-			if exists && restoreAbsence {
+			if exists && restoreAbsence && !authority.AppendOnly() {
 				if err := removePath(authority.Source()); err != nil {
 					return err
 				}

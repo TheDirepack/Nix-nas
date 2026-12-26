@@ -60,6 +60,14 @@ func (j journal) Notice(msg string) {
 	}
 }
 
+// recordUnlock comes from record.go. Gobra reads only the files with its header,
+// and the audit log has none.
+var recordUnlock func(user string, succeeded bool)
+
+// @ trusted
+// @ decreases _
+func (journal) Unlock(user string, succeeded bool) { recordUnlock(user, succeeded) }
+
 func newLogger() journal {
 	w, _ := syslog.New(syslog.LOG_NOTICE|syslog.LOG_USER, "nas-unlock-api")
 	return journal{w: w}

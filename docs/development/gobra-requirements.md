@@ -529,6 +529,7 @@ This is the only list of functions whose body the proofs take on trust. `tests/t
 | `cmd/nas-cockpit-api` | `decodeObject` | the members of a decoded object are readable | JSON (2) | `TestCLIRejectsInvalidJSON`, `TestCLIDispatchesTypedPayloads` |
 | `cmd/nas-cockpit-api` | `decodeString` | only the given string is written | JSON (2) | `TestCLIDispatchesTypedPayloads` |
 | `cmd/nas-secrets` | `forwardSignals` | nothing | goroutine that ranges over a channel | `test_termination_after_swap_restores_the_prior_tree` |
+| `cmd/nas-unlock-api` | `Unlock` | nothing | function of a file without the Gobra header | `tests/vm/guest-test.sh` reads the audit log; the unlock tests check which outcome it gets |
 | `cmd/nas-unlock-api` | `closeOnSignal` | nothing | goroutine with a closure | `tests/test_unlock_api.py` stops each server with SIGTERM |
 | `cmd/nas-zfs` | `loadExisting` | access to the entries only; it checks each one itself | JSON (2) | `TestExistingDatasetsAreConfinedToThePool` |
 | `cmd/nas-zfs` | `loadSettings` | nothing about the fields; `settings.validate` checks them | JSON (2) | `TestInvalidConfigurationNeverInvokesZFS`, `tests/test_zfs_key_staging.py` |

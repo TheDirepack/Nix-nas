@@ -18,6 +18,12 @@
       '';
     };
 
+    auditLog.keepDays = lib.mkOption {
+      type = lib.types.ints.between 32 36500;
+      default = 730;
+      description = "Days after which a month of the audit log in /var/lib/nas-audit is deleted.";
+    };
+
     backup = {
       enable = lib.mkOption {
         type = lib.types.bool;

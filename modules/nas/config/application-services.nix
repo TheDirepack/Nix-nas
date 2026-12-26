@@ -240,6 +240,9 @@ in
           "--authentik-url" "http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}"
           "--token-file" authentikRuntimeApiTokenFile
         ];
+        # The IDs of the confirmed sign-ins, for the audit log.
+        RuntimeDirectory = "nas-cockpit-gate";
+        RuntimeDirectoryMode = "0700";
         # Root, because the socket behind the gate is a root session and the
         # token belongs to root. It needs no capability for either.
         Restart = "always";
@@ -341,6 +344,7 @@ in
         ReadWritePaths = [
           "/var/lib/nas-setup"
           "/var/lib/nas-first-start"
+          "/var/lib/nas-audit"
           "/run/nas-operations"
           "/run/nas-first-start"
           "/run/nas-setup-api"

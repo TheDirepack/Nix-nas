@@ -90,6 +90,11 @@ func (a *idp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // start runs an echo service behind a gate and returns the address of the gate.
 func start(t *testing.T, grace time.Duration) (*idp, string) {
 	t.Helper()
+	return startWith(t, grace, t.TempDir())
+}
+
+func startWith(t *testing.T, grace time.Duration, signIns string) (*idp, string) {
+	t.Helper()
 	later := time.Now().Add(time.Hour).Format(time.RFC3339)
 	authentik := &idp{holder: "ada", groups: []string{"family", "nas_admin"}, sessions: map[string]string{"laptop": later, "phone": later}}
 	idpServer := httptest.NewServer(authentik)
@@ -135,6 +140,7 @@ func start(t *testing.T, grace time.Duration) (*idp, string) {
 		Socket:    socket,
 		Interval:  interval,
 		Grace:     grace,
+		SignIns:   signIns,
 	}))
 	t.Cleanup(gate.Close)
 	return authentik, gate.Listener.Addr().String()
@@ -148,7 +154,11 @@ func request(t *testing.T, address, token, upgrade string) (net.Conn, *bufio.Rea
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
-	head := "GET /cockpit/socket HTTP/1.1\r\nHost: nas.test\r\nX-Forwarded-Proto: https\r\n" + upgrade
+	path := "/cockpit/socket"
+	if upgrade == askSignIn {
+		path, upgrade = signInPath, ""
+	}
+	head := "GET " + path + " HTTP/1.1\r\nHost: nas.test\r\nX-Forwarded-Proto: https\r\n" + upgrade
 	if token != "" {
 		head += UserHeader + ": ada\r\n" + TokenHeader + ": " + token + "\r\n"
 	}
@@ -160,6 +170,9 @@ func request(t *testing.T, address, token, upgrade string) (net.Conn, *bufio.Rea
 	}
 	return connection, reader, response
 }
+
+// askSignIn asks for the ID of the sign-in instead of a page.
+const askSignIn = "sign-in"
 
 const upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\n"
 
@@ -254,6 +267,30 @@ func TestOnlyAConfirmedAdministratorIsForwarded(t *testing.T) {
 		if _, _, response := request(t, address, "token", ""); response.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: got %s", name, response.Status)
 		}
+	}
+}
+
+func TestTheAuditLogKnowsWhoIsSignedIn(t *testing.T) {
+	signIns := t.TempDir()
+	authentik, address := startWith(t, time.Hour, signIns)
+	connection, reader, _ := request(t, address, "token", upgrade)
+	_, _, response := request(t, address, "token", askSignIn)
+	id, _ := io.ReadAll(response.Body)
+	if user, err := os.ReadFile(filepath.Join(signIns, string(id))); len(id) != 32 || err != nil || string(user) != "ada" {
+		t.Fatalf("%q %q %v", id, user, err)
+	}
+	if _, _, forged := request(t, address, "forged", askSignIn); forged.StatusCode != http.StatusForbidden {
+		t.Fatalf("a forged token got %s", forged.Status)
+	}
+	time.Sleep(4 * interval)
+	if !echo(connection, reader) {
+		t.Fatal("the connection was closed")
+	}
+	authentik.set(func(a *idp) { a.inactive = true })
+	_, _ = reader.ReadByte()
+	time.Sleep(4 * interval)
+	if left, err := os.ReadDir(signIns); err != nil || len(left) != 0 {
+		t.Fatalf("the sign-in is still known: %v %v", left, err)
 	}
 }
 

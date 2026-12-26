@@ -84,7 +84,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	defer operation.Release()
 	environment := oplockrule.ReplaceEnv(os.Environ(), oplock.CoordinationTokenEnv, operation.Active.CoordinationToken)
-	return invoke(stderr, command, environment, opts.forwardTermination)
+	code := invoke(stderr, command, environment, opts.forwardTermination)
+	if code == 0 {
+		operation.Ended(nil)
+	} else {
+		operation.Ended(errors.New("the command failed"))
+	}
+	return code
 }
 
 // becomeBackup replaces this process, so systemd supervises the backup itself

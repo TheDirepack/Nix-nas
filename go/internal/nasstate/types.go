@@ -165,11 +165,15 @@ func (k *Kind) UnmarshalText(text []byte) error {
 // Strategy selects how an authority is restored.
 type Strategy string
 
-const StrategyPathPolicy Strategy = "path-policy"
+const (
+	StrategyPathPolicy Strategy = "path-policy"
+	// StrategyAppendOnly adds what the bundle has more, and removes nothing.
+	StrategyAppendOnly Strategy = "append-only"
+)
 
 func (s *Strategy) UnmarshalText(text []byte) error {
-	if Strategy(text) == StrategyPathPolicy {
-		*s = StrategyPathPolicy
+	if value := Strategy(text); value == StrategyPathPolicy || value == StrategyAppendOnly {
+		*s = value
 		return nil
 	}
 	return stateErrorf("invalid restore strategy %q", text)
