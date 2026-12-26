@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The rollback of an update restores the Authentik database when the new version changed its tables.
+- The backup holds SQLite copies of the Grafana and ntfy databases and the identities of the VPN clients.
+- Cockpit offers the encrypted password database and the CA certificate of the NAS as downloads. `nas-doctor` warns while no copy outside the NAS is known and after every change of the database.
+- An update without `nas.update.externalProbeCommand` waits 15 minutes for an administrator to select **Keep the new version** in Cockpit (or to run `nas-update --keep`), and returns to the previous system without an answer. Before, it needed a second machine.
+- `nas.alerting.heartbeatUrl` lets a service outside the NAS send a message when the NAS is off or locked.
+- An application cannot route to a port of another service of the NAS. After a boot, an application that needs a left-out one is left out too, instead of stopping all applications.
+- Alerts are on by default, through the ntfy server of the NAS. Cockpit can send a test alert, and `nas-doctor` warns while alerts are off. A NAS without any backup or replica for eight days is a critical finding.
+- **Breaking:** the settings of a machine live in `/etc/nixos/machine` (`nas.machineDir`) and not in the project checkout, which stays unchanged. `nas-update --sync` therefore works on an installed NAS; before, the edited `local.nix` stopped it. The installer makes the checkout a clone of the project at the version of the image. `nas-rebuild switch` applies changed settings. The default password file of the UPS monitor is `/etc/nixos/secrets/nut-monitor-password`.
 - **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
 - ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.

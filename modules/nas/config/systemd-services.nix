@@ -742,6 +742,34 @@ in
       };
     };
 
+    nas-alert-test = lib.mkIf cfg.alerting.enable {
+      description = "Send a test alert";
+      after = [ "ntfy-sh.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasAlert}/bin/nas-alert 'Test alert' 'Alerts of ${config.networking.hostName} reach this device.'";
+      };
+    };
+
+    nas-heartbeat = lib.mkIf (cfg.alerting.heartbeatUrl != null) {
+      description = "Tell the outside monitoring service that the NAS works";
+      # No alert: the monitoring service reports the missing request itself.
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.escapeShellArgs [
+          "${pkgs.curl}/bin/curl" "--silent" "--show-error" "--fail" "--output" "/dev/null"
+          "--max-time" "20" "--retry" "2" "--user-agent" "nas-heartbeat" cfg.alerting.heartbeatUrl
+        ];
+        DynamicUser = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      };
+    };
+
     nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
       description = "Send the alerts that ntfy did not get";
       wantedBy = [ "ntfy-sh.service" ];

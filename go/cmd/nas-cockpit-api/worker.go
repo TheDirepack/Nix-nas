@@ -58,6 +58,12 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 			return app.FirstStartStatus()
 		case "services-document":
 			return app.Services(cockpitapi.ServicesDocument())
+		case "database-copy":
+			return app.DatabaseCopy()
+		case "ca-certificate":
+			return app.CACertificate()
+		case "update-keep":
+			return app.UpdateKeep()
 		case "disks":
 			return app.DisksOverview()
 		}

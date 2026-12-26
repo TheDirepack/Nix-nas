@@ -48,6 +48,10 @@ in
         message = "nas.configurationDir must be an absolute path.";
       }
       {
+        assertion = lib.hasPrefix "/" cfg.machineDir;
+        message = "nas.machineDir must be an absolute path.";
+      }
+      {
         assertion = lib.hasPrefix "/" cfg.firstStart.configFile;
         message = "nas.firstStart.configFile must be an absolute path.";
       }
@@ -287,7 +291,7 @@ in
       }
       {
         assertion = !cfg.installationReady || bootLoaderConfigured;
-        message = "Configure and verify a boot loader in local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
+        message = "Configure and verify a boot loader in /etc/nixos/machine/local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
       }
       {
         assertion = !cfg.installationReady || nasInstallationReadyTestFixture || cfg.zfsImportAtBoot;

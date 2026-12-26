@@ -36,6 +36,9 @@ in
     nas-identity-sync = every cfg.identity.syncInterval;
     nas-podman-image-prune = calendar "weekly" "6h";
   }
+  // lib.optionalAttrs (cfg.alerting.heartbeatUrl != null) {
+    nas-heartbeat = every "5min";
+  }
   // lib.optionalAttrs cfg.syncthing.enable {
     nas-syncthing-sync = every cfg.identity.syncInterval;
   }

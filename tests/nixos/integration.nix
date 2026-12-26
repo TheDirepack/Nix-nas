@@ -107,11 +107,13 @@ pkgs.testers.runNixOSTest {
   globalTimeout = guestWatchdog + 2 * outerKillAfter + timeoutBudget.timeouts.secretAdversarial
     + timeoutBudget.outer.nativeBoot + timeoutBudget.outer.nativeShutdown + timeoutBudget.outer.slack;
 
+  node.specialArgs.nasProfiles = self.nixosModules.profiles;
+
   nodes.machine = { lib, ... }: {
     imports = [
       copyparty.nixosModules.default
       self.nixosModules.core
-      ../../local.nix
+      ../../machine/local.nix
       ./vm-common.nix
     ];
 

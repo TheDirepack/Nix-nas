@@ -43,11 +43,17 @@ let
   authentikArtifact = "${backupStage}/authentik-database";
   copypartyArtifact = "${backupStage}/copyparty-databases";
   vaultwardenArtifact = "${backupStage}/vaultwarden-data";
+  monitoringArtifact = "${backupStage}/monitoring-databases";
+  monitoringDatabases =
+    lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) config.services.grafana.settings.database.path
+    ++ lib.optional cfg.observability.ntfy.enable config.services.ntfy-sh.settings.auth-file;
   # Consistent copies of the appliance's own databases, made before each run.
   databaseDumps = [
     { unit = "nas-backup-authentik-dump.service"; artifact = authentikArtifact; }
     { unit = "nas-backup-copyparty-dump.service"; artifact = copypartyArtifact; }
-  ] ++ lib.optional cfg.vaultwarden.enable
+  ] ++ lib.optional (monitoringDatabases != [ ])
+    { unit = "nas-backup-monitoring-dump.service"; artifact = monitoringArtifact; }
+  ++ lib.optional cfg.vaultwarden.enable
     {
       unit = "backup-vaultwarden.service";
       artifact = vaultwardenArtifact;
@@ -75,24 +81,27 @@ let
     trap - EXIT
   '';
 
-  copypartyDump = pkgs.writeShellScript "nas-backup-copyparty-dump" ''
+  # A copy of a database file that is being written can be torn, so SQLite makes
+  # the copy. systemd keeps the state of some services behind a link.
+  sqliteDump = artifact: sources: pkgs.writeShellScript "${baseNameOf artifact}-dump" ''
     set -euo pipefail
-    source_root=${lib.escapeShellArg "${copypartyDataDir}/copyparty"}
-    artifact=${lib.escapeShellArg copypartyArtifact}
+    artifact=${lib.escapeShellArg artifact}
     install -d -m 0700 "$artifact"
     ${pkgs.findutils}/bin/find "$artifact" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     umask 077
     cd -- "$artifact"
-    for name in shares.db sessions.db; do
-      source="$source_root/$name"
+    for source in ${lib.escapeShellArgs sources}; do
       if [ -f "$source" ]; then
+        name="$(basename -- "$source")"
         ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null \
-          -- "$source" ".backup $name"
+          -- "$(realpath -e -- "$(dirname -- "$source")")/$name" ".backup $name"
         chmod 0600 "$name"
       fi
     done
-    printf '%s\n' 'CopyParty database dump' > .complete
+    echo "SQLite copies" > .complete
   '';
+  copypartyDump = sqliteDump copypartyArtifact (map (name: "${copypartyDataDir}/copyparty/${name}") [ "shares.db" "sessions.db" ]);
+  monitoringDump = sqliteDump monitoringArtifact monitoringDatabases;
 
   startDump = dump: ''
     ${pkgs.systemd}/bin/systemctl start ${dump.unit} \
@@ -121,6 +130,7 @@ let
     "/etc/ssh"
     "/var/lib/nixos"
     cfg.configurationDir
+    cfg.machineDir
     cfg.secrets.keepassDatabase
     "/var/lib/nas-first-start"
     "/var/lib/caddy"
@@ -144,6 +154,8 @@ let
   ++ lib.optionals cfg.observability.ntfy.enable [
     "/var/lib/ntfy-sh"
   ]
+  # The identity of the NAS in a VPN: a used setup key cannot enrol it again.
+  ++ lib.optional (cfg.remoteAccess.netbird.enable || cfg.remoteAccess.tailscale.enable) "${cfg.zfsRoot}/remote-access"
   ++ lib.optional cfg.syncthing.enable syncthingConfigDir
   ++ lib.optional (cfg.secrets.keepassKeyFile != null) cfg.secrets.keepassKeyFile
   # Hangar's own configuration. Its secrets are in the database.
@@ -409,9 +421,20 @@ in
 
       systemd.services.nas-backup-copyparty-dump = {
         description = "Create consistent copies of the CopyParty databases";
+        path = [ pkgs.coreutils ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = copypartyDump;
+          UMask = "0077";
+        };
+      };
+
+      systemd.services.nas-backup-monitoring-dump = lib.mkIf (monitoringDatabases != [ ]) {
+        description = "Create consistent copies of the databases of Grafana and ntfy";
+        path = [ pkgs.coreutils ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = monitoringDump;
           UMask = "0077";
         };
       };

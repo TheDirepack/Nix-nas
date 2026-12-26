@@ -27,6 +27,7 @@ func fixture(t *testing.T) (*Doctor, string) {
 		ManagedSpec: filepath.Join(root, "services.yaml"), ManagedSchema: filepath.Join(root, "schema.json"),
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),
 		Ready: filepath.Join(root, "ready"), TokenWarning: filepath.Join(root, "token-warning"),
+		Database: filepath.Join(root, "NAS.kdbx"), DatabaseCopy: filepath.Join(root, "database-copy.json"),
 		Update:    osupdate.Paths{Journal: filepath.Join(root, "update-journal.json")},
 		Effective: filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
 	}
@@ -43,6 +44,14 @@ func fixture(t *testing.T) (*Doctor, string) {
 func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func copyDatabase(t *testing.T, d *Doctor) {
+	t.Helper()
+	write(t, d.cfg.Database, "encrypted")
+	if err := backupstatus.RecordDatabaseCopy(d.cfg.DatabaseCopy, []byte("encrypted"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -340,6 +349,7 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	write(t, d.cfg.ManagedSpec, "x")
 	write(t, d.cfg.Effective, `{"generation":1}`)
 	write(t, d.cfg.Ready, "")
+	copyDatabase(t, d)
 	d.run = runningAppliance().run
 	authority := filepath.Join(root, "authority")
 	if err := os.Mkdir(authority, 0o755); err != nil {

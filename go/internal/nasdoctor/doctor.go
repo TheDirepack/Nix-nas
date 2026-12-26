@@ -69,7 +69,13 @@ type Config struct {
 	CompilerPath     string
 	CloudSync        string
 	InheritedToken   bool
-	State            nasstate.Config
+	// AlertsOff says that no failure of this NAS is sent anywhere.
+	AlertsOff bool
+	// Database is the password database, and DatabaseCopy the record of its last
+	// copy outside the NAS.
+	Database     string
+	DatabaseCopy string
+	State        nasstate.Config
 }
 
 // Getenv looks up one environment variable.
@@ -88,6 +94,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		return fallback
 	}
 	token, _ := getenv(oplock.CoordinationTokenEnv)
+	alerting, _ := getenv("NAS_ALERTING")
 	return Config{
 		VersionFile:      pick("NAS_VERSION_FILE", "VERSION"),
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
@@ -108,6 +115,9 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		OperationGroup:   pick("NAS_OPERATION_GROUP", "nas-operations"),
 		CompilerPath:     pick("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
 		InheritedToken:   token != "",
+		AlertsOff:        alerting == "0",
+		Database:         pick(backupstatus.DatabaseEnv, ""),
+		DatabaseCopy:     backupstatus.DatabaseCopyPath,
 		State:            state,
 	}, nil
 }
@@ -201,6 +211,10 @@ func (d *Doctor) Build(deep bool) Report {
 	checks = append(checks, d.unitChecks(seen)...)
 	add("services", d.unitCheck(), applications)
 	add("services", d.cloudSyncChecks()...)
+	if d.cfg.AlertsOff {
+		add("services", check("services.alerts", Warning, "Alerts are off, so a failure shows only here and in Cockpit").
+			remediation("Set nas.alerting.enable = true and run nas-rebuild switch"))
+	}
 	add("identity", d.identitySyncCheck(seen), access)
 	add("backup", d.backupCheck(backup))
 	add("recovery", recoveryCheck(backuprule.Evidence(backup.Evidence.RestoreVerified)), d.updateCheck())

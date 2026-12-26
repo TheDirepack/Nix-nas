@@ -103,7 +103,7 @@ class DoctorCommandTests(unittest.TestCase):
         self.assertEqual(report["registryDigest"], self.check(report, "state.registry")["detail"])
         areas = {area["id"]: area for area in report["areas"]}
         self.assertEqual("ok", areas["access"]["state"])
-        self.assertEqual("The NAS is locked", areas["secrets"]["summary"])
+        self.assertEqual("The NAS is locked", self.check(report, "secrets.runtime")["summary"])
         self.assertEqual("unknown", areas["backup"]["state"], "a missing policy is no healthy backup")
 
     def test_invalid_desired_state_is_critical_with_compiler_detail(self) -> None:

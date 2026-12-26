@@ -19,6 +19,7 @@ let
     nasSecrets
     nasSetup
     nasState
+    nasRebuild
     nasUpdate
     nasUpsInitPassword
     nasV2
@@ -206,6 +207,7 @@ in
       nasDoctor
       nasIdentitySync
       nasCockpitApi
+      nasRebuild
       nasUpdate
       nasZfsMountCheck
       nasZfsUnlock

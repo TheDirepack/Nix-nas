@@ -28,6 +28,7 @@ export const LINK_LABELS = {
 // Jobs and pages of the appliance itself. Those whose unit is not installed
 // are not offered.
 const HOST_JOBS = [
+  ["nas-alert-test", "Send a test alert", "nas-alert-test.service"],
   ["nas-backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
   ["nas-zfs-manual-snapshot", "Create a ZFS snapshot", "nas-zfs-manual-snapshot.service"],
   ["nas-zfs-manual-scrub", "Start a ZFS scrub", "nas-zfs-manual-scrub.service"],

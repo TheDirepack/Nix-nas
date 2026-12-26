@@ -54,11 +54,11 @@ If you replace the entry `backup-secrets-key`, the NAS can no longer open the da
 
 ### What the job NAS stores
 
-The boot files, the configuration of the NAS, the machine and SSH identity, the KeePassXC databases, the state of Authentik, CopyParty, Syncthing, Caddy, monitoring and the control state, and all data that an application declares for backup.
+The boot files, the configuration of the NAS, the machine and SSH identity, the KeePassXC databases, the state of Authentik, CopyParty, Syncthing, Caddy, monitoring, the VPN clients and the control state, and all data that an application declares for backup.
 
 Before each run the job prepares this data. Restic then reads one directory, `/run/nas-backup/tree`, that shows everything read-only at its usual place:
 
-- the databases of Authentik, Vaultwarden and CopyParty as fresh dumps;
+- the databases of Authentik, Vaultwarden, CopyParty, Grafana and ntfy as fresh copies in `/var/lib/nas-backup/staging`;
 - the data of an application as a snapshot or a dump, as [its backup setting](#what-a-backup-of-a-live-database-promises) says;
 - a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of the backup (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, the image that wrote the data of each application, and what it does not contain.
 
