@@ -2162,7 +2162,11 @@ wait_http "http://$oci_backend"
 [[ "$(curl --fail --silent --show-error "http://$oci_backend")" == nas-v2-oci-v1 ]] ||
   fail "the previous version does not run after a failed update"
 assert_oci_durable_state "task-1"
-[[ "$(oci_restored_datasets)" == "$oci_datasets" ]] || fail "the failed update left its copy"
+# The update first removed what the one before it had replaced.
+oci_added="$(comm -13 <(sort <<<"$oci_datasets") <(oci_restored_datasets | sort))"
+[[ -z "$oci_added" ]] ||
+  { cat /tmp/nas-v2-oci-app-broken.log >&2; fail "the failed update left its copy: $oci_added"; }
+[[ ! -e "$oci_before_update" ]] || fail "the data that the first update replaced remains"
 [[ -z "$(ls -A /run/nas-control/held)" ]] || fail "the application stays closed after a failed update"
 stop_oci_registry
 pass "a failed application update returns the previous version together with its data"
