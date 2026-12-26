@@ -453,8 +453,9 @@ in
     };
     systemd.services.authentik-migrate = {
       description = "Migrate the Authentik database";
-      requires = [ "postgresql.service" "nas-control-plane-prepare.service" ];
-      after = [ "postgresql.service" "nas-control-plane-prepare.service" ];
+      # The setup scripts create the database and its owner.
+      requires = [ "postgresql-setup.service" "nas-control-plane-prepare.service" ];
+      after = [ "postgresql-setup.service" "nas-control-plane-prepare.service" ];
       before = [ "authentik.service" "authentik-worker.service" ];
       unitConfig.RequiresMountsFor = [ ];
       environment = authentikEnvironment;
