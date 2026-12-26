@@ -87,6 +87,7 @@ class GuardedApplyTests(unittest.TestCase):
                     '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}': "/systemctl",
                     "${nasInternal.nasV2}/bin/nas-v2 guard": shlex.quote(str(observer)),
                     "${pkgs.systemd}/bin/systemctl show": "state() { echo activating; }; state",
+                    "${pkgs.systemd}/bin/systemctl is-active": "false",
                     "${rollbackToApplied}": "/rollback",
                     "${clearGuardCurrent}": "true",
                 }
