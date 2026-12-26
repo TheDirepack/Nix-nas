@@ -237,6 +237,9 @@ echo '{"Digest":"sha256:`+strings.Repeat(next, 64)+`"}'
 }
 
 func TestAFailedUpdateReturnsTheVersionWithItsData(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the build sandbox of Nix refuses the setgid bit of the lock directory")
+	}
 	image := "registry.example/app:1.0.0@" + oldDigest
 	fixture := newUpdateFixture(t, image)
 	before := fixture.desired()
