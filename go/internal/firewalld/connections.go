@@ -39,7 +39,7 @@ func (projection *Projection) addSignIn(effective appmodel.Network) error {
 	const owner = "_sign-in"
 	port := ""
 	for id, signIn := range effective.Derived.SignIns {
-		if !signIn.Isolated {
+		if !signIn.Isolated || !appmodel.Enabled(effective.Services[id].Enabled) {
 			continue
 		}
 		_, public, err := signIn.Address()

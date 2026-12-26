@@ -91,7 +91,9 @@ const (
 // original is the name before an earlier restore marked it.
 func original(name string) string {
 	if i := strings.LastIndex(name, restoredMark); i > 0 {
-		if _, err := time.Parse(restoredTime, name[i+len(restoredMark):]); err == nil {
+		// Parse also takes a fraction of a second, which no restore writes.
+		mark := name[i+len(restoredMark):]
+		if at, err := time.Parse(restoredTime, mark); err == nil && at.Format(restoredTime) == mark {
 			return name[:i]
 		}
 	}

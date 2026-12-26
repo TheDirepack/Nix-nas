@@ -22,7 +22,9 @@ def main() -> int:
         for path in sorted(directory.rglob("*.py")):
             count += 1
             try:
-                body = ast.parse(path.read_text(encoding="utf-8"), str(path)).body
+                source = path.read_text(encoding="utf-8")
+                compile(source, str(path), "exec")
+                body = ast.parse(source, str(path)).body
                 if any(isinstance(node, ast.If) and "__main__" in ast.unparse(node.test) for node in body[:-1]):
                     failures.append(f"{path.relative_to(ROOT)}: the __main__ block is not the last statement")
             except (OSError, SyntaxError) as exc:

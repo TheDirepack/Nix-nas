@@ -716,7 +716,7 @@ func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 		Resources: []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db.restored-20261226T010203Z"}},
 		Excluded:  []string{"/tank/immich/thumbs"},
 	}, mounts)
-	if !slices.Equal(missed, []string{"/tank/immich/upload", "/tank/immich/db/wal", "/tank/immich/db.restored-import"}) {
+	if !slices.Equal(missed, []string{"/tank/immich/upload", "/tank/immich/db.restored-import"}) {
 		t.Fatalf("missed = %q", missed)
 	}
 }

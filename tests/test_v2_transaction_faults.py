@@ -26,6 +26,7 @@ from tests.v2_cli import nas_v2_history as history  # noqa: E402
 class V2TransactionFaultTests(unittest.TestCase):
     def render(self, source, replacements):
         source = source.replace("${nasInternal.nasV2}/bin/nas-v2 guard", "guard_command")
+        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 generation select", "select_command")
         for key in sorted(replacements, key=len, reverse=True):
             value = replacements[key]
             source = source.replace("${" + key + "}", value)
@@ -43,7 +44,7 @@ class V2TransactionFaultTests(unittest.TestCase):
             1
         ].split("  '';", 1)[0]
         clear_guard = source.split("pkgs.writeShellScript \"nas-v2-clear-current-guard\" ''", 1)[1].split("  '';", 1)[0]
-        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "cancel")
+        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "select", "cancel")
         for established in (False, True):
             for stage in stages:
                 with self.subTest(established=established, stage=stage), tempfile.TemporaryDirectory() as raw:
@@ -164,6 +165,7 @@ history_command() {{
   {real_history} "$@"
 }}
 guard_command() {{ dependency cancel; }}
+select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} generation select "$@"; }}
 """
 
                     post_path = root / "post.sh"

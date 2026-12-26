@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
@@ -169,12 +170,14 @@ func TestApplicationsLeftOutOpenNothing(t *testing.T) {
 	}
 	before := openings()
 	options.Systemd.Skipped["console"] = "its port is taken"
+	options.Systemd.Skipped["photos"] = "its port is taken"
+	options.Systemd.Skipped["office"] = "it needs photos"
 	options.Systemd.Tolerated = func(id string) bool { return id == "media" }
 	mutateDocument(t, effective, "services/media/runtime/source", "/nonexistent/compose.yaml")
 	after := openings()
-	for _, port := range []string{"9090", "9300", "9200"} {
-		if !strings.Contains(before, port) || strings.Contains(after, port) {
-			t.Errorf("port %s: opened normally %v, opened when left out %v", port, strings.Contains(before, port), strings.Contains(after, port))
+	for _, opening := range []string{"9090", "9300", "9200", `"id": "console.main"`, appmodel.SignInBridge} {
+		if !strings.Contains(before, opening) || strings.Contains(after, opening) {
+			t.Errorf("%s: opened normally %v, opened when left out %v", opening, strings.Contains(before, opening), strings.Contains(after, opening))
 		}
 	}
 }

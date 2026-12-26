@@ -353,17 +353,26 @@ in
         --commit "$desired_head" \
         --pending ${lib.escapeShellArg reconcilePendingPath}
 
+      # While the guard is armed, so that a failure still rolls back. The rollback
+      # must then find the generation before this one.
+      applied_before="$(${pkgs.coreutils}/bin/readlink ${lib.escapeShellArg appliedLink} || true)"
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
+
       ${guardUnitShell}
-      ${nasInternal.nasV2}/bin/nas-v2 guard \
+      if ! ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
-        cancel
+        cancel; then
+        ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedLink}
+        if [ -n "$applied_before" ]; then
+          ${pkgs.coreutils}/bin/ln -s "$applied_before" ${lib.escapeShellArg appliedLink}
+        fi
+        exit 1
+      fi
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
-      # Last, so that a rollback always finds the generation before this one.
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
-        --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
     '';
   };
 }
