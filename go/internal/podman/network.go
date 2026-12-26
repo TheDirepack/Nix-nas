@@ -85,11 +85,19 @@ func podmanNetworkUnit(id, owner, name, vrf string, service appmodel.NetworkServ
 
 // interfaceNetworkUnit has no PartOf=: callers stay on the network while the
 // target restarts, and it goes away with the last container. It names no DNS
-// server, because Podman would ask that one for the callers' other names too.
+// server, because Podman would ask that one for the callers' other names too. The
+// dot in its name keeps it apart from the network of an application "ifc-...".
 func interfaceNetworkUnit(id string) string {
 	return fmt.Sprintf("[Unit]\nDescription=Managed Services V2 interfaces of %s\nStopWhenUnneeded=yes\n\n"+
 		"[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n",
-		id, appmodel.InterfaceNetwork(id), appmodel.InterfaceBridge(id))
+		id, "nas-v2.ifc-"+id, appmodel.InterfaceBridge(id))
+}
+
+// signInNetworkUnit has no DNS: containers know the one name from their hosts file.
+func signInNetworkUnit() string {
+	return fmt.Sprintf("[Unit]\nDescription=Managed Services V2 way of containers to Authentik\nStopWhenUnneeded=yes\n\n"+
+		"[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=true\nDisableDNS=true\nSubnet=%s\nGateway=%s\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n",
+		appmodel.SignInNetwork, appmodel.SignInBridge, appmodel.SignInSubnet, appmodel.SignInAddress)
 }
 
 func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit, error) {
@@ -137,6 +145,17 @@ func ProjectNetworks(effective appmodel.Network, firewalld bool) ([]NetworkUnit,
 				Reference: appmodel.InterfaceNetwork(id) + ".network", Owner: owner, Source: interfaceNetworkUnit(id),
 			})
 		}
+	}
+	for id, signIn := range effective.Derived.SignIns {
+		if !signIn.Isolated {
+			continue
+		}
+		if !firewalld {
+			return nil, fmt.Errorf("the sign-in of %q needs the V2 firewalld policy projection in the same apply transaction", id)
+		}
+		return append(networks, NetworkUnit{
+			Reference: appmodel.SignInUnit, Owner: "nas-protected-services.target", Source: signInNetworkUnit(),
+		}), nil
 	}
 	return networks, nil
 }

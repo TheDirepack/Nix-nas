@@ -83,6 +83,7 @@ type Network struct {
 		Runtime map[string]struct{ OwnerUnit string }
 		// Networks are those beside the LAN.
 		Networks map[string]firewallrule.Network
+		SignIns  map[string]SignIn
 	}
 }
 

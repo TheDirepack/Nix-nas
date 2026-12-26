@@ -486,8 +486,8 @@ in
       };
     };
 
-    nas-caddy-ca-export = lib.mkIf cfg.vaultwarden.enable {
-      description = "Export Caddy internal CA for Vaultwarden OIDC";
+    nas-caddy-ca-export = {
+      description = "Export Caddy internal CA for applications that sign users in";
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" "caddy.service" ];

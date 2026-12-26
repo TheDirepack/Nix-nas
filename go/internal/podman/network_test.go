@@ -2,6 +2,7 @@ package podman
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,4 +119,24 @@ func decoded[T any](t *testing.T, raw string) (value T) {
 		t.Fatal(raw, err)
 	}
 	return value
+}
+
+func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
+	network := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"compose"}}},"derived":{"signIns":{
+		"app":{"isolated":true,"host":"nas.test:8443","target":"web"},"unit":{}}}}`)
+	lines, err := signInLines(network, "app", "web")
+	if err != nil || !slices.Contains(lines, "AddHost=nas.test:"+appmodel.SignInAddress) {
+		t.Errorf("signInLines = %q, %v", lines, err)
+	}
+	for _, other := range [][2]string{{"app", "db"}, {"unit", ""}, {"absent", ""}} {
+		if lines, err := signInLines(network, other[0], other[1]); err != nil || lines != nil {
+			t.Errorf("%v joins the network of the sign-in: %q, %v", other, lines, err)
+		}
+	}
+	signIn := network.Derived.SignIns["app"]
+	signIn.Host = ""
+	network.Derived.SignIns["app"] = signIn
+	if _, err := signInLines(network, "app", "web"); err == nil {
+		t.Error("a container starts without the name of the NAS")
+	}
 }

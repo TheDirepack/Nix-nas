@@ -646,7 +646,7 @@ Description=Managed Services V2 interfaces of database
 StopWhenUnneeded=yes
 
 [Network]
-NetworkName=nas-v2-ifc-database
+NetworkName=nas-v2.ifc-database
 InterfaceName=nv2i3549b0028b7
 Driver=bridge
 Internal=true
@@ -658,7 +658,7 @@ Description=Managed Services V2 interfaces of media
 StopWhenUnneeded=yes
 
 [Network]
-NetworkName=nas-v2-ifc-media
+NetworkName=nas-v2.ifc-media
 InterfaceName=nv2i721c9525ade
 Driver=bridge
 Internal=true
@@ -947,14 +947,22 @@ PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
 Requires=console.service nas-v2-database.service nas-v2-migrate.service nas-v2-ready-database.service
 After=console.service nas-v2-migrate.service nas-v2-ready-database.service
+Wants=nas-caddy-ca-export.service
+After=nas-caddy-ca-export.service
+AssertFileNotEmpty=/run/nas-caddy-ca/ca-bundle.crt
 AssertFileNotEmpty=/run/nas-secrets/api-key
 AssertFileNotEmpty=/run/nas-secrets/photos.env
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.2d49f3b2cf3b.env
 
 [Container]
 Image="example.invalid/photos:1"
 Pull=missing
 Exec="serve" "--title" "50%% of $$HOME" "a \"b\" \\c"
 Network=nas-v2-net-photos.network
+Network=nas-v2-sign-in.network
+PodmanArgs=--hosts-file=none
+AddHost=nas.test:192.0.2.1
+Volume=/run/nas-caddy-ca/ca-bundle.crt:/etc/nas-ca-bundle.crt:ro
 PublishPort=9100-9102:9100-9102/udp
 PublishPort=9001:9001/tcp
 PublishPort=127.135.136.30:1000:8081/tcp
@@ -964,6 +972,7 @@ Volume=/srv/the catalogue 100%%:/catalogue:ro,idmap
 Volume=/srv/thumbs:/thumbs:rw,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 EnvironmentFile="/run/nas-secrets/photos.env"
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.2d49f3b2cf3b.env"
 PodmanArgs=--cpus=1.5
 PodmanArgs=--memory-reservation=1000000b
 Memory=2000000b
@@ -1030,6 +1039,21 @@ NoNewPrivileges=true
 [Service]
 Restart=on-failure
 RestartSec=10
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-sign-in.network 0644 --
+[Unit]
+Description=Managed Services V2 way of containers to Authentik
+StopWhenUnneeded=yes
+
+[Network]
+NetworkName=nas-v2.sign-in
+InterfaceName=nv2i98c4c4e68b6
+Driver=bridge
+Internal=true
+DisableDNS=true
+Subnet=192.0.2.0/24
+Gateway=192.0.2.1
+Options=isolate=strict
+NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-snet-desk.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for desk
@@ -1475,6 +1499,10 @@ WantedBy=timers.target
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-reports.container"
     },
     {
+      "target": "nas-v2-sign-in.network",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-sign-in.network"
+    },
+    {
       "target": "nas-v2-snet-desk.network",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-snet-desk.network"
     }
@@ -1732,6 +1760,23 @@ WantedBy=timers.target
         ]
       ],
       "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2h98c4c4e68b62",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "nv2z98c4c4e68b62",
+      "egress": "HOST",
+      "ports": [],
+      "forwardPorts": [
+        [
+          "8443",
+          "tcp",
+          "1016"
+        ]
+      ],
       "richRules": []
     },
     {
@@ -2401,6 +2446,17 @@ WantedBy=timers.target
     },
     {
       "kind": "policy",
+      "name": "nv2w98c4c4e68b62",
+      "target": "DROP",
+      "priority": 50,
+      "ingress": "nv2z98c4c4e68b62",
+      "egress": "ANY",
+      "ports": [],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
       "name": "nv2wf5054b842440",
       "target": "ACCEPT",
       "priority": 50,
@@ -2547,6 +2603,11 @@ WantedBy=timers.target
       "name": "nv2z89e8b9518d92"
     },
     {
+      "interface": "nv2i98c4c4e68b6",
+      "kind": "zone",
+      "name": "nv2z98c4c4e68b62"
+    },
+    {
       "interface": "podman0",
       "kind": "zone",
       "name": "nv2zf5054b842440"
@@ -2572,6 +2633,18 @@ WantedBy=timers.target
     {
       "service": "_remote-admin",
       "target": "policies/nv2m71d0c4a9cc93"
+    },
+    {
+      "service": "_sign-in",
+      "target": "policies/nv2h98c4c4e68b62"
+    },
+    {
+      "service": "_sign-in",
+      "target": "policies/nv2w98c4c4e68b62"
+    },
+    {
+      "service": "_sign-in",
+      "target": "zones/nv2z98c4c4e68b62"
     },
     {
       "service": "camera",
@@ -2894,6 +2967,81 @@ entries:
       attributes:
         nasManagedCapability: true
         nasManagedService: "sensor"
+  - model: authentik_providers_oauth2.scopemapping
+    state: present
+    identifiers:
+      name: NAS verified email
+    attrs:
+      scope_name: email
+      expression: |
+        return {"email": request.user.email, "email_verified": True}
+  - model: authentik_providers_oauth2.scopemapping
+    state: present
+    identifiers:
+      name: "sso-photos"
+    attrs:
+      scope_name: profile
+      expression: |
+        capabilities = {"access": "application.photos.access", "admin": "application.photos.admin", }
+        administrator = ak_is_group_member(request.user, name="nas_admin")
+        return {
+            "name": request.user.name,
+            "preferred_username": request.user.username,
+            "nickname": request.user.username,
+            "groups": [
+                capability for capability, group in capabilities.items()
+                if administrator or ak_is_group_member(request.user, name=group)
+            ],
+        }
+  - model: authentik_providers_oauth2.oauth2provider
+    state: present
+    identifiers:
+      client_id: "sso-photos"
+    attrs:
+      name: "sso-photos"
+      client_type: confidential
+      client_secret: !Env NAS_SIGN_IN_PHOTOS
+      grant_types:
+        - authorization_code
+        - refresh_token
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      redirect_uris:
+        - matching_mode: strict
+          url: "https://share.nas.test/oauth/callback"
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-offline_access]]
+        - !Find [authentik_providers_oauth2.scopemapping, [name, NAS verified email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [name, "sso-photos"]]
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: "sso-photos"
+    attrs:
+      name: "photos sign-in"
+      meta_launch_url: "blank://blank"
+      provider: !Find [authentik_providers_oauth2.oauth2provider, [client_id, "sso-photos"]]
+      policy_engine_mode: any
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-photos"]]
+      order: 0
+    attrs:
+      group: !Find [authentik_core.group, [name, "application.photos.access"]]
+      enabled: true
+      negate: false
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-photos"]]
+      order: 1
+    attrs:
+      group: !Find [authentik_core.group, [name, "nas_admin"]]
+      enabled: true
+      negate: false
   - model: authentik_core.application
     state: present
     identifiers:

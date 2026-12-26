@@ -422,6 +422,8 @@ func admitFirewall(objects []nativeObject, lan string, networks map[string]firew
 		var err error
 		if network, found := own[object.name]; found {
 			err = firewallrule.AdmitNetwork(object.policy, network, object.ports, object.forwards, object.toHost, object.richRules)
+		} else if object.name == signInPolicy {
+			err = firewallrule.AdmitSignIn(object.policy, object.forwards, object.toHost)
 		} else {
 			err = firewallrule.AdmitOther(zones, object.policy, object.forwards, object.toHost)
 		}

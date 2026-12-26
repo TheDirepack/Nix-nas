@@ -11,6 +11,12 @@ import (
 // maxLabel is the longest label of a DNS name.
 const maxLabel = 63
 
+// ownBridge reports whether an isolated service can join a second network of V2.
+func ownBridge(service, policy object, runtime string) bool {
+	return policy["vlanId"] == nil && service["workload"].(object)["kind"] != "session" &&
+		workloadrule.ManagedBridge(service["managed"] == true, runtime)
+}
+
 func validateConnections(services, profiles object, ids []string) error {
 	for _, id := range ids {
 		service := services[id].(object)
@@ -21,8 +27,7 @@ func validateConnections(services, profiles object, ids []string) error {
 		location := "$.services." + id
 		runtime := service["runtime"].(object)["type"].(string)
 		policy := servicePolicy(service, profiles)
-		if policy["mode"] != "isolated" || policy["vlanId"] != nil || service["workload"].(object)["kind"] == "session" ||
-			!workloadrule.ManagedBridge(service["managed"] == true, runtime) {
+		if policy["mode"] != "isolated" || !ownBridge(service, policy, runtime) {
 			return policyError("connection-network", location, "interfaces and connections need a container with a network of its own (network.mode: isolated) and without a VLAN; a session cannot have them")
 		}
 		for _, name := range slices.Sorted(maps.Keys(interfaces)) {

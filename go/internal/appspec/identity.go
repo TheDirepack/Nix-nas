@@ -24,8 +24,9 @@ func validateIdentity(location string, service, profiles object) error {
 	if runtime == "vm" {
 		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
 	}
-	if servicePolicy(service, profiles)["mode"] == "isolated" {
-		return policyError("sign-in-network", location, "an application with a network of its own cannot reach Authentik yet")
+	if policy := servicePolicy(service, profiles); policy["mode"] == "none" || policy["mode"] == "isolated" &&
+		!ownBridge(service, policy, runtime) {
+		return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN; a session cannot sign users in")
 	}
 	if !workloadrule.ComposeTarget(runtime, identity["target"] != nil) {
 		return policyError("compose-target", location+".target", "the sign-in of a Compose application requires a target service")
@@ -84,7 +85,7 @@ func callbacks(service object, path string) []appmodel.SignInCallback {
 
 // deriveSignIns returns the sign-in of each enabled application, and gives the
 // application the file with its variables as a credential.
-func deriveSignIns(effective object) map[string]appmodel.SignIn {
+func deriveSignIns(effective, profiles object) map[string]appmodel.SignIn {
 	signIns := make(map[string]appmodel.SignIn)
 	services := effective["services"].(object)
 	for id, value := range services {
@@ -94,7 +95,8 @@ func deriveSignIns(effective object) map[string]appmodel.SignIn {
 		if !declared || !valid || service["enabled"] == false {
 			continue
 		}
-		signIn := appmodel.SignIn{Name: name}
+		signIn := appmodel.SignIn{Name: name, Isolated: servicePolicy(service, profiles)["mode"] == "isolated"}
+		signIn.Target, _ = identity["target"].(string)
 		variables := identity["environment"].(object)
 		signIn.Environment.Issuer = variables["issuer"].(string)
 		signIn.Environment.ClientID = variables["clientId"].(string)
@@ -111,8 +113,8 @@ func deriveSignIns(effective object) map[string]appmodel.SignIn {
 		credential := "sign-in." + id
 		effective["credentials"].(object)[credential] = object{"path": signIn.File, "required": true}
 		attachment := object{"credential": credential, "use": "environment-file"}
-		if target := identity["target"]; target != nil {
-			attachment["target"] = target
+		if signIn.Target != "" {
+			attachment["target"] = signIn.Target
 		}
 		service["credentials"] = append(items(service, "credentials"), attachment)
 	}

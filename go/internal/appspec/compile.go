@@ -3,6 +3,8 @@ package appspec
 import (
 	"maps"
 	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) (map[string]any, error) {
@@ -45,6 +47,13 @@ func (s *Schema) CompileAvailable(document map[string]any, platform Platform, to
 	}
 	if len(platform.Networks) != 0 {
 		effective["derived"].(object)["networks"] = platform.Networks
+	}
+	signIns := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)
+	for id, signIn := range signIns {
+		if signIn.Isolated {
+			signIn.Host = platform.PublicHost
+			signIns[id] = signIn
+		}
 	}
 	return effective, nil
 }
@@ -117,7 +126,7 @@ func derive(effective object) {
 	}
 	effective["derived"] = object{
 		"authorization": authorization, "runtime": runtimes, "routes": routes, "backupResources": backup,
-		"readiness": readiness, "signIns": deriveSignIns(effective),
+		"readiness": readiness, "signIns": deriveSignIns(effective, profiles),
 	}
 }
 

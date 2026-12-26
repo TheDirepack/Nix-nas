@@ -154,7 +154,7 @@ func (project ComposeProject) policy(name string) (requirements, lines []string,
 	if lines, err = quadletPolicyLines(project.State, network, project.ID, name, service); err != nil {
 		return nil, nil, err
 	}
-	requirements, err = credentialRequirements(project.State, service)
+	requirements, err = startRequirements(project.State, network, project.ID, name, service)
 	return requirements, lines, err
 }
 

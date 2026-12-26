@@ -2071,7 +2071,7 @@ nas-managed-services-control document | jq -e '
 pass "OCI quiesced snapshot restored usable SQLite state without replacing identity or credentials"
 
 # Two callers share the network of one target. Each may use one of its two ports.
-link_network=nas-v2-ifc-vm-link-tool
+link_network=nas-v2.ifc-vm-link-tool
 link_document() {
   oci_revision="$(nas-managed-services-control document | jq -er .revision)"
   change_applications replace-json-document - "$oci_revision" <"$1" >/tmp/nas-v2-link-result.log 2>&1
@@ -2138,11 +2138,49 @@ link_waits other http://admin.vm-link-tool.internal:9090/ || fail "removing one 
 
 link_document /tmp/nas-v2-link-before.json || fail "the connected applications could not be removed"
 wait_inactive nas-v2-vm-link-tool.service
-wait_inactive "$link_network-network.service"
+wait_inactive nas-v2-ifc-vm-link-tool-network.service
 ! podman network exists "$link_network" || fail "the network of a removed interface remains"
 nft list set bridge nas-connections flows >/tmp/nas-v2-link-flows || fail "the filter of the connections is gone"
 ! grep -F elements /tmp/nas-v2-link-flows || fail "removed applications left a connection open"
 pass "a removed connection, and a removed application, leave no rule and no network"
+
+# A container without access to any other network signs its users in with Authentik.
+jq '.services["vm-sign-in"] = {"name": "VM sign-in", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-sign-in"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "oidc", "callbackPaths": ["/vm-sign-in/callback"],
+      "environment": {"issuer": "OIDC_ISSUER", "clientId": "OIDC_ID", "clientSecret": "OIDC_SECRET"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-sign-in.json
+link_document /tmp/nas-v2-sign-in.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with a sign-in was refused"; }
+wait_active nas-v2-vm-sign-in.service
+wait_oneshot_completed nas-managed-services-authentik-reconcile.service
+sign_in_value() { podman exec systemd-nas-v2-vm-sign-in /bin/sh -c "printf %s \"\$$1\""; }
+sign_in_address="$(podman exec systemd-nas-v2-vm-sign-in /bin/cat /etc/hosts | awk -v name="${PUBLIC_HOST%%:*}" '$2 == name { print $1; exit }')"
+sign_in_network() { nsenter --net --target "$(podman inspect --format '{{.State.Pid}}' systemd-nas-v2-vm-sign-in)" "$@"; }
+sign_in_get() {
+  sign_in_network curl --silent --max-time 15 --cacert /run/nas-caddy-ca/ca-bundle.crt --connect-to "::$sign_in_address:" "$@"
+}
+sign_in_issuer="$(sign_in_value OIDC_ISSUER)"
+for _ in {1..30}; do
+  sign_in_get "$sign_in_issuer.well-known/openid-configuration" >/tmp/nas-v2-discovery.json || true
+  ! jq -e .issuer /tmp/nas-v2-discovery.json >/dev/null 2>&1 || break
+  sleep 2
+done
+jq -e --arg issuer "$sign_in_issuer" '.issuer == $issuer' /tmp/nas-v2-discovery.json >/dev/null ||
+  { head -c 500 /tmp/nas-v2-discovery.json >&2; fail "a container does not find its provider in Authentik"; }
+# Authentik answers a known client that sends a wrong code with invalid_grant.
+sign_in_get --data-urlencode grant_type=authorization_code --data-urlencode code=wrong \
+  --data-urlencode "client_id=$(sign_in_value OIDC_ID)" --data-urlencode "client_secret=$(sign_in_value OIDC_SECRET)" \
+  --data-urlencode "redirect_uri=https://$AUTHENTIK_PUBLIC_HOST/vm-sign-in/callback" \
+  "$(jq -r .token_endpoint /tmp/nas-v2-discovery.json)" | jq -e '.error == "invalid_grant"' >/dev/null ||
+  fail "Authentik does not accept the client of a container"
+sign_in_origin="${sign_in_issuer%/identity/*}"
+[[ "$(sign_in_get --output /dev/null --write-out '%{http_code}' "$sign_in_origin/cockpit/")" == 404 ]] ||
+  fail "a container reached a page of the NAS over the way to Authentik"
+! sign_in_network timeout 5 bash -c "</dev/tcp/$sign_in_address/22" 2>/dev/null || fail "a container reached another port of the NAS"
+link_document /tmp/nas-v2-link-before.json || fail "the application with a sign-in could not be removed"
+wait_inactive nas-v2-sign-in-network.service
+pass "a container without other networks reaches its provider in Authentik, and nothing else"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json

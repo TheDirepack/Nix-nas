@@ -35,21 +35,20 @@ let
   # Authentik's interface and flows. csrf is a directive that gives Authentik its
   # own CSRF header back where the site strips identity headers. matcher selects the
   # requests that reach Authentik.
-  authentikRoutes = { csrf ? "", matcher ? "path ${cfg.identity.authentikPath}*" }: let
-    proxy = ''
-      header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-      reverse_proxy 127.0.0.1:${toString authentikPort} {
-        ${authentikCookieHeaders}
-        ${csrf}
-        header_up Host {http.request.host}
-        header_up X-Forwarded-Proto https
-        header_up X-Forwarded-For {remote_host}
-        transport http {
-          local_address ${caddyLoopbackAddress}
-        }
+  authentikProxy = csrf: ''
+    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+    reverse_proxy 127.0.0.1:${toString authentikPort} {
+      ${authentikCookieHeaders}
+      ${csrf}
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+      transport http {
+        local_address ${caddyLoopbackAddress}
       }
-    '';
-  in ''
+    }
+  '';
+  authentikRoutes = { csrf ? "", matcher ? "path ${cfg.identity.authentikPath}*" }: ''
     handle ${args.lib.removeSuffix "/" cfg.identity.authentikPath} {
       redir * ${cfg.identity.authentikPath}
     }
@@ -57,13 +56,13 @@ let
       ${matcher}
     }
     handle @authentikUi {
-      ${proxy}
+      ${authentikProxy csrf}
     }
     # The web interface of Authentik uses this address without its path prefix.
     @authentikFlows path /flows/-/default/authentication/
     handle @authentikFlows {
       uri replace /flows ${cfg.identity.authentikPath}flows
-      ${proxy}
+      ${authentikProxy csrf}
     }
   '';
   # Caddy never logs a request body, and it redacts Cookie and Authorization.
@@ -123,6 +122,7 @@ in
     caddyForwardAuth
     caddyLog
     caddyLogFormat
+    authentikProxy
     authentikRoutes
     adminGroupPattern
     appliancePages

@@ -24,6 +24,7 @@ let
       ssh = lib.elem "ssh" overlay.management;
       console = lib.elem "console" overlay.management;
     }) (lib.attrNames cfg.networking.overlays)));
+  signInDoor = 1016;
   siteAddresses = [ siteHost ] ++ lib.mapAttrsToList (_: network: "${siteHost}:${toString network.door}") overlayNetworks;
   siteOrigin = "https://${cfg.identity.publicHost}";
   ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
@@ -162,7 +163,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

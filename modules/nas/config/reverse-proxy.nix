@@ -6,6 +6,7 @@ let
     appliancePages
     authentikPort
     authentikOutpostPort
+    authentikProxy
     authentikRoutes
     caddyAdminAddress
     caddyForwardAuth
@@ -14,6 +15,7 @@ let
     cfg
     ntfyOrigin
     overlayNetworks
+    signInDoor
     siteHost
     siteOrigin
   ;
@@ -115,6 +117,23 @@ in
       lib.nameValuePair "${siteHost}:${toString network.door}" (mainSite { inherit (network) console; lan = false; })
     ) overlayNetworks // {
       ${siteHost} = mainSite { console = true; lan = true; };
+      # Containers on the sign-in network of V2 come in here (firewallrule.SignInDoor).
+      # They get what an application asks Authentik for, and no page of the NAS.
+      "${siteHost}:${toString signInDoor}" = {
+        logFormat = null;
+        extraConfig = ''
+          tls internal
+          header -Server
+          ${caddyLog}
+          @signIn path ${cfg.identity.authentikPath}application/o/*
+          handle @signIn {
+            ${authentikProxy ""}
+          }
+          handle {
+            respond 404
+          }
+        '';
+      };
     } // lib.optionalAttrs cfg.observability.ntfy.enable {
       # ntfy has no sub-path support: its topics and web app need a whole origin.
       # It checks its own credentials, so phones and scripts work without a browser.

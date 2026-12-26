@@ -61,6 +61,15 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Errorf("the file of the application is not private: %v", err)
 	}
 
+	// A container with a network of its own also gets the authority of the NAS.
+	signIn.Isolated = true
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root, "nas.example.test", "/identity/"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readBlueprintFile(t, signIn.File); !strings.HasPrefix(got, want+"SSL_CERT_FILE="+appmodel.ContainerCABundle+"\n") {
+		t.Error("the container does not learn where the authority of the NAS is")
+	}
+
 	// Without the application, everything of its sign-in goes.
 	if err := Commit(staged, manifest); err != nil {
 		t.Fatal(err)

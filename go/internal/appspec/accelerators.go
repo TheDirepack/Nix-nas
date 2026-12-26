@@ -34,6 +34,8 @@ type Platform struct {
 	Accelerators  map[string]*GPUInventory `json:"accelerators"`
 	// Networks are those of the appliance beside the LAN.
 	Networks map[string]firewallrule.Network `json:"networks,omitempty"`
+	// PublicHost is the name of the appliance, with its port if it has one.
+	PublicHost string `json:"publicHost,omitempty"`
 }
 
 // IsCDISelector reports whether a value is a fully qualified CDI device name.

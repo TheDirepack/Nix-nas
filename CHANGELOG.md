@@ -82,7 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables (#339).
+- An application that supports OpenID Connect can sign users in with the accounts of the NAS. A block `identity` in its file is enough: the NAS creates the entry in Authentik, the client secret and the variables. A container reaches only Authentik for this, also without access to other networks (#339).
 - The page **Disks** in Cockpit replaces a failed disk, adds disks to a pool or a group, and uses the whole size of larger disks. A review shows the result first, the serial number confirms each disk that is erased, and a change that leaves less redundancy is refused (#331).
 - **Erase and test** checks a new disk before it holds data: its own long self-test, then a write and a read of every place (#331).
 - Users get older versions of their files, and deleted files and folders, back at `/versions/`. The page reads the ZFS snapshots, is read-only and follows the access rules that CopyParty has now (#330).
@@ -159,6 +159,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Two containers can no longer share a network because an application is called `ifc-` and the ID of another one.
 - A new user could read and upload files but not delete them until CopyParty was restarted, because its indexing can crash when a user arrives. The NAS now notices the crash and restarts CopyParty.
 - The setup no longer fails when Authentik creates the entry for Cockpit at the same moment, and it no longer removes that entry and its limit to administrators.
 - The daily `nas-doctor` run waits until an unlock or another privileged operation is finished. After an unlock in the morning it reported the units that were still starting as critical.

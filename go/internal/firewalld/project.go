@@ -349,6 +349,9 @@ func (projection *Projection) AddApplications(effective appmodel.Network, lanZon
 			return err
 		}
 	}
+	if err := projection.addSignIn(effective); err != nil {
+		return err
+	}
 	for _, id := range effective.ServiceIDs() {
 		service := effective.Services[id]
 		if !appmodel.Enabled(service.Enabled) {

@@ -82,7 +82,9 @@ There are two ways:
 
 `callbackPaths` are the addresses to which Authentik sends the user back, and `environment` names the variables in which the application expects the three values. Both are in the documentation of the application. The NAS creates the entry in Authentik and the client secret, and passes the values on. Only members of `application.<id>.access` and `nas_admin` can sign in.
 
-The block works only for an application on the network of the NAS: one with `network.mode: host`, or a unit of the NixOS configuration. An application with a network of its own cannot reach Authentik yet, and is refused. A Compose application also needs `target`, the name of the service that gets the variables.
+A Compose application also needs `target`, the name of the service that gets the variables. A virtual machine, a session and an application in a VLAN cannot use the block.
+
+A container needs no network setting for this, also with `outboundDefault: deny`. The name of the NAS then leads to Authentik only: the application cannot open other pages of the NAS under it. The certificate of the NAS is trusted through the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`. If the log of the application complains about the certificate, it reads none of them. Give it the file `/etc/nas-ca-bundle.crt` in the way that its documentation describes.
 
 ## Before you save
 

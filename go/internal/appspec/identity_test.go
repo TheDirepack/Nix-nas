@@ -50,11 +50,12 @@ func TestSignInIsDerivedFromTheRoutesOfItsService(t *testing.T) {
 
 func TestSignInRefusesWhatItCannotServe(t *testing.T) {
 	for name, test := range map[string]struct{ service, code string }{
-		"foreign path":     {signInUnit + strings.Replace(signInRoutes, "path: /}", "path: /other}", 1) + strings.Replace(signInBlock, "/demo/Callback", "/demolition/cb", 1), "sign-in-callback"},
-		"escaped path":     {signInUnit + signInRoutes + strings.Replace(signInBlock, "/demo/Callback", "/demo/%63b", 1), "route-path"},
-		"one variable":     {signInUnit + signInRoutes + strings.Replace(signInBlock, "CLIENT", "ISSUER", 1), "sign-in-environment"},
-		"isolated network": {"runtime: {type: oci, image: example}\n    " + signInRoutes + signInBlock, "sign-in-network"},
-		"virtual machine":  {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}\n    " + signInRoutes + signInBlock, "sign-in-runtime"},
+		"foreign path":    {signInUnit + strings.Replace(signInRoutes, "path: /}", "path: /other}", 1) + strings.Replace(signInBlock, "/demo/Callback", "/demolition/cb", 1), "sign-in-callback"},
+		"escaped path":    {signInUnit + signInRoutes + strings.Replace(signInBlock, "/demo/Callback", "/demo/%63b", 1), "route-path"},
+		"one variable":    {signInUnit + signInRoutes + strings.Replace(signInBlock, "CLIENT", "ISSUER", 1), "sign-in-environment"},
+		"no network":      {"runtime: {type: oci, image: example}\n    network: {mode: none}\n    " + signInBlock, "sign-in-network"},
+		"VLAN":            {"runtime: {type: oci, image: example}\n    network: {mode: isolated, vlanId: 30}\n    " + signInRoutes + signInBlock, "sign-in-network"},
+		"virtual machine": {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}\n    " + signInRoutes + signInBlock, "sign-in-runtime"},
 	} {
 		var refused *DocumentError
 		if _, err := compileSignIn(t, test.service); !errors.As(err, &refused) || refused.Code != test.code {

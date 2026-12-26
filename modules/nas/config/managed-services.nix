@@ -35,6 +35,7 @@ let
       "gpu-nvidia" = nasInternal.hasNvidiaGpu;
       "gpu-nvidia-cdi" = nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit;
     };
+    inherit (cfg.identity) publicHost;
     networks = lib.mapAttrs (_: network: { inherit (network) zone id ssh console; }) nasInternal.overlayNetworks;
   };
 
