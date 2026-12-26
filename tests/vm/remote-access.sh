@@ -81,6 +81,8 @@ servers)
   install -d -m 0700 "$work" "$work/headscale" "$work/netbird"
   ip netns add "$space"
   ip link add nvpn-host type veth peer name nvpn-peer netns "$space"
+  # The peer would keep the MAC address from before udev sets the lasting one.
+  udevadm settle
   ip address add 10.252.0.1/30 dev nvpn-host
   ip link set nvpn-host up
   ip -n "$space" link set lo up
