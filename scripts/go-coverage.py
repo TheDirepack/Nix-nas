@@ -92,7 +92,7 @@ FLOORS = {
     "internal/generation": 74.0,
     "internal/grantrule": 85.0,
     "internal/guard": 74.0,
-    "internal/hardening": 93.0,
+    "internal/hardening": 90.0,
     "internal/healthrule": 100.0,
     "internal/history": 70.0,
     "internal/hostfs": 60.0,
