@@ -2181,7 +2181,7 @@ sign_in_origin="${sign_in_issuer%/identity/*}"
   fail "a container reached a page of the NAS over the way to Authentik"
 ! sign_in_network timeout 5 bash -c "</dev/tcp/$sign_in_address/22" 2>/dev/null || fail "a container reached another port of the NAS"
 link_document /tmp/nas-v2-link-before.json || fail "the application with a sign-in could not be removed"
-wait_inactive nas-v2-sign-in-network.service
+wait_inactive nas-v2--sign-in-network.service
 pass "a container without other networks reaches its provider in Authentik, and nothing else"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"

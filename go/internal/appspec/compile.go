@@ -3,6 +3,8 @@ package appspec
 import (
 	"maps"
 	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 )
 
 func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) (map[string]any, error) {
@@ -42,6 +44,9 @@ func (s *Schema) CompileAvailable(document map[string]any, platform Platform, to
 		err := requireCapabilities(location, service, platform.Capabilities)
 		if err == nil {
 			err = requireNetworks(location, service, platform)
+		}
+		if signIn := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)[id]; err == nil && signIn.Isolated && !appmodel.NamedHost(signIn.Host) {
+			err = policyError("sign-in-network", location+".identity", "a container with a network of its own reaches Authentik only by name: set nas.identity.publicHost to a name instead of an address")
 		}
 		if err != nil && !tolerate(id, err) {
 			return nil, err

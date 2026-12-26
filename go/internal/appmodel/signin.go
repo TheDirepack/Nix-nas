@@ -2,6 +2,7 @@ package appmodel
 
 import (
 	"errors"
+	"net"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
@@ -9,11 +10,11 @@ import (
 
 // The network on which containers reach Authentik, and nothing else. Its address
 // range is one for documentation, so no home network uses it, and the address of
-// the host is known before the network exists. No service has such a name, because
-// an ID has no dot.
+// the host is known before the network exists. No service has such names, because
+// an ID has no dot and does not start with a hyphen.
 const (
 	SignInNetwork = "nas-v2.sign-in"
-	SignInUnit    = "nas-v2-sign-in.network"
+	SignInUnit    = "nas-v2--sign-in.network"
 	SignInSubnet  = "192.0.2.0/24"
 	SignInAddress = "192.0.2.1"
 )
@@ -67,6 +68,13 @@ type SignIn struct {
 type SignInCallback struct {
 	Host string `json:"host"`
 	Path string `json:"path"`
+}
+
+// NamedHost reports whether a hosts file can lead a public name elsewhere. A
+// program connects to an address without asking.
+func NamedHost(publicHost string) bool {
+	host, _, _ := strings.Cut(publicHost, ":")
+	return net.ParseIP(host) == nil
 }
 
 // Address splits the public name of the NAS for a container that needs both.

@@ -604,6 +604,21 @@ COPY --chmod=a+rX . .
   "virsh": "/bin/virsh",
   "xml": "@ROOT@/runtime/systemd/vm/sensor.xml"
 }
+-- @ROOT@/runtime/systemd/quadlet/nas-v2--sign-in.network 0644 --
+[Unit]
+Description=Managed Services V2 way of containers to Authentik
+StopWhenUnneeded=yes
+
+[Network]
+NetworkName=nas-v2.sign-in
+InterfaceName=nv2i98c4c4e68b6
+Driver=bridge
+Internal=true
+DisableDNS=true
+Subnet=192.0.2.0/24
+Gateway=192.0.2.1
+Options=isolate=strict
+NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-camera.container 0644 --
 [Unit]
 Description=Camera
@@ -960,7 +975,7 @@ Pull=missing
 Exec="serve" "--title" "50%% of $$HOME" "a \"b\" \\c"
 Network=nas-v2-net-photos.network
 Volume=/run/nas-caddy-ca/ca-bundle.crt:/etc/nas-ca-bundle.crt:ro
-Network=nas-v2-sign-in.network
+Network=nas-v2--sign-in.network
 PodmanArgs=--hosts-file=none
 AddHost=nas.test:192.0.2.1
 PublishPort=9100-9102:9100-9102/udp
@@ -1039,21 +1054,6 @@ NoNewPrivileges=true
 [Service]
 Restart=on-failure
 RestartSec=10
--- @ROOT@/runtime/systemd/quadlet/nas-v2-sign-in.network 0644 --
-[Unit]
-Description=Managed Services V2 way of containers to Authentik
-StopWhenUnneeded=yes
-
-[Network]
-NetworkName=nas-v2.sign-in
-InterfaceName=nv2i98c4c4e68b6
-Driver=bridge
-Internal=true
-DisableDNS=true
-Subnet=192.0.2.0/24
-Gateway=192.0.2.1
-Options=isolate=strict
-NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-snet-desk.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for desk
@@ -1407,6 +1407,10 @@ WantedBy=timers.target
   ],
   "quadletLinks": [
     {
+      "target": "nas-v2--sign-in.network",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2--sign-in.network"
+    },
+    {
       "target": "nas-v2-camera.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-camera.container"
     },
@@ -1497,10 +1501,6 @@ WantedBy=timers.target
     {
       "target": "nas-v2-reports.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-reports.container"
-    },
-    {
-      "target": "nas-v2-sign-in.network",
-      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-sign-in.network"
     },
     {
       "target": "nas-v2-snet-desk.network",
