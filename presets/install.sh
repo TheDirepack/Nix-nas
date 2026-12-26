@@ -85,15 +85,25 @@ create_dataset() {
 }
 
 # Datasets come before the directories below them.
-while IFS=$'\t' read -r path name; do
+while IFS=$'\t' read -r resource path name; do
   if [[ -n "$name" ]]; then
     create_dataset "$path" "$name"
+  elif [[ -d "$path" ]]; then
+    continue
   else
-    mkdir -p -- "$path"
+    (umask 077 && mkdir -p -- "$path")
   fi
-  # The users of the container need to enter it; nobody else gets this far.
-  chmod 0755 -- "$path"
-done < <(jq -r '.effective.storageResources | to_entries | sort_by(.value.dataset == null)[].value | [.path, .dataset // ""] | @tsv' "$work/compiled.json")
+  if [[ "$path" == "$root/shares/"* ]]; then
+    chown --reference="${path%/*}" -- "$path"
+    chmod --reference="${path%/*}" -- "$path"
+  else
+    # The users of the container need to enter it; nobody else gets this far.
+    chmod 0755 -- "$path"
+  fi
+  if [[ -d "$presets/$app/files/$resource" && -z "$(ls -A -- "$path")" ]]; then
+    cp -RT --no-preserve=mode,ownership -- "$presets/$app/files/$resource" "$path"
+  fi
+done < <(jq -r '.effective.storageResources | to_entries | sort_by(.value.dataset == null)[] | [.key, .value.path, .value.dataset // ""] | @tsv' "$work/compiled.json")
 
 # A second attempt keeps the secret, because the database knows the first one.
 install -d -m 0700 "$apps/$app"

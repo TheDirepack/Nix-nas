@@ -1,0 +1,50 @@
+# Preset jellyfin. This copy is yours: a newer preset never changes it.
+schemaVersion: 3
+storageResources:
+  jellyfin-config:
+    path: /tank/apps/jellyfin/config
+    dataset: tank/nas/apps/jellyfin/config
+    stateClass: authoritative
+    capabilities: [read, write]
+    backup: {enabled: true, consistency: zfs-snapshot}
+  jellyfin-cache:
+    path: /tank/apps/jellyfin/cache
+    stateClass: cache
+    capabilities: [read, write]
+  # The folder "media" of the shares. Jellyfin only reads it.
+  jellyfin-media:
+    path: /tank/shares/media
+    stateClass: authoritative
+    capabilities: [read]
+services:
+  jellyfin:
+    name: Jellyfin
+    description: Films, series and music
+    workload: {kind: daemon}
+    runtime:
+      type: oci
+      image: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    # The shares belong to CopyParty. What is left of own-files lets Jellyfin read them.
+    sandbox:
+      addCapabilities: [own-files]
+      dropCapabilities: [CAP_CHOWN, CAP_FOWNER, CAP_FSETID]
+    # Without a graphics card the processor converts the films.
+    resources: {accelerators: [{kind: gpu, required: false}]}
+    storage:
+      - {resource: jellyfin-config, mountPath: /config, access: write}
+      - {resource: jellyfin-cache, mountPath: /cache, access: write}
+      - {resource: jellyfin-media, mountPath: /media, access: read}
+    readiness:
+      timeoutSeconds: 150
+      probes: [{type: http, url: "http://127.0.0.1:8096/health"}]
+    routes:
+      web:
+        target: {type: http, port: 8096}
+        exposure: {type: hostname, hostnames: [jellyfin.local]}
+        # The apps cannot pass a sign-in in front of the page.
+        auth: {mode: upstream}
+        portal: {visible: true, title: Jellyfin, category: Media, icon: film}
+    # Many televisions refuse the certificate of the NAS. This opens Jellyfin for
+    # them without encryption, at http://<name of the NAS>:8096.
+    # listeners:
+    #   television: {protocol: tcp, exposure: {port: 8096}, targetPort: 8096}

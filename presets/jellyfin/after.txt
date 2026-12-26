@@ -1,0 +1,9 @@
+Open Jellyfin now and create the first account. Until then, anyone in your
+network can do that and becomes the administrator of Jellyfin.
+
+Put your films and music into the folder "media" of the shares, and add
+/media as a library in Jellyfin. Jellyfin has accounts of its own; create one
+for each person there.
+
+Some televisions refuse the certificate of the NAS. The file of the
+application has a commented part "listeners" for them.
