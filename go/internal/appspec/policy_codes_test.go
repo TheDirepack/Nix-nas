@@ -286,6 +286,10 @@ func TestNetworksAndPortsOfTheAppliance(t *testing.T) {
 		{service(listener), Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "udp", 7000}, {"ntfy", "tcp", 7001}}}, ""},
 		{service(listener), Platform{Capabilities: map[string]bool{}, Networks: vpn, Ports: []Port{{"ntfy", "tcp", 7000}}}, "port-reserved"},
 		{publicationPair("host", routeOn("127.0.0.1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("LocalHost.", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("127.1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("::ffff:127.0.0.1", 8428), "host", ""), reserved, "port-reserved"},
+		{publicationPair("host", routeOn("printer.lan", 8428), "host", ""), reserved, ""},
 		{publicationPair("isolated", routeOn("127.0.0.1", 8428), "host", ""), reserved, ""},
 		{service(routeOn("127.0.0.1", 8428)), reserved, ""},
 	} {

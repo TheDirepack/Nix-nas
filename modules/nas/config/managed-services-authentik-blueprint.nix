@@ -93,7 +93,14 @@ let
     # A bounded retry covers transient native import failures and generation changes.
     # Persist possible object ownership before the importer runs (including reboot).
     for attempt in 1 2 3; do
-      ${pkgs.util-linux}/bin/flock -x 9
+      # During an apply, the settled generation does not name the sign-ins that
+      # were just prepared, and an import would remove them. The next apply
+      # waits for the lock before it prepares its own.
+      while ${pkgs.util-linux}/bin/flock -x 9
+        [[ -n "$(${pkgs.systemd}/bin/systemctl show --property=Job --value nas-managed-services-reconcile.service)" ]]; do
+        ${pkgs.util-linux}/bin/flock -u 9
+        ${pkgs.coreutils}/bin/sleep 2
+      done
       generation_name=""
       if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/settled)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"

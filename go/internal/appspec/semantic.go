@@ -421,7 +421,7 @@ func requirePorts(location string, service, profiles object, ports []Port) error
 		for _, id := range slices.Sorted(maps.Keys(service["routes"].(object))) {
 			target := service["routes"].(object)[id].(object)["target"].(object)
 			host, _ := target["host"].(string)
-			if port := portNumber(target["port"]); port != 0 && Loopback(host) {
+			if port := portNumber(target["port"]); port != 0 && onHost(host) {
 				if err := claim(location+".routes."+id, workloadrule.PortClaim{Protocol: "tcp", First: port, Last: port}); err != nil {
 					return err
 				}

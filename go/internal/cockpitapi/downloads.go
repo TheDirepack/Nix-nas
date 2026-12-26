@@ -1,12 +1,16 @@
 package cockpitapi
 
 import (
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func download(name string, raw []byte) map[string]any {
@@ -26,11 +30,20 @@ func (a *App) DatabaseCopy() (map[string]any, error) {
 	return download(filepath.Base(a.Cfg.Database), raw), nil
 }
 
-// CACertificate hands out the certificate that other devices must trust.
+// CACertificate hands out the certificate that other devices must trust. Caddy
+// owns the file and could put another one there, so only a certificate leaves.
 func (a *App) CACertificate() (map[string]any, error) {
-	raw, err := os.ReadFile(a.Cfg.CACertificate)
+	raw, err := statefile.Read(a.Cfg.CACertificate, true)
 	if err != nil {
 		return nil, err
 	}
-	return download("nas-ca.crt", raw), nil
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return nil, errors.New("the CA file of Caddy holds no certificate")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, errors.New("the CA file of Caddy holds no certificate")
+	}
+	return download("nas-ca.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})), nil
 }

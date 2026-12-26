@@ -42,6 +42,7 @@ class BlueprintConvergenceTests(unittest.TestCase):
                 rendered = rendered.replace("/run/nas-control/authentik-v2.lock", str(root / "lock"))
                 rendered = rendered.replace("${v2Go}", "fixture_v2")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/flock", "flock")
+                rendered = rendered.replace("${pkgs.systemd}/bin/systemctl", ":")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/runuser", "fixture_runuser")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", ":")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/", "")

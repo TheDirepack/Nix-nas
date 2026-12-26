@@ -476,7 +476,8 @@ func (t *transaction) reverse() (problems []string) {
 		problems = append(problems, "persistent system profile was not restored to "+t.previousProfile)
 	}
 	if t.database != "" {
-		try("Authentik start failed", t.updater.run("systemctl", "start", "authentik.service", "authentik-worker.service"))
+		// The outpost, which guards the unlock page, stops with Authentik.
+		try("Authentik start failed", t.updater.run("systemctl", "start", "authentik.service", "authentik-worker.service", "nas-authentik-proxy-outpost.service"))
 	}
 	if t.snapshot != "" {
 		try("settings restore failed", t.restoreSettings())
