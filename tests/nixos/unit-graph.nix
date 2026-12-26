@@ -156,6 +156,7 @@ let
     # It unlocks the NAS.
     nas-unlock-api = true;
     # They only test whether the NAS is unlocked.
+    nas-caddy-select-applications = true;
     nas-managed-services-dirty = true;
     nas-managed-services-source-dirty = true;
     # It has ended long before, and no process of it remains.
