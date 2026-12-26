@@ -58,8 +58,9 @@ in
         message = "nas.trustedInterfaces must contain real non-loopback interface names.";
       }
       {
-        assertion = cfg.identity.authentikOutpostPort < 1024;
-        message = "nas.identity.authentikOutpostPort must be below 1024 so an unprivileged local process cannot bind it and answer Caddy's forward-auth requests.";
+        assertion = cfg.identity.authentikOutpostPort < 1024
+          && (cfg.identity.authentikOutpostPort < 1000 || cfg.identity.authentikOutpostPort > nasInternal.signInDoor);
+        message = "nas.identity.authentikOutpostPort must be below 1024 and not one of Caddy's own ports, 1000 to ${toString nasInternal.signInDoor}, so an unprivileged local process cannot bind it and answer Caddy's forward-auth requests.";
       }
       {
         assertion = !cfg.tftp.enable || cfg.tftp.internalPort >= 1024;
