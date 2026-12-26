@@ -18,7 +18,7 @@ const (
 // activation and the restart of the protected services start them again. A
 // pattern matches nothing where a feature is off, which is no error.
 var databaseUnits = []string{"authentik.service", "authentik-worker.service", "authentik-migrate.service",
-	"nas-identity-sync.*", "nas-syncthing-sync.*", "nas-managed-services-*"}
+	"nas-identity-sync.*", "nas-syncthing-sync.*", "nas-managed-services-*", "nas-caddy-select.path"}
 
 func postgres(tool string, args ...string) []string {
 	return append([]string{"-u", "postgres", "--", tool}, args...)
@@ -77,6 +77,7 @@ func (t *transaction) restoreDatabase() error {
 		// Both names change in one transaction, so a power cut leaves one of the
 		// two databases in use.
 		{"psql", "-Xqv", "ON_ERROR_STOP=1",
+			"-c", "ALTER DATABASE " + database + " ALLOW_CONNECTIONS false",
 			"-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "'",
 			"-c", "BEGIN; ALTER DATABASE " + database + " RENAME TO " + failedDatabase + "; ALTER DATABASE " +
 				restoredDatabase + " RENAME TO " + database + "; COMMIT", "postgres"},

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const usage = `Usage: nas-update [OPTIONS]
@@ -210,6 +211,10 @@ func (u *updater) locked() error {
 	}
 	if u.opts.acknowledge {
 		return u.acknowledge()
+	}
+	// An update that was killed leaves its question behind.
+	if err := statefile.Remove(u.questionPath()); err != nil {
+		return err
 	}
 	stop := u.watchSignals()
 	defer stop()

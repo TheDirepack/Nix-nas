@@ -303,14 +303,16 @@ EOCF
     # An unlocked NAS that already serves the full configuration keeps it while
     # the next one is prepared.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
-      if [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" != "$fullImport" ]]; then
-        reload_selected select_base
-      elif ! ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service && managed_is_valid; then
+      full=false
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" != "$fullImport" ]] || full=true
+      if ! ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
         # Caddy waits for this script, and an application can need Caddy to
-        # start: its sign-in asks Authentik over the name of the NAS. The apply
-        # that starts with Caddy loads its own configuration at the end.
+        # start: its sign-in asks Authentik over the name of the NAS. So the
+        # applications wait for nas-caddy-select-applications, after Caddy.
+        "$full" && managed_is_valid || select_base
         exit 0
       fi
+      "$full" || reload_selected select_base
       if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
@@ -383,6 +385,15 @@ in
       ReadWritePaths = [ "/run/nas-control" "-${config.services.caddy.logDir}" ];
       UMask = "0022";
     };
+  };
+
+  systemd.services.nas-caddy-select-applications = {
+    description = "Serve the applications as soon as Caddy runs";
+    wantedBy = [ "caddy.service" "nas-protected-services.target" ];
+    partOf = [ "nas-protected-services.target" ];
+    after = [ "caddy.service" ];
+    unitConfig.ConditionPathExists = "${secretRoot}/ready";
+    inherit (config.systemd.services.nas-caddy-select) serviceConfig;
   };
 
   systemd.paths.nas-caddy-select = {

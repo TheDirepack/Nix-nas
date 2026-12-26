@@ -23,7 +23,7 @@ func (u *updater) questionPath() string { return filepath.Join(u.runtime, "quest
 func (u *updater) answerPath() string   { return filepath.Join(u.runtime, "keep") }
 
 func (u *updater) question() (asked question, err error) {
-	// An update that was killed leaves its question behind.
+	// An update that was killed leaves its question behind. The next one removes it.
 	operations, err := oplock.OperationState()
 	if err != nil {
 		return asked, err
