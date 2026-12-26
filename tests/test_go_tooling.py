@@ -307,6 +307,41 @@ class GoToolingTests(unittest.TestCase):
             },
         )
 
+    def test_packages_that_a_proof_reads_avoid_the_words_of_gobra(self) -> None:
+        """Gobra parses every imported package, and fails minutes later on a name that is a keyword of its own."""
+        go = ROOT / "go"
+        module = "github.com/TheDirepack/Nix-nas/go/"
+        load = load_script("gobra-key").sources
+        waiting = [
+            (job, load(go / job, bool(self.job_config(job).get("only_files_with_header")))) for job in proof_jobs()
+        ]
+        seen, clashes = set(proof_jobs()), []
+        while waiting:
+            _, files = waiting.pop()
+            for path in files:
+                text = path.read_text(encoding="utf-8")
+                for package in re.findall(rf'(?m)^\s*(?:\w+ )?"{re.escape(module)}([^"]+)"$', text):
+                    if package not in seen:
+                        seen.add(package)
+                        waiting.append((package, load(go / package)))
+                if path.suffix == ".go":
+                    code = re.sub(
+                        r"""`[^`]*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\])+'|/\*.*?\*/|//[^\n]*""", "", text, flags=re.S
+                    )
+                    clashes += [
+                        f"{path.relative_to(go)}: {word}"
+                        for word in re.findall(
+                            r"\b(?:old|pure|ghost|pred|fold|unfold|acc|requires|ensures|assert|assume|inhale|exhale|forall|exists)\b",
+                            code,
+                        )
+                    ]
+        self.assertGreater(len(seen), len(proof_jobs()))
+        self.assertEqual(clashes, [])
+
+    @staticmethod
+    def job_config(job: str) -> dict:
+        return json.loads((ROOT / "go" / job / "gobra.json").read_text(encoding="utf-8"))
+
     def test_every_trusted_function_is_in_the_register(self) -> None:
         go = ROOT / "go"
         text = (ROOT / "docs/development/gobra-requirements.md").read_text(encoding="utf-8")

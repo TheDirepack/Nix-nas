@@ -185,7 +185,7 @@ func (s *Sleeper) save() error {
 	if err != nil {
 		return err
 	}
-	if old, err := os.ReadFile(s.status); err == nil && string(old) == string(raw) {
+	if written, err := os.ReadFile(s.status); err == nil && string(written) == string(raw) {
 		return nil
 	}
 	return statefile.Write(s.status, raw, 0o644)
