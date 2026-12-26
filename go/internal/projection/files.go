@@ -286,23 +286,24 @@ func appendSessionProjection(projection *Systemd, sessions []podman.ProjectedSes
 	return nil
 }
 
+// SystemdFiles also returns the applications that are left out, with the reason.
 func SystemdFiles(ctx context.Context, raw []byte, network appmodel.Network, options Options,
-	tools ValidationTools, firewalld bool) ([]rootedfs.File, error) {
+	tools ValidationTools, firewalld bool) ([]rootedfs.File, map[string]string, error) {
 	projection, err := ProjectSystemd(raw, options)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := augmentV2Networks(&projection, network, options.Output, firewalld); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := applySourceWatches(ctx, &projection, raw, options, tools.Analyzer); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := unitplan.CheckDefinitions(linkTargets(projection.Manifest.Links), linkTargets(projection.Manifest.QuadletLinks)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := VerifySystemd(ctx, tools, projection.Files, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files := make([]rootedfs.File, 0, len(projection.Files)+1)
 	for _, path := range slices.Sorted(maps.Keys(projection.Files)) {
@@ -310,7 +311,7 @@ func SystemdFiles(ctx context.Context, raw []byte, network appmodel.Network, opt
 	}
 	manifest, err := JSONFile(filepath.Join(options.Output, "manifest.json"), 0o644, projection.Manifest)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(files, manifest), nil
+	return append(files, manifest), projection.Manifest.Skipped, nil
 }

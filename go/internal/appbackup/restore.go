@@ -82,12 +82,18 @@ type Comparison struct {
 	match   restorerule.Match
 }
 
-const restoredMark = ".restored-"
+// A restored copy has the name of its original, the mark and the time.
+const (
+	restoredMark = ".restored-"
+	restoredTime = "20060102T150405Z"
+)
 
 // original is the name before an earlier restore marked it.
 func original(name string) string {
-	if i := strings.LastIndex(name, restoredMark); i > 0 && !strings.Contains(name[i:], "/") {
-		return name[:i]
+	if i := strings.LastIndex(name, restoredMark); i > 0 {
+		if _, err := time.Parse(restoredTime, name[i+len(restoredMark):]); err == nil {
+			return name[:i]
+		}
 	}
 	return name
 }
@@ -407,7 +413,7 @@ func (restore Restore) persist(record restoreRecord) error {
 func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (place Place, err error) {
 	previous := comparison.Current
 	now := time.Now().UTC()
-	suffix := restoredMark + now.Format("20060102T150405Z")
+	suffix := restoredMark + now.Format(restoredTime)
 	place.Path = original(previous.Path) + suffix
 	backend := openStorage(ctx, restore.ZFS)
 	var settings []string

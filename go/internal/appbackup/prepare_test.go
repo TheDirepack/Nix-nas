@@ -709,12 +709,14 @@ func v2TestExecutable(t *testing.T, name string) string {
 
 func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 	mounts := []backupstatus.Mount{{Point: "/tank"}, {Point: "/tank/immich"}, {Point: "/tank/immich/.zfs/snapshot/daily"},
-		{Point: "/tank/immich/upload"}, {Point: "/tank/immich/db"}, {Point: "/tank/immich2"}}
+		{Point: "/tank/immich/upload"}, {Point: "/tank/immich/db"}, {Point: "/tank/immich2"},
+		{Point: "/tank/immich/thumbs"}, {Point: "/tank/immich/thumbs/large"}, {Point: "/tank/immich/db/wal"},
+		{Point: "/tank/immich/db.restored-import"}}
 	missed := missedMounts("/tank/immich", backupInventory{
-		Resources: []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db.restored-20261226-010203"}},
+		Resources: []backupResource{{Path: "/tank/immich"}, {Path: "/tank/immich/db.restored-20261226T010203Z"}},
 		Excluded:  []string{"/tank/immich/thumbs"},
 	}, mounts)
-	if !slices.Equal(missed, []string{"/tank/immich/upload"}) {
+	if !slices.Equal(missed, []string{"/tank/immich/upload", "/tank/immich/db/wal", "/tank/immich/db.restored-import"}) {
 		t.Fatalf("missed = %q", missed)
 	}
 }

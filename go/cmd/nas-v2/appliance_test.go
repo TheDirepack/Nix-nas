@@ -146,3 +146,35 @@ func TestReferenceApplianceProjection(t *testing.T) {
 		t.Fatalf("projection has %d lines, want %d", len(gotLines), len(wantLines))
 	}
 }
+
+// The port of an application that is left out can belong to a service of the NAS
+// now, so neither Caddy nor the firewall may lead to it. The compiler leaves out
+// console, and the unit projection finds that media is broken.
+func TestApplicationsLeftOutOpenNothing(t *testing.T) {
+	options, effective := referenceAppliance(t)
+	caddy, portal := options.Output.Paths()[2], options.Output.Paths()[3]
+	openings := func() string {
+		t.Helper()
+		files, err := apply.Files(t.Context(), options, effective)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var opened strings.Builder
+		for _, file := range files {
+			if strings.HasPrefix(file.Path, options.Output.Firewalld) || file.Path == *caddy || file.Path == *portal {
+				opened.Write(file.Data)
+			}
+		}
+		return opened.String()
+	}
+	before := openings()
+	options.Systemd.Skipped["console"] = "its port is taken"
+	options.Systemd.Tolerated = func(id string) bool { return id == "media" }
+	mutateDocument(t, effective, "services/media/runtime/source", "/nonexistent/compose.yaml")
+	after := openings()
+	for _, port := range []string{"9090", "9300", "9200"} {
+		if !strings.Contains(before, port) || strings.Contains(after, port) {
+			t.Errorf("port %s: opened normally %v, opened when left out %v", port, strings.Contains(before, port), strings.Contains(after, port))
+		}
+	}
+}

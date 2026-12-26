@@ -413,14 +413,15 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 }
 
 // missedMounts lists the file systems below path that no application names. The
-// snapshot of a dataset holds an empty directory in their place.
+// snapshot of a dataset holds an empty directory in their place. The nearest
+// named storage above a file system decides whether the backup should hold it.
 func missedMounts(path string, inventory backupInventory, mounts []backupstatus.Mount) []string {
-	declared := map[string]bool{}
+	excluded := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		declared[original(resource.Path)] = true
+		excluded[original(resource.Path)] = false
 	}
-	for _, excluded := range inventory.Excluded {
-		declared[original(excluded)] = true
+	for _, resource := range inventory.Excluded {
+		excluded[original(resource)] = true
 	}
 	missed := []string{}
 	for _, mount := range mounts {
@@ -428,9 +429,15 @@ func missedMounts(path string, inventory backupInventory, mounts []backupstatus.
 		if mount.Point == path || !rootedfs.Beneath(path, mount.Point) || rootedfs.Beneath(filepath.Join(path, ".zfs"), mount.Point) {
 			continue
 		}
-		// A restore leaves another copy of the same storage beside the one in use.
-		if !declared[original(mount.Point)] {
-			missed = append(missed, mount.Point)
+		for above := mount.Point; ; above = filepath.Dir(above) {
+			// A restore leaves another copy of the same storage beside the one in use.
+			skip, named := excluded[original(above)]
+			if (named && !skip && above != mount.Point) || above == path {
+				missed = append(missed, mount.Point)
+			}
+			if named || above == path {
+				break
+			}
 		}
 	}
 	return missed
