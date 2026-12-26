@@ -75,8 +75,15 @@ func (history History) restore(ctx context.Context, failed, attempted, message s
 	case applyrule.RestoreNothing:
 		return nil, errors.New("no last-applied desired-state revision exists")
 	case applyrule.RestoreSuperseded:
+		// The generated files go back to the revision before the failed one, so
+		// the revision that counts as applied goes with them.
+		if target != applied {
+			if err := history.update(ctx, updateHistoryRef(appliedRef, target, applied), updateHistoryRef(previousAppliedRef, "", previous)); err != nil {
+				return nil, err
+			}
+		}
 		return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
-			"restoredFrom": nil, "applied": applied, "head": NullRevision(head)}, nil
+			"restoredFrom": nil, "applied": target, "head": NullRevision(head)}, nil
 	case applyrule.RestoreUseless:
 		// The files are the ones that worked before, so the cause lies elsewhere.
 		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,

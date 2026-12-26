@@ -95,6 +95,16 @@ let
     for attempt in 1 2 3; do
       ${pkgs.util-linux}/bin/flock -x 9
       generation_name=""
+      # The link can still return to the generation before it. An import of the
+      # later one would delete groups, and the rollback cannot bring back their members.
+      for _ in {1..60}; do
+        [[ -L /run/nas-control/applied-before ]] || break
+        ${pkgs.coreutils}/bin/sleep 1
+      done
+      if [[ -L /run/nas-control/applied-before ]]; then
+        record failed select-generation 1
+        exit 1
+      fi
       if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"
       else

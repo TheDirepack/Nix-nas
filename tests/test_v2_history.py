@@ -325,6 +325,21 @@ class V2HistoryTests(unittest.TestCase):
             self.assertEqual(authority.read_bytes(), original)
             self.assertEqual(authority.stat().st_mode & 0o777, 0o640)
 
+    def test_newer_edit_does_not_keep_a_failed_revision_applied(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
+            paths = {"authority": authority, "repository": root / "history.git"}
+            working = history.ensure_bootstrap_applied(**paths)["applied"]
+            authority.write_text("schemaVersion: 3\nservices:\n  failed: {}\n", encoding="utf-8")
+            failed = history.record_desired(**paths)["head"]
+            history.mark_applied(commit=failed, **paths)
+            authority.write_text("schemaVersion: 3\nservices:\n  newer: {}\n", encoding="utf-8")
+
+            self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["superseded"])
+            self.assertEqual(_read_ref(paths["repository"], APPLIED_REF), working)
+            self.assertIsNone(_read_ref(paths["repository"], PREVIOUS_APPLIED_REF))
+
     def test_restore_does_not_overwrite_newer_uncompiled_edit(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
