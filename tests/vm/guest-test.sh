@@ -1949,6 +1949,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "OCI update with a missing offline image unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
+wait_active nas-managed-services-reconcile.service
 wait_active nas-v2-vm-oci-probe.service
 [[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v2 ]] ||
   fail "failed OCI update did not restore the v2 image"
@@ -1969,6 +1970,7 @@ if change_applications replace-json-document - "$oci_revision" \
   fail "running OCI update without a healthy HTTP endpoint unexpectedly succeeded"
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
+wait_active nas-managed-services-reconcile.service
 [[ "$(cat "$oci_state/unhealthy-started")" == started ]] || fail "unhealthy candidate never ran"
 journalctl --boot --unit=nas-v2-ready-vm-oci-probe.service --no-pager | grep -F 'readiness timed out' >/dev/null || \
   fail "unhealthy update failed without exercising the readiness timeout"

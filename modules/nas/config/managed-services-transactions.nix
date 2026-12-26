@@ -143,7 +143,9 @@ let
     if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       # Restored state needs reprojection and a newer edit its own transaction.
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
-      ${pkgs.systemd}/bin/systemctl restart nas-managed-services-reconcile.service
+      # Not blocking: a later run waits for this rollback, and its own failure
+      # needs this unit again.
+      ${pkgs.systemd}/bin/systemctl restart --no-block nas-managed-services-reconcile.service
     elif [ -e ${lib.escapeShellArg newerEditFile} ]; then
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
       ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-source-dirty.service
@@ -187,7 +189,9 @@ let
         exit 0
       else
         status=$?
-        ${clearGuardCurrent} "$guard_unit"
+        # The timer can have been first. Then its rollback removes the file.
+        ${pkgs.systemd}/bin/systemctl is-active --quiet 'nas-v2-apply-rollback-*.service' \
+          || ${clearGuardCurrent} "$guard_unit"
         exit $status
       fi
     fi
