@@ -165,5 +165,12 @@ let
     (!(survivesLock ? ${name}) && !lib.elem "nas-protected-services.target" (stopRoots "${name}.service"))
     "${name}.service uses the pool or the secrets but keeps running when the NAS is locked")
     (lib.attrNames (lib.filterAttrs (_: unit: unit.enable && usesProtected unit) systemd.services));
+  # systemd follows the link and watches the generation behind it, so it misses
+  # the moment when the link names another one.
+  generationLinks = map (name: "/run/nas-control/${name}") [ "current" "applied" "settled" ];
+  blindWatches = lib.concatMap (name: map (path: "${name}.path cannot notice that ${path} names another generation")
+    (lib.filter (path: lib.any (link: path == link || lib.hasPrefix "${link}/" path) generationLinks)
+      (lib.concatMap (kind: lib.toList (systemd.paths.${name}.pathConfig.${kind} or [ ])) [ "PathChanged" "PathModified" ])))
+    (lib.attrNames systemd.paths);
 in
-openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts
+blindWatches ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

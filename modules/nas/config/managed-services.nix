@@ -244,16 +244,6 @@ in
       };
     };
 
-    systemd.paths.nas-managed-services-authentik-reconcile = {
-      description = "Watch V2 generation changes for Authentik projection";
-      wantedBy = [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      pathConfig = {
-        PathChanged = effectivePath;
-        Unit = "nas-managed-services-authentik-reconcile.service";
-      };
-    };
-
     # Reconciliation is optional before setup. Caddy cannot require it:
     # managed services may need Caddy's CA before their state is available.
     systemd.services.caddy.wants = [
