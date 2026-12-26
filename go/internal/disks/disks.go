@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/diskcheck"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/power"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -29,6 +30,7 @@ type Manager struct {
 	run     storage.Run
 	sysfs   string
 	records string // directory with the results of the tests
+	rest    string // status file of the daemon that stops idle disks
 
 	number func(path string) (string, error)
 	free   func(path string) error
@@ -40,7 +42,7 @@ type Manager struct {
 func New() *Manager {
 	return &Manager{
 		backend: storage.Open(storageplanrule.ZFS, run), run: run,
-		sysfs: storage.SysBlockRoot, records: Records,
+		sysfs: storage.SysBlockRoot, records: Records, rest: power.StatusFile,
 		number: storage.DeviceNumber, free: free, verify: diskcheck.Verify,
 		lock: func(target string, fn func() error) error {
 			return oplock.WithOperation("disks", []string{"storage"}, oplock.Options{Target: target}, func(oplock.ActiveOperation) error { return fn() })
@@ -72,8 +74,9 @@ type Disk struct {
 	// Health is passed, failing or unknown.
 	Health string `json:"health"`
 	// Refusal says why a pool cannot use the disk.
-	Refusal string  `json:"refusal,omitempty"`
-	Test    *Record `json:"test,omitempty"`
+	Refusal string       `json:"refusal,omitempty"`
+	Test    *Record      `json:"test,omitempty"`
+	Sleep   *power.Sleep `json:"sleep,omitempty"`
 }
 
 // Name is what the administrator types to confirm the disk. It is printed on
@@ -173,6 +176,9 @@ func (m *Manager) describe(device storage.Device) *Disk {
 	}
 	if device.Size != nil {
 		disk.Size = *device.Size
+	}
+	if sleep, watched := power.ReadStatus(m.rest)[filepath.Base(device.Path)]; watched {
+		disk.Sleep = &sleep
 	}
 	return disk
 }

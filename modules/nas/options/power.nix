@@ -8,6 +8,45 @@
         default = null;
         description = "Optional CPU frequency governor. Null leaves platform defaults unchanged.";
       };
+      saving = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Let idle PCI Express and SATA links save power. A few devices become unstable with this.";
+      };
+      wakeOnLan = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Let a magic packet turn the NAS on. The firmware must allow it too.";
+      };
+      spinDown = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Stop each SATA hard disk that nobody used for a while. The next access waits until it runs again, about ten seconds.";
+        };
+        afterMinutes = lib.mkOption {
+          type = lib.types.ints.between 1 1440;
+          default = 45;
+          description = "Minutes without a read or a write after which a disk stops. Frequent starts wear a disk out.";
+        };
+      };
+      night = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Turn the NAS off each night and on again in the morning. It is locked in the morning, until someone enters the KeePassXC password.";
+        };
+        off = lib.mkOption {
+          type = lib.types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]";
+          default = "01:00";
+          description = "Local time to turn off. Running work ends first; if it takes until shortly before nas.power.night.on, the NAS stays on.";
+        };
+        on = lib.mkOption {
+          type = lib.types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]";
+          default = "07:00";
+          description = "Local time to turn on again. The clock of the mainboard does it.";
+        };
+      };
       ups = {
         enable = lib.mkOption {
           type = lib.types.bool;

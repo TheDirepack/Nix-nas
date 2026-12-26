@@ -92,8 +92,9 @@ in
       extraOptions = [ "-q never" ];
       notifications.mail.enable = false;
       notifications.wall.enable = false;
-      # A short self-test each night and a long one on the first of the month.
-      defaults.monitored = "-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
+      # A short self-test each night and a long one on the first of the month. A
+      # sleeping disk makes up for them when it runs, at the latest after a week.
+      defaults.monitored = "${lib.optionalString cfg.power.spinDown.enable "-n standby,336,q "}-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
     };
 
     # The instance is the name of the disk in /dev/disk/by-id. The program erases

@@ -42,6 +42,14 @@ export function memberState(member) {
   return ["ok", "Works"];
 }
 
+// Whether a disk rests, when the NAS lets idle disks sleep.
+export function restText(disk) {
+  const rest = disk?.sleep;
+  if (!rest) return "";
+  const wakes = rest.wakes === 1 ? "woke up once" : `woke up ${rest.wakes} times`;
+  return `${rest.asleep ? "Sleeps" : "Runs"}${rest.wakes ? `, ${wakes} since the last start` : ""}`;
+}
+
 export function testState(test) {
   switch (test?.state) {
     case "running":

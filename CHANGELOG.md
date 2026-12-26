@@ -91,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `nas.power.spinDown` stops hard disks that nobody uses. Cockpit shows which disks sleep and how often they woke up (#329).
+- `nas.power.night` turns the NAS off at night and on again in the morning, but not while a backup, an update or a scrub runs. `nas.power.saving` and `nas.power.wakeOnLan` set the hardware (#329).
 - An AI assistant can manage the NAS over MCP (`nas.mcp.enable`), with the sign-in of an administrator. The page **Agents** sets the tools, applications, accounts, hours and number of changes of each one, and asks you before the risky calls. It is off by default (#338).
 - An application can create other applications from templates that you allow, manage those, and start or see others that you name (`grants`). It never gets access to Podman or to the settings of the NAS (#139).
 - The page **Changes** in Cockpit shows who changed the NAS, what, and when, with the Authentik user. It joins the actions of Cockpit, unlocks, commands of administrators, automatic updates and the events of Authentik. State bundles contain the log; `nas.auditLog.keepDays` (730) limits it (#336).

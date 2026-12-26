@@ -275,6 +275,7 @@ let
       "cmd/nas-disk-test"
       "cmd/nas-old-versions"
       "cmd/nas-operation-run"
+      "cmd/nas-power"
     ];
     # The database of the backup secrets is tested with the real program.
     nativeCheckInputs = [ pkgs.keepassxc ];

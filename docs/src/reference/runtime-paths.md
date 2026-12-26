@@ -8,6 +8,7 @@
 | `/run/nas-authentik/environment` | Per-boot Authentik secret key for the locked sign-in layer | tmpfs; the KeePass environment overrides it after unlock |
 | `/run/nas-authentik-outpost/environment` | Outpost token for the forward-auth proxy, read by systemd and passed to the outpost's environment | tmpfs, root-only; rewritten on each outpost start |
 | `/run/caddy/admin.sock` | Caddy admin API, used only by `caddy reload` | tmpfs, caddy-only directory; there is no TCP admin listener |
+| `/run/nas-power/disks.json` | Which hard disks sleep, and how often each woke up | Exists only with `nas.power.spinDown` |
 | `/run/nas-unlock/unlock.sock` | `nas-unlock-api` socket reachable only by Caddy and root | Proxied only by the locked Caddy configuration |
 | `/var/lib/authentik` | Authentik files | Backup; PostgreSQL also requires database backup/restore |
 | PostgreSQL `authentik` DB | Identities, groups, flows, applications | Consistent database backup required |

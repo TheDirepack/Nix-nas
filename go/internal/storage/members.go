@@ -213,6 +213,25 @@ func (b Backend) PoolDisks() ([]PoolDisks, error) {
 	return pools, nil
 }
 
+// Work names what the imported pools do for hours, or is empty.
+func (b Backend) Work() (string, error) {
+	status, err := b.status()
+	if err != nil {
+		return "", err
+	}
+	for _, name := range slices.Sorted(maps.Keys(status)) {
+		switch found := status[name]; {
+		case found.Expand.State == "SCANNING":
+			return "the pool " + name + " moves its data to more disks", nil
+		case found.Scan.State == "SCANNING" && found.Scan.Function == "RESILVER":
+			return "the pool " + name + " copies its data to another disk", nil
+		case found.Scan.State == "SCANNING":
+			return "the pool " + name + " checks its data", nil
+		}
+	}
+	return "", nil
+}
+
 func percent(done, total uint64) int {
 	if total == 0 {
 		return 0

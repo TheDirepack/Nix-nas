@@ -13,6 +13,12 @@ let
           alerting.enable = lib.mkForce true;
           autoUpdate.enable = lib.mkOverride 10 true;
           observability = { enable = lib.mkForce true; ntfy.enable = lib.mkForce true; };
+          power = {
+            saving = lib.mkForce true;
+            wakeOnLan = lib.mkForce true;
+            spinDown.enable = lib.mkForce true;
+            night.enable = lib.mkForce true;
+          };
           power.ups = { enable = lib.mkForce true; mode = lib.mkForce "standalone"; driver = "usbhid-ups"; web.enable = lib.mkForce true; };
           zfsReplication = { enable = lib.mkForce true; target = lib.mkForce "backup@example:tank/nas"; };
         };

@@ -138,6 +138,10 @@ func byID(names ...string) []string {
 func TestOverviewSeparatesUsedAndUnusedDisks(t *testing.T) {
 	m := newMachine(t)
 	m.busy["/dev/sdc"] = true
+	m.rest = filepath.Join(t.TempDir(), "disks.json")
+	if err := os.WriteFile(m.rest, []byte(`{"sdb":{"asleep":true,"changed":5,"wakes":2}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	m.status = pool(`,"scan_stats":{"function":"RESILVER","state":"SCANNING","to_examine":200,"issued":50}`, disk("a", "ONLINE")+","+disk("gone", "UNAVAIL"))
 	got, err := m.Overview()
 	if err != nil {
@@ -151,7 +155,7 @@ func TestOverviewSeparatesUsedAndUnusedDisks(t *testing.T) {
 	for _, disk := range got.Unused {
 		refusals[disk.Name()] = disk.Refusal != ""
 	}
-	if len(refusals) != 6 || refusals["SN-b"] || !refusals["SN-c"] || refusals["SN-d"] || !refusals["sdx"] || got.Unused[2].Health != "failing" {
+	if len(refusals) != 6 || refusals["SN-b"] || !refusals["SN-c"] || refusals["SN-d"] || !refusals["sdx"] || got.Unused[2].Health != "failing" || got.Unused[0].Sleep == nil || !got.Unused[0].Sleep.Asleep || got.Unused[1].Sleep != nil {
 		t.Errorf("%v", got.Unused)
 	}
 	raw, err := json.Marshal(got)

@@ -25,7 +25,12 @@ const OVERVIEW = {
           state: "DEGRADED",
           losses: 0,
           members: [
-            {id: "11", state: "ONLINE", errors: 0, disk: disk("GOOD")},
+            {
+              id: "11",
+              state: "ONLINE",
+              errors: 0,
+              disk: disk("GOOD", {sleep: {asleep: true, changed: 5, wakes: 2}}),
+            },
             {id: "12", state: "UNAVAIL", errors: 3, disk: null},
           ],
         },
@@ -90,6 +95,7 @@ async function review(page) {
 test("a missing disk is replaced after its serial number was typed", async ({page}) => {
   await openDisks(page);
   await expect(page.getByText("The pool is lost if one more disk fails.")).toBeVisible();
+  await expect(page.getByText("Sleeps, woke up 2 times since the last start")).toBeVisible();
   await expect(page.getByText("Testing: Writing 12%")).toBeVisible();
   await expect(page.getByText("ntfs (<b>old</b>)")).toBeVisible();
   const dialog = await review(page);
