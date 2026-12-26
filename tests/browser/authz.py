@@ -1059,11 +1059,13 @@ def run_account(
 
 def verify_vault_sign_in(origin: str, username: str, password: str, allowed: bool) -> None:
     """Vaultwarden has no sign-in in front of it. Authentik decides who may use its own."""
+    connector = "/vault/sso-connector.html"
     query = urllib.parse.urlencode(
         {
             "client_id": "web",
-            "redirect_uri": f"{origin}/vault/sso-connector.html",
-            "state": "browser-test",
+            "redirect_uri": f"{origin}{connector}",
+            # With this state the page keeps its address and does not open the vault.
+            "state": "test:clientId=browser",
             "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             "code_challenge_method": "S256",
         }
@@ -1076,10 +1078,43 @@ def verify_vault_sign_in(origin: str, username: str, password: str, allowed: boo
         returned = False
         while not returned and time.monotonic() < deadline:
             address = urllib.parse.urlsplit(driver.current_url)
-            returned = address.path == "/vault/sso-connector.html" and "code=" in address.query
+            returned = address.path == connector and "code=" in address.query
             time.sleep(0.5)
         if returned != allowed:
             raise RuntimeError(f"Vaultwarden sign-in of {username}: returned={returned}, page {address.path}")
+        if not allowed:
+            return
+        # Vaultwarden redeems the code with its client secret. The verifier
+        # belongs to the challenge above (RFC 7636, appendix B).
+        form = urllib.parse.urlencode(
+            {
+                "grant_type": "authorization_code",
+                "client_id": "web",
+                "scope": "api offline_access",
+                "code": urllib.parse.parse_qs(address.query)["code"][0],
+                "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                "device_identifier": "5f0c1d5e-6a53-4c35-9f0e-2d1f6a7b8c9d",
+                "device_name": "browser-test",
+                "device_type": "9",
+            }
+        )
+        driver.set_script_timeout(60)
+        answer = driver.execute_async_script(
+            """
+            const done = arguments[1];
+            fetch('/vault/identity/connect/token', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: arguments[0],
+            }).then(async response => {
+              const body = await response.json();
+              done({signedIn: Boolean(body.access_token), status: response.status, message: body.message});
+            }).catch(error => done({signedIn: false, message: String(error)}));
+            """,
+            form,
+        )
+        if not answer["signedIn"]:
+            raise RuntimeError(f"Vaultwarden did not sign in {username}: {answer}")
     finally:
         close_browser(driver)
 
