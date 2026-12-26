@@ -497,7 +497,6 @@ class V2SplitHistoryTests(unittest.TestCase):
         self.write(photos="two", music="one")
         failed = str(self.run_history("record")["head"])
         self.write(photos="two", music="newer")
-        self.assertNotEqual(self.command("matches", "--commit", failed).returncode, 0)
         self.assertTrue(self.run_history("restore-applied", "--failed-commit", failed)["superseded"])
         self.assertEqual(self.content(), {"photos": "# two", "music": "# newer"})
 
@@ -508,7 +507,7 @@ class V2SplitHistoryTests(unittest.TestCase):
         recorded = history.record_desired(authority=former, repository=repository)
         former.rename(self.authority)
         self.assertFalse(self.run_history("record")["changed"])
-        self.assertTrue(self.run_history("matches", "--commit", recorded["head"])["ok"])
+        self.assertEqual(self.run_history("status")["desired"], recorded["head"])
 
 
 if __name__ == "__main__":

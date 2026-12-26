@@ -200,19 +200,17 @@ EOCF
   caddyPackage = config.services.caddy.package;
   runOptions = "--config ${activeCaddyPath} --adapter caddyfile";
   managedPath = "/run/nas-control/caddy-managed.conf";
-  planPath = "/run/nas-control/plan.json";
-  desiredPath = "/var/lib/nas-control/services";
+  currentLink = "/run/nas-control/current";
+  appliedLink = "/run/nas-control/applied";
   authorityLockPath = "/var/lib/nas-control/.services.lock";
-  historyRepoPath = "${cfg.zfsRoot}/nas-control/config-history.git";
   selectorLockPath = "/run/nas-control/caddy-select.lock";
   renderActive = pkgs.writeShellScript "nas-caddy-select" ''
     set -euo pipefail
     activeCaddyPath="${activeCaddyPath}"
     managedPath="${managedPath}"
-    planPath="${planPath}"
-    desiredPath="${desiredPath}"
+    currentLink="${currentLink}"
+    appliedLink="${appliedLink}"
     authorityLockPath="${authorityLockPath}"
-    historyRepoPath="${historyRepoPath}"
     setupImport="import ${setupCaddyfile}"
     lockedImport="import ${lockedCaddyfile}"
     baseImport="import ${baseCaddyfile}"
@@ -257,20 +255,10 @@ EOCF
         fi
       fi
     }
-    generated_is_current() {
-      [[ -f "$managedPath" && -f "$planPath" && -e "$desiredPath" ]] || return 1
-      local desired_revision head_revision applied_revision
-      desired_revision="$(${pkgs.jq}/bin/jq -er \
-        '.desiredRevision | select(type == "string" and test("^[0-9a-f]{40}$"))' \
-        "$planPath" 2>/dev/null)" || return 1
-      head_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        rev-parse --verify HEAD 2>/dev/null)" || return 1
-      applied_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        rev-parse --verify refs/nas/applied 2>/dev/null)" || return 1
-      [[ "$desired_revision" == "$head_revision" && "$desired_revision" == "$applied_revision" ]] || return 1
-      ${nasInternal.nasV2}/bin/nas-v2 history \
-        --authority "$desiredPath" --repository "$historyRepoPath" --git-bin ${pkgs.git}/bin/git \
-        matches --commit "$desired_revision" >/dev/null
+    # The applications that run are those of the last apply that succeeded. An
+    # edit that waits or failed does not take their routes away.
+    applied_is_selected() {
+      [[ -e "$appliedLink" && "$appliedLink" -ef "$currentLink" ]]
     }
     managed_is_valid() {
       [[ -f "$managedPath" ]] || return 1
@@ -316,14 +304,13 @@ EOCF
       if (($# == 0)); then
         exec ${pkgs.systemd}/bin/systemctl start --no-block nas-caddy-select-applications.service
       fi
-      # Share the editor/compiler authority lock while proving and loading the
-      # revision so a concurrent desired-state edit cannot race publication.
-      # Before the first apply there is no lock, and nothing to prove.
+      # An apply publishes its generation under this lock, so Caddy cannot load
+      # one that is not applied yet. Before the first apply there is no lock.
       if [[ -e "$authorityLockPath" ]]; then
         exec 8<"$authorityLockPath"
         ${pkgs.util-linux}/bin/flock -x 8
       fi
-      if generated_is_current && managed_is_valid; then
+      if applied_is_selected && managed_is_valid; then
         select_full
         # Without --force Caddy keeps an unchanged configuration, and with it the
         # open connections of every application.
@@ -334,9 +321,9 @@ EOCF
       elif "$full"; then
         # A desired state that does not apply must not take down the applications
         # that Caddy still serves from the last configuration that did.
-        echo "The desired state is not applied; the previous application routes stay in use." >&2
+        echo "The last apply is not selected; the application routes in use stay." >&2
       else
-        echo "The application routes are not current; serving only the pages of the NAS." >&2
+        echo "No apply has succeeded yet; serving only the pages of the NAS." >&2
       fi
       exit 0
     fi

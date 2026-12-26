@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html.parser
-import json
 import pathlib
 import re
 import subprocess
@@ -11,7 +10,6 @@ import tempfile
 import unittest
 
 from tests.caddy_site import CADDY_SELECT_NIX, nix_string
-from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NOTICE = ROOT / "web/locked/index.html"
@@ -62,14 +60,12 @@ class SelectorHarness:
         substitutions = {
             "${activeCaddyPath}": str(self.active),
             "${managedPath}": str(root / "caddy-managed.conf"),
-            "${planPath}": str(root / "plan.json"),
-            "${desiredPath}": str(root / "services"),
+            "${currentLink}": str(root / "current"),
+            "${appliedLink}": str(root / "applied"),
             "${authorityLockPath}": str(root / ".services.lock"),
-            "${historyRepoPath}": str(root / "history.git"),
             "${setupCaddyfile}": "SETUP",
             "${baseCaddyfile}": "BASE",
             "${lockedCaddyfile}": "LOCKED",
-            "${nasInternal.nasV2}/bin/nas-v2": str(binary("nas-v2")),
             "${lib.escapeShellArg fullCaddyImport}": "'import FULL'",
             "${lib.escapeShellArg selectorLockPath}": str(root / "selector.lock"),
             "${secretRoot}": str(self.secrets),
@@ -106,19 +102,13 @@ class SelectorHarness:
             check=False,
         )
 
-    def publish_generated_revision(self) -> None:
-        """Create the applied desired-state revision the selector requires for full routes."""
-        desired = self.root / "services"
-        desired.mkdir()
-        for name in ("photos", "music"):
-            (desired / f"{name}.yaml").write_text("schemaVersion: 3\n", encoding="utf-8")
+    def publish(self, generation: str, *, applied: bool = True) -> None:
+        """Select a generation as an apply does; only one that succeeds is also applied."""
+        (self.root / "generations" / generation).mkdir(parents=True)
         (self.root / "caddy-managed.conf").write_text("(nas_v2_managed_paths) {\n}\n", encoding="utf-8")
-        history = [binary("nas-v2"), "history", "--authority", str(desired)]
-        history += ["--repository", str(self.root / "history.git")]
-        recorded = subprocess.run([*history, "record"], check=True, capture_output=True, text=True)
-        revision = json.loads(recorded.stdout)["head"]
-        subprocess.run([*history, "mark-applied"], check=True, capture_output=True)
-        (self.root / "plan.json").write_text(json.dumps({"desiredRevision": revision}), encoding="utf-8")
+        for link in ("current", "applied") if applied else ("current",):
+            (self.root / link).unlink(missing_ok=True)
+            (self.root / link).symlink_to(f"generations/{generation}")
 
     def calls(self) -> list[str]:
         return self.log.read_text(encoding="utf-8").splitlines()
@@ -151,7 +141,7 @@ class LockedSelectionTests(unittest.TestCase):
 
     def test_unlocked_appliance_selects_the_full_configuration(self) -> None:
         harness = self.harness()
-        harness.publish_generated_revision()
+        harness.publish("first")
         completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
@@ -160,30 +150,24 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertFalse(any("start" in call.split()[:2] for call in calls), "an apply would queue this run again")
         self.assertFalse(any("LOCKED" in call for call in calls))
 
-    def test_unlocked_appliance_without_a_current_revision_serves_the_base(self) -> None:
+    def test_unlocked_appliance_without_an_apply_serves_the_base(self) -> None:
         harness = self.harness()
         completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
         self.assertFalse(any("LOCKED" in call for call in harness.calls()))
 
-    def test_edited_authority_serves_the_base(self) -> None:
+    def test_only_an_applied_generation_replaces_the_routes(self) -> None:
         harness = self.harness()
-        harness.publish_generated_revision()
-        (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
-        completed = harness.run("applications", setup_complete=True, unlocked=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
-        self.assertFalse(any("import FULL" in call for call in harness.calls()))
-
-    def test_an_edit_that_is_not_applied_keeps_the_routes_in_use(self) -> None:
-        harness = self.harness()
-        harness.publish_generated_revision()
+        harness.publish("failed", applied=False)
         harness.run("applications", setup_complete=True, unlocked=True)
-        (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
+        harness.publish("first")
+        harness.run("applications", setup_complete=True, unlocked=True)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
+        harness.publish("second", applied=False)
         completed = harness.run("applications", setup_complete=True, unlocked=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("stay in use", completed.stderr)
+        self.assertIn("in use stay", completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
         self.assertFalse(any("reload" in call for call in harness.calls()))
 
@@ -209,7 +193,7 @@ class LockedSelectionTests(unittest.TestCase):
                 self.assertEqual(harness.active.read_text(encoding="utf-8"), f"import {configuration}\n")
                 self.assertFalse(any("start" in call.split()[:2] for call in harness.calls()))
             if configuration == "BASE":
-                harness.publish_generated_revision()
+                harness.publish("first")
                 harness.active.write_text("import FULL\n", encoding="utf-8")
 
     def test_failed_locked_reload_stops_caddy(self) -> None:

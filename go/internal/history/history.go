@@ -169,13 +169,6 @@ func (history History) Perform(ctx context.Context, request Request) (map[string
 	switch request.Action {
 	case "status":
 		return history.status(ctx)
-	case "matches":
-		// The caller holds the authority lock across its own use of the answer.
-		current, err := history.matches(ctx, request.Commit)
-		if err == nil && !current {
-			err = errors.New("the desired authority differs from the revision")
-		}
-		return map[string]any{"ok": true, "commit": request.Commit}, err
 	case "bootstrap", "init", "record", "mark-applied", "restore-applied", "clear-previous-applied", "ack-pending":
 	default:
 		return nil, errors.New("invalid history action")

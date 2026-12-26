@@ -144,21 +144,13 @@ let
     printf '%s\n' "$outcome"
     # The state before the failed apply is back, so an apply no longer has to wait.
     ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg guardCurrentFile}
-    # A lock stops the apply too. Another one would start Caddy and Authentik again
-    # while the lock waits for their end. The next unlock applies everything.
-    if [ ! -e ${nasInternal.secretRoot}/ready ]; then
-      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
-      exit 0
-    fi
     # The failed apply can have kept the applications of this state from Caddy.
     ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service || true
-    if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
-      # Restored state needs reprojection and a newer edit its own transaction.
-      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
-      # Not blocking: a later run waits for this rollback, and its own failure
-      # needs this unit again.
-      ${pkgs.systemd}/bin/systemctl restart --no-block nas-managed-services-reconcile.service
-    elif [ -e ${lib.escapeShellArg newerEditFile} ]; then
+    # Restored state needs reprojection and a newer edit its own transaction. The
+    # marker waits for a lock or a new activation of the secrets: both stop the
+    # apply too, and another one would start again what they stop.
+    if [ -e ${lib.escapeShellArg newerEditFile} ] \
+      || [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
       ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-source-dirty.service
     fi
