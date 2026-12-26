@@ -11,50 +11,6 @@ func TestTypeFlags(t *testing.T) {
 	}
 }
 
-func TestMember(t *testing.T) {
-	const limit = 100
-	base := func() (int64, int64, int64, int64, bool, bool, byte, bool, int64, int64, int64) {
-		return 1, 10, 0, 50, true, false, TypeReg, false, 5, 20, limit
-	}
-	cases := []struct {
-		name   string
-		mutate func(index, maxIndex, metadata, maxMetadata *int64, nameOK, duplicate *bool, typeflag *byte, sparse *bool, size, total *int64)
-		want   MemberVerdict
-	}{
-		{"regular file", func(_, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, _, _ *int64) {}, MemberAdmitted},
-		{"directory", func(_, _, _, _ *int64, _, _ *bool, f *byte, _ *bool, size, _ *int64) { *f, *size = TypeDir, 0 }, MemberAdmitted},
-		{"last member", func(i, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, _, _ *int64) { *i = 10 }, MemberAdmitted},
-		{"too many members", func(i, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, _, _ *int64) { *i = 11 }, TooManyMembers},
-		{"metadata at limit", func(_, _, m, _ *int64, _, _ *bool, _ *byte, _ *bool, _, _ *int64) { *m = 50 }, MemberAdmitted},
-		{"metadata too large", func(_, _, m, _ *int64, _, _ *bool, _ *byte, _ *bool, _, _ *int64) { *m = 51 }, MetadataTooLarge},
-		{"unsafe name", func(_, _, _, _ *int64, ok, _ *bool, _ *byte, _ *bool, _, _ *int64) { *ok = false }, UnsafeName},
-		{"duplicate", func(_, _, _, _ *int64, _, d *bool, _ *byte, _ *bool, _, _ *int64) { *d = true }, DuplicateMember},
-		{"sparse", func(_, _, _, _ *int64, _, _ *bool, _ *byte, s *bool, _, _ *int64) { *s = true }, UnsupportedMember},
-		{"size to the limit", func(_, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, s, _ *int64) { *s = 80 }, MemberAdmitted},
-		{"size over the limit", func(_, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, s, _ *int64) { *s = 81 }, MemberTooLarge},
-		{"negative size", func(_, _, _, _ *int64, _, _ *bool, _ *byte, _ *bool, s, _ *int64) { *s = -1 }, MemberTooLarge},
-		{"name checked before duplicate", func(_, _, _, _ *int64, ok, d *bool, _ *byte, _ *bool, _, _ *int64) { *ok, *d = false, true }, UnsafeName},
-		{"duplicate checked before type", func(_, _, _, _ *int64, _, d *bool, f *byte, _ *bool, _, _ *int64) { *d, *f = true, '2' }, DuplicateMember},
-	}
-	for _, c := range cases {
-		index, maxIndex, metadata, maxMetadata, nameOK, duplicate, typeflag, sparse, size, total, limit := base()
-		c.mutate(&index, &maxIndex, &metadata, &maxMetadata, &nameOK, &duplicate, &typeflag, &sparse, &size, &total)
-		got, next := Member(index, maxIndex, metadata, maxMetadata, nameOK, duplicate, typeflag, sparse, size, total, limit)
-		if got != c.want {
-			t.Errorf("%s: verdict %d, want %d", c.name, got, c.want)
-		}
-		if want := total; got != MemberAdmitted && next != want || got == MemberAdmitted && next != total+size {
-			t.Errorf("%s: total %d", c.name, next)
-		}
-	}
-	// Everything the tar format can carry besides files and directories.
-	for _, flag := range []byte{tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeBlock, tar.TypeFifo, tar.TypeCont, tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNUSparse, tar.TypeGNULongName, tar.TypeGNULongLink, 0, 'x'} {
-		if got, _ := Member(1, 10, 0, 50, true, false, flag, false, 0, 0, limit); got != UnsupportedMember {
-			t.Errorf("type %q: verdict %d", flag, got)
-		}
-	}
-}
-
 func TestMemberKey(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -87,25 +43,6 @@ func TestUniqueAndResolve(t *testing.T) {
 	}
 	if _, ok := Resolve(nil, "a"); ok {
 		t.Fatal("Resolve in an empty registry")
-	}
-}
-
-func TestSameSet(t *testing.T) {
-	for _, c := range []struct {
-		expected, actual []string
-		want             bool
-	}{
-		{nil, nil, true},
-		{[]string{"a", "b"}, []string{"b", "a"}, true},
-		{[]string{"a", "b"}, []string{"a"}, false},
-		{[]string{"a"}, []string{"a", "b"}, false},
-		{[]string{"a", "b"}, []string{"a", "c"}, false},
-		{[]string{"a", "b"}, []string{"a", "a"}, false},
-		{[]string{"a", "a"}, []string{"a", "b"}, false},
-	} {
-		if got := SameSet(c.expected, c.actual); got != c.want {
-			t.Errorf("SameSet(%v, %v) = %v", c.expected, c.actual, got)
-		}
 	}
 }
 

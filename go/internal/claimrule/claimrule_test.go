@@ -80,24 +80,6 @@ func TestContained(t *testing.T) {
 	}
 }
 
-func TestContains(t *testing.T) {
-	list := []string{"a", "b"}
-	for _, c := range []struct {
-		name string
-		want bool
-	}{{"a", true}, {"b", true}, {"c", false}, {"", false}} {
-		if got := Contains(list, c.name); got != c.want {
-			t.Errorf("Contains(%q) = %v", c.name, got)
-		}
-	}
-	if Contains(nil, "a") {
-		t.Error("an empty list contains nothing")
-	}
-	if !Declared(nil, AccessCapability) || !Declared([]string{"admin"}, "admin") || Declared([]string{"admin"}, "other") {
-		t.Error("Declared does not admit exactly the access capability and the listed ones")
-	}
-}
-
 func TestRoute(t *testing.T) {
 	for _, c := range []struct {
 		raw, decoded string

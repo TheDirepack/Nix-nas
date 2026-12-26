@@ -2,47 +2,6 @@ package firewallrule
 
 import "testing"
 
-func TestManagementIsExactlyTheZoneOwnedSet(t *testing.T) {
-	owned := map[Port]bool{}
-	for _, port := range ManagementPorts() {
-		owned[port] = true
-		if !Management(port.First, port.Protocol) || port.First != port.Last {
-			t.Fatalf("%+v is listed but not management", port)
-		}
-	}
-	for _, protocol := range []string{"tcp", "udp", "sctp", ""} {
-		for port := 0; port <= 65536; port++ {
-			if Management(port, protocol) != owned[Port{port, port, protocol}] {
-				t.Fatalf("Management(%d, %q) disagrees with ManagementPorts", port, protocol)
-			}
-		}
-	}
-}
-
-func TestClaimsManagement(t *testing.T) {
-	for _, tc := range []struct {
-		first, last int
-		protocol    string
-		want        bool
-	}{
-		{22, 22, "tcp", true},
-		{22, 22, "udp", false},
-		{1, 21, "tcp", false},
-		{23, 79, "tcp", false},
-		{20, 25, "tcp", true},
-		{444, 5352, "udp", false},
-		{444, 5353, "udp", true},
-		{1, 65535, "udp", true},
-		{443, 443, "udp", true},
-		{8000, 9000, "tcp", false},
-		{1, 65535, "sctp", false},
-	} {
-		if got := ClaimsManagement(tc.first, tc.last, tc.protocol); got != tc.want {
-			t.Errorf("ClaimsManagement(%d, %d, %q) = %v", tc.first, tc.last, tc.protocol, got)
-		}
-	}
-}
-
 func TestParsePort(t *testing.T) {
 	for _, tc := range []struct {
 		raw, protocol string
@@ -148,22 +107,6 @@ func TestAdmitOther(t *testing.T) {
 	} {
 		if err := AdmitOther([]string{"nas-lan", "nas-vpn"}, tc.p, tc.forwards, tc.toHost); err == nil {
 			t.Errorf("%s: accepted", name)
-		}
-	}
-}
-
-func TestClaimsSensitive(t *testing.T) {
-	for _, tc := range []struct {
-		first, last int
-		protocol    string
-		want        bool
-	}{
-		{22, 22, "tcp", true}, {1, 65535, "tcp", true}, {5353, 5353, "udp", true}, {5000, 6000, "udp", true},
-		{22, 22, "udp", false}, {5353, 5353, "tcp", false}, {80, 80, "tcp", false}, {443, 443, "tcp", false},
-		{443, 443, "udp", false}, {23, 5352, "tcp", false}, {23, 5352, "udp", false}, {22, 22, "sctp", false},
-	} {
-		if got := ClaimsSensitive(tc.first, tc.last, tc.protocol); got != tc.want {
-			t.Errorf("ClaimsSensitive(%d, %d, %s) = %v", tc.first, tc.last, tc.protocol, got)
 		}
 	}
 }

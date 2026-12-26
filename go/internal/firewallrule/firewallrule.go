@@ -106,20 +106,6 @@ pure func digitSpec(c byte) bool { return '0' <= c && c <= '9' }
 
 @*/
 
-// Management reports whether one port belongs to the appliance zone.
-//
-// @ ensures res == ManagementSpec(port, protocol)
-// @ decreases
-func Management(port int, protocol string) (res bool) {
-	if protocol == "tcp" {
-		return port == 22 || port == 80 || port == 443
-	}
-	if protocol == "udp" {
-		return port == 443 || port == 5353
-	}
-	return false
-}
-
 // ClaimsSensitive reports whether first..last on protocol includes ssh or mDNS.
 //
 // @ ensures res == SensitiveSpec(first, last, protocol)
