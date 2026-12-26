@@ -20,13 +20,17 @@ fi
 [[ ! -e /swapfile ]]
 cmp /etc/nas-setup/installation-enrollment /var/lib/nas-setup/installation-enrollment
 
-config=/etc/nixos/nixos-nas
+config=/etc/nixos/machine
 grep -q 'fileSystems."/"' "$config/hardware-configuration.nix"
 [[ ! -e "$config/hardware-scan.nix" ]]
 grep -q 'networking.hostName = "nas-test";' "$config/local.nix"
 if grep -q '"00000000"' "$config/local.nix"; then
   echo "the host ID is still the placeholder" >&2
   exit 1
+fi
+# A clone must be clean, or the first update stops at a changed file.
+if [[ -e /etc/nixos/nixos-nas/.git ]]; then
+  [[ -z "$(git -C /etc/nixos/nixos-nas status --porcelain)" ]]
 fi
 systemctl --failed --no-legend --plain
 echo "First boot check passed ($firmware)"

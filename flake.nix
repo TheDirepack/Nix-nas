@@ -2,6 +2,14 @@
   description = "NixOS NAS 0.1.27 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
 
   inputs = {
+    # The settings of one machine. An installed NAS keeps its own in
+    # nas.machineDir, outside this tree, and nas-update names them with
+    # --override-input. So an update never meets a changed file here.
+    machine = {
+      url = "path:./machine";
+      flake = false;
+    };
+
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     copyparty = {
@@ -15,6 +23,7 @@
       self,
       nixpkgs,
       copyparty,
+      machine,
       ...
     }:
     let
@@ -25,8 +34,9 @@
       };
       commonModules = [
         self.nixosModules.default
-        ./local.nix
+        "${machine}/local.nix"
       ];
+      specialArgs.nasProfiles = self.nixosModules.profiles;
       mkConsumer = extraModules: nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [
@@ -56,8 +66,8 @@
       };
 
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
-        inherit system;
-        modules = commonModules ++ [ ./hardware-configuration.nix ];
+        inherit system specialArgs;
+        modules = commonModules ++ [ "${machine}/hardware-configuration.nix" ];
       };
 
       nixosConfigurations.installer = nixpkgs.lib.nixosSystem {
@@ -74,7 +84,7 @@
       packages.x86_64-linux.installer-iso = self.nixosConfigurations.installer.config.system.build.isoImage;
 
       nixosConfigurations.nas-ci-ready = nixpkgs.lib.nixosSystem {
-        inherit system;
+        inherit system specialArgs;
         modules = commonModules ++ [
           ./tests/nixos/hardware-configuration.nix
           ./tests/nixos/ready.nix
@@ -82,7 +92,7 @@
       };
 
       nixosConfigurations.nas-qemu = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
+        inherit system specialArgs;
         modules = commonModules ++ [ ./tests/nixos/qemu-installed.nix ];
       };
 

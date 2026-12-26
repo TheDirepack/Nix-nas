@@ -9,11 +9,11 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: nas-installer SOURCE")
+	if len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: nas-installer SOURCE REPOSITORY REVISION")
 		os.Exit(2)
 	}
-	err := installer.Main(os.Args[1])
+	err := installer.Main(os.Args[1], os.Args[2], os.Args[3])
 	if err == nil {
 		err = installer.Restart()
 	}

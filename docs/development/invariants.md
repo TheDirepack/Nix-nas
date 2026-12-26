@@ -76,6 +76,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - After setup, the only Authentik credential on the system partition is the embedded-outpost token. The superuser API token and the Authentik secret key resolve through the KeePass tree; activation retires the first-boot plaintext copies.
 - The KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX: it keeps it under another name, and refuses outright when the managed dataset is already encrypted.
 - Resumable setup journals bind passwords only through a per-journal salted scrypt verifier (N = 2^17), which completion removes. The verifier always covers an account password as well, so it never helps to guess the KeePass password alone.
+- The settings of a machine stay outside the project checkout, in `nas.machineDir`. Everything that builds the installed system passes that directory as the flake input `machine`; the files in `machine/` of the repository are only templates.
 - An answer enters `local.nix` only as an `installrule.Literal`. `Quote` refuses a byte with a meaning in a Nix string; it does not escape it. The recovery password never enters the configuration, only its hash in a root-only file on the system disk.
 - Secret stdin is one bounded nonempty line.
 - Password files are absolute, private, regular, non-symlink files and are opened once.

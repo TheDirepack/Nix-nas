@@ -23,6 +23,11 @@
       default = "/etc/nixos/nixos-nas";
       description = "Root-owned configuration tree used by nas-update.";
     };
+    machineDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/etc/nixos/machine";
+      description = "Root-owned directory with the local.nix and hardware-configuration.nix of this machine. nas-update and nas-rebuild pass it as the flake input `machine` when it exists.";
+    };
     firstStart = {
       enable = lib.mkOption {
         type = lib.types.bool;

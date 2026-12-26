@@ -1,11 +1,11 @@
-{ ... }:
+{ nasProfiles, ... }:
 
 # Complete docs/src/admin/installation.md before enabling installationReady.
 {
   imports = [
-    ./modules/profiles/core-storage.nix
-    ./modules/profiles/identity-sharing.nix
-    ./modules/profiles/observability.nix
+    nasProfiles.core-storage
+    nasProfiles.identity-sharing
+    nasProfiles.observability
   ];
 
   # Begin of the settings of this machine. The installer image replaces them.
@@ -20,8 +20,6 @@
 
   nas = {
     installationReady = false;
-
-    configurationDir = "/etc/nixos/nixos-nas";
 
     networking.firewall.zone = "nas-lan";
 
@@ -79,7 +77,7 @@
         driver = "usbhid-ups";
         port = "auto";
         directives = [ ];
-        passwordFile = "/etc/nixos/nixos-nas/secrets/nut-monitor-password";
+        passwordFile = "/etc/nixos/secrets/nut-monitor-password";
         monitorUser = "nasmon";
         monitorSystem = "";
         serverListenAddresses = [ "127.0.0.1" "::1" ];
@@ -106,8 +104,6 @@
       keepassKeyFile = null;
       keepassGroup = "NixOS NAS";
     };
-
-    alerting.enable = false;
 
     # Repositories, passwords and schedules are set in Hangar, a page of Cockpit.
     backup = {

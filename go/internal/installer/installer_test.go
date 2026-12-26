@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +34,8 @@ type machine struct {
 func (m *machine) show(name string, args ...string) error {
 	m.ran = append(m.ran, name+" "+strings.Join(args, " "))
 	switch name {
+	case "git":
+		return exec.Command(name, args...).Run()
 	case "cp":
 		return os.CopyFS(args[len(args)-1], os.DirFS(args[len(args)-2]))
 	case "fallocate":
@@ -43,6 +46,9 @@ func (m *machine) show(name string, args ...string) error {
 
 func (m *machine) output(name string, args ...string) (string, error) {
 	switch name {
+	case "git":
+		out, err := exec.Command(name, args...).Output()
+		return strings.TrimSpace(string(out)), err
 	case "lsblk":
 		m.listed++
 		return `{"blockdevices":[
@@ -96,10 +102,10 @@ func newMachine(t *testing.T, uefi bool, typed ...string) (*Installer, *machine,
 		must(t, os.WriteFile(filepath.Join(directory, "diskseq"), []byte("7\n"), 0o600))
 	}
 	source := filepath.Join(root, "source")
-	must(t, os.Mkdir(source, 0o700))
-	shipped, err := os.ReadFile("../../../local.nix")
+	must(t, os.MkdirAll(filepath.Join(source, "machine"), 0o700))
+	shipped, err := os.ReadFile("../../../machine/local.nix")
 	must(t, err)
-	must(t, os.WriteFile(filepath.Join(source, "local.nix"), shipped, 0o600))
+	must(t, os.WriteFile(filepath.Join(source, "machine/local.nix"), shipped, 0o600))
 	read, write, err := os.Pipe()
 	must(t, err)
 	t.Cleanup(func() { read.Close() })
@@ -162,10 +168,13 @@ func TestInstallsOnTheConfirmedDiskOnly(t *testing.T) {
 				}
 			}
 		}
+		if !strings.Contains(commands, "--override-input machine path:"+filepath.Join(m.target, machineSettings)+" ") {
+			t.Errorf("installed without the settings of the machine:\n%s", commands)
+		}
 		if strings.Contains(commands, "bios_grub") == uefi || strings.Contains(commands, "mkfs.fat") != uefi {
 			t.Errorf("wrong layout for the firmware:\n%s", commands)
 		}
-		raw, err := os.ReadFile(filepath.Join(m.target, configuration, "local.nix"))
+		raw, err := os.ReadFile(filepath.Join(m.target, machineSettings, "local.nix"))
 		must(t, err)
 		local := string(raw)
 		for text, want := range map[string]bool{
@@ -221,5 +230,51 @@ func TestErasesNothingWithoutAuthority(t *testing.T) {
 	must(t, i.dialogue())
 	if commands := strings.Join(m.destroyed(), "\n"); !strings.Contains(commands, "wipefs --all --force "+byID+"ata-POOL_P1") {
 		t.Errorf("a confirmed pool member was not erased:\n%s", commands)
+	}
+}
+
+// The NAS follows the project from the revision of the image, not from the
+// newest one, and its checkout is clean although the machine has its settings.
+func TestConfigurationIsACloneAtTheRevisionOfTheImage(t *testing.T) {
+	for name, known := range map[string]bool{"published": true, "unpublished": false} {
+		t.Run(name, func(t *testing.T) {
+			i, m, _ := newMachine(t, true, answers("2", "ERASE S1")...)
+			git := func(args ...string) string {
+				t.Helper()
+				out, err := m.output("git", append([]string{"-C", i.Source, "-c", "user.name=T", "-c", "user.email=t@example.com"}, args...)...)
+				must(t, err)
+				return out
+			}
+			git("init", "-q", "-b", "main")
+			git("add", ".")
+			git("commit", "-q", "-m", "image")
+			i.Repository, i.Revision = i.Source, git("rev-parse", "HEAD")
+			git("commit", "-q", "--allow-empty", "-m", "newer")
+			if !known {
+				i.Revision = strings.Repeat("1", 40)
+				i.Source = t.TempDir()
+				must(t, os.CopyFS(filepath.Join(i.Source, "machine"), os.DirFS("../../../machine")))
+			}
+			must(t, i.dialogue())
+			tree := filepath.Join(m.target, configuration)
+			if _, err := os.Stat(filepath.Join(tree, ".git")); (err == nil) != known {
+				t.Fatalf("clone: %v", err)
+			}
+			if !known {
+				return
+			}
+			at := func(args ...string) string {
+				t.Helper()
+				out, err := m.output("git", append([]string{"-C", tree}, args...)...)
+				must(t, err)
+				return out
+			}
+			if got := at("rev-parse", "HEAD"); got != i.Revision {
+				t.Errorf("at %s instead of %s", got, i.Revision)
+			}
+			if got := at("status", "--porcelain") + at("rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/main" {
+				t.Errorf("state of the checkout: %s", got)
+			}
+		})
 	}
 }

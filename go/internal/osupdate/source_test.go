@@ -55,6 +55,7 @@ func TestSyncBuildsTheFetchedRevisionAndPromotesItLast(t *testing.T) {
 	h := newHost(t)
 	first, work := h.git("rev-parse", "HEAD"), h.upstream()
 	second := publish(t, work, "two")
+	h.write("machine/local.nix", "{ }")
 	h.hook("nixos-rebuild", `[ "$1" != build ] || exit 9`)
 	h.ended(h.apply("--sync"), 9, "cancelled")
 	if got := h.git("rev-parse", "HEAD"); got != first {
@@ -68,6 +69,9 @@ func TestSyncBuildsTheFetchedRevisionAndPromotesItLast(t *testing.T) {
 	}
 	if !strings.Contains(h.log(), "?rev="+second+"&") || strings.Contains(h.log(), "?rev="+first) {
 		t.Errorf("built another revision:\n%s", h.log())
+	}
+	if got := strings.Count(h.log(), "--override-input machine path:"+h.at("machine")); got != 2 {
+		t.Errorf("%d of 2 commands read the settings of the machine:\n%s", got, h.log())
 	}
 	h.runs(h.old, h.old)
 }

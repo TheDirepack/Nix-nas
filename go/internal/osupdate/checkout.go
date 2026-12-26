@@ -187,10 +187,25 @@ func (u *updater) promote(revision string) error {
 	return err
 }
 
+// machineInput names the settings of this machine, which the source does not
+// hold. A configuration of the administrator's own may have none.
+func (u *updater) machineInput() ([]string, error) {
+	if _, err := os.Stat(u.machine); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return []string{"--override-input", "machine", "path:" + u.machine}, nil
+}
+
 // build builds the source without activation and returns the system.
 func (u *updater) build(from source) (string, error) {
 	u.say("Evaluating reviewed flake inputs without modifying flake.lock...")
-	raw, err := u.output("nix", "flake", "metadata", "--json", "--no-write-lock-file", from.flake)
+	machine, err := u.machineInput()
+	if err != nil {
+		return "", err
+	}
+	raw, err := u.output("nix", append([]string{"flake", "metadata", "--json", "--no-write-lock-file", from.flake}, machine...)...)
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +230,7 @@ func (u *updater) build(from source) (string, error) {
 	if err := os.RemoveAll(result); err != nil {
 		return "", err
 	}
-	cmd := u.command(u.ctx, "nixos-rebuild", "build", "--flake", from.flake+"#"+u.configuration, "--show-trace")
+	cmd := u.command(u.ctx, "nixos-rebuild", append([]string{"build", "--flake", from.flake + "#" + u.configuration, "--show-trace"}, machine...)...)
 	cmd.Dir = directory
 	if err := u.finish(cmd, cmd.Run()); err != nil {
 		return "", err

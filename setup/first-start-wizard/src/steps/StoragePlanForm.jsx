@@ -57,7 +57,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
     {pools.own && <ExistingPool options={options} pool={pools.own} onImported={setOptions} />}
     {pools.others.length > 0 && <Alert variant="info" isInline title="The disks hold other pools">
       This appliance uses the pool {options.pool}. To keep {pools.others.map((pool) => pool.name).join(', ')}, set
-      nas.zfsPool and nas.zfsDataset in local.nix to its name, rebuild, and open this page again.
+      nas.zfsPool and nas.zfsDataset in /etc/nixos/machine/local.nix to its name, run nas-rebuild switch, and open this page again.
     </Alert>}
     {options && !options.poolPresent && !pools.own && <>
       <FormGroup label="Data disks" fieldId="wizard-data-disks">

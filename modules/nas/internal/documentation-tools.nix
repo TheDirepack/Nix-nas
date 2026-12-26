@@ -7,6 +7,7 @@ let
     nasSecrets
     nasSetup
     nasState
+    nasRebuild
     nasUpdate
     pkgs
   ;
@@ -39,6 +40,7 @@ let
     emit_help nas-v2 ${nasV2}/bin/nas-v2
     emit_help nas-state ${nasState}/bin/nas-state
     emit_help nas-secrets ${nasSecrets}/bin/nas-secrets
+    emit_help nas-rebuild ${nasRebuild}/bin/nas-rebuild
     emit_help nas-update ${nasUpdate}/bin/nas-update
 
     emit_version() {
