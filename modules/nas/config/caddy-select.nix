@@ -306,14 +306,23 @@ EOCF
       full=false
       [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" != "$fullImport" ]] || full=true
       if ! ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
-        # Caddy waits for this script, and an application can need Caddy to
-        # start: its sign-in asks Authentik over the name of the NAS. So the
-        # applications wait for nas-caddy-select-applications, after Caddy.
         "$full" && managed_is_valid || select_base
         exit 0
       fi
       "$full" || reload_selected select_base
-      if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
+      # A start of Caddy waits for this unit, and an application can need Caddy
+      # to start: its sign-in asks Authentik over the name of the NAS. So only
+      # nas-caddy-select-applications waits for the applications, without the lock.
+      if (($# == 0)); then
+        exec ${pkgs.systemd}/bin/systemctl start --no-block nas-caddy-select-applications.service
+      fi
+      ${pkgs.util-linux}/bin/flock -u 9
+      applied=true
+      ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service || applied=false
+      ${pkgs.util-linux}/bin/flock -x 9
+      # Another run has selected the pages of a NAS that was locked meanwhile.
+      [[ -f ${secretRoot}/ready ]] || exit 0
+      if "$applied"; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
         exec 8<"$authorityLockPath"
@@ -393,7 +402,9 @@ in
     partOf = [ "nas-protected-services.target" ];
     after = [ "caddy.service" ];
     unitConfig.ConditionPathExists = "${secretRoot}/ready";
-    inherit (config.systemd.services.nas-caddy-select) serviceConfig;
+    serviceConfig = config.systemd.services.nas-caddy-select.serviceConfig // {
+      ExecStart = "${renderActive} applications";
+    };
   };
 
   systemd.paths.nas-caddy-select = {

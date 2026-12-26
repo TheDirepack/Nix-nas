@@ -491,8 +491,8 @@ in
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" "caddy.service" ];
-      # Caddy's startup selector awaits V2 reconciliation, which may start
-      # Vaultwarden; only the persisted CA file can gate this export.
+      # An apply can start Vaultwarden before Caddy runs, so only the persisted
+      # CA file can gate this export.
       before = [ "vaultwarden.service" ];
       unitConfig.ConditionPathExists = "${secretRoot}/ready";
       serviceConfig = {
@@ -615,9 +615,9 @@ in
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
       wants = caddyBackendUnits;
-      # Caddy must come up before secret activation; nas-caddy-select.service
-      # synchronously ensures that reconcile is fresh after it. Do not require reconcile here: pre-secrets it
-      # cannot run (ZFS mount guard) and would permanently block Caddy.
+      # Caddy must come up before secret activation, and before applications that
+      # need its sign-in to start. So it does not require the reconcile, and
+      # nas-caddy-select-applications adds their routes once Caddy runs.
       requires = [ "nas-caddy-select.service" ];
       after = caddyBackendUnits ++ [
         "nas-caddy-select.service"

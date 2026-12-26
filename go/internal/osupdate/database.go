@@ -18,7 +18,7 @@ const (
 // activation and the restart of the protected services start them again. A
 // pattern matches nothing where a feature is off, which is no error.
 var databaseUnits = []string{"authentik.service", "authentik-worker.service", "authentik-migrate.service",
-	"nas-identity-sync.*", "nas-syncthing-sync.*", "nas-managed-services-*", "nas-caddy-select.path"}
+	"nas-identity-sync.*", "nas-syncthing-sync.*", "nas-managed-services-*", "nas-caddy-select*"}
 
 func postgres(tool string, args ...string) []string {
 	return append([]string{"-u", "postgres", "--", tool}, args...)

@@ -90,7 +90,7 @@ class SelectorHarness:
         self.script.write_text(script, encoding="utf-8")
         self.path = f"{bin_dir}:/usr/bin:/bin"
 
-    def run(self, *, setup_complete: bool, unlocked: bool) -> subprocess.CompletedProcess[str]:
+    def run(self, *arguments: str, setup_complete: bool, unlocked: bool) -> subprocess.CompletedProcess[str]:
         self.state.unlink(missing_ok=True)
         (self.secrets / "ready").unlink(missing_ok=True)
         self.log.write_text("", encoding="utf-8")
@@ -99,7 +99,7 @@ class SelectorHarness:
         if unlocked:
             (self.secrets / "ready").write_text("", encoding="utf-8")
         return subprocess.run(
-            ["bash", str(self.script)],
+            ["bash", str(self.script), *arguments],
             env={"PATH": self.path},
             capture_output=True,
             text=True,
@@ -153,7 +153,7 @@ class LockedSelectionTests(unittest.TestCase):
     def test_unlocked_appliance_selects_the_full_configuration(self) -> None:
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
-        completed = harness.run(setup_complete=True, unlocked=True)
+        completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
         calls = harness.calls()
@@ -163,7 +163,7 @@ class LockedSelectionTests(unittest.TestCase):
 
     def test_unlocked_appliance_without_a_current_revision_serves_the_base(self) -> None:
         harness = self.harness(reconcile_status=1)
-        completed = harness.run(setup_complete=True, unlocked=True)
+        completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
         self.assertFalse(any("LOCKED" in call for call in harness.calls()))
@@ -172,7 +172,7 @@ class LockedSelectionTests(unittest.TestCase):
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
         (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
-        completed = harness.run(setup_complete=True, unlocked=True)
+        completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
         self.assertFalse(any("import FULL" in call for call in harness.calls()))
@@ -180,13 +180,32 @@ class LockedSelectionTests(unittest.TestCase):
     def test_a_failed_reconcile_keeps_the_routes_in_use(self) -> None:
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
-        harness.run(setup_complete=True, unlocked=True)
+        harness.run("applications", setup_complete=True, unlocked=True)
         (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
-        completed = harness.run(setup_complete=True, unlocked=True)
+        completed = harness.run("applications", setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("stay in use", completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
         self.assertFalse(any("reload" in call for call in harness.calls()))
+
+    def test_only_the_run_after_caddy_waits_for_the_applications(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        completed = harness.run(setup_complete=True, unlocked=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BASE\n")
+        starts = [call for call in harness.calls() if call.startswith("systemctl start")]
+        self.assertEqual(starts, ["systemctl start --no-block nas-caddy-select-applications.service"])
+
+    def test_a_nas_locked_during_the_apply_keeps_the_locked_pages(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        harness.publish_generated_revision()
+        systemctl = harness.root / "bin/systemctl"
+        systemctl.write_text(
+            systemctl.read_text(encoding="utf-8").replace("start) ", f"start) rm -f '{harness.secrets}/ready'; "),
+            encoding="utf-8",
+        )
+        harness.run("applications", setup_complete=True, unlocked=True)
+        self.assertNotIn("FULL", harness.active.read_text(encoding="utf-8"))
 
     def test_caddy_does_not_wait_for_applications_that_can_need_it(self) -> None:
         harness = self.harness(reconcile_status=0)
