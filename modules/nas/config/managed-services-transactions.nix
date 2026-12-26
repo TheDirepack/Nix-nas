@@ -101,8 +101,10 @@ let
       failed_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath} 2>/dev/null || true)"
     fi
 
-    if [ -L ${lib.escapeShellArg appliedBeforeLink} ]; then
+    if [ -e ${lib.escapeShellArg appliedBeforeLink} ]; then
       ${pkgs.coreutils}/bin/mv -fT ${lib.escapeShellArg appliedBeforeLink} ${lib.escapeShellArg appliedLink}
+    elif [ -L ${lib.escapeShellArg appliedBeforeLink} ]; then
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedLink} ${lib.escapeShellArg appliedBeforeLink}
     fi
 
     # The generated files go back before the desired state: status, portal, backup and identity
@@ -363,6 +365,9 @@ in
       # it killed this script.
       if [ -L ${lib.escapeShellArg appliedLink} ]; then
         ${pkgs.coreutils}/bin/cp -Pf --remove-destination ${lib.escapeShellArg appliedLink} ${lib.escapeShellArg appliedBeforeLink}
+      else
+        # The first apply after a boot has no earlier generation.
+        ${pkgs.coreutils}/bin/ln -sfn none ${lib.escapeShellArg appliedBeforeLink}
       fi
       ${nasInternal.nasV2}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null

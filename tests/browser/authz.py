@@ -257,7 +257,7 @@ def login(driver: webdriver.Chrome, origin: str, username: str, password: str, p
         try:
             _login_once(driver, origin, username, password, path)
             return
-        except TimeoutException as error:
+        except WebDriverException as error:
             diagnostics = browser_diagnostics(driver)
             if attempt + 1 < AUTHENTIK_LOGIN_ATTEMPTS and transient_authentik_login_error(diagnostics):
                 reset_browser_session(driver, origin)
