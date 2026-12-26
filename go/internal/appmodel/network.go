@@ -69,11 +69,14 @@ type NetworkService struct {
 	Routes           map[string]ContainerRoute
 	Interfaces       map[string]Interface
 	Connections      []Connection
+	// Creator is the application that created this one.
+	Creator string
+	Grants  Grants
 }
 
 // Connected reports whether a service takes part in connections between applications.
 func (service NetworkService) Connected() bool {
-	return len(service.Interfaces)+len(service.Connections) != 0
+	return len(service.Interfaces)+len(service.Connections) != 0 || service.Creates()
 }
 
 type Network struct {

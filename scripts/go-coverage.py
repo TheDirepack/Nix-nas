@@ -87,6 +87,7 @@ FLOORS = {
     "internal/editor": 80.0,
     "internal/firewalld": 88.0,
     "internal/generation": 74.0,
+    "internal/grantrule": 85.0,
     "internal/guard": 74.0,
     "internal/hardening": 93.0,
     "internal/healthrule": 100.0,

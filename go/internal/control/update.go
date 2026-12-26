@@ -433,11 +433,7 @@ func (control Control) install(ctx context.Context, record appbackup.UpdateRecor
 	}
 	if err == nil {
 		if result, err = control.complete(ctx, result, false); err != nil {
-			// This unit brings the last desired state back. Starting it waits for its
-			// run, and does nothing after that.
-			if _, waitErr := control.systemd(recovery, timeout, "start", "--", "nas-v2-apply-failed.service"); waitErr != nil {
-				err = fmt.Errorf("%w; the last state did not return: %w", err, waitErr)
-			}
+			err = control.awaitReturn(recovery, err)
 		}
 	}
 	if err != nil {
@@ -446,6 +442,15 @@ func (control Control) install(ctx context.Context, record appbackup.UpdateRecor
 	}
 	record.Proven = true
 	return result, control.restore.PersistUpdate(record)
+}
+
+// awaitReturn waits until a failed apply brought the last desired state back.
+// Starting the unit that does this waits for its run, and does nothing after that.
+func (control Control) awaitReturn(ctx context.Context, cause error) error {
+	if _, err := control.systemd(ctx, control.reconcileTimeout(), "start", "--", "nas-v2-apply-failed.service"); err != nil {
+		return fmt.Errorf("%w; the last state did not return: %w", cause, err)
+	}
+	return cause
 }
 
 // dropFailed removes the copies of a failed update when neither state names

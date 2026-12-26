@@ -111,6 +111,37 @@ A container needs no network setting for this, also with `outboundDefault: deny`
 
 The NAS creates the entry in Authentik before it starts the application. If Authentik does not answer, the application starts without it, and the entry follows later.
 
+## Let an application create other applications
+
+Some applications start tools for their users, for example a workspace that needs its own Blender for each project. Such an application never gets access to Podman or to the settings of the NAS. You name what it may copy instead:
+
+1. Add the tool as an application of its own and turn it off. It is the template. Its storage needs a directory with its ID in the path, such as `/tank/apps/blender/data`, so that each copy gets its own.
+2. Add the grant to the application that may create copies:
+
+```yaml
+    grants:
+      create:
+        - {template: blender, maxInstances: 2}
+      use:
+        - {service: build-cache, actions: [inspect, start]}
+```
+
+`create` lets it create up to `maxInstances` copies of the template, change their title, lower their limits, and stop, start and restart them. `use` lets it see and start an application that belongs to someone else, but never stop or change it. To let it also connect to that application, add a [connection](networking.md).
+
+The application sends its requests to the socket `/run/nas/applications.sock` in its container, in HTTP with JSON:
+
+| Request | Effect |
+| --- | --- |
+| `GET /v1/applications` | lists the templates and the applications that it may see |
+| `POST /v1/applications` | creates a copy: `{"template": "blender", "name": "project-a"}`, with `title` and `resources` if needed |
+| `GET /v1/applications/<id>` | shows the state and the addresses of the interfaces |
+| `PATCH /v1/applications/<id>` | changes `title` and `resources` |
+| `POST /v1/applications/<id>/start`, `/stop`, `/restart` | |
+
+It reaches the interfaces of its copies directly, for example `http://api.<id>.internal:8080/`. A copy cannot open connections to its creator. The NAS answers only while it is unlocked.
+
+A copy is an ordinary application with the ID `<creator>--<name>`. You can edit, stop and remove it like any other. `creator` in its settings names the application that manages it; remove the line to take it over, or name another one to hand it on. A copy that its creator stops keeps its data and its place in the limit until you remove it. If you remove the creator, its copies stay.
+
 ## Before you save
 
 If a change gives an application more access than it had, Cockpit lists it and asks first. The list names pages without the sign-in of the NAS, ports open to the local network, access to the internet, to the local network, to single addresses, to ports of the NAS or to other applications, and extra rights such as the network of the NAS, a graphics card or additional capabilities. A new application may use the internet unless you set `network.outboundDefault: deny`, so the list leaves that out. `nas-v2 validate` prints the complete list as `review`. [Networking](networking.md#what-an-isolated-application-can-reach) explains the network settings.

@@ -501,5 +501,8 @@ func validateSemantics(document object, platform map[string]bool) error {
 	if err := validateConnections(services, profiles, serviceIDs); err != nil {
 		return err
 	}
+	if err := validateGrants(services, profiles, serviceIDs); err != nil {
+		return err
+	}
 	return validateDependencies(services, serviceIDs)
 }

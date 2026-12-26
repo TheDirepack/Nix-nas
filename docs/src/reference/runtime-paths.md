@@ -24,6 +24,7 @@
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
 | `<zfsRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
+| `/run/nas-application-api/<id>/applications.sock` | Socket on which one application asks for [changes of others](../admin/applications.md#let-an-application-create-other-applications) | Runtime only |
 | `/run/nas-old-versions/http.sock` | Socket of the page with previous versions, for Caddy | Runtime only |
 | `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/nas-audit` | [Who changed what](../admin/changes.md), one file per month | In the state bundle, so in each backup |

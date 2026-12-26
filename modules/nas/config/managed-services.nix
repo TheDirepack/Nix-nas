@@ -81,6 +81,8 @@ in
       "d /run/nas-control/generations 0755 root root -"
       # Caddy closes the routes of an application that has a file here.
       "d /run/nas-control/held 0755 root root -"
+      # Each application with grants gets one directory below, and only its own.
+      "d /run/nas-application-api 0700 root root -"
       "d /run/containers 0755 root root -"
       "d /run/containers/systemd 0755 root root -"
     ];
@@ -216,6 +218,38 @@ in
           "${nasInternal.secretRoot}/sign-in"
           quadletRuntimePath
         ] ++ lib.optional firewalldEnabled "/var/lib/nas-firewall";
+      };
+    };
+
+    # The path of the socket is the proof of who asks: only the container of the
+    # application %i gets its directory.
+    systemd.sockets."nas-application-api@" = {
+      description = "Requests of the application %i for other applications";
+      partOf = [ "nas-protected-services.target" ];
+      unitConfig.StopWhenUnneeded = true;
+      socketConfig = {
+        ListenStream = "/run/nas-application-api/%i/applications.sock";
+        DirectoryMode = "0755";
+        # The users of the container are other users of the host.
+        SocketMode = "0666";
+        RemoveOnStop = true;
+      };
+    };
+    # Like the updates, it has no file system sandbox: a dataset that it creates
+    # would be mounted only inside of it.
+    systemd.services."nas-application-api@" = {
+      description = "Answers requests of the application %i for other applications";
+      partOf = [ "nas-protected-services.target" ];
+      unitConfig.ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
+      environment.NAS_V2_SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
+      environment.NAS_V2_JOURNALCTL = "${pkgs.systemd}/bin/journalctl";
+      environment.NAS_V2_ZFS = "${pkgs.zfs}/bin/zfs";
+      serviceConfig = {
+        ExecStart = "${nasInternal.nasV2}/bin/nas-v2 application-api %i";
+        UMask = "0027";
+        NoNewPrivileges = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        MemoryMax = "256M";
       };
     };
 

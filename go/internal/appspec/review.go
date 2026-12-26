@@ -23,6 +23,7 @@ func Review(effective map[string]any) []map[string]string {
 		service := services[id].(object)
 		reviewExposure(service, add)
 		reviewPrivilege(service, servicePolicy(service, profiles), add)
+		reviewGrants(service, add)
 	}
 	return facts
 }

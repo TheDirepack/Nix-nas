@@ -101,6 +101,11 @@ func (project ComposeProject) checkTargets() error {
 			return err
 		}
 	}
+	if network.Grants.Any() {
+		if err := check("grants", network.Grants.RuntimeTarget); err != nil {
+			return err
+		}
+	}
 	for _, id := range network.ListenerIDs() {
 		if err := check("listener "+id, network.Listeners[id].RuntimeTarget); err != nil {
 			return err
@@ -149,6 +154,9 @@ func (project ComposeProject) policy(name string) (requirements, lines []string,
 	exposed.Connections = slices.DeleteFunc(slices.Clone(exposed.Connections), func(connection appmodel.Connection) bool {
 		return connection.RuntimeTarget != name
 	})
+	if exposed.Grants.RuntimeTarget != name {
+		exposed.Grants = appmodel.Grants{}
+	}
 	network := project.Network
 	network.Services = map[string]appmodel.NetworkService{project.ID: exposed}
 	if lines, err = quadletPolicyLines(project.State, network, project.ID, name, service); err != nil {

@@ -187,6 +187,12 @@ func normalizeService(id string, service object) {
 	}
 
 	child(service, "interfaces")
+	if grants, present := service["grants"].(object); present {
+		setDefaults(grants, object{"create": []any{}, "use": []any{}})
+		for _, grant := range items(grants, "create") {
+			setDefaults(grant.(object), object{"maxInstances": 1})
+		}
+	}
 	normalizeServiceNetwork(service, workloadrule.ManagedBridge(true, runtimeKind), workload["kind"] == "session")
 	for _, dependency := range items(service, "dependencies") {
 		setDefaults(dependency.(object), object{"condition": "ready"})

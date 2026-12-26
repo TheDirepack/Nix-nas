@@ -11,12 +11,13 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
-// addInterfaces closes the bridge on which an application offers its interfaces
-// to the host, except Podman's resolver, and to every other network.
-func (projection *Projection) addInterfaces(id string) error {
-	key := ":interfaces:" + id
+// addInterfaces closes the bridge on which an application offers its interfaces,
+// or reaches its creations, to the host, except Podman's resolver, and to every
+// other network. network is the ID or the CreationKey of the application.
+func (projection *Projection) addInterfaces(id, network string) error {
+	key := ":interfaces:" + network
 	zone := objectName("z", key)
-	if err := projection.addZone(id, zone, appmodel.InterfaceBridge(id)); err != nil {
+	if err := projection.addZone(id, zone, appmodel.InterfaceBridge(network)); err != nil {
 		return err
 	}
 	host := projectedPolicy(objectName("h", key), "DROP", -50, zone, firewallrule.HostZone)

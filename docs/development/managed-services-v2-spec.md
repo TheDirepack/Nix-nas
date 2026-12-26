@@ -599,6 +599,62 @@ bridge to the host, except port 53, and to every other network.
 
 A connection is no dependency. It does not start or wake the target.
 
+### 11.2 Grants: applications that create and start others
+
+```yaml
+services:
+  desk:
+    grants:
+      create:
+        - {template: tool, maxInstances: 2}
+      use:
+        - {service: cache, actions: [inspect, start]}
+  tool:
+    enabled: false
+```
+
+An application with `grants` finds the socket `/run/nas/applications.sock` in its
+container; a Compose application names the container in `grants.runtimeTarget`.
+The socket is the identity: `nas-application-api@ID.socket` listens in a directory
+that only the container of this application gets. The program behind it reads the
+grants from the desired state with every request, so a grant that was removed is
+gone with the next one. It answers only while the NAS is unlocked.
+
+| Request | Meaning |
+|---|---|
+| `GET /v1/applications` | the templates with their limits, and every application that the caller may see |
+| `POST /v1/applications` | `{"template", "name", "title", "resources"}` creates `CALLER--NAME` |
+| `GET /v1/applications/ID` | state and interfaces |
+| `PATCH /v1/applications/ID` | `{"title", "resources"}` |
+| `POST /v1/applications/ID/start`, `/stop`, `/restart` | |
+
+`grantrule` decides (GOBRA-V2P-19). The creator is the field `creator` of the new
+application, written in the same step as the application itself. It is direct: what
+a creation creates belongs to the creation. An administrator may change the field.
+Without an owner or a grant the answer is 404, whether the application exists or
+not. `inspect` and `start` in `use` never open more than that.
+
+A template is any application with the runtime `oci`, usually one that is off. The
+copy gets everything except `grants`: a creation has no grants until an
+administrator adds them. Each part of a storage path, a dataset, a route path or a
+hostname that is the ID of the template becomes the ID of the copy. Storage that the
+copy writes needs such a part. The program creates the directory or the dataset with
+the owner, the mode and the settings of the template's. Credentials and network
+profiles are used as they are. The creator may set the title and lower the limits
+`cpuQuotaPercent`, `memoryHighBytes`, `memoryMaxBytes` and `pidsMax`.
+
+Requests need no ID of their own, because each names its result: a repeated
+`POST` finds the application of the first one, applies it if that did not end, and
+starts nothing twice. `stop` turns the application off in the desired state. Its data and
+its definition stay and count for `maxInstances`; only an administrator removes
+them. A change that cannot be applied is taken back like any other.
+
+A creator is on the network `nas-v2.own-ID` from its start, and its creations with
+interfaces join it. The table `nas-connections` opens only the way from the creator to
+those interfaces. A creation therefore neither restarts its creator nor reaches it, and
+no port of the host is opened. An existing application is reached through
+`connections` as before.
+
 ## 12. Listeners
 
 A listener is a TCP or UDP port that clients reach without the proxy, such as Syncthing's.

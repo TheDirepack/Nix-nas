@@ -13,7 +13,7 @@ import (
 func run(ctx context.Context, name string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	switch filepath.Base(name) {
 	case "nas-v2":
-		const usage = "usage: nas-v2 {validate|effective|plan|apply|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-recovery-set|backup-tree|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
+		const usage = "usage: nas-v2 {validate|effective|plan|apply|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-recovery-set|backup-tree|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control|application-api} [ARGS]"
 		if len(args) > 0 {
 			switch args[0] {
 			case "validate", "effective", "plan", "compile-snapshot", "validate-snapshot":
@@ -86,6 +86,8 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 				return runEditor(args[1:], input, stdout, stderr)
 			case "control":
 				return runManagedControl(ctx, args[1:], input, stdout, stderr)
+			case "application-api":
+				return runApplicationAPI(ctx, args[1:], stderr)
 			}
 		}
 		if len(args) == 1 && args[0] == "--help" {
@@ -105,7 +107,7 @@ func main() {
 	needsCancellation := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "caddy-validate", "vm-validate", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-recovery-set", "backup-verify":
+		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "application-api", "caddy-validate", "vm-validate", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-recovery-set", "backup-verify":
 			needsCancellation = true
 		}
 	}

@@ -125,9 +125,9 @@ func Review(options compiler.Options, expected string, change Change) (map[strin
 	return map[string]any{"ok": true, "review": added}, nil
 }
 
-// changeDesiredState publishes a complete validated set of files. The revision
+// Save publishes a complete validated set of files. The revision
 // must be the one that the caller edited.
-func changeDesiredState(options compiler.Options, expected string, change Change) (map[string]any, error) {
+func Save(options compiler.Options, expected string, change Change) (map[string]any, error) {
 	path := options.Spec
 	lock, err := desiredstate.Lock(path, -1)
 	if err != nil {
@@ -283,7 +283,7 @@ func EditModes(modes map[string]string, options compiler.Options) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	_, err = changeDesiredState(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+	_, err = Save(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
 		seen, files := map[string]bool{}, desiredstate.Files{}
 		for name, raw := range current.Files {
 			edited, err := editModesInFile(raw, modes, seen)
@@ -317,7 +317,7 @@ func Rewrite(options compiler.Options, application string, images map[string]str
 	if err != nil {
 		return nil, err
 	}
-	return changeDesiredState(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+	return Save(options, current.Revision(), func(current desiredstate.Snapshot) (desiredstate.Files, error) {
 		files, open := maps.Clone(current.Files), maps.Clone(moves)
 		named := len(images) == 0
 		for name, raw := range current.Files {
@@ -424,7 +424,7 @@ func Replace(input io.Reader, options compiler.Options, request Input) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	return changeDesiredState(options, request.Revision, change)
+	return Save(options, request.Revision, change)
 }
 
 // Replacement reads the new content of one file or of the whole document.
@@ -480,7 +480,7 @@ func RemoveApplication(options compiler.Options, revision, application string) (
 	if err != nil {
 		return nil, err
 	}
-	return changeDesiredState(options, revision, func(current desiredstate.Snapshot) (desiredstate.Files, error) {
+	return Save(options, revision, func(current desiredstate.Snapshot) (desiredstate.Files, error) {
 		if _, present := current.Files[name]; !present || !current.Split {
 			return nil, fmt.Errorf("the desired state has no application file %q", name)
 		}
@@ -491,5 +491,5 @@ func RemoveApplication(options compiler.Options, revision, application string) (
 }
 
 func Split(options compiler.Options, revision string) (map[string]any, error) {
-	return changeDesiredState(options, revision, desiredstate.Snapshot.SplitByApplication)
+	return Save(options, revision, desiredstate.Snapshot.SplitByApplication)
 }
