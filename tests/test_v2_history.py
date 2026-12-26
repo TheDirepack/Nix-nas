@@ -329,7 +329,7 @@ class V2HistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
-            paths = {"authority": authority, "repository": root / "history.git"}
+            paths: dict[str, Any] = {"authority": authority, "repository": root / "history.git"}
             working = history.ensure_bootstrap_applied(**paths)["applied"]
             authority.write_text("schemaVersion: 3\nservices:\n  failed: {}\n", encoding="utf-8")
             failed = history.record_desired(**paths)["head"]
