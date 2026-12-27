@@ -129,12 +129,21 @@ pkgs.testers.runNixOSTest {
     boot.loader.systemd-boot.enable = lib.mkForce true;
     boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
 
+    nas.power.spinDown = { enable = true; afterMinutes = 1; };
+    nas.power.night = { enable = true; on = "07:00"; };
+
     virtualisation = {
       memorySize = 8192;
       cores = 4;
       diskSize = 24576;
       emptyDiskImages = [ 8192 ];
-      qemu.options = [ "-device" "virtio-rng-pci" ];
+      # The last one is a SATA disk that nobody uses.
+      qemu.options = [
+        "-device" "virtio-rng-pci"
+        "-drive" "driver=null-co,read-zeroes=on,size=1G,if=none,id=idle"
+        "-device" "ahci,id=sata"
+        "-device" "ide-hd,drive=idle,bus=sata.0,serial=idle"
+      ];
     };
   };
 
@@ -142,6 +151,10 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("busctl --system call org.freedesktop.UDisks2 /org/freedesktop/UDisks2 org.freedesktop.DBus.ObjectManager GetManagedObjects >/dev/null")
     machine.succeed("test $(systemctl show -p Result --value nas-vm-test-repository.service) = success")
+    disk_sleeps = "jq -e '.sda.asleep' /run/nas-power/disks.json"
+    machine.wait_until_succeeds(disk_sleeps, timeout=300)
+    machine.succeed("dd if=/dev/sda of=/dev/null bs=1M count=1 iflag=direct")
+    machine.wait_until_succeeds("jq -e '.sda | (.asleep | not) and .wakes == 1' /run/nas-power/disks.json", timeout=120)
     oci_mount = r"tank-vm\x2doci\x2dpersist.mount"
     machine.succeed(f"systemctl start '{oci_mount}'")
     machine.succeed(f"test $(systemctl show -p ConditionResult --value '{oci_mount}') = no")
@@ -199,5 +212,8 @@ pkgs.testers.runNixOSTest {
     machine.succeed("firewall-cmd --state")
     machine.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-encrypted-guest-test /dev/vdb")
     machine.succeed("timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.secretAdversarial}s nas-vm-secret-adversarial")
+    # The delay lets the command answer before the machine is gone.
+    machine.succeed("date --set 23:00 && systemd-run --on-active=5 systemctl start nas-power-off.service")
+    machine.wait_for_shutdown()
   '';
 }

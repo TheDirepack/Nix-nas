@@ -46,6 +46,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-lan-management` | `lanmanagement`, `firewallrule` | Closes and opens SSH and the administration pages on the LAN |
 | `nas-cloud-sync` | `cloudsync` | One cloud sync task with rclone, and the record of its result |
 | `nas-disk-test` | `disks`, `diskcheck`, `storage` | Program of `nas-disk-test@.service`: erases and tests one new disk |
+| `nas-power` | `power`, `storageplanrule` | Programs of `nas-disk-sleep.service`, which stops idle hard disks, and `nas-power-off.service`, which turns the NAS off until the morning |
 | `nas-old-versions` | `oldversions`, `storage` | The page `/versions/` with older versions of files from snapshots |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |

@@ -7,6 +7,7 @@ import {
   groupSafety,
   groupTitle,
   memberState,
+  restText,
   taskText,
   testState,
   usableDisks,
@@ -47,4 +48,14 @@ test("only free disks can be chosen, and as many as the layout needs", () => {
   assert.equal(choiceComplete("replace", "mirror", ["a", "b"]), false);
   assert.equal(confirmed({erases: [{name: "A"}, {name: "B"}]}, ["A"]), false);
   assert.equal(confirmed({erases: [{name: "A"}]}, [" A "]), true);
+});
+
+test("a disk says whether it rests only when the NAS lets disks sleep", () => {
+  assert.equal(restText(null), "");
+  assert.equal(restText({}), "");
+  assert.equal(restText({sleep: {asleep: false, wakes: 0}}), "Runs");
+  assert.equal(
+    restText({sleep: {asleep: true, wakes: 1}}),
+    "Sleeps, woke up once since the last start",
+  );
 });

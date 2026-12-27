@@ -18,6 +18,7 @@ import {
   groupSafety,
   groupTitle,
   memberState,
+  restText,
   taskText,
   testState,
   usableDisks,
@@ -25,6 +26,11 @@ import {
 import {message} from "../lib/format.js";
 
 const REFRESH_MS = 30_000;
+
+function Rest({disk}) {
+  const text = restText(disk);
+  return text ? <span>{text}</span> : null;
+}
 
 function GroupTable({pool, group, busy, ask}) {
   const change = (title, request) => ask({title, request: {pool: pool.name, ...request}});
@@ -39,6 +45,7 @@ function GroupTable({pool, group, busy, ask}) {
           return (
             <li key={member.id}>
               <span>{member.disk ? diskLabel(member.disk) : `Disk ${member.id}`}</span>
+              <Rest disk={member.disk} />
               <StatusLabel level={level}>{state}</StatusLabel>
               {member.leaving ? null : (
                 <Button
@@ -184,6 +191,7 @@ export function DisksPage({mutate, busy}) {
                       {disk.contents?.length ? ` (holds ${disk.contents.join(", ")})` : ""}
                       {disk.refusal && !testing ? ` (cannot be used: ${disk.refusal})` : ""}
                     </span>
+                    <Rest disk={disk} />
                     {disk.health === "failing" ? (
                       <StatusLabel level="failed">About to fail</StatusLabel>
                     ) : null}

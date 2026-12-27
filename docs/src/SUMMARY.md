@@ -36,6 +36,7 @@
 - [Remote access with Tailscale or NetBird](admin/remote-access.md)
 - [Observability and alerts](admin/observability.md)
 - [Maintenance, service policy, and updates](admin/maintenance.md)
+- [Save power](admin/power.md)
 - [Virtualization, UPS, Vaultwarden, and TFTP](admin/virtualization-power.md)
 
 # Validation and recovery

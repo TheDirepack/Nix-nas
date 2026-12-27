@@ -17,6 +17,7 @@
     ./config/lan-management.nix
     ./config/mcp.nix
     ./config/host-platform.nix
+    ./config/power.nix
     ./config/virtualization.nix
     ./config/identities.nix
     ./config/application-services.nix
