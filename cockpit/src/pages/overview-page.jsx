@@ -10,13 +10,19 @@ import {
 } from "@patternfly/react-core";
 import {StatusLabel} from "../components/status-label.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
-import {backupRows, healthAreas, setupModel, managedServiceRows} from "../view-model.js";
+import {
+  backupRows,
+  healthAreas,
+  managedServiceRows,
+  setupModel,
+  storageModel,
+} from "../view-model.js";
 
 export function OverviewPage({data, refresh, busy}) {
   const setup = setupModel(data || {});
   const services = managedServiceRows(data || {});
   const running = services.filter((service) => service.running).length;
-  const zfsHealthy = data?.zfs?.healthy === true;
+  const storage = storageModel(data || {});
   const backup = backupRows(data || {});
   const cards = [
     {
@@ -69,16 +75,15 @@ export function OverviewPage({data, refresh, busy}) {
       ),
     },
     {
-      title: "ZFS",
+      title: "Storage",
       body: (
         <>
           <p>
-            <StatusLabel ok={zfsHealthy}>
-              {data?.zfs?.stateLabel || "Status unavailable"}
-            </StatusLabel>
+            {storage.pool ? `${storage.pool} (${storage.fileSystem}): ` : null}
+            <StatusLabel ok={storage.healthy}>{storage.state}</StatusLabel>
           </p>
-          <OutputBlock>{data?.zfs?.summary || "Unavailable"}</OutputBlock>
-          <OutputBlock>{data?.zfs?.dataset || ""}</OutputBlock>
+          {storage.space ? <p>{storage.space}</p> : null}
+          {storage.notice ? <OutputBlock>{storage.notice}</OutputBlock> : null}
         </>
       ),
     },

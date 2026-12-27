@@ -1,3 +1,5 @@
+import {diskSize} from "./disks-model.js";
+
 const MODE_LABELS = {
   off: "Off",
   "on-demand": "On demand",
@@ -14,7 +16,7 @@ export const LINK_LABELS = {
   identity: "Identity (Authentik)",
   accountSettings: "My account settings",
   docs: "NAS help",
-  storage: "ZFS storage",
+  storage: "Storage",
   backups: "Backups (Hangar)",
   containers: "Containers",
   virtualMachines: "Virtual machines",
@@ -30,9 +32,9 @@ export const LINK_LABELS = {
 const HOST_JOBS = [
   ["nas-alert-test", "Send a test alert", "nas-alert-test.service"],
   ["nas-backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
-  ["nas-zfs-manual-snapshot", "Create a ZFS snapshot", "nas-zfs-manual-snapshot.service"],
-  ["nas-zfs-manual-scrub", "Start a ZFS scrub", "nas-zfs-manual-scrub.service"],
-  ["nas-zfs-replication", "Replicate ZFS now", "nas-syncoid.service"],
+  ["nas-zfs-manual-snapshot", "Take a snapshot", "nas-zfs-manual-snapshot.service"],
+  ["nas-zfs-manual-scrub", "Check all data for damage", "nas-zfs-manual-scrub.service"],
+  ["nas-zfs-replication", "Replicate the snapshots now", "nas-syncoid.service"],
 ];
 const HOST_PAGES = [
   ["Grafana", "/metrics/", "grafana.service"],
@@ -43,6 +45,22 @@ const HOST_PAGES = [
 
 function unitInstalled(data, unit) {
   return data?.services?.[unit]?.loadState === "loaded";
+}
+
+const FILE_SYSTEMS = {zfs: "ZFS"};
+
+export function storageModel(data = {}) {
+  const storage = data?.storage || {};
+  const size = (bytes) => (bytes ? diskSize(bytes) : "nothing");
+  const known = Number.isFinite(storage.used) && Number.isFinite(storage.free);
+  return {
+    pool: storage.pool || "",
+    fileSystem: FILE_SYSTEMS[storage.backend] || String(storage.backend || "unknown"),
+    healthy: storage.healthy === true,
+    state: storage.stateLabel || "Status unavailable",
+    notice: storage.notice || "",
+    space: known ? `${size(storage.used)} used, ${size(storage.free)} free` : "",
+  };
 }
 
 export function managedServiceMap(data = {}) {

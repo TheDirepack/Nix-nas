@@ -324,6 +324,7 @@ let
       nasDoctor nasManagedServicesControl nasPreset nasIdentitySync nasSetup nasUpdate
     ] ++ extraInputs;
     text = ''
+      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}

@@ -135,7 +135,7 @@ function overview() {
       ],
     },
     zpool: {ok: true, text: xss},
-    zfs: {ok: true, text: `tank/nas 1G 2G ${xss}`},
+    storage: {backend: "zfs", pool: `tank ${xss}`, healthy: true, stateLabel: "Healthy"},
     failedUnits: [xss, longToken],
     timers: [],
     operationState: {busyClasses: [], conflictsByAction: {}, featureConflicts: ["runtime"]},
@@ -177,9 +177,9 @@ function hostileOverview(value) {
   data.timers = [value];
   data.services = [{unit: value, active: value, enabled: value, sub: value, load: value}];
   data.zpool.text = value;
-  data.zfs.text = value;
-  data.zfs.summary = value;
-  data.zfs.dataset = value;
+  data.storage.pool = value;
+  data.storage.stateLabel = value;
+  data.storage.notice = value;
   for (const key of Object.keys(data.links)) data.links[key] = value;
   return data;
 }
@@ -320,7 +320,7 @@ test("renders hostile backend text as text, never executable markup", async ({pa
 test("unavailable CLI probes never render an empty successful health result", async ({page}) => {
   const data = overview();
   data.failedUnits = null;
-  data.zfs = {healthy: null, stateLabel: "Status unavailable"};
+  data.storage = {healthy: null, stateLabel: "Status unavailable"};
   data.backup = {ok: false, error: "Backup policy is unavailable", rows: []};
   await installCockpitMock(page, {payload: data});
   await page.goto("/index.html");
@@ -330,7 +330,7 @@ test("unavailable CLI probes never render an empty successful health result", as
     page
       .locator(".pf-v6-c-card")
       .filter({has: page.locator(".pf-v6-c-card__title").getByText(title, {exact: true})});
-  await expect(card("ZFS").getByText("Status unavailable", {exact: true})).toBeVisible();
+  await expect(card("Storage").getByText("Status unavailable", {exact: true})).toBeVisible();
   const backup = card("Backup");
   await expect(backup.getByText("Status unavailable", {exact: true})).toBeVisible();
   await expect(backup.getByText("Backup policy is unavailable")).toBeVisible();

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -259,13 +261,38 @@ func readOptionalText(path string) *string {
 	return &text
 }
 
-// ZFSReport is the pool and dataset health summary.
-type ZFSReport struct {
-	Healthy    *bool  `json:"healthy"`
-	StateLabel string `json:"stateLabel"`
-	CheckedAt  string `json:"checkedAt"`
-	Summary    string `json:"summary"`
-	Dataset    string `json:"dataset"`
+// StorageReport is how the pool of the NAS is, in words that fit every backend.
+type StorageReport struct {
+	Backend    storageplanrule.Backend `json:"backend"`
+	Healthy    *bool                   `json:"healthy"`
+	StateLabel string                  `json:"stateLabel"`
+	CheckedAt  string                  `json:"checkedAt"`
+	Pool       string                  `json:"pool"`
+	// Notice is what the backend says about a pool with a problem.
+	Notice string `json:"notice,omitempty"`
+	// Used and Free are absent while the space cannot be read.
+	Used *uint64 `json:"used,omitempty"`
+	Free *uint64 `json:"free,omitempty"`
+}
+
+func (a *App) storage() storage.Backend {
+	return storage.Open(a.Cfg.StorageBackend, func(argv ...string) (storage.Result, error) {
+		result, err := a.run(argv, nascommon.RunOptions{Timeout: seconds(20)})
+		return storage.Result{Code: result.ReturnCode, Stdout: result.Stdout, Stderr: result.Stderr}, err
+	})
+}
+
+// storageHealth finds the pool of the NAS. One that is not imported is an error.
+func (a *App) storageHealth() (storage.PoolDisks, error) {
+	pools, err := a.storage().PoolDisks()
+	if err != nil {
+		return storage.PoolDisks{}, err
+	}
+	at := slices.IndexFunc(pools, func(pool storage.PoolDisks) bool { return pool.Name == a.Cfg.ZFSPool })
+	if at < 0 {
+		return storage.PoolDisks{}, fmt.Errorf("the pool %s is not there", a.Cfg.ZFSPool)
+	}
+	return pools[at], nil
 }
 
 // FailedUnitsStatus says whether the failed-unit list is trustworthy.
@@ -286,7 +313,7 @@ type Overview struct {
 	Backup                json.RawMessage   `json:"backup"`
 	Operations            OperationsView    `json:"operations"`
 	Services              json.RawMessage   `json:"services"`
-	ZFS                   ZFSReport         `json:"zfs"`
+	Storage               StorageReport     `json:"storage"`
 	FailedUnits           *[]string         `json:"failedUnits"`
 	FailedUnitsStatus     FailedUnitsStatus `json:"failedUnitsStatus"`
 	Links                 map[string]string `json:"links"`
@@ -344,7 +371,6 @@ func (a *App) overview() (Overview, error) {
 	command := func(argv ...string) func() (any, error) {
 		return func() (any, error) { return a.run(argv, nascommon.RunOptions{Timeout: seconds(20)}) }
 	}
-	pool, dataset := a.Cfg.ZFSPool, a.Cfg.ZFSDataset
 	type entry struct {
 		name string
 		fn   func() (any, error)
@@ -356,8 +382,8 @@ func (a *App) overview() (Overview, error) {
 		{"backup", func() (any, error) { return a.BackupStatus() }},
 		{"managed", func() (any, error) { return a.managedServicesStatus(), nil }},
 		{"services", func() (any, error) { return a.serviceStates(units) }},
-		{"zpool", command("zpool", "status", "-x", pool)},
-		{"zfs", command("zfs", "list", "-H", "-o", "name,used,avail,refer,mountpoint", dataset)},
+		{"storage", func() (any, error) { return a.storageHealth() }},
+		{"space", func() (any, error) { return a.storage().Space(a.Cfg.ZFSDataset) }},
 		{"failed", command("systemctl", "--failed", "--no-legend", "--plain")},
 	}
 	type result struct {
@@ -390,45 +416,36 @@ func (a *App) overview() (Overview, error) {
 			return mustMarshal(value)
 		}
 	}
-	command2 := func(name string) (nascommon.CommandResult, bool) {
-		r := results[name]
-		if r.err != nil {
-			a.probeFailure(name, r.err)
-			return nascommon.CommandResult{}, false
-		}
-		value, ok := r.value.(nascommon.CommandResult)
-		return value, ok
-	}
 	managed, ok := results["managed"].value.(ManagedStatus)
 	if !ok {
 		a.probeFailure("managed", results["managed"].err)
 		managed = failedManaged("Managed Services V2 status did not answer in time.")
 	}
-	zpool, zpoolOK := command2("zpool")
-	zfs, zfsOK := command2("zfs")
-	failed, failedOK := command2("failed")
-	checkedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
-	poolKnown := zpoolOK && zpool.ReturnCode == 0
-	poolText := strings.TrimSpace(zpool.Stdout)
-	poolHealthy := poolKnown && (poolText == "all pools are healthy" || poolText == "pool '"+pool+"' is healthy")
-	report := ZFSReport{
-		StateLabel: "Status unavailable", CheckedAt: checkedAt,
-		Summary: commandSummary(zpool, zpoolOK), Dataset: commandSummary(zfs, zfsOK),
-	}
-	if poolKnown {
-		report.Healthy = &poolHealthy
-		report.StateLabel = "Attention required"
-		if poolHealthy {
-			report.StateLabel = "Healthy"
+	failed, failedOK := results["failed"].value.(nascommon.CommandResult)
+	for _, name := range []string{"storage", "space", "failed"} {
+		if err := results[name].err; err != nil {
+			a.probeFailure(name, err)
 		}
 	}
+	checkedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
+	report := StorageReport{Backend: a.Cfg.StorageBackend, Pool: a.Cfg.ZFSPool, StateLabel: "Status unavailable", CheckedAt: checkedAt}
+	if pool, ok := results["storage"].value.(storage.PoolDisks); ok && results["storage"].err == nil {
+		healthy := pool.Healthy()
+		report.Healthy, report.StateLabel = &healthy, "Healthy"
+		if !healthy {
+			report.StateLabel, report.Notice = "Attention required", pool.Notice
+		}
+	}
+	if space, ok := results["space"].value.(storage.Space); ok && results["space"].err == nil {
+		report.Used, report.Free = &space.Used, &space.Free
+	}
 	view := Overview{
-		ZFS: report, FailedUnitsStatus: FailedUnitsStatus{"unknown", checkedAt},
+		Storage: report, FailedUnitsStatus: FailedUnitsStatus{"unknown", checkedAt},
 		Health: raw("health"), Setup: raw("setup"), Update: raw("update"), Backup: raw("backup"), Services: raw("services"),
 		ManagedServices: managed, Operations: a.operationState(managed), Links: a.staticLinks(),
 		ManagedServiceLinks: a.portalEntries(),
 	}
-	if failedOK && failed.ReturnCode == 0 {
+	if failedOK && results["failed"].err == nil && failed.ReturnCode == 0 {
 		list := []string{}
 		for _, line := range strings.Split(strings.TrimSpace(failed.Stdout), "\n") {
 			if line != "" {
@@ -442,15 +459,4 @@ func (a *App) overview() (Overview, error) {
 	view.ProtectedReady = readyErr == nil
 	view.AuthentikTokenWarning = readOptionalText(a.Cfg.TokenWarningPath)
 	return view, nil
-}
-
-func commandSummary(result nascommon.CommandResult, ok bool) string {
-	if !ok {
-		return "unavailable"
-	}
-	text := result.Stdout
-	if text == "" {
-		text = result.Stderr
-	}
-	return strings.TrimSpace(text)
 }
