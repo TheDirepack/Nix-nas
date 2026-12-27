@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install each preset as it is, with the images that it names, and use the application.
+# Install presets from the catalogue, with the images that they name, and use the applications.
 # usage: presets.sh PUBLIC_HOST
 set -Eeuo pipefail
 
@@ -18,8 +18,14 @@ wait_until() {
   done
 }
 
+# as Cockpit does it: by_cockpit ACTION SOURCE [DIGEST]
+by_cockpit() {
+  jq -n --arg source "$2" --arg reviewed "${3:-}" '{$source, $reviewed}' | nas-cockpit-api "$1"
+}
+
+# install_preset APP [LINK]
 install_preset() {
-  local app=$1 image
+  local app=$1 link=${2:-} image digest
   # A registry on the internet may need a second attempt. That says nothing about the preset.
   while read -r image; do
     for attempt in 1 2 3; do
@@ -27,16 +33,21 @@ install_preset() {
       ((attempt < 3)) || fail "the image $image cannot be downloaded"
       sleep 15
     done
-  done < <(sed -n 's/^ *image: "\{0,1\}\([a-z0-9.-]*\/[^" ]*\).*/\1/p' "/var/lib/nas-test/repo/presets/$app/"*.yaml)
-  nas-install-preset "$app" || {
-    journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2
+  done < <(nas-preset review --json "$app" | jq -er '.images[]')
+  if [[ -n "$link" ]]; then
+    digest="$(by_cockpit preset-review "$link" | jq -er .digest)"
+    by_cockpit preset-install "$link" "$digest" >/dev/null
+  else
+    nas-preset install --yes "$app"
+  fi || {
+    journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2 || true
     fail "the preset $app does not start"
   }
   (wait_until "the status does not call $app healthy" healthy "$app") || {
     nas-managed-services-control status | jq -c --arg app "$app" '.services[] | select(.id == $app)' >&2
     exit 1
   }
-  [[ -z "$(nas-install-preset --diff "$app")" ]] || fail "the installed copy of $app differs from its preset"
+  [[ -z "$(nas-preset diff "$app")" ]] || fail "the installed copy of $app differs from its preset"
 }
 healthy() {
   nas-managed-services-control status |
@@ -59,6 +70,7 @@ app_curl() {
 name=${public_host%%:*}
 [[ "$name" == *.local ]] || fail "this test needs a NAS with a name in .local"
 
+by_cockpit presets "" | jq -e 'any(.presets[]; .id == "immich")' >/dev/null || fail "Cockpit does not list the presets"
 install_preset immich
 announced() { [[ "$(avahi-resolve --name -4 immich.local 2>/dev/null)" == immich.local* ]]; }
 wait_until "the name of the application is not announced in the network" announced
@@ -121,7 +133,7 @@ remove_preset jellyfin
 [[ -s /tank/shares/media/Films/poster.png ]] || fail "removing Jellyfin removed the media"
 rm -r /tank/shares/media
 
-install_preset home-assistant
+install_preset home-assistant "$(sed -n "s|^export NAS_PRESET_CATALOGUE='\{0,1\}\(https:[^']*\).*|\1|p" "$(command -v nas-preset)")/presets/home-assistant.yaml"
 home_served() { app_curl home-assistant --fail https://home-assistant.local/api/onboarding 2>/dev/null | jq -e 'any(.[]; .step == "user" and .done == false)' >/dev/null; }
 # Home Assistant refuses a request of a proxy that it does not trust.
 wait_until "Home Assistant does not accept requests through Caddy" home_served

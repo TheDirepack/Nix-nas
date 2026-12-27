@@ -93,6 +93,8 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"disks-stop-test", `{}`, "disk is required"},
 		{"agents-set", `{"revision":"r","settings":["secret"]}`, "settings must be an object"},
 		{"agents-answer", `{"id":"a","answer":"secret"}`, "answer must be"},
+		{"preset-review", `{}`, "source is required"},
+		{"preset-install", `{"text":"secret"}`, "reviewed is required"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -142,6 +144,9 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"agents-set"}, input: `{"revision":"r","settings":{"agents":{}}}`, want: agentsPayload{"r", `{"agents":{}}`}},
 		{args: []string{"agents-answer"}, input: `{"id":"a","answer":"approve"}`, want: answerPayload{"a", true}},
 		{args: []string{"agents-answer"}, input: `{"id":"a","answer":"deny"}`, want: answerPayload{"a", false}},
+		{args: []string{"presets"}, want: emptyPayload{}},
+		{args: []string{"preset-review"}, input: `{"source":"immich"}`, want: presetPayload{source: "immich"}},
+		{args: []string{"preset-install"}, input: `{"text":"a: 1","reviewed":"d"}`, want: presetPayload{text: "a: 1", reviewed: "d"}},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer

@@ -1,0 +1,64 @@
+# Not a real application. It uses everything that a preset can have.
+format: 1
+id: example
+name: Example
+description: Notes with a database
+category: Test
+files:
+  service.yaml: |
+    schemaVersion: 3
+    storageResources:
+      example-database:
+        path: /tank/apps/example/database
+        dataset: tank/nas/apps/example/database
+        stateClass: authoritative
+        capabilities: [read, write]
+        backup: {enabled: true, consistency: zfs-snapshot}
+      example-config:
+        path: /tank/apps/example/config
+        dataset: tank/nas/apps/example/config
+        stateClass: authoritative
+        capabilities: [read, write]
+        backup: {enabled: true, consistency: zfs-snapshot}
+      example-notes:
+        path: /tank/shares/notes
+        stateClass: authoritative
+        capabilities: [read]
+    services:
+      example:
+        name: Example
+        description: Notes with a database
+        workload: {kind: daemon}
+        runtime: {type: compose, source: /var/lib/nas-control/apps/example/compose.yaml}
+        storage:
+          - {resource: example-database, target: database, mountPath: /data, access: write}
+          - {resource: example-config, target: server, mountPath: /config, access: write}
+          - {resource: example-notes, target: server, mountPath: /notes, access: read}
+        readiness:
+          timeoutSeconds: 60
+          probes: [{type: http, url: "http://127.0.0.1:8123/"}]
+        routes:
+          web:
+            runtimeTarget: server
+            target: {type: http, port: 8123}
+            exposure: {type: hostname, hostnames: [example.local]}
+            auth: {mode: upstream}
+  compose.yaml: |
+    services:
+      server:
+        image: registry.example.org/notes/server:1.2.3@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        environment:
+          PUBLIC_URL: https://example.local/notes
+          OTHER: my-example.local
+          PASSWORD: "@SECRET@"
+        restart: always
+      database:
+        image: registry.example.org/notes/database:4.5.6@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        environment:
+          PASSWORD: "@SECRET@"
+        restart: always
+  files/example-config/conf/main.ini: |
+    [server]
+    proxy = 127.0.0.1
+after: |
+  Open https://example.local/ and create the first account.

@@ -162,6 +162,20 @@ export function answerAgent(id, approve, spawn = globalThis.cockpit?.spawn) {
   return apiInput(["agents-answer"], {id, answer: approve ? "approve" : "deny"}, spawn);
 }
 
+export function listPresets(spawn = globalThis.cockpit?.spawn) {
+  return api(["presets"], spawn);
+}
+
+// preset is {source}, a name in the catalogue or a link, or {text}.
+export function reviewPreset(preset, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["preset-review"], preset, spawn);
+}
+
+// reviewed is the digest of the review that the administrator saw.
+export function installPreset(preset, reviewed, spawn = globalThis.cockpit?.spawn) {
+  return apiInput(["preset-install"], {...preset, reviewed: sha256(reviewed, "Review")}, spawn);
+}
+
 export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpit?.spawn) {
   if (!isApplicationName(serviceId)) {
     throw new Error("Invalid Managed Services V2 service identifier.");

@@ -21,6 +21,36 @@
   white-space: normal;
 }
 
+.nas-presets {
+  list-style: none;
+  margin: var(--pf-t--global--spacer--sm) 0;
+  padding: 0;
+}
+
+.nas-presets > li {
+  align-items: center;
+  display: flex;
+  gap: var(--pf-t--global--spacer--sm);
+  justify-content: space-between;
+  padding: var(--pf-t--global--spacer--sm) 0;
+}
+
+.nas-presets button {
+  flex-shrink: 0;
+}
+
+.nas-break {
+  overflow-wrap: anywhere;
+}
+
+.nas-after {
+  white-space: pre-line;
+}
+
+.nas-file input {
+  max-width: 100%;
+}
+
 .nas-disks {
   list-style: none;
   margin: var(--pf-t--global--spacer--sm) 0;

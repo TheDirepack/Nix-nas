@@ -67,6 +67,8 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		"agents-set":       agentsPayload{"stale", `{"schemaVersion":1,"agents":{"../x":{}}}`},
 		"agents-answer":    answerPayload{"../x", true},
 		"services-remove":  removePayload{revision: strings.Repeat("a", 64)},
+		"preset-review":    presetPayload{source: "/etc/shadow"},
+		"preset-install":   presetPayload{source: "immich", reviewed: "stale"},
 	} {
 		if _, err := runExecute(t, app, name, request); err == nil {
 			t.Errorf("%s accepted", name)
@@ -105,7 +107,8 @@ func TestExecuteOperationsReportsLockSnapshot(t *testing.T) {
 
 func TestTheAuditLogSaysWhatChangedAndNotTheDocument(t *testing.T) {
 	for name, wanted := range map[string]bool{"overview": false, "disks-review": false, "services-review": false, "services-set": true, "database-copy": true, "update-keep": true,
-		"agents": false, "agents-set": true, "agents-answer": true} {
+		"agents": false, "agents-set": true, "agents-answer": true,
+		"presets": false, "preset-review": false, "preset-install": true} {
 		if changes(name) != wanted {
 			t.Errorf("%s: %t", name, !wanted)
 		}
@@ -117,6 +120,8 @@ func TestTheAuditLogSaysWhatChangedAndNotTheDocument(t *testing.T) {
 		"add tank /dev/disk/by-id/a": disksPayload{`{"action":"add","pool":"tank","disks":["/dev/disk/by-id/a"]}`},
 		"":                           disksPayload{`[]`}, "/dev/a": diskPayload{"/dev/a"},
 		"approve x": answerPayload{"x", true}, "deny x": answerPayload{"x", false},
+		"a file": presetPayload{text: "password: x"}, "https://example.org/a": presetPayload{source: "https://example.org/a?token=x"},
+		"immich": presetPayload{source: "immich"},
 	} {
 		if got := target(app, request); got != text {
 			t.Errorf("%q, not %q", got, text)

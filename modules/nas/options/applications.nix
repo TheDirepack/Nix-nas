@@ -2,6 +2,11 @@
 
 {
   options.nas = {
+    presets.catalogue = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "https://.*");
+      default = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/main";
+      description = "Where the NAS finds ready applications: index.json and the directory presets. It downloads the list and the one preset that an administrator chooses, only when asked. With null, presets come only from links and files.";
+    };
     syncthing = {
       enable = lib.mkOption {
         type = lib.types.bool;
