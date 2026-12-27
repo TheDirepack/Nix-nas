@@ -40,7 +40,7 @@ install_preset() {
   else
     nas-preset install --yes "$app"
   fi || {
-    journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2
+    journalctl --boot --no-pager --lines=100 --unit="nas-v2-$app*" >&2 || true
     fail "the preset $app does not start"
   }
   (wait_until "the status does not call $app healthy" healthy "$app") || {

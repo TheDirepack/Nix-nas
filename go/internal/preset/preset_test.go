@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
@@ -152,5 +153,29 @@ func TestDifferenceHidesTheSecret(t *testing.T) {
 	}
 	if _, err := installer.Difference(t.Context(), "other"); err == nil {
 		t.Error("an application that is not installed was compared")
+	}
+}
+
+func TestBusyCatalogueIsAskedAgain(t *testing.T) {
+	for _, test := range []struct{ status, failures, requests int }{
+		{http.StatusServiceUnavailable, 2, 3},
+		{http.StatusTooManyRequests, attempts, attempts},
+		{http.StatusNotFound, 1, 1},
+	} {
+		requests := 0
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if requests++; requests <= test.failures {
+				w.WriteHeader(test.status)
+				return
+			}
+			_, _ = w.Write([]byte(small))
+		}))
+		c := NewCatalogue(server.URL)
+		c.client.Transport, c.pause = server.Client().Transport, time.Millisecond
+		_, err := c.Fetch(t.Context(), server.URL+"/notes.yaml")
+		server.Close()
+		if requests != test.requests || (err == nil) != (test.requests > test.failures) {
+			t.Errorf("%d: %d requests, %v", test.status, requests, err)
+		}
 	}
 }

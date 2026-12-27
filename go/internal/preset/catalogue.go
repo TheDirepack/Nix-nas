@@ -29,11 +29,16 @@ type Catalogue struct {
 	// Address is where index.json and the directory presets are, or empty.
 	Address string
 	client  *http.Client
+	// pause is the time before the second attempt. Each later one waits longer.
+	pause time.Duration
 }
+
+// attempts is how often a busy server is asked.
+const attempts = 4
 
 // NewCatalogue returns the catalogue at the address.
 func NewCatalogue(address string) Catalogue {
-	return Catalogue{Address: strings.TrimSuffix(address, "/"), client: &http.Client{
+	return Catalogue{Address: strings.TrimSuffix(address, "/"), pause: time.Second, client: &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if request.URL.Scheme != "https" || len(via) >= 5 {
@@ -53,23 +58,41 @@ func (c Catalogue) get(ctx context.Context, address string) ([]byte, error) {
 	if owner, path, found := strings.Cut(target.Path, "/blob/"); found && target.Host == "github.com" {
 		target = &url.URL{Scheme: "https", Host: "raw.githubusercontent.com", Path: owner + "/" + path}
 	}
+	pause := c.pause
+	for attempt := 1; ; attempt++ {
+		raw, busy, err := c.ask(ctx, target)
+		if !busy || attempt == attempts {
+			return raw, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
+			pause *= 3
+		}
+	}
+}
+
+// ask makes one request. busy means that the server may answer it later.
+func (c Catalogue) ask(ctx context.Context, target *url.URL) (raw []byte, busy bool, err error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	response, err := c.client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answers %s", target.Host, response.Status)
+		busy = response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError
+		return nil, busy, fmt.Errorf("%s answers %s", target.Host, response.Status)
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxSize+1))
+	raw, err = io.ReadAll(io.LimitReader(response.Body, maxSize+1))
 	if err == nil && len(raw) > maxSize {
 		err = errors.New("the answer is larger than 1 MiB")
 	}
-	return raw, err
+	return raw, false, err
 }
 
 // List returns the presets of the catalogue.
