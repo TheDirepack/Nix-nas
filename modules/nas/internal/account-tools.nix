@@ -14,6 +14,7 @@ let
     nasAlert
     nasKeepass
     nasManagedServicesControl
+    nasPreset
     nasSecrets
     nasUpdate
     nasV2
@@ -320,7 +321,7 @@ let
     inherit name;
     runtimeInputs = [
       pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.smartmontools pkgs.systemd pkgs.util-linux pkgs.zfs
-      nasDoctor nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
+      nasDoctor nasManagedServicesControl nasPreset nasIdentitySync nasSetup nasUpdate
     ] ++ extraInputs;
     text = ''
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}

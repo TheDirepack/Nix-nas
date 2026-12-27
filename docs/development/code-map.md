@@ -38,6 +38,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-zfs` | | Lock and unlock, encrypted datasets, datasets of another system in the share tree, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
 | `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
+| `nas-preset` | `preset` | Installs ready applications from the catalogue, a link or a file. See [presets.md](presets.md). |
 | `nas-mcp` | `mcp`, `agents` | Runs the operations of `cockpitapi` for agents over MCP, within the limits that `agents.json` sets for each |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
@@ -129,7 +130,6 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 
 - `schemas/`: JSON schemas between processes.
 - `services/nas_policy/`: data that Nix and Go share.
-- `presets/`: tested descriptions of applications, and `install.sh`, which is `nas-install-preset`. See [presets.md](presets.md).
 - `spec/managed-services/examples/`: example documents, used by the tests.
 - `authentik/blueprints/`: our Authentik blueprints.
 - `modules/installer/`: the installer image, `packages.x86_64-linux.installer-iso`. It carries this source, the flake inputs and `prebuiltPackages`, the packages that no binary cache has; the rest comes from cache.nixos.org during the installation.

@@ -36,7 +36,7 @@ func (processWorker) run(name string, request payload /*@, ghost uid int @*/) (e
 func changes(name string) (res bool) {
 	switch name {
 	case "overview", "operations", "first-start-status", "first-start-job-status", "source-control",
-		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "agents", "serve":
+		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "agents", "presets", "preset-review", "serve":
 		return false
 	}
 	return true
@@ -49,7 +49,8 @@ func changes(name string) (res bool) {
 // @ 	return name == "overview" || name == "operations" || name == "first-start-status" ||
 // @ 		name == "first-start-job-status" || name == "source-control" || name == "services-document" ||
 // @ 		name == "services-review" || name == "disks" || name == "disks-review" ||
-// @ 		name == "ca-certificate" || name == "audit" || name == "agents" || name == "serve"
+// @ 		name == "ca-certificate" || name == "audit" || name == "agents" ||
+// @ 		name == "presets" || name == "preset-review" || name == "serve"
 // @ }
 
 // target names what a request works on. It never holds the text of a document.
@@ -76,6 +77,8 @@ func target(app *cockpitapi.App, request payload) string {
 			return "approve " + app.AgentCall(p.id)
 		}
 		return "deny " + app.AgentCall(p.id)
+	case presetPayload:
+		return cockpitapi.PresetTarget(p.source)
 	}
 	return ""
 }
@@ -146,6 +149,8 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 			return app.Audit()
 		case "agents":
 			return app.Agents()
+		case "presets":
+			return app.Presets()
 		}
 	case jobPayload:
 		id, err := cockpitapi.NewJobID(p.id)
@@ -213,6 +218,15 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 		return app.SetAgents(p.revision, p.settings)
 	case answerPayload:
 		return app.AnswerAgent(p.id, p.approve)
+	case presetPayload:
+		preset, err := cockpitapi.NewPreset(p.source, p.text)
+		if err != nil {
+			return nil, err
+		}
+		if name == "preset-install" {
+			return app.InstallPreset(preset, p.reviewed)
+		}
+		return app.ReviewPreset(preset)
 	}
 	// @ assert false
 	return nil, errors.New("Unsupported worker action")

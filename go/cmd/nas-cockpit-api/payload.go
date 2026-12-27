@@ -215,6 +215,9 @@ type answerPayload struct {
 	approve bool
 }
 
+// presetPayload has either the source of a preset or its text.
+type presetPayload struct{ source, text, reviewed string }
+
 func (modePayload) isPayload()    {}
 func (replacePayload) isPayload() {}
 func (removePayload) isPayload()  {}
@@ -223,6 +226,7 @@ func (disksPayload) isPayload()   {}
 func (diskPayload) isPayload()    {}
 func (agentsPayload) isPayload()  {}
 func (answerPayload) isPayload()  {}
+func (presetPayload) isPayload()  {}
 
 // @ ensures err == nil ==> typeOf(res) == type[modePayload]
 func parseServicesMode(input io.Reader) (res payload, err error) {
@@ -354,13 +358,40 @@ func parseAnswer(input io.Reader) (res payload, err error) {
 	return answerPayload{id, answer == "approve"}, err
 }
 
+// parsePreset takes the source of a preset or its text. An installation also
+// names the review that the administrator saw.
+//
+// @ ensures err == nil ==> typeOf(res) == type[presetPayload]
+// @ ensures err == nil && name == "preset-install" ==> res.(presetPayload).reviewed != ""
+func parsePreset(name string, input io.Reader) (res payload, err error) {
+	o, err := readObject(input, maxServicesInput)
+	if err != nil {
+		return nil, err
+	}
+	var request presetPayload
+	if _, isText := o.field("text"); isText {
+		request.text, err = o.requiredString("text", 1<<20)
+	} else {
+		request.source, err = o.requiredString("source", 2048)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if name == "preset-install" {
+		if request.reviewed, err = o.requiredString("reviewed", 64); err != nil {
+			return nil, err
+		}
+	}
+	return request, nil
+}
+
 /*@
 // admits ties each action to the one payload that its handler takes.
 ghost
 pure
 decreases
 func admits(name string, request payload) bool {
-	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks" || name == "database-copy" || name == "ca-certificate" || name == "update-keep" || name == "audit" || name == "agents") ? typeOf(request) == type[emptyPayload] :
+	return (name == "overview" || name == "operations" || name == "first-start-status" || name == "services-document" || name == "disks" || name == "database-copy" || name == "ca-certificate" || name == "update-keep" || name == "audit" || name == "agents" || name == "presets") ? typeOf(request) == type[emptyPayload] :
 		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
@@ -373,6 +404,8 @@ func admits(name string, request payload) bool {
 		name == "disks-stop-test" ? typeOf(request) == type[diskPayload] :
 		name == "agents-set" ? typeOf(request) == type[agentsPayload] :
 		name == "agents-answer" ? typeOf(request) == type[answerPayload] :
+		name == "preset-review" ? typeOf(request) == type[presetPayload] :
+		name == "preset-install" ? typeOf(request) == type[presetPayload] && request.(presetPayload).reviewed != "" :
 		name == "serve" && typeOf(request) == type[socketPayload]
 }
 @*/
@@ -411,6 +444,8 @@ func parseRequest(name string, args []string, stdin io.Reader) (res payload, err
 		return parseAgents(stdin)
 	case "agents-answer":
 		return parseAnswer(stdin)
+	case "preset-review", "preset-install":
+		return parsePreset(name, stdin)
 	}
 	return emptyPayload{}, nil
 }

@@ -19,26 +19,35 @@ A command that is none of these belongs in the NixOS configuration as a unit.
 
 ## Install a ready preset
 
-Some applications come with a tested description, so that you need not write one. Run this on the NAS:
+Some applications come with a tested description, so that you need not write one. In Cockpit, open **Applications** and choose **Add from a preset**. Or run this on the NAS:
 
 ```bash
-sudo nas-install-preset            # lists the presets
-sudo nas-install-preset immich
+sudo nas-preset list
+sudo nas-preset install immich
 ```
 
-The command creates the storage below `nas.zfsRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+The list is [Nix-nas-presets](https://github.com/TheDirepack/Nix-nas-presets), a public repository that grows without an update of the NAS. The NAS downloads the list and the one preset that you choose, and only when you ask.
 
-The copy is yours. Change it like every other application; a newer preset never touches it. After an update of the NAS, `sudo nas-install-preset --diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
+You can also import a preset from somewhere else: a link that starts with `https://`, or a file.
 
-If the installation fails, correct the cause and run the command again. To remove the application, use Cockpit. Its storage and `/var/lib/nas-control/apps/<id>/` stay until you delete them.
+```bash
+sudo nas-preset review https://github.com/someone/presets/blob/main/notes.yaml
+sudo nas-preset install ./notes.yaml
+```
 
-| Preset | Application | Sign-in | Address |
-| --- | --- | --- | --- |
-| `immich` | Photos and videos, with apps for phones | Its own page, with the accounts of the NAS. Create the first account right after the installation: until then, anyone in your network can do that and becomes its administrator. | `https://immich.local/` |
-| `jellyfin` | Films, series and music from the folder `media` of the shares, with the graphics card if there is one | Its own accounts. Create the first one right away. | `https://jellyfin.local/` |
-| `home-assistant` | Home automation. It runs on the network of the NAS, so that it finds the devices in your home. USB sticks for Zigbee or Z-Wave are not supported yet. | Its own accounts. Create the first one right away. | `https://home-assistant.local/` |
+Before anything changes, the NAS shows what the preset asks for: its address, the access that it gets, the folders that it uses and the images that it downloads. It accepts storage only in the folder of the application and in the shares, and installs exactly the text that you saw. Nobody checked a preset from another place, so read this list as you would for a program that you install.
 
-These applications need a name of their own. A NAS with a name in `.local` announces it in the network. With another name, such as `nas.example.org`, the address is for example `https://immich.nas.example.org/`, and your DNS server must know it.
+The installation creates the storage below `nas.zfsRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+
+The copy is yours. Change it like every other application; a newer preset never touches it. `sudo nas-preset diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
+
+If the installation fails, correct the cause and try again. To remove the application, use Cockpit. Its storage and `/var/lib/nas-control/apps/<id>/` stay until you delete them.
+
+Create the first account of Immich, Jellyfin or Home Assistant right after the installation: until then, anyone in your network can do that and becomes its administrator.
+
+These applications need a name of their own. A NAS with a name in `.local` announces it in the network, for example `https://immich.local/`. With another name, such as `nas.example.org`, the address is for example `https://immich.nas.example.org/`, and your DNS server must know it.
+
+`nas.presets.catalogue` names another list, for example a copy of your own. With `null`, presets come only from links and files.
 
 ## Add a Python application
 

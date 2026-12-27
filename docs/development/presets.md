@@ -1,44 +1,28 @@
 # Application presets
 
-A preset is a description of an application that works as it is. `nas-install-preset APP` copies it into the desired state, and from then on it is an ordinary application of the user. V2 and Cockpit know nothing about presets. If an application needs something that the V2 document cannot say, add that to V2 for every application.
+A preset is a description of an application that works as it is. `nas-preset install` copies it into the desired state, and from then on it is an ordinary application of the user. V2 knows nothing about presets. If an application needs something that the V2 document cannot say, add that to V2 for every application.
 
-## Files
+The presets live in [Nix-nas-presets](https://github.com/TheDirepack/Nix-nas-presets). Its README describes the format and how to write one. This repository has only `tests/fixtures/presets/example.yaml`, which uses every part of the format.
 
-`presets/<app>/` holds:
+## Installation
 
-| File | Content |
-|---|---|
-| `service.yaml` | The V2 document with one service, whose ID is the name of the directory, and its storage |
-| `compose.yaml` | The containers, for an application with more than one |
-| `files/<resource>/` | The first files of a storage resource. They are copied only while it is empty. |
-| `after.txt` | What the user must do next, if anything |
+`go/internal/preset` treats a preset as untrusted input:
 
-## Write one
+1. `Catalogue` downloads `index.json`, and one preset, which must have the SHA-256 of the list. It follows only `https` and stops at 1 MiB. A link or a file has no checksum to compare with; the review below is what protects the user.
+2. `Parse` refuses fields, files and formats that it does not know.
+3. `prepare` changes nothing. It compiles the application with `nas-v2`, reads its Compose file with the reader of the control plane, and admits one application with the name of the preset, whose storage is below `<root>/apps/<id>/` or `<root>/shares/`. The review of the control plane gives the access that the administrator has to allow.
+4. `Install` works only with the digest of the text that was reviewed. It creates datasets and folders through `os.Root`, so a link in the shares leads nowhere else, then writes the sources and hands the application to `nas-managed-services-control`.
 
-1. Start from the official installation of the application, at a released version. Try the containers with `podman run --read-only --cap-drop all --security-opt no-new-privileges` first; that is close to what V2 does. Add `own-files` and `switch-user` to `sandbox.addCapabilities` only if the log says that they are missing.
-2. Name each image with its registry, its version and its digest.
-3. Put everything that must survive into storage below `/tank/apps/<app>`. Data that belongs to a backup gets `stateClass: authoritative`, a dataset `tank/nas/apps/<app>/<name>` and `consistency: zfs-snapshot`. Downloads and other files that come back by themselves get `stateClass: cache` and no dataset. Use no named volume, because such an application cannot be updated.
-   An application that reads the shares gets a folder below `/tank/shares`, with `access: read`. A new folder there gets the owner and the mode of its parent.
-4. Add a `readiness` check that fails when the database does not work. It also decides whether an update succeeded.
-5. Choose the sign-in ([ADR-0008](adr-0008-application-sign-in.md)):
-   - an application that only a browser uses: `auth: {mode: identity}` on a path;
-   - an application with its own OpenID Connect, above all one with a phone app: the block `identity` and `mode: upstream`;
-   - an application with neither: say in `after.txt` who can open it.
-6. Use a path if the application supports one, otherwise the name `<app>.local`.
-7. Write each value that the application needs and nobody must know as `@SECRET@` in `compose.yaml`.
+The Cockpit actions `presets`, `preset-review` and `preset-install` call the same command. They admit the name of a preset, an `https` link or a text, never a path on the NAS.
 
-`install.sh` replaces these defaults and nothing else, so do not invent placeholders:
+`preset.json` beside the sources of an application remembers where it came from, for `nas-preset diff`.
 
-| In the preset | On the NAS |
-|---|---|
-| `/tank/` | `nas.zfsRoot` |
-| `tank/nas/` | `nas.zfsDataset` |
-| `<app>.local` | The same on a NAS in `.local`, otherwise `<app>.<name of the NAS>`. An address `https://<app>.local/` also gets the port of `nas.identity.publicHost`. |
-| `@SECRET@` | 64 random hexadecimal digits, the same at each place and after a second attempt |
+## A new version of the format
+
+`format` changes only when an older NAS would misread a file. Then `index.json` also gets the new number, and an older NAS asks for an update. Keep the old files available for it at another address.
 
 ## Tests
 
-- `TestPresetsApplyTogether` in `go/cmd/nas-v2` finds every preset, compiles all of them together, and projects them with the real validators of Quadlet and systemd. It refuses an image without a digest and a preset without a readiness check.
-- `tests/test_install_preset.py` covers `install.sh`.
-- `tests/vm/presets.sh` installs the preset in the VM with its real images. Add a part that uses the application: a request through Caddy, the start of its sign-in, and one action that needs all of its containers. Remove the application at the end.
-- Add the preset to the table in [Managed applications](../src/admin/applications.md#install-a-ready-preset).
+- `TestPresetsApplyTogether` in `go/cmd/nas-v2` compiles all presets of a directory together, projects them with the real validators of Quadlet and systemd, and asks the installer about each one. It refuses an image without a digest and a preset without a readiness check. Here it reads the example; the checks of Nix-nas-presets run it on their directory, with `NAS_V2_TEST_PRESETS`.
+- `tests/test_preset.py` and `go/internal/preset` cover the installer.
+- `tests/vm/presets.sh` installs presets in the VM from the catalogue with their real images. `nas.presets.catalogue` in `tests/nixos/vm-common.nix` pins the commit, so a change there cannot break this repository. Add an application here only if it uses a part of V2 that no other one does.

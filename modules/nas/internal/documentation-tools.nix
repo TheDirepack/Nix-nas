@@ -2,7 +2,7 @@ args:
 let
   inherit (args)
     nasIdentitySync
-    nasInstallPreset
+    nasPreset
     nasManagedServicesControl
     nasV2
     nasSecrets
@@ -37,7 +37,7 @@ let
     }
     emit_help nas-identity-sync ${nasIdentitySync}/bin/nas-identity-sync
     emit_help nas-setup ${nasSetup}/bin/nas-setup
-    emit_help nas-install-preset ${nasInstallPreset}/bin/nas-install-preset
+    emit_help nas-preset ${nasPreset}/bin/nas-preset
     emit_help nas-managed-services-control ${nasManagedServicesControl}/bin/nas-managed-services-control
     emit_help nas-v2 ${nasV2}/bin/nas-v2
     emit_help nas-state ${nasState}/bin/nas-state

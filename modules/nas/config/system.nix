@@ -15,7 +15,7 @@ let
     nasIdentitySync
     nasKeepass
     nasManagedSession
-    nasInstallPreset
+    nasPreset
     nasManagedServicesControl
     nasSecrets
     nasSetup
@@ -203,7 +203,7 @@ in
       keepassxc
       nasManagedSession
       nasManagedServicesControl
-      nasInstallPreset
+      nasPreset
       nasV2
       nasSecrets
       nasSetup
