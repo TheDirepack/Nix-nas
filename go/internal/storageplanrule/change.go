@@ -13,11 +13,11 @@ func Losses(layout string, disks int) (res int) {
 		if disks > 0 {
 			return disks - 1
 		}
-	case "raidz1":
+	case "raidz1", "raid1", "raid10":
 		return 1
-	case "raidz2":
+	case "raidz2", "raid1c3":
 		return 2
-	case "raidz3":
+	case "raidz3", "raid1c4":
 		return 3
 	}
 	return 0
@@ -29,13 +29,15 @@ requires disks >= 0
 decreases
 pure func lossesSpec(layout string, disks int) int {
 	return layout == "mirror" ? (disks > 0 ? disks - 1 : 0) :
-		layout == "raidz1" ? 1 : layout == "raidz2" ? 2 : layout == "raidz3" ? 3 : 0
+		layout == "raidz1" || layout == "raid1" || layout == "raid10" ? 1 :
+		layout == "raidz2" || layout == "raid1c3" ? 2 :
+		layout == "raidz3" || layout == "raid1c4" ? 3 : 0
 }
 @*/
 
 // Group is one group of disks of a pool, as it is now.
 type Group struct {
-	// Layout is single, mirror or raidz1 to raidz3. A group of another kind has
+	// Layout is a known ZFS or Btrfs pool layout. A group of another kind has
 	// none, and cannot be changed.
 	Layout string
 	Disks  int
@@ -48,7 +50,7 @@ type Group struct {
 // AllowReplacement decides whether a disk can take the place of one in the
 // group. busy is a pool that still copies data to another new disk.
 //
-// @ ensures res == PoolAllowed ==> backend == ZFS && !busy && group.Layout != ""
+// @ ensures res == PoolAllowed ==> (backend == ZFS || backend == Btrfs) && !busy && group.Layout != ""
 // @ ensures res == PoolAllowed ==> disk.Zones == Conventional && disk.Sectors >= group.Needed
 // @ decreases
 func AllowReplacement(backend Backend, busy bool, group Group, disk Disk) (res PoolVerdict) {
@@ -81,10 +83,9 @@ func Widened(group Group) (res string) {
 }
 
 // AllowWider decides whether a group can get one more disk. A mirror then holds
-// one more copy; a RAIDZ group gets more space, and must be healthy because all
-// of its data moves.
+// one more copy; a RAIDZ or Btrfs group gets more space, and must be healthy.
 //
-// @ ensures res == PoolAllowed ==> backend == ZFS && !busy && group.Disks > 0
+// @ ensures res == PoolAllowed ==> (backend == ZFS || backend == Btrfs) && !busy && group.Disks > 0
 // @ ensures res == PoolAllowed ==> disk.Zones == Conventional && disk.Sectors >= group.Needed
 // @ ensures res == PoolAllowed ==> group.Healthy || group.Layout == "single" || group.Layout == "mirror"
 // @ decreases
@@ -95,7 +96,7 @@ func AllowWider(backend Backend, busy bool, group Group, disk Disk) (res PoolVer
 	if group.Disks <= 0 {
 		return LayoutRefused
 	}
-	if !group.Healthy && LayoutRedundancy(group.Layout) != Mirror && group.Layout != "single" {
+	if !group.Healthy && group.Layout != "mirror" && group.Layout != "single" {
 		return GroupDegraded
 	}
 	return PoolAllowed
@@ -113,8 +114,12 @@ func AllowWider(backend Backend, busy bool, group Group, disk Disk) (res PoolVer
 // @ ensures res == DiskHostManaged || res == DiskZonesUnknown || res == SizesDiffer ==> 0 <= at && at < len(disks)
 // @ decreases
 func AllowGroup(backend Backend, busy bool, losses int, layout string, disks []Disk) (res PoolVerdict, at int) {
-	// Two single disks would be two groups.
-	if layout == "stripe" {
+	can, known := CapabilitiesOf(backend)
+	if !known {
+		return BackendUnknown, 0
+	}
+	// Two single disks would be two groups; backends without AddGroup refuse.
+	if !can.AddGroup || layout == "stripe" {
 		return LayoutRefused, 0
 	}
 	res, at = AllowPool(backend, layout, disks)

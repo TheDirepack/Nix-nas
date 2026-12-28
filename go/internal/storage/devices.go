@@ -90,9 +90,11 @@ func Explain(verdict storageplanrule.PoolVerdict) string {
 	case storageplanrule.BackendUnknown:
 		return "this version does not know the storage backend"
 	case storageplanrule.LayoutRefused:
-		return "the layout does not fit the number of disks"
+		return "the layout does not fit the backend or number of disks"
+	case storageplanrule.LayoutUnsafe:
+		return "Btrfs RAID5 and RAID6 are unsafe because of the write hole and are refused"
 	case storageplanrule.DiskHostManaged:
-		return "it is a host-managed SMR disk, which ZFS cannot write to"
+		return "it is a host-managed SMR disk, which this storage backend cannot write to"
 	case storageplanrule.DiskZonesUnknown:
 		return "the kernel does not say whether it is an SMR disk"
 	case storageplanrule.SizesDiffer:

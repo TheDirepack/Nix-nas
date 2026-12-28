@@ -237,7 +237,9 @@ func TestStorageTopologyWipeAndAshiftValidation(t *testing.T) {
 		storage map[string]any
 		message string
 	}{
-		{map[string]any{"topology": "weird"}, "topology must be one of: mirror, raidz1, raidz2, raidz3, single, stripe"},
+		{map[string]any{"topology": "weird"}, "topology must be one of: mirror, raid0, raid1, raid10, raid1c3, raid1c4, raidz1, raidz2, raidz3, single, stripe"},
+		{map[string]any{"topology": "raid5"}, "Btrfs RAID5/RAID6 is unsafe"},
+		{map[string]any{"topology": "raid6"}, "Btrfs RAID5/RAID6 is unsafe"},
 		{map[string]any{"topology": nil}, "topology must be a non-empty string"},
 		{map[string]any{"wipeDevice": true, "wipeDevices": true}, "unknown field"},
 		{map[string]any{"wipeDevices": "yes"}, "must be true or false"},
@@ -271,6 +273,7 @@ func TestStorageTopologyMinimumsAndNonCreateOptions(t *testing.T) {
 	}{
 		{"single", 0, 1}, {"stripe", 1, 2}, {"mirror", 1, 2},
 		{"raidz1", 2, 3}, {"raidz2", 3, 4}, {"raidz3", 4, 5},
+		{"raid0", 1, 2}, {"raid1", 1, 2}, {"raid1c3", 2, 3}, {"raid1c4", 3, 4}, {"raid10", 3, 4},
 	}
 	for _, c := range minimums {
 		_, err := NormalizeConfig(storageConfig(map[string]any{"createPool": true, "topology": c.topology, "devices": devices[:c.count]}))

@@ -109,7 +109,13 @@ func TestPoolShape(t *testing.T) {
 		{false, false, "single", 0, ShapeOK}, {false, true, "single", 0, ShapeUnrequested}, {false, false, "mirror", 2, ShapeUnrequested},
 		{true, false, "single", 1, ShapeOK}, {true, true, "single", 2, ShapeNotSingle}, {true, false, "single", 0, ShapeTooFew},
 		{true, false, "stripe", 1, ShapeTooFew}, {true, false, "mirror", 2, ShapeOK}, {true, false, "raidz1", 2, ShapeTooFew},
-		{true, false, "raidz2", 4, ShapeOK}, {true, false, "raidz3", 4, ShapeTooFew}, {true, false, "raid0", 9, ShapeUnknown},
+		{true, false, "raidz2", 4, ShapeOK}, {true, false, "raidz3", 4, ShapeTooFew},
+		{true, false, "raid0", 2, ShapeOK}, {true, false, "raid0", 1, ShapeTooFew},
+		{true, false, "raid1", 2, ShapeOK}, {true, false, "raid1", 1, ShapeTooFew},
+		{true, false, "raid1c3", 3, ShapeOK}, {true, false, "raid1c3", 2, ShapeTooFew},
+		{true, false, "raid1c4", 4, ShapeOK}, {true, false, "raid1c4", 3, ShapeTooFew},
+		{true, false, "raid10", 4, ShapeOK}, {true, false, "raid10", 3, ShapeTooFew},
+		{true, false, "raid5", 3, ShapeUnknown}, {true, false, "raid6", 4, ShapeUnknown},
 	} {
 		if got := PoolShape(c.create, c.wipe, c.topology, c.devices); got != c.want {
 			t.Errorf("PoolShape(%+v) = %v", c, got)

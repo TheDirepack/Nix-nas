@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 func presetDevice(name string, size uint64) storage.Device {
@@ -42,7 +43,7 @@ func TestPresetsFitTheEmptyDisks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
-			for _, preset := range storagePresets("zfs", test.devices) {
+			for _, preset := range storagePresets(storageplanrule.ZFS, test.devices) {
 				got = append(got, fmt.Sprintf("%s %v %d %d", preset.Topology, preset.Devices, preset.Size/tb, preset.Spare))
 			}
 			if !slices.Equal(got, test.want) {
@@ -52,5 +53,58 @@ func TestPresetsFitTheEmptyDisks(t *testing.T) {
 	}
 	if presets := storagePresets("unknown", many(3)); len(presets) != 0 {
 		t.Fatalf("an unknown file system gets presets: %v", presets)
+	}
+}
+
+func TestBtrfsPresetsHandleMixedSizesAndExcludeAdvancedLayouts(t *testing.T) {
+	const tb = 1_000_000_000_000
+	mixed := []storage.Device{
+		presetDevice("small", 2*tb),
+		presetDevice("mid", 4*tb),
+		presetDevice("big", 6*tb),
+	}
+	presets := storagePresets(storageplanrule.Btrfs, mixed)
+	var got []string
+	for _, preset := range presets {
+		got = append(got, fmt.Sprintf("%s:%s %v %d %d mixed=%v", preset.Backend, preset.Topology, preset.Devices, preset.Size/tb, preset.Spare, preset.Mixed))
+	}
+	want := []string{
+		"btrfs:raid1 [small mid big] 6 1 mixed=true",
+		"btrfs:raid1c3 [small mid big] 2 2 mixed=true",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	combined := allStoragePresets(storageplanrule.ZFS, mixed)
+	if len(combined) == 0 || combined[0].Backend != storageplanrule.Btrfs || combined[0].Topology != "raid1" || !combined[0].Mixed {
+		t.Fatalf("expected mixed-size btrfs raid1 to lead combined presets, got %+v", combined)
+	}
+	same := []storage.Device{presetDevice("a", 4*tb), presetDevice("b", 4*tb)}
+	uniform := allStoragePresets(storageplanrule.ZFS, same)
+	if len(uniform) < 3 || uniform[0].Backend != storageplanrule.ZFS || uniform[0].Topology != "mirror" {
+		t.Fatalf("expected ZFS mirror first for uniform disks, got %+v", uniform)
+	}
+	preferBtrfs := allStoragePresets(storageplanrule.Btrfs, same)
+	if len(preferBtrfs) == 0 || preferBtrfs[0].Backend != storageplanrule.Btrfs || preferBtrfs[0].Topology != "raid1" {
+		t.Fatalf("expected Btrfs raid1 first when btrfs is preferred, got %+v", preferBtrfs)
+	}
+}
+
+func TestChooseStorageAcceptsBtrfsAndBackendCiphers(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	if err := s.chooseStorage(storageChoice{Backend: storageplanrule.Btrfs}); err != nil {
+		t.Fatalf("choose btrfs: %v", err)
+	}
+	if s.Cfg.StorageBackend != storageplanrule.Btrfs || s.Cfg.Algorithm != "aes-xts-plain64" {
+		t.Fatalf("got backend=%q cipher=%q", s.Cfg.StorageBackend, s.Cfg.Algorithm)
+	}
+	if err := s.chooseStorage(storageChoice{Algorithm: "aes-256-gcm"}); err == nil {
+		t.Fatal("expected ZFS cipher to be refused for Btrfs")
+	}
+	if err := s.chooseStorage(storageChoice{Backend: storageplanrule.ZFS}); err != nil {
+		t.Fatalf("switch back to zfs: %v", err)
+	}
+	if s.Cfg.StorageBackend != storageplanrule.ZFS || s.Cfg.Algorithm != "aes-256-gcm" {
+		t.Fatalf("got backend=%q cipher=%q", s.Cfg.StorageBackend, s.Cfg.Algorithm)
 	}
 }

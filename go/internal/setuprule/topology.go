@@ -18,8 +18,11 @@ const (
 ghost
 decreases
 pure func minimumSpec(topology string) int {
-	return topology == "single" ? 1 : topology == "stripe" ? 2 : topology == "mirror" ? 2 :
-		topology == "raidz1" ? 3 : topology == "raidz2" ? 4 : topology == "raidz3" ? 5 : 0
+	return topology == "single" ? 1 :
+		topology == "stripe" || topology == "mirror" || topology == "raid0" || topology == "raid1" ? 2 :
+		topology == "raidz1" || topology == "raid1c3" ? 3 :
+		topology == "raidz2" || topology == "raid1c4" || topology == "raid10" ? 4 :
+		topology == "raidz3" ? 5 : 0
 }
 @*/
 
@@ -32,11 +35,11 @@ func MinimumDevices(topology string) (res int) {
 	switch topology {
 	case "single":
 		return 1
-	case "stripe", "mirror":
+	case "stripe", "mirror", "raid0", "raid1":
 		return 2
-	case "raidz1":
+	case "raidz1", "raid1c3":
 		return 3
-	case "raidz2":
+	case "raidz2", "raid1c4", "raid10":
 		return 4
 	case "raidz3":
 		return 5

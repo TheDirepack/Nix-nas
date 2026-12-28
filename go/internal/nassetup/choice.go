@@ -15,8 +15,18 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
-// algorithms are the ciphers of an encrypted dataset, the recommended one first.
-var algorithms = []string{"aes-256-gcm", "aes-192-gcm", "aes-128-gcm"}
+// algorithms are the ciphers of an encrypted ZFS dataset, the recommended one first.
+var (
+	algorithms      = []string{"aes-256-gcm", "aes-192-gcm", "aes-128-gcm"}
+	btrfsAlgorithms = []string{"aes-xts-plain64"}
+)
+
+func algorithmsFor(backend storageplanrule.Backend) []string {
+	if backend == storageplanrule.Btrfs {
+		return btrfsAlgorithms
+	}
+	return algorithms
+}
 
 // storageChoice is what the operator selects about the pool besides its disks.
 // An empty value keeps the current one.
@@ -34,9 +44,12 @@ func (s *Setup) chooseStorage(choice storageChoice) error {
 			return setupErrorf("The NAS does not know the file system %q", choice.Backend)
 		}
 		s.Cfg.StorageBackend = choice.Backend
+		if choice.Algorithm == "" && !slices.Contains(algorithmsFor(s.Cfg.StorageBackend), s.Cfg.Algorithm) {
+			s.Cfg.Algorithm = algorithmsFor(s.Cfg.StorageBackend)[0]
+		}
 	}
 	if choice.Algorithm != "" {
-		if !slices.Contains(algorithms, choice.Algorithm) {
+		if !slices.Contains(algorithmsFor(s.Cfg.StorageBackend), choice.Algorithm) {
 			return setupErrorf("The NAS does not offer the cipher %q", choice.Algorithm)
 		}
 		s.Cfg.Algorithm = choice.Algorithm
