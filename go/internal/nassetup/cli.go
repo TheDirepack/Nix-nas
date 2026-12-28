@@ -28,8 +28,8 @@ commands:
   check-first-start-admission   Refuse when setup is complete or its evidence is damaged
   prepare-first-login           Create the first-start login and show its password on the console
   storage-options               Inspect storage choices without changing disks
-  inspect-pool                  Show what a pool of another system holds, without writing to it
-  import-pool [--used-elsewhere]
+  inspect-pool [--pool NAME]    Show what a pool of another system holds, without writing to it
+  import-pool [--pool NAME] [--dataset NAME] [--used-elsewhere]
                                 Import a pool of another system before the plan is created
   create-first-start-plan --config FILE
                                 Create the initial plan, or replace its storage until a run
@@ -181,17 +181,21 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		}
 		return s.storageOptions()
 	case "inspect-pool":
-		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
+		fs := newFlagSet(command, stderr)
+		pool := fs.String("pool", "", "Name of the pool")
+		if _, err := parseFlags(fs, rest, 0); err != nil {
 			return nil, err
 		}
-		return s.inspectPool()
+		return s.inspectPool(storageChoice{Pool: *pool})
 	case "import-pool":
 		fs := newFlagSet(command, stderr)
+		pool := fs.String("pool", "", "Name of the pool")
+		dataset := fs.String("dataset", "", "Dataset that the NAS makes for itself in the pool")
 		elsewhere := fs.Bool("used-elsewhere", false, "Import a pool that another system never exported. No other system may still use the disks")
 		if _, err := parseFlags(fs, rest, 0); err != nil {
 			return nil, err
 		}
-		if err := s.importPool(*elsewhere); err != nil {
+		if err := s.importPool(storageChoice{Pool: *pool, Dataset: *dataset}, *elsewhere); err != nil {
 			return nil, err
 		}
 		return s.storageOptions()
@@ -258,7 +262,7 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 
 func (s *Setup) firstStartCommand(args []string, stderr io.Writer) (any, error) {
 	fs := newFlagSet("first-start", stderr)
-	run := FirstStartArgs{CreateDatabase: true, EncryptStorage: s.Cfg.ZFSEncryption}
+	run := FirstStartArgs{CreateDatabase: true, EncryptStorage: true}
 	var devices stringList
 	var secretPayload bool
 	fs.StringVar(&run.Config, "config", "", "Setup JSON file")
@@ -375,6 +379,7 @@ func (s *Setup) createFirstStartPlanFromStdin(configPath string) (any, error) {
 // password or a destination path) are rejected.
 type planRequest struct {
 	Storage json.RawMessage `json:"storage"`
+	storageChoice
 }
 
 // createFirstStartPlan writes the initial plan from non-secret storage input
@@ -411,6 +416,9 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 			existing.Storage = config.Storage
 			config = existing
 		}
+		if err := s.chooseStorage(request.storageChoice); err != nil {
+			return err
+		}
 		present, err := s.poolExists(defaultProbe)
 		if err != nil {
 			return err
@@ -427,7 +435,7 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return err
 		}
-		if err := opjournal.AtomicWriteJSON(configPath, config, 0o600); err != nil {
+		if err := errors.Join(s.saveStorageChoice(), opjournal.AtomicWriteJSON(configPath, config, 0o600)); err != nil {
 			return err
 		}
 		status, err = s.prepareFirstStart(configPath)

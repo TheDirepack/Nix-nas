@@ -215,7 +215,7 @@ func fixture(t *testing.T) (app, string) {
 	t.Setenv("NAS_ZFS_TEST_TRACE", trace)
 	s := settings{
 		Pool: "tank", Dataset: "tank/nas", Mountpoint: "/tank",
-		Encryption: true, Algorithm: "aes-256-gcm", KeyFile: filepath.Join(dir, "key"),
+		Algorithm: "aes-256-gcm", KeyFile: filepath.Join(dir, "key"),
 		FingerprintProperty: "org.nixos:keystore-sha256",
 	}
 	for _, tool := range []struct {
@@ -347,12 +347,18 @@ func TestExistingDatasetsAreConfinedToThePool(t *testing.T) {
 	for raw, valid := range map[string]bool{
 		"": true, `[{"Dataset":"tank","Target":"/tank/shares/all"}]`: true,
 		`[{"Dataset":"other/media","Target":"/tank/shares/media"}]`: false,
+		`[{"Dataset":"tank/nas","Target":"/tank/shares/media"}]`:    false,
+		`[{"Dataset":"tank/nas/db","Target":"/tank/shares/media"}]`: false,
 		`[{"Dataset":"tank/media","Target":"shares/media"}]`:        false,
 		`{`: false,
 	} {
 		t.Setenv("NAS_ZFS_EXISTING", raw)
-		if _, err := loadExisting("tank"); (err == nil) != valid {
+		if _, err := loadExisting("tank", "tank/nas"); (err == nil) != valid {
 			t.Errorf("%s: %v", raw, err)
 		}
+	}
+	t.Setenv("NAS_ZFS_EXISTING", `[{"Dataset":"other/media","Target":"/tank/shares/a"},{"Dataset":"tank/media","Target":"/tank/shares/b"}]`)
+	if entries, err := loadExisting("tank", "tank/nas"); err == nil || len(entries) != 1 || entries[0].Dataset != "tank/media" {
+		t.Errorf("a wrong entry takes the others away: %v %v", entries, err)
 	}
 }

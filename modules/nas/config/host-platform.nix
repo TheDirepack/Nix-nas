@@ -90,7 +90,6 @@ in
     boot.zfs = {
       forceImportRoot = false;
       forceImportAll = false;
-      extraPools = lib.optional cfg.zfsImportAtBoot cfg.zfsPool;
     };
     hardware.enableRedistributableFirmware = true;
     hardware.cpu.amd.updateMicrocode =

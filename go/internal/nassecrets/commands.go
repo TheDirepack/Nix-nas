@@ -273,8 +273,7 @@ func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24); err != nil {
 		return err
 	}
-	// @ unfold acc(a.Inv(), _)
-	return a.storeRandomIfEnabled(ctx, s, a.S.Features.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32)
+	return a.storeRandomIfMissing(ctx, s, keepass.ZFSDatasetKey, "ZFS native encryption key", 32)
 }
 
 // createApplicationSecrets makes the missing secrets of the enabled

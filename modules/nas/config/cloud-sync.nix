@@ -3,7 +3,7 @@
 # Copies folders of the share tree to a cloud and back. The rules are in
 # go/internal/cloudsyncrule; schedules.nix has the timers.
 let
-  inherit (nasInternal) cfg cloudSyncUnit failureAlert nasControl secretRoot shareRoot;
+  inherit (nasInternal) cfg cloudSyncUnit failureAlert nasControl secretRoot shareRoot storageChoiceFile storageDefaults;
   inherit (cfg.cloudSync) tasks;
   command = "${nasControl}/bin/nas-cloud-sync";
   recordDirectory = "/var/lib/nas-cloud-sync";
@@ -36,9 +36,13 @@ let
       after = [ "network-online.target" "nas-zfs-mount-guard.service" ];
       unitConfig.AssertPathExists = "${secretRoot}/ready";
       path = [ pkgs.rclone ];
-      environment.SSL_CERT_FILE = config.security.pki.caBundle;
+      environment = {
+        SSL_CERT_FILE = config.security.pki.caBundle;
+        inherit (storageDefaults) NAS_ZFS_DATASET;
+      };
       serviceConfig = {
         Type = "oneshot";
+        EnvironmentFile = "-${storageChoiceFile}";
         ExecStartPre = [ (record "start" name) ];
         ExecStart = "${command} run ${name}";
         ExecStopPost = [ (record "record" name) ];

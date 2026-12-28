@@ -218,8 +218,6 @@ in
     # browser-facing public host, including the HTTPS port, or the bootstrap
     # portal provider ends up with an external host the fixtures reject.
     identity.publicHost = lib.mkForce "nas-test.local:8443";
-    zfsImportAtBoot = lib.mkForce false;
-    zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
     autoUpdate.enable = lib.mkForce false;
     backup.enable = lib.mkForce true;
     # tests/vm/cloud-sync.sh starts these tasks.

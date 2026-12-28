@@ -39,15 +39,7 @@
     };
 
     zfsRoot = "/tank";
-    zfsPool = "tank";
-    zfsDataset = "tank/nas";
-    zfsImportAtBoot = false;
     zfsTrimEnable = false;
-
-    zfsEncryption = {
-      enable = true;
-      algorithm = "aes-256-gcm";
-    };
 
     identity = {
       authentikPath = "/identity/";

@@ -95,7 +95,7 @@ Each run checks first and refuses when it cannot be sure:
 | Reason | What to do |
 |---|---|
 | The folder is missing, or a link leads to it | Correct `folder` |
-| The folder is not on the dataset `nas.zfsDataset` | A folder on a child dataset needs that name in the option `dataset`. Otherwise the dataset is not mounted. |
+| The folder is not on the dataset of the NAS | A folder on a child dataset needs that name in the option `dataset`. Otherwise the dataset is not mounted. |
 | A mirror whose folder is empty | Restore the files. If they are really gone, delete the copy at the provider. |
 | A mirror for which the files of one side cannot be counted | Read the journal: usually the network or the key |
 | A mirror that would delete too much | See below |

@@ -269,7 +269,6 @@ class Appliance:
                         "grafana": False,
                         "ntfy": False,
                         "nutWeb": False,
-                        "zfsEncryption": True,
                         "vaultwarden": False,
                         "cloudSync": False,
                         "tailscale": False,

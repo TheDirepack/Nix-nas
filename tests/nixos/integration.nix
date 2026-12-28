@@ -117,9 +117,10 @@ pkgs.testers.runNixOSTest {
       ./vm-common.nix
     ];
 
-    nas.zfsEncryption.enable = lib.mkForce true;
     # The setup API must review and execute this plan.
     nas.firstStart.configFile = lib.mkForce "/var/lib/nas-test/setup/encrypted-first-start.json";
+    # The guest chooses another pool than the one that setup proposes.
+    nas.existingDatasets.vm-media.dataset = lib.mkForce "vault/media";
     nas.trustedInterfaces = lib.mkForce [ "eth1" ];
     nas.testing.readOnlyPackageSet = true;
     users.users.admin.openssh.authorizedKeys.keys = [

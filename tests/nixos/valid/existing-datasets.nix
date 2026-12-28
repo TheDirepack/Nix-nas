@@ -1,9 +1,8 @@
 # Only the listed datasets of an existing pool are mounted and get snapshots.
-{ config, lib, ... }:
+{ config, lib, nasInternal, ... }:
 
 let
   unit = config.systemd.services.nas-existing-datasets;
-  snapshots = config.services.sanoid.datasets;
 in
 {
   nas.existingDatasets = {
@@ -18,7 +17,7 @@ in
       message = "existing datasets: they appear before the shares are served, and ZFS mounts no other dataset by itself.";
     }
     {
-      assertion = lib.sort lib.lessThan (lib.attrNames snapshots) == [ "tank/media" "tank/nas" ];
+      assertion = lib.hasInfix "existing=(tank/media)" nasInternal.nasSanoid.text;
       message = "existing datasets: snapshots follow the choice of the operator.";
     }
   ];

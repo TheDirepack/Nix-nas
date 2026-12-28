@@ -102,24 +102,29 @@ func placements(listing, dataset, target, managed string) (res []placement) {
 }
 
 // loadExisting reads the datasets that the configuration shows in the share tree.
+// An entry that does not fit the pool of the NAS is left out and reported, so
+// that it keeps neither the others nor the lock from working.
 //
 // @ trusted
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ decreases _
-func loadExisting(pool string) (res []existing, err error) {
+func loadExisting(pool, managed string) (res []existing, err error) {
 	raw := os.Getenv("NAS_ZFS_EXISTING")
 	if raw == "" {
 		return nil, nil
 	}
-	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+	var entries []existing
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		return nil, fmt.Errorf("invalid list of existing datasets: %w", err)
 	}
-	for _, entry := range res {
-		if entry.Dataset != pool && !setuprule.ValidDataset(entry.Dataset, pool) || !validPath(entry.Target) {
-			return nil, fmt.Errorf("invalid existing dataset %q", entry.Dataset)
+	for _, entry := range entries {
+		if entry.Dataset != pool && !setuprule.ValidDataset(entry.Dataset, pool) || within(entry.Dataset, managed) || !validPath(entry.Target) {
+			err = errors.Join(err, fmt.Errorf("nas.existingDatasets: %q is not a dataset of the pool %s outside %s", entry.Dataset, pool, managed))
+			continue
 		}
+		res = append(res, entry)
 	}
-	return res, nil
+	return res, err
 }
 
 // @ requires ctx != nil
@@ -139,11 +144,7 @@ func (a *app) zfsOutput(ctx context.Context, args ...string) (string, error) {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) mountExisting(ctx context.Context) error {
-	entries, err := loadExisting(a.cfg().Pool)
-	if err != nil {
-		return err
-	}
-	var failures error
+	entries, failures := loadExisting(a.cfg().Pool, a.cfg().Dataset)
 	// @ invariant 0 <= i && i <= len(entries) && acc(a.RunnerMem(), _)
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
 	// @ decreases len(entries) - i
@@ -197,9 +198,9 @@ func show(p placement) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) evictExisting(ctx context.Context) error {
-	entries, err := loadExisting(a.cfg().Pool)
+	entries, err := loadExisting(a.cfg().Pool, a.cfg().Dataset)
 	if err != nil {
-		return err
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 	}
 	all := ""
 	// @ invariant 0 <= i && i <= len(entries) && acc(a.RunnerMem(), _)

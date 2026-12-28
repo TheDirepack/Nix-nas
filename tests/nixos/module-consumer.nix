@@ -24,7 +24,6 @@ in
     trustedInterfaces = [ ];
     autoUpdate.enable = lib.mkForce false;
     backup.enable = lib.mkForce false;
-    zfsImportAtBoot = lib.mkForce false;
     networking.applicationVlanParent = "eth0";
   };
 
