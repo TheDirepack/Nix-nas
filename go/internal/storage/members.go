@@ -66,6 +66,16 @@ type PoolDisks struct {
 	Percent int
 	// Notice is what the backend says about a pool with a problem.
 	Notice string
+	// Damaged counts the places whose data no disk could return.
+	Damaged uint64
+}
+
+// Healthy reports whether the pool has its full redundancy and no disk made a
+// mistake.
+func (p PoolDisks) Healthy() bool {
+	return p.State == "ONLINE" && p.Task != "resilver" && p.Damaged == 0 && !slices.ContainsFunc(p.Groups, func(g Group) bool {
+		return slices.ContainsFunc(g.Members, func(m Member) bool { return !m.Working() || m.Errors != 0 })
+	})
 }
 
 // Losses is how many disks of the weakest group may fail.
@@ -107,6 +117,7 @@ type progress struct {
 type poolStatus struct {
 	State   string          `json:"state"`
 	Status  string          `json:"status"`
+	Damaged uint64          `json:"error_count"`
 	Vdevs   map[string]vdev `json:"vdevs"`
 	Special map[string]vdev `json:"special"`
 	Dedup   map[string]vdev `json:"dedup"`
@@ -201,7 +212,7 @@ func (b Backend) PoolDisks() ([]PoolDisks, error) {
 	pools := []PoolDisks{}
 	for _, name := range slices.Sorted(maps.Keys(status)) {
 		found := status[name]
-		pool := PoolDisks{Name: name, State: found.State, Groups: found.groups(), Notice: strings.Join(strings.Fields(found.Status), " ")}
+		pool := PoolDisks{Name: name, State: found.State, Groups: found.groups(), Notice: strings.Join(strings.Fields(found.Status), " "), Damaged: found.Damaged}
 		switch {
 		case found.Expand.State == "SCANNING":
 			pool.Task, pool.Percent = "expansion", percent(found.Expand.Reflowed, found.Expand.ToReflow)

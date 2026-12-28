@@ -63,8 +63,8 @@ an interface with the methods that exist then.
 - A second backend adds its name to the enum of `nas.storageBackend`, a case in
   `CapabilitiesOf`, the answers in `storage`, and its own commands for the
   tasks. The callers do not change.
-- Cockpit still shows the output of `zpool status` and `zfs list` as text, and
-  Sanoid and Syncoid are configured as ZFS tools. They describe ZFS to the operator
-  and decide nothing. A backend with other tools brings its own modules.
+- Cockpit gets the health, the notice and the space of the pool from `storage` and
+  shows no output of a command. Sanoid and Syncoid are configured as ZFS tools; a
+  backend with other tools brings its own modules.
 - The consistency `zfs-snapshot` of a V2 resource names the mechanism of the backend
   and belongs to the application schema. A second mechanism is a second word there.

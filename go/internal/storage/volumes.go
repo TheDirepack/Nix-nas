@@ -6,6 +6,22 @@ import (
 	"strings"
 )
 
+// Space is what a volume and those below it use, and what they can still use.
+type Space struct{ Used, Free uint64 }
+
+// Space reads the space of the volume in bytes.
+func (b Backend) Space(volume string) (Space, error) {
+	out, err := b.answer("zfs", "get", "-H", "-p", "-o", "value", "used,available", volume)
+	if err != nil {
+		return Space{}, err
+	}
+	var space Space
+	if _, err := fmt.Sscan(out, &space.Used, &space.Free); err != nil {
+		return Space{}, fmt.Errorf("%w: %q", ErrAnswer, out)
+	}
+	return space, nil
+}
+
 // VolumeSettings returns what the administrator set on the volume itself, as
 // property=value, so that a new volume can behave the same.
 func (b Backend) VolumeSettings(volume string) ([]string, error) {

@@ -16,6 +16,7 @@ import {
   safeInternalPath,
   setupModel,
   staticLinks,
+  storageModel,
   updateApplyModel,
   visibleOperations,
 } from "../../cockpit/src/view-model.js";
@@ -74,6 +75,21 @@ test("managed service and application link models follow V2 state", () => {
     ["nas-zfs-manual-scrub", "snapshot", "protected-restart"],
   );
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
+});
+
+test("the storage card names the pool, its file system and its space", () => {
+  const storage = {
+    backend: "zfs",
+    pool: "tank",
+    healthy: true,
+    stateLabel: "Healthy",
+    used: 2e12,
+    free: 0,
+  };
+  assert.equal(storageModel({storage}).fileSystem, "ZFS");
+  assert.equal(storageModel({storage}).space, "2.0 TB used, nothing free");
+  assert.equal(storageModel({}).state, "Status unavailable");
+  assert.equal(storageModel({storage: {backend: "zfs"}}).space, "");
 });
 
 test("service runtime and memory formatting are deterministic", () => {
