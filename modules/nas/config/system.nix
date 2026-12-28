@@ -18,6 +18,7 @@ let
     nasPreset
     nasManagedServicesControl
     nasSecrets
+    storageChoiceFile
     nasSetup
     nasState
     nasRebuild
@@ -185,6 +186,7 @@ in
       "C ${copypartyUserConfigDir}/00-local-overrides.conf 0660 copyparty copyparty - ${copypartyUserSeed}"
       "d /var/lib/nas-identity-sync 0700 root root -"
       "d /var/lib/nas-setup 0750 root wheel -"
+      "d ${dirOf storageChoiceFile} 0755 root root -"
       # One file per month. Reading one must not keep it, so only its last change counts.
       "d /var/lib/nas-audit 0700 root root m:${toString cfg.auditLog.keepDays}d"
       "d /run/nas-operations 2770 root nas-operations -"
@@ -230,6 +232,20 @@ in
       skopeo
     ]
     ++ lib.optional cfg.alerting.enable nasAlert;
+
+    # Of two packages with the same command, the system path takes any one. A
+    # program without its wrapper runs without the settings of the NAS.
+    system.checks = [
+      (pkgs.runCommand "nas-commands-are-unique" { } ''
+        twice="$(for package in ${toString (lib.unique (map (package: "${lib.getBin package}")
+          (lib.filter (package: (package.meta.priority or lib.meta.defaultPriority) <= lib.meta.defaultPriority)
+            config.environment.systemPackages)))}; do
+          [[ ! -d "$package/bin" ]] || ls "$package/bin"
+        done | grep '^nas-' | sort | uniq -d)"
+        [[ -z "$twice" ]] || { echo "Two packages of the system have these commands: $twice" >&2; exit 1; }
+        touch "$out"
+      '')
+    ];
 
     services.openssh = {
       enable = true;

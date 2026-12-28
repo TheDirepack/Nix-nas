@@ -92,10 +92,10 @@ the risk; it does not arm a timed connectivity rollback.
    sudo zpool status -v tank
    ```
 
-   Replace `tank` with `nas.zfsPool`. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
+   Replace `tank` with the name of your pool, which is `NAS_ZFS_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
 6. Mount the target root and boot filesystems.
-7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.
+7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete, and `/var/lib/nas-storage`, which names its pool. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.
 8. Reboot and sign in on the console or over SSH with the recovery account. The NAS starts locked, and `/unlock/` cannot be used yet: the new Authentik database has no users.
 9. Restore the Authentik database as described in [Authentik PostgreSQL and media restore](#authentik-postgresql-and-media-restore). The dump is on the system disk, so this works while the NAS is locked.
 10. Run `sudo nas-secrets activate` on the console. This first unlock also renews the token that the sign-in page needs. From now on `/unlock/` works.
@@ -134,7 +134,7 @@ The repository must be reachable without the old system. A repository inside the
 
    This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
 
-3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/var/lib/nas-storage`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
 4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
@@ -191,7 +191,7 @@ sudo zfs mount -a
 sudo zfs list -o name,mountpoint,canmount,mounted -r tank
 ```
 
-The expected appliance dataset is `nas.zfsDataset` mounted exactly at `nas.zfsRoot`. Do not create a replacement dataset over an unmounted recovery target.
+The expected appliance dataset is `NAS_ZFS_DATASET` of `/var/lib/nas-storage/choice.env`, mounted exactly at `nas.zfsRoot`. Do not create a replacement dataset over an unmounted recovery target.
 
 ## Encrypted-pool or dataset recovery
 
@@ -366,7 +366,7 @@ When the repository is on the same ZFS pool, import, unlock and mount the pool b
 
 Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy.
 
-When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `nas.zfsPool`, `nas.zfsDataset` and `nas.zfsRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
+When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `NAS_ZFS_POOL` and `NAS_ZFS_DATASET` of `/var/lib/nas-storage/choice.env`, and with `nas.zfsRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
 
 1. Create the pool on the new disks, with the layout you want:
 

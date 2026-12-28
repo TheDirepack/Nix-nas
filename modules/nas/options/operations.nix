@@ -104,9 +104,8 @@
           };
           dataset = lib.mkOption {
             type = lib.types.str;
-            default = config.nas.zfsDataset;
-            defaultText = lib.literalExpression "config.nas.zfsDataset";
-            description = "ZFS dataset that holds the folder. The task refuses to run while another file system is there.";
+            default = "";
+            description = "ZFS dataset that holds the folder; empty for the dataset of the NAS. The task refuses to run while another file system is there.";
           };
           onCalendar = lib.mkOption {
             type = lib.types.str;

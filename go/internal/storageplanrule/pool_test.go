@@ -7,8 +7,8 @@ func TestCapabilitiesOfZFS(t *testing.T) {
 	if got, known := CapabilitiesOf(ZFS); !known || got != want {
 		t.Fatalf("%+v, %v", got, known)
 	}
-	if !AllowEncryption(ZFS, true, true) || AllowEncryption(ZFS, true, false) || AllowEncryption("btrfs", true, true) || !AllowEncryption("btrfs", false, false) {
-		t.Fatal("encryption follows neither the backend nor the build")
+	if !AllowEncryption(ZFS, true) || AllowEncryption("btrfs", true) || !AllowEncryption("btrfs", false) {
+		t.Fatal("encryption does not follow the backend")
 	}
 }
 

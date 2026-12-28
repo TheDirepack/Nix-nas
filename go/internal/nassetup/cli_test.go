@@ -337,14 +337,19 @@ func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 		}
 		return Completed{}, nil
 	}
-	code, stdout, stderr := createPlan(t, s, path, planRequestBody)
-	if code != 0 {
-		t.Fatalf("%d %s", code, stderr)
+	body := strings.Replace(planRequestBody, "{", `{"pool":"box","algorithm":"aes-128-gcm",`, 1)
+	code, stdout, stderr := createPlan(t, s, path, body)
+	if code != 0 || !strings.Contains(stdout, `"pool": "box"`) {
+		t.Fatalf("%d %s%s", code, stdout, stderr)
 	}
 	info, err := os.Stat(path)
 	mustOK(t, err)
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", info.Mode())
+	}
+	choice, err := os.ReadFile(s.Cfg.StorageChoicePath)
+	if err != nil || string(choice) != "NAS_STORAGE_BACKEND=zfs\nNAS_ZFS_POOL=box\nNAS_ZFS_DATASET=box/nas\nNAS_ZFS_ALGORITHM=aes-128-gcm\n" {
+		t.Fatalf("%s, %v", choice, err)
 	}
 	saved, err := s.readConfigSource(path)
 	mustOK(t, err)
@@ -481,6 +486,20 @@ func TestDiskRejectionCannotPublishAPlan(t *testing.T) {
 	}
 }
 
+func TestAStorageChoiceThatCannotWorkIsRefused(t *testing.T) {
+	for field, reason := range map[string]string{
+		`"pool":"mirror1"`: "name of a pool", `"pool":"a b"`: "name of a pool", `"pool":"-x"`: "name of a pool",
+		`"dataset":"other/nas"`: "dataset of the NAS", `"dataset":"tank"`: "dataset of the NAS", `"dataset":"tank/$x"`: "dataset of the NAS",
+		`"algorithm":"rot13"`: "cipher", `"backend":"ntfs"`: "file system",
+	} {
+		s, _, path := planFixture(t)
+		code, _, stderr := createPlan(t, s, path, strings.Replace(planRequestBody, "{", "{"+field+",", 1))
+		if _, err := os.Stat(s.Cfg.StorageChoicePath); code == 0 || !strings.Contains(stderr, reason) || err == nil {
+			t.Errorf("%s: %d %s", field, code, stderr)
+		}
+	}
+}
+
 func containsAny(items []any, want string) bool {
 	for _, item := range items {
 		if item == want {
@@ -526,7 +545,10 @@ func TestAnExistingPoolIsInspectedAndImported(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout, `"name": "tank/media"`) || imported {
 		t.Fatalf("%s%s", stdout, stderr)
 	}
-	code, stdout, stderr = runCLI(t, s, "", "import-pool")
+	code, stdout, stderr = runCLI(t, s, "", "import-pool", "--pool=tank", "--dataset=tank/box")
+	if choice, err := os.ReadFile(s.Cfg.StorageChoicePath); err != nil || !strings.Contains(string(choice), "NAS_ZFS_DATASET=tank/box\n") {
+		t.Fatalf("%s, %v", choice, err)
+	}
 	if code != 0 || !strings.Contains(stdout, `"poolPresent": true`) || !imported {
 		t.Fatalf("%s%s", stdout, stderr)
 	}

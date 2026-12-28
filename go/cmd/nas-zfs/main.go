@@ -25,7 +25,6 @@ import (
 
 type settings struct {
 	Pool, Dataset, Mountpoint, Algorithm, KeyFile, FingerprintProperty  string
-	Encryption                                                          bool
 	ZFS, Zpool, MountpointTool, Mktemp, Install, Remove, ID, NasSecrets cmdexec.Program
 }
 

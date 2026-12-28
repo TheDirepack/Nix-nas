@@ -1,6 +1,13 @@
 import {test, expect} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+const storageChoice = {
+  pool: "tank",
+  dataset: "tank/nas",
+  algorithm: "aes-256-gcm",
+  algorithms: ["aes-256-gcm", "aes-128-gcm"],
+};
+
 const plan = {
   schemaVersion: 2,
   status: "ready",
@@ -68,7 +75,11 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
     if (request.method() === "GET" && pathname.endsWith("/first-start")) return current;
     if (pathname.endsWith("/storage-options"))
       return {
+        ...storageChoice,
         poolPresent: false,
+        presets: [
+          {topology: "single", devices: ["/dev/disk/by-id/data-one"], size: 4e12, spare: 0},
+        ],
         devices: [
           {
             path: "/dev/vda",
@@ -112,14 +123,22 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
   await fillAdministrator(page);
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByRole("heading", {name: "Create the storage plan"})).toBeVisible();
+  const preset = page.getByLabel("Single disk on one disk — about 4 TB for data", {exact: false});
+  await expect(preset).toBeChecked();
+  await expect(page.getByRole("button", {name: "Review storage plan"})).toBeEnabled();
+  await page.getByRole("button", {name: "Advanced"}).click();
   await expect(page.getByLabel("/dev/vda", {exact: false})).toBeDisabled();
-  await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
   const disk = page.getByLabel("/dev/disk/by-id/data-one — Data disk — serial ONE — 4 TB");
-  await disk.check();
+  await expect(disk).toBeChecked();
   await page.getByLabel("Pool layout").selectOption("mirror");
+  await expect(preset).not.toBeChecked();
   await expect(page.getByText("This layout does not fit 1 selected disk.")).toBeVisible();
   await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
-  await page.getByLabel("Pool layout").selectOption("single");
+  await preset.check();
+  await expect(page.getByLabel("Pool layout")).toHaveValue("single");
+  await page.getByLabel("Pool name").fill("box");
+  await expect(page.getByLabel("Dataset of the appliance")).toHaveValue("box/nas");
+  await page.getByLabel("Cipher").selectOption("aes-128-gcm");
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect
     .poll(() => created)
@@ -131,6 +150,9 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
           topology: "single",
           wipeDevices: true,
         },
+        pool: "box",
+        dataset: "box/nas",
+        algorithm: "aes-128-gcm",
       },
     ]);
   expect(submissions).toHaveLength(0);
@@ -156,7 +178,9 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
     if (pathname.endsWith("/first-start")) return {status: "configuration-missing"};
     if (pathname.endsWith("/storage-options"))
       return {
+        ...storageChoice,
         poolPresent: false,
+        presets: [],
         devices: ["/dev/vdb", "/dev/vdc", "/dev/vdd"].map((path) => ({
           path,
           stablePath: path,
@@ -191,6 +215,63 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
   expect(attempts).toBe(2);
+});
+
+test("a pool of another system is imported under its own name", async ({page}) => {
+  const requests = [];
+  let current = {status: "configuration-missing"};
+  await mockSetupApi(page, async ({request, pathname}) => {
+    if (pathname.endsWith("/first-start")) return current;
+    if (pathname.endsWith("/storage-options"))
+      return {
+        ...storageChoice,
+        poolPresent: false,
+        presets: [{topology: "single", devices: ["/dev/vdc"], size: 4e12, spare: 0}],
+        devices: [],
+        importable: [
+          {name: "tank", state: "ONLINE", usedElsewhere: false},
+          {name: "main", state: "ONLINE", usedElsewhere: true},
+        ],
+      };
+    if (pathname.endsWith("/first-start/resume"))
+      return {statusCode: 404, body: {error: "Not found"}};
+    if (request.method() === "POST") requests.push([pathname, request.postDataJSON()]);
+    if (pathname.endsWith("/storage/inspect"))
+      return {blocking: [], volumes: [{name: "main/nas", kind: "filesystem", used: 5e6}]};
+    if (pathname.endsWith("/storage/import"))
+      return {...storageChoice, pool: "main", dataset: "main/box", poolPresent: true, devices: []};
+    if (pathname.endsWith("/first-start/plan")) {
+      current = {...plan, requiresDestructiveConfirmation: false};
+      return current;
+    }
+    return {statusCode: 404, body: {error: "Not found"}};
+  });
+  await openWizard(page);
+  await fillAdministrator(page);
+  await page.getByRole("button", {name: "Next"}).click();
+  // The proposal erases disks, so a pool with data comes first.
+  await expect(page.getByText("Proposed pools")).toBeHidden();
+  await expect(page.getByRole("button", {name: "Review storage plan"})).toBeHidden();
+  await page.getByRole("button", {name: "Create a new pool instead"}).click();
+  await page.getByRole("button", {name: "Advanced"}).click();
+  await expect(page.getByLabel("Pool name")).toHaveValue("tank2");
+
+  const main = page.locator("#wizard-existing-pool-main");
+  await main.getByRole("button", {name: "Show what the pool holds"}).click();
+  await expect(main.getByText("The pool already has the dataset main/nas")).toBeVisible();
+  await main.getByLabel("Dataset of the appliance").fill("main/box");
+  await expect(main.getByText("The pool already has the dataset")).toBeHidden();
+  await expect(main.getByRole("button", {name: "Import the pool"})).toBeDisabled();
+  await main.getByLabel("The system that used this pool is off", {exact: false}).check();
+  await main.getByRole("button", {name: "Import the pool"}).click();
+  await expect(page.getByText("The pool main is ready.", {exact: false})).toBeVisible();
+  await page.getByRole("button", {name: "Review storage plan"}).click();
+  await expect(page.getByText("Review the storage plan published by the appliance")).toBeVisible();
+  expect(requests).toEqual([
+    ["/setup/api/storage/inspect", {pool: "main"}],
+    ["/setup/api/storage/import", {pool: "main", dataset: "main/box", usedElsewhere: true}],
+    ["/setup/api/first-start/plan", {storage: {createPool: false}}],
+  ]);
 });
 
 test("completes every first-start control through reboot", async ({page}) => {

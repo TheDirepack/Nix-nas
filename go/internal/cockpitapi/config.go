@@ -4,6 +4,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/agents"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"os"
 	"time"
 )
@@ -12,6 +13,7 @@ import (
 // from the environment exported by the nas-cockpit-api wrapper; tests set
 // fields directly.
 type Config struct {
+	StorageBackend   storageplanrule.Backend
 	ZFSPool          string
 	ZFSDataset       string
 	ZFSRoot          string
@@ -75,6 +77,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
 	// #nosec G101 -- the token warning setting names a runtime marker file.
 	return Config{
+		StorageBackend:    storageplanrule.Backend(setting("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
 		ZFSPool:           setting("NAS_ZFS_POOL", "tank"),
 		ZFSDataset:        setting("NAS_ZFS_DATASET", "tank/nas"),
 		ZFSRoot:           setting("NAS_ZFS_ROOT", "/tank"),

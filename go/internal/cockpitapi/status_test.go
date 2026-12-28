@@ -3,6 +3,7 @@ package cockpitapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/syslog"
 	"os"
 	"path/filepath"
@@ -25,12 +26,17 @@ func (e *testEnv) quietOverview() {
 	e.host.on([]string{"systemctl", "show"}, ok(""), nil)
 }
 
+// zpoolStatus is an answer of zpool status -j about one pool with one disk.
+func zpoolStatus(state string, damaged int) string {
+	return fmt.Sprintf(`{"pools":{"tank":{"state":%q,"status":"what ZFS says","error_count":%d,"vdevs":{"tank":{"vdevs":{"sda":{"name":"sda","vdev_type":"disk","state":%[1]q}}}}}}}`, state, damaged)
+}
+
 func TestOverviewPreservesUnknownFailedUnitAndPoolProbes(t *testing.T) {
 	for _, test := range []struct {
 		code    int
 		output  string
 		healthy any
-	}{{1, "", nil}, {0, "DEGRADED", false}, {0, "all pools are healthy", true}} {
+	}{{1, "", nil}, {0, `{"pools":{}}`, nil}, {0, zpoolStatus("DEGRADED", 0), false}, {0, zpoolStatus("ONLINE", 1), false}, {0, zpoolStatus("ONLINE", 0), true}} {
 		env := newTestEnv(t)
 		env.quietOverview()
 		env.host.on([]string{"zpool"}, nascommon.CommandResult{ReturnCode: test.code, Stdout: test.output}, nil)
@@ -41,9 +47,9 @@ func TestOverviewPreservesUnknownFailedUnitAndPoolProbes(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc := decode(t, value)
-		zfs := doc["zfs"].(map[string]any)
-		if zfs["healthy"] != test.healthy {
-			t.Fatalf("code %d output %q: healthy %v", test.code, test.output, zfs["healthy"])
+		pool := doc["storage"].(map[string]any)
+		if pool["healthy"] != test.healthy || (pool["notice"] == "what ZFS says") != (test.healthy == false) {
+			t.Fatalf("code %d output %q: healthy %v", test.code, test.output, pool)
 		}
 		status := doc["failedUnitsStatus"].(map[string]any)
 		if test.code != 0 {
@@ -62,7 +68,7 @@ func TestOverviewPreservesUnknownFailedUnitAndPoolProbes(t *testing.T) {
 func TestOverviewReportsBackupStatusAndContainsItsFailure(t *testing.T) {
 	env := newTestEnv(t)
 	env.quietOverview()
-	env.host.on([]string{"zpool"}, ok("all pools are healthy"), nil)
+	env.host.on([]string{"zpool"}, ok(zpoolStatus("ONLINE", 0)), nil)
 	env.host.on([]string{"zfs"}, ok(""), nil)
 	env.host.on([]string{"systemctl", "--failed"}, ok(""), nil)
 	backup := map[string]any{"ok": false, "rows": []any{map[string]any{"id": "repository"}}}
@@ -113,8 +119,8 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	env.host.on([]string{"nas-setup", "status"}, ok(`{"status":"ready"}`), nil)
 	env.host.on([]string{"nas-update"}, ok(`{"ok":true}`), nil)
 	env.host.on([]string{"systemctl", "show"}, ok("Id=demo.service\nActiveState=active\n"), nil)
-	env.host.on([]string{"zpool"}, ok("all pools are healthy"), nil)
-	env.host.on([]string{"zfs"}, ok("tank/nas\t1\t2\t3\t/tank"), nil)
+	env.host.on([]string{"zpool"}, ok(zpoolStatus("ONLINE", 0)), nil)
+	env.host.on([]string{"zfs"}, ok("1000\n3000"), nil)
 	env.host.on([]string{"systemctl", "--failed"}, ok(""), nil)
 	if err := os.WriteFile(env.app.Cfg.ReadyPath, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -130,8 +136,8 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	if result["host"] != "nas-host" || result["protectedReady"] != true || result["authentikTokenWarning"] != "warning" {
 		t.Fatalf("unexpected header fields: %v", result)
 	}
-	if result["zfs"].(map[string]any)["healthy"] != true {
-		t.Fatalf("pool should be healthy: %v", result["zfs"])
+	if pool := result["storage"].(map[string]any); pool["healthy"] != true || pool["used"] != 1000.0 || pool["free"] != 3000.0 || pool["backend"] != "zfs" {
+		t.Fatalf("pool should be healthy: %v", result["storage"])
 	}
 	shows := env.host.callsFor("systemctl", "show")
 	if len(shows) != 1 {
@@ -156,11 +162,11 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	if setup["ok"] != false || !strings.Contains(setup["error"].(string), "reference") {
 		t.Fatalf("setup probe failure: %v", setup)
 	}
-	if result["zfs"].(map[string]any)["healthy"] != nil {
-		t.Fatalf("a failed pool probe must report unknown health: %v", result["zfs"])
+	if result["storage"].(map[string]any)["healthy"] != nil {
+		t.Fatalf("a failed pool probe must report unknown health: %v", result["storage"])
 	}
-	if result["zfs"].(map[string]any)["stateLabel"] != "Status unavailable" {
-		t.Fatalf("state label %v", result["zfs"])
+	if result["storage"].(map[string]any)["stateLabel"] != "Status unavailable" {
+		t.Fatalf("state label %v", result["storage"])
 	}
 }
 
@@ -180,9 +186,9 @@ func TestOverviewTreatsAnUnstartableProbeCommandAsUnavailable(t *testing.T) {
 	env.host.on([]string{"zfs"}, ok(""), nil)
 	env.host.on([]string{"systemctl", "--failed"}, ok(""), nil)
 	view, _ := env.app.overview()
-	zfs := decode(t, view)["zfs"].(map[string]any)
-	if zfs["summary"] != "unavailable" || zfs["healthy"] != nil {
-		t.Fatalf("unexpected zfs report: %v", zfs)
+	pool := decode(t, view)["storage"].(map[string]any)
+	if _, known := pool["used"]; known || pool["stateLabel"] != "Status unavailable" || pool["healthy"] != nil {
+		t.Fatalf("unexpected storage report: %v", pool)
 	}
 }
 
@@ -405,7 +411,7 @@ func TestAStalledServiceStatusDoesNotBlankTheOverview(t *testing.T) {
 	if managed := result["managedServices"].(map[string]any); managed["ok"] != false || !strings.Contains(managed["error"].(string), "in time") {
 		t.Fatalf("managed %v", managed)
 	}
-	if result["zfs"] == nil || result["services"].(map[string]any)["ok"] == false {
+	if result["storage"] == nil || result["services"].(map[string]any)["ok"] == false {
 		t.Fatalf("other probes were lost: %v", result)
 	}
 }

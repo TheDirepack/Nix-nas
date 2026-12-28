@@ -10,7 +10,7 @@ The appliance uses separate tools for separate recovery jobs. Do not treat a sam
 
 ## ZFS snapshots and replication
 
-Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions). Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
+Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions). Optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target.
 
 ```nix
 nas.zfsReplication = {
@@ -19,7 +19,7 @@ nas.zfsReplication = {
 };
 ```
 
-When replication is enabled, the **Operations** page of Cockpit offers **Replicate ZFS now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
+When replication is enabled, the **Operations** page of Cockpit offers **Replicate the snapshots now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than the one of the NAS; the replication fails otherwise.
 
 Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. Run Sanoid there with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want.
 

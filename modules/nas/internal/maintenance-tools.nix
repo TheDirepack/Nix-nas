@@ -9,6 +9,7 @@ let
     siteHost
     lib
     pkgs
+    storageChoice
   ;
   sanoidPolicy = {
     autosnap = true;
@@ -36,21 +37,38 @@ let
     capacity_crit = 90;
   };
 
-  sanoidValue = value:
-    if lib.isBool value then (if value then "yes" else "no") else toString value;
-  sanoidTemplateText = lib.generators.toKeyValue {
-    mkKeyValue = key: value: "${key} = ${sanoidValue value}";
-  } sanoidPolicy;
-  snapshotDatasets = [ cfg.zfsDataset ]
-    ++ lib.catAttrs "dataset" (lib.filter (entry: entry.snapshots) (lib.attrValues cfg.existingDatasets));
-  # One recursive snapshot covers all children, so the root shows how fresh they
-  # are. A new child has no monthly or yearly snapshot until the next one is due.
-  sanoidMonitorConfig = pkgs.writeTextDir "sanoid.conf" ''
-    ${lib.concatMapStringsSep "\n" (dataset: "[${dataset}]\nuse_template = production\n") snapshotDatasets}
-
-    [template_production]
-    ${sanoidTemplateText}
-  '';
+  sanoidTemplate = pkgs.writeText "sanoid-template.conf" (lib.generators.toINI { } {
+    template_production = sanoidPolicy;
+  });
+  existingSnapshots = lib.catAttrs "dataset"
+    (lib.filter (entry: entry.snapshots) (lib.attrValues cfg.existingDatasets));
+  # Sanoid with the datasets of this NAS.
+  nasSanoid = pkgs.writeShellApplication {
+    name = "nas-sanoid";
+    runtimeInputs = [ pkgs.coreutils pkgs.sanoid ];
+    text = ''
+      ${storageChoice}
+      # One recursive snapshot covers all children, so a check of the root shows
+      # how fresh they are. A new child has no monthly or yearly snapshot until
+      # the next one is due.
+      recursive=no
+      if [[ "''${1:-}" == --cron ]]; then recursive=zfs; fi
+      configuration="$(mktemp -d)"
+      trap 'rm -rf -- "$configuration"' EXIT
+      {
+        cat ${sanoidTemplate}
+        printf '[%s]\nuse_template=production\nrecursive=%s\n' "$NAS_ZFS_DATASET" "$recursive"
+        existing=(${lib.escapeShellArgs existingSnapshots})
+        for dataset in "''${existing[@]}"; do
+          depth="$recursive"
+          # The dataset of the NAS has its own snapshots.
+          if [[ "$NAS_ZFS_DATASET" == "$dataset"/* ]]; then depth=no; fi
+          printf '[%s]\nuse_template=production\nrecursive=%s\n' "$dataset" "$depth"
+        done
+      } > "$configuration/sanoid.conf"
+      sanoid "$@" --configdir "$configuration"
+    '';
+  };
 
   # Keep notification credentials out of process arguments.
   nasAlert = pkgs.writeShellApplication {
@@ -182,7 +200,7 @@ CURL_CONFIG
       export PATH=/run/wrappers/bin:$PATH
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_MACHINE_DIR=${lib.escapeShellArg cfg.machineDir}
-      export NAS_STORAGE_BACKEND=${lib.escapeShellArg cfg.storageBackend}
+      ${storageChoice}
       export NAS_AUTHENTIK_PORT=${toString authentikPort}
       export NAS_AUTHENTIK_PATH=${lib.escapeShellArg cfg.identity.authentikPath}
       export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyInternalCaPath}
@@ -231,11 +249,7 @@ CURL_CONFIG
 in
 {
   inherit
-    sanoidPolicy
-    snapshotDatasets
-    sanoidValue
-    sanoidTemplateText
-    sanoidMonitorConfig
+    nasSanoid
     nasAlert
     nasRebuild
     nasUpdate

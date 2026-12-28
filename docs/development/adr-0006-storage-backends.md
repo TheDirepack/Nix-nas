@@ -20,13 +20,23 @@ questions.
 
 | Fact | Owner |
 |---|---|
-| Name and backend of the pool | `nas.zfsPool`, `nas.storageBackend` |
+| Backend, name, dataset and cipher of the pool | the choice of setup, `/var/lib/nas-storage/choice.env` |
 | What the backend can do: checksums, encryption, snapshots, replication, mixed sizes, host-managed disks | `storageplanrule.CapabilitiesOf` |
 | Zone model and size of a disk | the kernel, in sysfs |
 | Layout of the pool, cipher of the dataset | the backend |
 
 `nas-doctor --json` joins them in `pool`. The setup state and the plan do not repeat
 them: a copy would be wrong after the first replaced disk.
+
+**The pool is no Nix setting.** The operator chooses it in the wizard, and a rebuild
+must not be able to point the NAS at another pool. `nas-setup` checks the choice with
+the proved name rules and writes the file; the shell snippet `storageChoice` in
+`modules/nas/internal/base.nix` gives it to every command and unit. Before setup, the
+defaults there are what setup proposes.
+
+**Presets go through the same rule.** `nassetup.storagePresets` proposes layouts for
+the empty disks of one size and drops what `AllowPool` refuses. The operator can
+change everything under **Advanced**.
 
 **A proved rule refuses what cannot work.** `storageplanrule.AllowPool` takes the
 backend, the layout and the facts of each disk and names the reason and the disk.
@@ -60,11 +70,10 @@ an interface with the methods that exist then.
 
 ## Consequences
 
-- A second backend adds its name to the enum of `nas.storageBackend`, a case in
-  `CapabilitiesOf`, the answers in `storage`, and its own commands for the
+- A second backend adds a case in `CapabilitiesOf`, the answers in `storage`, and its own commands for the
   tasks. The callers do not change.
-- Cockpit still shows the output of `zpool status` and `zfs list` as text, and
-  Sanoid and Syncoid are configured as ZFS tools. They describe ZFS to the operator
-  and decide nothing. A backend with other tools brings its own modules.
+- Cockpit gets the health, the notice and the space of the pool from `storage` and
+  shows no output of a command. Sanoid and Syncoid are configured as ZFS tools; a
+  backend with other tools brings its own modules.
 - The consistency `zfs-snapshot` of a V2 resource names the mechanism of the backend
   and belongs to the application schema. A second mechanism is a second word there.

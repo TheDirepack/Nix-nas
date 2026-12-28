@@ -40,7 +40,7 @@ async function installPayload(page, payload) {
       update: {revision: value, branch: value, upstream: value, ahead: 0, behind: 0, dirty: false},
       services: [{unit: value, active: value, enabled: value, sub: value, load: value}],
       zpool: {ok: true, text: value},
-      zfs: {ok: true, text: value},
+      storage: {pool: value, stateLabel: value, notice: value},
       failedUnits: [value],
       timers: [],
       operationState: {busyClasses: [], conflictsByAction: {}, featureConflicts: []},

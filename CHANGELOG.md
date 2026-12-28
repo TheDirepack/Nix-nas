@@ -9,17 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Hangar is updated to 1.0.12. The sign-in that its form saves for S3, B2, Azure and Google Cloud now reaches Restic in every run, so backups to these services work.
+- The setup wizard proposes pools for the empty disks, with their space and the number of disks that may fail. Under **Advanced** you change the disks, the layout, the name of the pool, its dataset and the cipher, and any pool on the disks can be imported.
+- **Breaking:** the pool is no Nix setting. The options `nas.zfsPool`, `nas.zfsDataset`, `nas.zfsImportAtBoot` and `nas.zfsEncryption` are gone; setup keeps its choice in `/var/lib/nas-storage`. The pool is imported by the unlock and never at boot.
 - The rollback of an update restores the Authentik database when the new version changed its tables.
 - The backup holds SQLite copies of the Grafana and ntfy databases and the identities of the VPN clients.
 - Cockpit offers the encrypted password database and the CA certificate of the NAS as downloads. `nas-doctor` warns while no copy outside the NAS is known and after every change of the database.
 - An update without `nas.update.externalProbeCommand` waits 15 minutes for an administrator to select **Keep the new version** in Cockpit (or to run `nas-update --keep`), and returns to the previous system without an answer. Before, it needed a second machine.
 - `nas.alerting.heartbeatUrl` lets a service outside the NAS send a message when the NAS is off or locked.
+- The storage card of Cockpit names the pool, its file system, its health and its free space, and no longer shows the output of ZFS commands. A disk with errors or damaged data counts as a problem also while the pool is online.
 - An application cannot route to a port of another service of the NAS. After a boot, an application that needs a left-out one is left out too, instead of stopping all applications.
 - Alerts are on by default, through the ntfy server of the NAS. Cockpit can send a test alert, and `nas-doctor` warns while alerts are off. A NAS without any backup or replica for eight days is a critical finding.
 - **Breaking:** the settings of a machine live in `/etc/nixos/machine` (`nas.machineDir`) and not in the project checkout, which stays unchanged. `nas-update --sync` therefore works on an installed NAS; before, the edited `local.nix` stopped it. The installer makes the checkout a clone of the project at the version of the image. `nas-rebuild switch` applies changed settings. The default password file of the UPS monitor is `/etc/nixos/secrets/nut-monitor-password`.
 - **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
-- ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts `nas.zfsDataset` and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
+- ZFS no longer mounts every dataset of an imported pool at boot. The NAS mounts its own dataset and `nas.existingDatasets`; mount another pool through `fileSystems` or with `zfs mount`.
 - **Breaking:** Hangar in Cockpit now manages the backups: repositories, jobs, schedules, retention and restores. The ready job "NAS" needs only a repository and a schedule. The options `nas.backup.repositoryFile`, `localRepository`, `passwordFile`, `rcloneConfigFile`, `prune` and `allowSamePoolRepository` are gone.
 - Repository passwords and rclone remotes are kept in a KeePass database of their own and are readable only while the NAS is unlocked.
 - A backup and an update, a state restore or a rollback of a dataset no longer run at the same time. `nas-update` waits up to two hours for a running backup.

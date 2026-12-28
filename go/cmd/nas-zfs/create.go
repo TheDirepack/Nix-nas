@@ -40,9 +40,6 @@ func (a *app) nonInteractive() (res *app) {
 // @ requires ctx != nil && acc(hardening.DumpsDisabled(), _)
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) create(ctx context.Context) (err error) {
-	if !a.cfg().Encryption {
-		return errors.New("enable nas.zfsEncryption.enable before creating the managed encryption root")
-	}
 	if !a.administrator(ctx) && !(os.Geteuid() == 0 && os.Getenv("NAS_SETUP_ALLOW_ROOT") == "1") {
 		return errors.New("run this as the wizard-created Linux administrator or through authorized root setup")
 	}

@@ -162,13 +162,14 @@ func newFixture(t *testing.T, root string, overrides map[string]any) *fixture {
 		root = t.TempDir()
 	}
 	f := &fixture{t: t, root: root, mountinfo: filepath.Join(root, "mountinfo"), policyPath: filepath.Join(root, "backup-policy.json")}
+	t.Setenv("NAS_ZFS_POOL", "tank")
 	f.write(f.mountinfo, mountinfoFixture)
 	f.policy = map[string]any{
 		"schemaVersion": 1, "enabled": true,
 		"hangarConfiguration": filepath.Join(root, "hangar"), "hangarState": filepath.Join(root, "state"),
 		"rcloneConfiguration": filepath.Join(root, "rclone.conf"), "sourceTree": filepath.Join(root, "tree"),
 		"replicationTarget": "", "restoreVerification": true,
-		"zfsPool": "tank", "zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
+		"zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
 		"runtimeState": filepath.Join(root, "runtime-state.json"),
 	}
 	for key, value := range overrides {
@@ -630,7 +631,6 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 		"array":               "[]",
 		"wrong schema":        `{"schemaVersion": 2}`,
 		"string flag":         with("enabled", "yes"),
-		"empty pool":          with("zfsPool", ""),
 		"relative root":       with("zfsRoot", "tank"),
 		"relative record dir": with("recordDirectory", "records"),
 		"relative hangar":     with("hangarConfiguration", "x"),
@@ -638,7 +638,6 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 		"unknown field":       with("extra", true),
 		"missing flag":        with("replicationTarget", missing),
 		"unclean root":        with("zfsRoot", "/tank/../srv"),
-		"option-like pool":    with("zfsPool", "-tank"),
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {

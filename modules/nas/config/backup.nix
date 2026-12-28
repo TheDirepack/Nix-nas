@@ -17,6 +17,7 @@ let
     nasV2
     recordBackupRun
     secretRoot
+    storageChoiceFile
     syncthingConfigDir
     vaultwardenBackupDir
     vaultwardenDataDir
@@ -144,6 +145,7 @@ let
     "${cfg.zfsRoot}/nas-control"
     "/var/lib/nas-identity-sync"
     "/var/lib/nas-setup"
+    (dirOf storageChoiceFile)
     # The recovery login of the documented installation.
     "/var/lib/nas/recovery-password-hash"
   ]
