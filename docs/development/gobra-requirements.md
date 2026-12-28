@@ -541,6 +541,7 @@ This is the only list of functions whose body the proofs take on trust. `tests/t
 | `cmd/nas-zfs` | `waitRetry` | nothing | `select` | `TestTerminationEndsTheRetryWithTheSignalStatus` |
 | `cmd/nas-zfs` | `asExit` | nothing about the status | `errors.As` (1) | `TestTerminationEndsTheRetryWithTheSignalStatus` |
 | `internal/cmdexec` | `spawnAndWait` | a started command has a process with a pid above 1; the output reaches only the given writers | goroutine and `Cancel` closure | `TestCancellationWithUnreadPayload`, `TestChildExitWithUnreadPayload` |
+| `internal/cmdexec` | `KeePassAsOwner` | nothing about the user | `Stat_t` of the folder decides | `tests/vm/encrypted-guest-test.sh` checks the owner of the database |
 | `internal/cmdexec` | `asExit` | success gives a non-nil error | `errors.As` (1) | `TestActivatorMapsStatusesAndLogsOnlyTheTail` |
 | `internal/config` | `decode` | nothing about the fields; `Parse` checks them | JSON (2) | `tests/test_nas_secrets_blackbox.py` |
 | `internal/nassecrets` | `asFail`, `asSignal`, `asStep` | success gives a non-nil error | `errors.As` (1) | `TestActivationOutcomeReportsCompletedEarlyFailureAndRollback`, `TestActivationReportsSignalAndNativeStepExit` |

@@ -21,8 +21,8 @@ func fixture(t *testing.T) (*Doctor, string) {
 	t.Helper()
 	root := t.TempDir()
 	cfg := Config{
-		StorageBackend: storageplanrule.ZFS,
-		VersionFile:    filepath.Join(root, "VERSION"), SetupState: filepath.Join(root, "setup-state.json"),
+		StorageBackend: storageplanrule.ZFS, StorageRecord: filepath.Join(root, "layout.json"),
+		VersionFile: filepath.Join(root, "VERSION"), SetupState: filepath.Join(root, "setup-state.json"),
 		SetupJournal: filepath.Join(root, "setup-journal.json"), FirstStart: filepath.Join(root, "first-start.json"),
 		ManagedSpec: filepath.Join(root, "services.yaml"), ManagedSchema: filepath.Join(root, "schema.json"),
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),

@@ -377,6 +377,11 @@ type runtimePrepared struct {
 }
 
 func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bool) (runtimePrepared, error) {
+	// The activations of setup copy the record to the KeePassXC database. Only a
+	// recovery needs it and its unit tries again, so setup goes on without it.
+	if err := s.recordStorage(true); err != nil {
+		s.progress("The layout of the pool was not recorded: %v", err)
+	}
 	if encrypt {
 		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 		if err != nil {

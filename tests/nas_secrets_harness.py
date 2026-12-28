@@ -230,6 +230,9 @@ class Appliance:
         self.boot.mkdir(parents=True)
         self.setup_state = self.root / "var/lib/nas-setup/state.json"
         self.setup_state.parent.mkdir(parents=True)
+        self.storage_record = self.root / "var/lib/nas-storage/layout.json"
+        self.storage_record.parent.mkdir(parents=True)
+        self.storage_record.write_text('{"pool":"tank"}\n', encoding="utf-8")
         for name, text in (
             ("keepassxc-cli", FAKE_KEEPASS),
             ("sudo", FAKE_SUDO),
@@ -254,6 +257,7 @@ class Appliance:
                     "runtimeRoot": str(self.runtime),
                     "lockFile": str(self.root / "nas-secrets.lock"),
                     "setupState": str(self.setup_state),
+                    "storageRecord": str(self.storage_record),
                     "protectedTarget": "nas-protected-services.target",
                     "authentikCredentialDir": str(self.boot),
                     "authentikRuntimeEnvironmentFile": str(self.authentik_run / "environment"),

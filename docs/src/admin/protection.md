@@ -62,6 +62,7 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | KeePassXC entry | Used by | Change | Effect of a change or a loss |
 |---|---|---|---|
 | `zfs-dataset-key` | ZFS, at each unlock | No supported command | A lost key means a lost pool. Export it with `sudo nas-zfs-export-recovery-key` and keep it offline. |
+| `storage-layout` | Nobody; it says how the pool is built, for a recovery | Automatic, at the first unlock after a change of the pool | None; the next unlock writes it again |
 | `authentik-secret-key` | Authentik | Automatic, once, after setup | All sessions end |
 | `authentik-api-token` | `nas-identity-sync` | `sudo nas-secrets set-authentik-token`; see [service token](authentik.md#service-token) | Revoke the old token in Authentik |
 | `authentik-outpost-token` | The sign-in check of Caddy, also while locked | Follow [service token](authentik.md#service-token) | Nobody can sign in until it matches Authentik again |

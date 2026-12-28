@@ -37,6 +37,7 @@ let
     vaultwardenSecretDir
     vmStoragePath
     storageChoice
+    storageChoiceFile
     zfsKeyPath
   ;
 
@@ -675,6 +676,30 @@ in
         ${storageChoice}
         exec ${pkgs.zfs}/bin/zpool scrub "$NAS_ZFS_POOL"
       '';
+    };
+
+    nas-storage-record = {
+      description = "Record how the pool of the NAS is built, for a recovery";
+      partOf = [ "nas-protected-services.target" ];
+      after = [ "nas-zfs-mount-guard.service" ];
+      onFailure = failureAlert;
+      unitConfig.ConditionPathExists = [ "/var/lib/nas-setup/state.json" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasSetup}/bin/nas-setup record-storage";
+        ReadWritePaths = [ (dirOf storageChoiceFile) ];
+        CapabilityBoundingSet = [ "" ];
+        LockPersonality = true;
+        NoNewPrivileges = true;
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictSUIDSGID = true;
+      };
     };
 
     nas-zfs-pool-health = {
