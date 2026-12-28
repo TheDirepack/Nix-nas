@@ -65,14 +65,27 @@ test("managed service and application link models follow V2 state", () => {
       .sort(),
     ["accountSettings", "identity"],
   );
+  data.storage = {
+    backend: "zfs",
+    capabilities: {snapshots: "zfs-snapshot", scrub: "zfs-scrub", replication: "zfs-send"},
+  };
   data.services = {
+    "nas-storage-manual-snapshot.service": {loadState: "loaded"},
     "nas-storage-manual-scrub.service": {loadState: "loaded"},
     "nas-storage-replication.service": {loadState: "not-found"},
     "grafana.service": {loadState: "loaded"},
   };
   assert.deepEqual(
     visibleOperations(data).map(([id]) => id),
-    ["nas-storage-manual-scrub", "snapshot", "protected-restart"],
+    ["nas-storage-manual-snapshot", "nas-storage-manual-scrub", "snapshot", "protected-restart"],
+  );
+  data.storage = {
+    backend: "xfs",
+    capabilities: {snapshots: "", scrub: "", replication: ""},
+  };
+  assert.deepEqual(
+    visibleOperations(data).map(([id]) => id),
+    ["snapshot", "protected-restart"],
   );
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });

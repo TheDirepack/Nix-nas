@@ -38,7 +38,13 @@ type Capabilities struct {
 	Checksums   string `json:"checksums"`
 	Encryption  string `json:"encryption"`
 	Snapshots   string `json:"snapshots"`
+	Scrub       string `json:"scrub"`
 	Replication string `json:"replication"`
+	// Pool disk operations that the backend supports.
+	ReplaceDisk bool `json:"replaceDisk"`
+	WidenGroup  bool `json:"widenGroup"`
+	AddGroup    bool `json:"addGroup"`
+	GrowGroup   bool `json:"growGroup"`
 }
 
 /*@
@@ -64,7 +70,8 @@ func MountFilesystem(backend Backend) (res string) {
 // CapabilitiesOf describes a backend; an unknown one can do nothing.
 //
 // @ ensures known == (backend == ZFS)
-// @ ensures known ==> !res.HostManaged && !res.MixedSizes && res.Encryption != ""
+// @ ensures known ==> !res.HostManaged && !res.MixedSizes && res.Encryption != "" && res.Snapshots != "" && res.Scrub != "" && res.Replication != ""
+// @ ensures known ==> res.ReplaceDisk && res.WidenGroup && res.AddGroup && res.GrowGroup
 // @ ensures !known ==> res == Capabilities{}
 // @ decreases
 func CapabilitiesOf(backend Backend) (res Capabilities, known bool) {
@@ -72,7 +79,9 @@ func CapabilitiesOf(backend Backend) (res Capabilities, known bool) {
 		return Capabilities{}, false
 	}
 	return Capabilities{
-		Checksums: "zfs", Encryption: "zfs-native", Snapshots: "zfs-snapshot", Replication: "zfs-send",
+		Checksums: "zfs", Encryption: "zfs-native", Snapshots: "zfs-snapshot",
+		Scrub: "zfs-scrub", Replication: "zfs-send",
+		ReplaceDisk: true, WidenGroup: true, AddGroup: true, GrowGroup: true,
 	}, true
 }
 

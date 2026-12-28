@@ -96,3 +96,19 @@ export function choiceComplete(action, layout, disks) {
 export function confirmed(plan, typed) {
   return plan.erases.every((disk, index) => (typed[index] || "").trim() === disk.name);
 }
+
+// Which pool disk changes the chosen backend supports.
+export function diskCapabilities(overview = {}) {
+  const caps =
+    overview?.capabilities &&
+    typeof overview.capabilities === "object" &&
+    !Array.isArray(overview.capabilities)
+      ? overview.capabilities
+      : {};
+  return {
+    replace: caps.replaceDisk === true,
+    widen: caps.widenGroup === true,
+    add: caps.addGroup === true,
+    grow: caps.growGroup === true,
+  };
+}

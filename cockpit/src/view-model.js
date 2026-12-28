@@ -27,14 +27,34 @@ export const LINK_LABELS = {
   scheduler: "Schedules",
 };
 
-// Jobs and pages of the appliance itself. Those whose unit is not installed
-// are not offered.
+// Jobs and pages of the appliance itself. Those whose unit is not installed,
+// or whose backend capability is absent, are not offered.
 const HOST_JOBS = [
-  ["nas-alert-test", "Send a test alert", "nas-alert-test.service"],
-  ["nas-backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
-  ["nas-storage-manual-snapshot", "Take a snapshot", "nas-storage-manual-snapshot.service"],
-  ["nas-storage-manual-scrub", "Check all data for damage", "nas-storage-manual-scrub.service"],
-  ["nas-storage-replication", "Replicate the snapshots now", "nas-storage-replication.service"],
+  ["nas-alert-test", "Send a test alert", "nas-alert-test.service", null],
+  [
+    "nas-backup-restore-verify",
+    "Verify the latest backup",
+    "nas-backup-restore-verify.service",
+    null,
+  ],
+  [
+    "nas-storage-manual-snapshot",
+    "Take a snapshot",
+    "nas-storage-manual-snapshot.service",
+    "snapshots",
+  ],
+  [
+    "nas-storage-manual-scrub",
+    "Check all data for damage",
+    "nas-storage-manual-scrub.service",
+    "scrub",
+  ],
+  [
+    "nas-storage-replication",
+    "Replicate the snapshots now",
+    "nas-storage-replication.service",
+    "replication",
+  ],
 ];
 const HOST_PAGES = [
   ["Grafana", "/metrics/", "grafana.service"],
@@ -47,15 +67,27 @@ function unitInstalled(data, unit) {
   return data?.services?.[unit]?.loadState === "loaded";
 }
 
-const FILE_SYSTEMS = {zfs: "ZFS"};
+const FILE_SYSTEMS = {
+  zfs: "ZFS",
+  btrfs: "Btrfs",
+  mergerfs: "mergerfs + SnapRAID",
+  xfs: "XFS",
+};
 
 export function storageModel(data = {}) {
   const storage = data?.storage || {};
   const size = (bytes) => (bytes ? diskSize(bytes) : "nothing");
   const known = Number.isFinite(storage.used) && Number.isFinite(storage.free);
+  const capabilities =
+    storage.capabilities &&
+    typeof storage.capabilities === "object" &&
+    !Array.isArray(storage.capabilities)
+      ? storage.capabilities
+      : {};
   return {
     pool: storage.pool || "",
     fileSystem: FILE_SYSTEMS[storage.backend] || String(storage.backend || "unknown"),
+    capabilities,
     healthy: storage.healthy === true,
     state: storage.stateLabel || "Status unavailable",
     notice: storage.notice || "",
@@ -424,9 +456,11 @@ export function visibleOperations(data = {}) {
         ),
     )
     .map((service) => [service.id, service.label || service.id]);
-  const hostJobs = HOST_JOBS.filter(([, , unit]) => unitInstalled(data, unit)).map(
-    ([id, label]) => [id, label],
-  );
+  const capabilities = storageModel(data).capabilities;
+  const hostJobs = HOST_JOBS.filter(
+    ([, , unit, capability]) =>
+      unitInstalled(data, unit) && (!capability || Boolean(capabilities[capability])),
+  ).map(([id, label]) => [id, label]);
   return [...hostJobs, ...jobs, ["protected-restart", "Restart protected services"]];
 }
 

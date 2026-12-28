@@ -353,3 +353,25 @@ func TestBlockSizeStaysBelowTheLimitOfBadblocks(t *testing.T) {
 		t.Error(small, large)
 	}
 }
+
+func TestOverviewReportsCapabilitiesAndRefusesUnsupportedOperations(t *testing.T) {
+	m := newMachine(t)
+	overview, err := m.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.Backend != storageplanrule.ZFS || !overview.Capabilities.ReplaceDisk || !overview.Capabilities.WidenGroup || !overview.Capabilities.AddGroup || !overview.Capabilities.GrowGroup {
+		t.Fatalf("unexpected overview capabilities: %+v", overview)
+	}
+	m.name = storageplanrule.Backend("xfs")
+	for _, req := range []Request{
+		{Action: "add", Pool: "tank", Layout: "mirror", Disks: []string{"/dev/disk/by-id/c", "/dev/disk/by-id/d"}},
+		{Action: "grow", Pool: "tank", Group: "mirror-0"},
+		{Action: "replace", Pool: "tank", Member: "/dev/disk/by-id/a", Disks: []string{"/dev/disk/by-id/c"}},
+		{Action: "widen", Pool: "tank", Group: "mirror-0", Disks: []string{"/dev/disk/by-id/c"}},
+	} {
+		if _, err := m.Review(req); err == nil || !strings.Contains(err.Error(), "cannot") {
+			t.Errorf("%s on unsupported backend: %v", req.Action, err)
+		}
+	}
+}

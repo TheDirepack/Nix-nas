@@ -51,6 +51,10 @@ func TestOverviewPreservesUnknownFailedUnitAndPoolProbes(t *testing.T) {
 		if pool["healthy"] != test.healthy || (pool["notice"] == "what ZFS says") != (test.healthy == false) {
 			t.Fatalf("code %d output %q: healthy %v", test.code, test.output, pool)
 		}
+		caps, _ := pool["capabilities"].(map[string]any)
+		if caps["snapshots"] != "zfs-snapshot" || caps["scrub"] != "zfs-scrub" || caps["replication"] != "zfs-send" {
+			t.Fatalf("missing storage capabilities: %v", caps)
+		}
 		status := doc["failedUnitsStatus"].(map[string]any)
 		if test.code != 0 {
 			if doc["failedUnits"] != nil || status["state"] != "unknown" {

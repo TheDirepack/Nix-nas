@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -33,6 +34,21 @@ var hostJobs = map[string]syspath.Unit{
 	"nas-storage-replication":     syspath.MustUnit("nas-storage-replication.service"),
 }
 
+// storageJobCapability returns the feature name and whether the backend
+// supports the storage job, or true for jobs that do not depend on a backend.
+func storageJobCapability(name string, can storageplanrule.Capabilities) (string, bool) {
+	switch name {
+	case "nas-storage-manual-snapshot":
+		return "snapshots", can.Snapshots != ""
+	case "nas-storage-manual-scrub":
+		return "scrub", can.Scrub != ""
+	case "nas-storage-replication":
+		return "replication", can.Replication != ""
+	default:
+		return "", true
+	}
+}
+
 // RunAction restarts the protected services, or starts a job of the appliance
 // or an enabled V2 job. A job can run for hours, so only its start is awaited.
 func (a *App) RunAction(name ActionName) (ActionResult, error) {
@@ -47,6 +63,10 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		}
 		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 1200
 	} else if unit, found := hostJobs[name.s]; found {
+		can, _ := storageplanrule.CapabilitiesOf(a.Cfg.StorageBackend)
+		if feature, ok := storageJobCapability(name.s, can); !ok {
+			return ActionResult{}, apiErrorf("The %s storage backend does not support %s", a.Cfg.StorageBackend, feature)
+		}
 		command, timeout = []string{"systemctl", "start", "--no-block", unit.String()}, 60
 	} else {
 		var owner *syspath.Unit

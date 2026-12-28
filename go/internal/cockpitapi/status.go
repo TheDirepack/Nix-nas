@@ -263,11 +263,12 @@ func readOptionalText(path string) *string {
 
 // StorageReport is how the pool of the NAS is, in words that fit every backend.
 type StorageReport struct {
-	Backend    storageplanrule.Backend `json:"backend"`
-	Healthy    *bool                   `json:"healthy"`
-	StateLabel string                  `json:"stateLabel"`
-	CheckedAt  string                  `json:"checkedAt"`
-	Pool       string                  `json:"pool"`
+	Backend      storageplanrule.Backend      `json:"backend"`
+	Capabilities storageplanrule.Capabilities `json:"capabilities"`
+	Healthy      *bool                        `json:"healthy"`
+	StateLabel   string                       `json:"stateLabel"`
+	CheckedAt    string                       `json:"checkedAt"`
+	Pool         string                       `json:"pool"`
 	// Notice is what the backend says about a pool with a problem.
 	Notice string `json:"notice,omitempty"`
 	// Used and Free are absent while the space cannot be read.
@@ -428,7 +429,8 @@ func (a *App) overview() (Overview, error) {
 		}
 	}
 	checkedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
-	report := StorageReport{Backend: a.Cfg.StorageBackend, Pool: a.Cfg.StoragePool, StateLabel: "Status unavailable", CheckedAt: checkedAt}
+	capabilities, _ := storageplanrule.CapabilitiesOf(a.Cfg.StorageBackend)
+	report := StorageReport{Backend: a.Cfg.StorageBackend, Capabilities: capabilities, Pool: a.Cfg.StoragePool, StateLabel: "Status unavailable", CheckedAt: checkedAt}
 	if pool, ok := results["storage"].value.(storage.PoolDisks); ok && results["storage"].err == nil {
 		healthy := pool.Healthy()
 		report.Healthy, report.StateLabel = &healthy, "Healthy"

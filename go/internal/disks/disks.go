@@ -124,8 +124,10 @@ type Pool struct {
 
 // Overview is every disk that a pool uses or could use.
 type Overview struct {
-	Pools  []Pool `json:"pools"`
-	Unused []Disk `json:"unused"`
+	Backend      storageplanrule.Backend      `json:"backend"`
+	Capabilities storageplanrule.Capabilities `json:"capabilities"`
+	Pools        []Pool                       `json:"pools"`
+	Unused       []Disk                       `json:"unused"`
 }
 
 // host is one look at the pools and disks.
@@ -223,7 +225,8 @@ func (m *Manager) Overview() (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	overview := Overview{Pools: []Pool{}, Unused: []Disk{}}
+	capabilities, _ := storageplanrule.CapabilitiesOf(m.name)
+	overview := Overview{Backend: m.name, Capabilities: capabilities, Pools: []Pool{}, Unused: []Disk{}}
 	for _, pool := range now.pools {
 		view := Pool{pool.Name, pool.State, pool.Task, pool.Percent, pool.Notice, []Group{}}
 		for _, group := range pool.Groups {
@@ -355,12 +358,30 @@ func (m *Manager) prepare(request Request) (work, error) {
 	}
 	pool := now.pools[at]
 	if slices.ContainsFunc(pool.Groups, func(g storage.Group) bool { return g.Layout == "" }) {
-		return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the ZFS page of Cockpit or zpool", pool.Name)
+		if m.name == storageplanrule.ZFS {
+			return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the ZFS page of Cockpit or zpool", pool.Name)
+		}
+		return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the tools of the %s storage backend", pool.Name, m.name)
 	}
+	can, _ := storageplanrule.CapabilitiesOf(m.name)
 	switch {
 	case request.Action == "add":
+		if !can.AddGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot add a group of disks", m.name)
+		}
 		return m.reviewGroup(plan, pool, request.Layout, disks)
-	case request.Action == "grow" && len(disks) == 0, len(disks) == 1 && (request.Action == "replace" || request.Action == "widen"):
+	case request.Action == "grow" && len(disks) == 0:
+		if !can.GrowGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot grow a group of disks", m.name)
+		}
+	case request.Action == "replace" && len(disks) == 1:
+		if !can.ReplaceDisk {
+			return work{}, fmt.Errorf("the %s storage backend cannot replace a disk in a pool", m.name)
+		}
+	case request.Action == "widen" && len(disks) == 1:
+		if !can.WidenGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot add a disk to a group", m.name)
+		}
 	default:
 		return work{}, errors.New("choose one disk")
 	}
@@ -382,7 +403,7 @@ func (m *Manager) reviewGroup(plan work, pool storage.PoolDisks, layout string, 
 	plan.Facts = append(plan.Facts,
 		fmt.Sprintf("The pool %s gets about %s more space.", pool.Name, bytes(storageplanrule.Usable(layout, len(disks), least))),
 		survives("The new group", storageplanrule.Losses(layout, len(disks))),
-		"The pool needs all of its groups. ZFS can remove the new one again only in some layouts, so treat this as permanent.")
+		"The pool needs all of its groups. Removing a group is not always possible, so treat this as permanent.")
 	plan.carryOut = func(approved setuprule.ApprovedDevices) error { return m.backend.AddGroup(pool.Name, layout, approved) }
 	return plan, nil
 }

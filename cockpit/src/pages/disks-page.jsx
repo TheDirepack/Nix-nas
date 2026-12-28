@@ -13,6 +13,7 @@ import {api, changeDisks, stopDiskTest} from "../api.js";
 import {DiskChangeDialog} from "../components/disk-change-dialog.jsx";
 import {StatusLabel} from "../components/status-label.jsx";
 import {
+  diskCapabilities,
   diskLabel,
   diskName,
   groupSafety,
@@ -32,9 +33,10 @@ function Rest({disk}) {
   return text ? <span>{text}</span> : null;
 }
 
-function GroupTable({pool, group, busy, ask}) {
+function GroupTable({pool, group, capabilities, busy, ask}) {
   const change = (title, request) => ask({title, request: {pool: pool.name, ...request}});
   const blocked = busy || Boolean(pool.task) || !group.layout;
+  const canGrow = capabilities.grow && Boolean(group.growth);
   return (
     <section className="nas-section">
       <Title headingLevel="h4">{groupTitle(group)}</Title>
@@ -47,7 +49,7 @@ function GroupTable({pool, group, busy, ask}) {
               <span>{member.disk ? diskLabel(member.disk) : `Disk ${member.id}`}</span>
               <Rest disk={member.disk} />
               <StatusLabel level={level}>{state}</StatusLabel>
-              {member.leaving ? null : (
+              {member.leaving || !capabilities.replace ? null : (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -67,28 +69,34 @@ function GroupTable({pool, group, busy, ask}) {
           );
         })}
       </ul>
-      <div className="nas-actions nas-actions--wrap">
-        <Button
-          variant="secondary"
-          isDisabled={blocked}
-          onClick={() =>
-            change(`Add a disk to ${group.name}`, {action: "widen", group: group.name})
-          }
-        >
-          {group.layout.startsWith("raidz") ? "Add a disk for more space" : "Add a mirrored disk"}
-        </Button>
-        {group.growth ? (
-          <Button
-            variant="secondary"
-            isDisabled={blocked}
-            onClick={() =>
-              change("Use the whole size of the disks", {action: "grow", group: group.name})
-            }
-          >
-            Use the whole size of the disks
-          </Button>
-        ) : null}
-      </div>
+      {capabilities.widen || canGrow ? (
+        <div className="nas-actions nas-actions--wrap">
+          {capabilities.widen ? (
+            <Button
+              variant="secondary"
+              isDisabled={blocked}
+              onClick={() =>
+                change(`Add a disk to ${group.name}`, {action: "widen", group: group.name})
+              }
+            >
+              {group.layout.startsWith("raidz")
+                ? "Add a disk for more space"
+                : "Add a mirrored disk"}
+            </Button>
+          ) : null}
+          {canGrow ? (
+            <Button
+              variant="secondary"
+              isDisabled={blocked}
+              onClick={() =>
+                change("Use the whole size of the disks", {action: "grow", group: group.name})
+              }
+            >
+              Use the whole size of the disks
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -129,6 +137,7 @@ export function DisksPage({mutate, busy}) {
       <Spinner size="xl" aria-label="Loading disks" />
     );
   }
+  const capabilities = diskCapabilities(overview);
   return (
     <>
       <Title headingLevel="h2">Disks</Title>
@@ -155,22 +164,27 @@ export function DisksPage({mutate, busy}) {
                 key={group.name}
                 pool={pool}
                 group={group}
+                capabilities={capabilities}
                 busy={busy}
                 ask={setQuestion}
               />
             ))}
-            <Button
-              variant="secondary"
-              isDisabled={busy || Boolean(pool.task) || pool.groups.some((group) => !group.layout)}
-              onClick={() =>
-                setQuestion({
-                  title: `Add a group of disks to ${pool.name}`,
-                  request: {pool: pool.name, action: "add"},
-                })
-              }
-            >
-              Add a group of disks
-            </Button>
+            {capabilities.add ? (
+              <Button
+                variant="secondary"
+                isDisabled={
+                  busy || Boolean(pool.task) || pool.groups.some((group) => !group.layout)
+                }
+                onClick={() =>
+                  setQuestion({
+                    title: `Add a group of disks to ${pool.name}`,
+                    request: {pool: pool.name, action: "add"},
+                  })
+                }
+              >
+                Add a group of disks
+              </Button>
+            ) : null}
           </CardBody>
         </Card>
       ))}

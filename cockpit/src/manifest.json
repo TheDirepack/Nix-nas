@@ -9,7 +9,7 @@
       "order": 20,
       "keywords": [
         {
-          "matches": ["nas", "zfs", "accounts", "backup", "updates"]
+          "matches": ["nas", "storage", "accounts", "backup", "updates"]
         }
       ]
     },
