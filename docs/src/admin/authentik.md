@@ -35,6 +35,7 @@ What happens to a session that is already open depends on the application:
 | --- | --- | --- |
 | CopyParty, Syncthing, UPS web | Authentik through Caddy | Keeps the groups it was given for up to one hour, then Authentik refuses the next request. |
 | Vaultwarden | OpenID Connect | The session lasts until Vaultwarden's refresh token ends. Authentik does not check the group again when the application renews it, and the validity of the refresh token is 30 days. Disabling the account of the person does not end it either; delete the refresh tokens of the person in Authentik to end it earlier. |
+| An application with `sso: ldap` | LDAP | The next LDAP bind is refused immediately because Authentik checks credentials and group membership live (`bind_mode: direct`). Any session or cookie the application already issued ends when the application expires it. |
 | An application with `provisioning: scim` | Any | Authentik disables the account in the application at once when the person is disabled, and removes it at the next full synchronisation, which runs every four hours. A session the application already issued ends when the application says so. |
 
 ## Managed Services blueprint status

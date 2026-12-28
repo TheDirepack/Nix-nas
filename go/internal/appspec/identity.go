@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
@@ -20,6 +21,7 @@ import (
 // nothing serves.
 var signInFields = map[string][]string{
 	"oidc": {"callbackPaths", "issuer", "clientId", "clientSecret"},
+	"ldap": {"ldapUrl", "ldapBaseDn"},
 	"scim": {"scimRoute", "scimPath", "scimToken"},
 }
 
@@ -36,11 +38,15 @@ func validateIdentity(location string, service, profiles object) error {
 	if service["workload"].(object)["kind"] == "session" {
 		return policyError("sign-in-workload", location, "a session cannot sign users in")
 	}
-	modes := map[string]bool{"oidc": identity["sso"] == "oidc", "scim": identity["provisioning"] == "scim"}
-	if !modes["oidc"] && !modes["scim"] {
+	modes := map[string]bool{
+		"oidc": identity["sso"] == "oidc",
+		"ldap": identity["sso"] == "ldap",
+		"scim": identity["provisioning"] == "scim",
+	}
+	if !modes["oidc"] && !modes["ldap"] && !modes["scim"] {
 		return policyError("sign-in-mode", location, "the application needs sso or provisioning")
 	}
-	if modes["oidc"] {
+	if modes["oidc"] || modes["ldap"] {
 		if policy := servicePolicy(service, profiles); policy["mode"] == "none" || policy["mode"] == "isolated" &&
 			!ownBridge(service, policy, runtime) {
 			return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN")
@@ -190,6 +196,22 @@ func deriveSignIns(effective, profiles object, platform Platform) map[string]app
 			if signIn.Isolated {
 				signIn.Host = platform.PublicHost
 			}
+		}
+		if identity["sso"] == "ldap" {
+			signIn.SSO = "ldap"
+			signIn.Container = runtime != "systemd"
+			signIn.Isolated = servicePolicy(service, profiles)["mode"] == "isolated"
+			host := "127.0.0.1"
+			if signIn.Isolated {
+				host = appmodel.SignInAddress
+			}
+			baseDN, _ := routerule.LDAPBaseDN(id)
+			signIn.LDAP = &appmodel.SignInLDAP{
+				URL:    "ldap://" + host + ":" + strconv.Itoa(appmodel.LDAPDoor),
+				BaseDN: baseDN,
+			}
+			signIn.Environment.LDAPURL = variables["ldapUrl"].(string)
+			signIn.Environment.LDAPBaseDN = variables["ldapBaseDn"].(string)
 		}
 		if identity["provisioning"] == "scim" {
 			signIn.Scim = &appmodel.SignInScim{Route: identity["scimRoute"].(string), Path: identity["scimPath"].(string)}

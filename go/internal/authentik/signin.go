@@ -34,8 +34,14 @@ func derive(key []byte, kind, name string) string {
 }
 
 const (
-	oidcKind = "oidc-client-secret"
-	scimKind = "scim-token"
+	oidcKind    = "oidc-client-secret"
+	scimKind    = "scim-token"
+	outpostKind = "outpost-token"
+
+	ldapOutpostName  = "nas-ldap"
+	ldapOutpostToken = "nas-outpost-ldap" // #nosec G101 -- public Authentik token identifier, not a secret
+	ldapOutpostEnv   = "NAS_OUTPOST_LDAP"
+	ldapOutpostFile  = "outpost-ldap.env"
 )
 
 func readSignInKey(path string) ([]byte, error) {
@@ -71,6 +77,7 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 	if err != nil {
 		return err
 	}
+	hasLDAP := false
 	for _, service := range slices.Sorted(maps.Keys(signIns)) {
 		signIn := signIns[service]
 		if name, ok := routerule.SignInName(service); !ok || signIn.Name != name || filepath.Dir(signIn.File) != directory {
@@ -89,6 +96,12 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 					text += name + "=" + appmodel.ContainerCABundle + "\n"
 				}
 			}
+		case "ldap":
+			if signIn.LDAP == nil || signIn.LDAP.URL == "" || signIn.LDAP.BaseDN == "" || variables.LDAPURL == "" || variables.LDAPBaseDN == "" {
+				return fmt.Errorf("the LDAP sign-in of %q is incomplete", service)
+			}
+			hasLDAP = true
+			text = fmt.Sprintf("%s=%s\n%s=%s\n", variables.LDAPURL, signIn.LDAP.URL, variables.LDAPBaseDN, signIn.LDAP.BaseDN)
 		case "":
 		default:
 			return fmt.Errorf("the sign-in of %q has an unknown mode", service)
@@ -106,6 +119,12 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 			return err
 		}
 	}
+	if hasLDAP {
+		token := fmt.Sprintf("AUTHENTIK_TOKEN=%s\n", derive(key, outpostKind, ldapOutpostName))
+		if err := statefile.WritePrivate(filepath.Join(directory, ldapOutpostFile), []byte(token)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -119,14 +138,21 @@ func signInSecrets(signIns map[string]appmodel.SignIn, keyPath string) (string, 
 		return "", err
 	}
 	var text strings.Builder
+	hasLDAP := false
 	for _, service := range slices.Sorted(maps.Keys(signIns)) {
 		signIn := signIns[service]
 		if signIn.SSO == "oidc" {
 			fmt.Fprintf(&text, "%s=%s\n", secretVariable(service), derive(key, oidcKind, signIn.Name))
 		}
+		if signIn.SSO == "ldap" {
+			hasLDAP = true
+		}
 		if signIn.Scim != nil {
 			fmt.Fprintf(&text, "%s=%s\n", scimVariable(service), derive(key, scimKind, signIn.Name))
 		}
+	}
+	if hasLDAP {
+		fmt.Fprintf(&text, "%s=%s\n", ldapOutpostEnv, derive(key, outpostKind, ldapOutpostName))
 	}
 	return text.String(), nil
 }
@@ -172,6 +198,12 @@ func renderSignIn(output io.Writer, service, publicHost string, signIn appmodel.
 			return err
 		}
 		provider = fmt.Sprintf("!Find [authentik_providers_oauth2.oauth2provider, [client_id, %q]]", signIn.Name)
+	case "ldap":
+		name, err := renderLDAP(output, service, signIn)
+		if err != nil {
+			return err
+		}
+		provider = fmt.Sprintf("!Find [authentik_providers_ldap.ldapprovider, [name, %q]]", name)
 	case "":
 	default:
 		return errors.New("compiled sign-in has an unknown mode")
@@ -205,12 +237,86 @@ func renderSignIn(output io.Writer, service, publicHost string, signIn appmodel.
 // retireUnused removes what an earlier version of the sign-in had and this one
 // does not. It follows the application, which names the provider.
 func retireUnused(output io.Writer, service string, signIn appmodel.SignIn) {
-	if signIn.SSO == "" {
+	if signIn.SSO != "oidc" {
 		retireOIDC(output, signIn.Name)
+	}
+	if signIn.SSO != "ldap" {
+		retireLDAP(output, service)
 	}
 	if signIn.Scim == nil {
 		retireScim(output, service)
 	}
+}
+
+func renderLDAP(output io.Writer, service string, signIn appmodel.SignIn) (name string, err error) {
+	name, ok := routerule.LDAPProvider(service)
+	baseDN, dnOK := routerule.LDAPBaseDN(service)
+	if !ok || !dnOK || signIn.LDAP == nil || signIn.LDAP.BaseDN != baseDN {
+		return "", errors.New("compiled sign-in has no valid LDAP directory")
+	}
+	_, err = fmt.Fprintf(output, `  - model: authentik_providers_ldap.ldapprovider
+    state: present
+    identifiers:
+      name: %[1]q
+    attrs:
+      base_dn: %[2]q
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      bind_mode: direct
+      search_mode: direct
+      mfa_support: true
+`, name, baseDN)
+	return name, err
+}
+
+func ldapProviders(signIns map[string]appmodel.SignIn) []string {
+	var names []string
+	for _, service := range slices.Sorted(maps.Keys(signIns)) {
+		if signIns[service].SSO != "ldap" {
+			continue
+		}
+		if name, ok := routerule.LDAPProvider(service); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func renderLDAPOutpost(output io.Writer, providers []string) {
+	var list strings.Builder
+	for _, name := range providers {
+		fmt.Fprintf(&list, "        - !Find [authentik_providers_ldap.ldapprovider, [name, %q]]\n", name)
+	}
+	fmt.Fprintf(output, `  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      name: %[1]q
+    attrs:
+      type: ldap
+      service_connection: null
+      providers:
+%[2]s  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: %[3]q
+    attrs:
+      user: !Find [authentik_core.user, [name, "Outpost %[1]s Service-Account"]]
+      intent: api
+      expiring: false
+      key: !Env %[4]s
+`, ldapOutpostName, list.String(), ldapOutpostToken, ldapOutpostEnv)
+}
+
+func retireLDAPOutpost(output io.Writer) {
+	fmt.Fprintf(output, `  - model: authentik_core.token
+    state: absent
+    identifiers:
+      identifier: %[1]q
+  - model: authentik_outposts.outpost
+    state: absent
+    identifiers:
+      name: %[2]q
+`, ldapOutpostToken, ldapOutpostName)
 }
 
 func renderScim(output io.Writer, service string, signIn appmodel.SignIn) (name string, err error) {
@@ -316,7 +422,18 @@ func retireSignIn(output io.Writer, name string) {
 `, name)
 	retireOIDC(output, name)
 	if service, ok := routerule.SignInOwner(name); ok {
+		retireLDAP(output, service)
 		retireScim(output, service)
+	}
+}
+
+func retireLDAP(output io.Writer, service string) {
+	if name, ok := routerule.LDAPProvider(service); ok {
+		fmt.Fprintf(output, `  - model: authentik_providers_ldap.ldapprovider
+    state: absent
+    identifiers:
+      name: %q
+`, name)
 	}
 }
 

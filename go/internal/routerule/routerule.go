@@ -605,6 +605,44 @@ func ScimOwner(name string) (service string, ok bool) {
 	return name[5:], true
 }
 
+// LDAPProvider names the LDAP provider of a service in Authentik. A service ID
+// has no dot, so the name is never that of a sign-in or of another service.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> name == "ldap." + service
+// @ decreases
+func LDAPProvider(service string) (name string, ok bool) {
+	if !ValidID(service) {
+		return "", false
+	}
+	return "ldap." + service, true
+}
+
+// LDAPOwner returns the service of an LDAP provider and refuses every other name.
+//
+// @ ensures ok ==> IDSpec(service) && len(name) > 5 && name[:5] == "ldap." && service == name[5:]
+// @ decreases
+func LDAPOwner(name string) (service string, ok bool) {
+	if len(name) <= 5 || name[:5] != "ldap." || !ValidID(name[5:]) {
+		return "", false
+	}
+	return name[5:], true
+}
+
+// LDAPBaseDN derives a unique LDAP base DN for one service. Because IDSpec
+// admits only lowercase letters, digits and hyphens, the DN cannot contain
+// separators or escapes and two services never share a tree.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> dn == "dc=" + service + ",dc=nas"
+// @ decreases
+func LDAPBaseDN(service string) (dn string, ok bool) {
+	if !ValidID(service) {
+		return "", false
+	}
+	return "dc=" + service + ",dc=nas", true
+}
+
 // Serves reports whether a route at base also answers at path: at base itself
 // and below it, but not at a longer name that only starts the same way.
 //

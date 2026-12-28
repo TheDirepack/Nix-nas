@@ -46,6 +46,10 @@ const SignInDirectory = "/run/nas-secret-runtime/live/sign-in"
 // networks and of the sign-in.
 const ScimDoor = 1017
 
+// LDAPDoor is the privileged port on which the Authentik LDAP outpost answers
+// host applications (127.0.0.1) and isolated containers (192.0.2.1).
+const LDAPDoor = 1018
+
 // SignIn is the derived sign-in of one application in Authentik.
 type SignIn struct {
 	// Name is the slug, the client ID and the name of the provider.
@@ -59,6 +63,8 @@ type SignIn struct {
 	// File receives the variables that Environment names.
 	File      string           `json:"file"`
 	Callbacks []SignInCallback `json:"callbacks"`
+	// LDAP is set when users sign in through the Authentik LDAP outpost.
+	LDAP *SignInLDAP `json:"ldap,omitempty"`
 	// Scim is set when Authentik creates the accounts of the application.
 	Scim *SignInScim `json:"scim,omitempty"`
 	// Container is set for an application that does not see the files of the NAS,
@@ -74,8 +80,17 @@ type SignIn struct {
 		Issuer       string `json:"issuer,omitempty"`
 		ClientID     string `json:"clientId,omitempty"`
 		ClientSecret string `json:"clientSecret,omitempty"`
+		LDAPURL      string `json:"ldapUrl,omitempty"`
+		LDAPBaseDN   string `json:"ldapBaseDn,omitempty"`
 		ScimToken    string `json:"scimToken,omitempty"`
 	} `json:"environment"`
+}
+
+// SignInLDAP holds the address of the Authentik LDAP outpost and the base DN
+// derived for this application.
+type SignInLDAP struct {
+	URL    string `json:"url"`
+	BaseDN string `json:"baseDn"`
 }
 
 // SignInScim names where the SCIM requests of Authentik end: the target of a

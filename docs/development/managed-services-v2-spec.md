@@ -684,7 +684,7 @@ The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
 network, where remapping becomes a firewalld forward to a host port. The ports
-1000 to 1017 are reserved for publications (section 13), for the networks
+1000 to 1018 are reserved for publications (section 13), for the networks
 beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
@@ -824,6 +824,22 @@ identity:
 - the address `http://127.0.0.1:1017/<service>`. Caddy answers there on the loopback address only, strips the identity headers and sends `/<service>/<rest>` to `<scimPath>/<rest>` at the target of the route, whatever the authentication of that route is. The nftables table `nas-loopback-guard` admits only `root`, Caddy and the user of Authentik to port 1017 (`appmodel.ScimDoor`).
 
 A SCIM provider that the document no longer asks for is removed with the next import. Authentik removes the accounts of people who left the bindings at its next full comparison (every four hours), and deactivates those of disabled accounts at once.
+
+### 13.3 Sign-in through LDAP
+
+```yaml
+identity:
+  sso: ldap
+  environment:
+    ldapUrl: LDAP_URL
+    ldapBaseDn: LDAP_BASE_DN
+```
+
+`sso: ldap` stands alone or beside `provisioning: scim`. It requires the network of the NAS or an isolated container network without a VLAN (`sign-in-network`). V2 derives:
+
+- the LDAP provider `ldap.<service>` with unique base DN `dc=<service>,dc=nas` (`routerule.LDAPBaseDN`), `bind_mode: direct`, `search_mode: direct`, and `mfa_support: true`, attached to `sso-<service>` (bound only to `application.<service>.access` and `nas_admin`);
+- the shared Authentik LDAP outpost `nas-ldap` (`authentik_outposts.outpost`, `type: ldap`) and its API token `nas-outpost-ldap`, derived by HMAC-SHA-256 of `application-sign-in-key` over `outpost-token`, a zero byte and `nas-ldap`, written to `/run/nas-secret-runtime/live/sign-in/outpost-ldap.env`;
+- the outpost URL `ldap://127.0.0.1:1018` for host services and `ldap://192.0.2.1:1018` for isolated containers (`appmodel.LDAPDoor`, `firewallrule.LDAPDoor`, GOBRA-FW-09). `nas-authentik-ldap-outpost.service` binds only `127.0.0.1:1018`, and `nas-authentik-ldap-signin.socket` forwards `192.0.2.1:1018` to it over the internal sign-in bridge. LDAP never listens on the LAN. When no enabled application uses `sso: ldap`, the outpost unit stops and the blueprint retires the token and outpost.
 
 ## 14. Editor
 

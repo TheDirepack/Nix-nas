@@ -34,6 +34,10 @@ pure func webPort() Port { return Port{443, 443, "tcp"} }
 ghost
 decreases
 pure func doorPort(id int) Port { return Port{1000 + id, 1000 + id, "tcp"} }
+
+ghost
+decreases
+pure func ldapDoorPort() Port { return Port{1000 + MaxNetworkID + 3, 1000 + MaxNetworkID + 3, "tcp"} }
 @*/
 
 // Door is the TCP port on which Caddy serves the network with this ID. The
@@ -54,23 +58,39 @@ func Door(id int) (res int) { return 1000 + id }
 // @ decreases
 func SignInDoor() (res int) { return 1000 + MaxNetworkID + 1 }
 
-// AdmitSignIn checks the policy of the network on which containers reach
-// Authentik, whose zone is zone: it leads one port to the door of the sign-in and opens
-// nothing else.
+// LDAPDoor is the privileged port on which the Authentik LDAP outpost answers
+// local services (127.0.0.1) and isolated containers (192.0.2.1).
 //
-// @ requires acc(forwards, 1/2) && acc(toHost, 1/2)
-// @ ensures acc(forwards, 1/2) && acc(toHost, 1/2)
-// @ ensures err == nil ==> p.Target == "DROP" && p.Priority > AdminPriority && p.Egress == HostZone && p.Ingress == zone && V2ZoneSpec(zone)
-// @ ensures err == nil ==> len(forwards) == 1 && forwards[0].First == forwards[0].Last && forwards[0].Protocol == "tcp"
-// @ ensures err == nil ==> len(toHost) == 1 && toHost[0] == doorPort(MaxNetworkID+1)
+// @ ensures ldapDoorPort() == Port{res, res, "tcp"}
+// @ ensures !ClaimsSpec(res, res, "tcp") && res < 1024
 // @ decreases
-func AdmitSignIn(p Policy, zone string, forwards, toHost []Port) (err error) {
+func LDAPDoor() (res int) { return 1000 + MaxNetworkID + 3 }
+
+// AdmitSignIn checks the policy of the network on which containers reach
+// Authentik, whose zone is zone: it leads the public HTTPS port to the door of
+// the sign-in (for OIDC) and/or opens the LDAP outpost port (for LDAP), and
+// opens nothing else. toHost lists ports and then the targets of forwards.
+//
+// @ requires acc(ports, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
+// @ ensures acc(ports, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
+// @ ensures err == nil ==> p.Target == "DROP" && p.Priority > AdminPriority && p.Egress == HostZone && p.Ingress == zone && V2ZoneSpec(zone)
+// @ ensures err == nil ==> len(ports) <= 1 && len(forwards) <= 1 && len(ports)+len(forwards) >= 1 && len(toHost) == len(ports)+len(forwards)
+// @ ensures err == nil && len(ports) == 1 ==> ports[0] == ldapDoorPort() && toHost[0] == ldapDoorPort()
+// @ ensures err == nil && len(forwards) == 1 ==> forwards[0].First == forwards[0].Last && forwards[0].Protocol == "tcp" && toHost[len(ports)] == doorPort(MaxNetworkID+1)
+// @ decreases
+func AdmitSignIn(p Policy, zone string, ports, forwards, toHost []Port) (err error) {
 	if p.Target != "DROP" || p.Priority <= AdminPriority || p.Egress != HostZone || p.Ingress != zone || !V2Zone(zone) {
 		return errors.New("the policy of the sign-in must drop what it does not list on its way into the host")
 	}
-	door := SignInDoor()
-	if len(forwards) != 1 || forwards[0].First != forwards[0].Last || forwards[0].Protocol != "tcp" ||
-		len(toHost) != 1 || toHost[0] != (Port{door, door, "tcp"}) {
+	if len(ports) > 1 || len(forwards) > 1 || len(ports)+len(forwards) == 0 || len(toHost) != len(ports)+len(forwards) {
+		return errors.New("the policy of the sign-in opens only the doors of the sign-in and of LDAP")
+	}
+	ldap := Port{LDAPDoor(), LDAPDoor(), "tcp"}
+	if len(ports) == 1 && (ports[0] != ldap || toHost[0] != ldap) {
+		return errors.New("the policy of the sign-in may open only the LDAP outpost port")
+	}
+	door := Port{SignInDoor(), SignInDoor(), "tcp"}
+	if len(forwards) == 1 && (forwards[0].First != forwards[0].Last || forwards[0].Protocol != "tcp" || toHost[len(ports)] != door) {
 		return errors.New("the policy of the sign-in must lead one port to the door of the sign-in")
 	}
 	return nil

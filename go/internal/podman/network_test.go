@@ -154,4 +154,11 @@ func TestOnlyTheContainerWithTheSignInReachesAuthentik(t *testing.T) {
 	if _, err := signInLines(network, "app", "web"); err == nil {
 		t.Error("a container starts without the name of the NAS")
 	}
+
+	ldapNetwork := decoded[appmodel.Network](t, `{"services":{"app":{"runtime":{"type":"oci"}}},"derived":{"signIns":{
+		"app":{"sso":"ldap","container":true,"isolated":true}}}}`)
+	lines, err = signInLines(ldapNetwork, "app", "")
+	if err != nil || !slices.Equal(lines, []string{"Network=" + appmodel.SignInUnit}) {
+		t.Errorf("ldap signInLines = %q, %v", lines, err)
+	}
 }

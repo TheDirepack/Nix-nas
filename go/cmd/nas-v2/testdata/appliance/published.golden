@@ -808,6 +808,7 @@ After=nas-v2-media-cache.service
 Requires=nas-v2-media-migrate.service
 After=nas-v2-media-migrate.service
 AssertFileNotEmpty=/run/nas-secrets/api-key
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/media.9c856063b99d.env
 
 [Container]
 Image="example.invalid/media:1"
@@ -820,9 +821,11 @@ StopTimeout=90
 Network=nas-v2-net-media.network:alias=server
 Network=nas-v2-ifc-media.network:host_interface_name=nv2p48cea96af95,alias=api.media.internal
 Network=nas-v2-ifc-database.network:host_interface_name=nv2p1eac8f49e55
+Network=nas-v2--sign-in.network
 PublishPort=9200:9200/tcp
 Volume=/srv/photos:/media:ro,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/media.9c856063b99d.env"
 PodmanArgs=--cpus=0.5
 Memory=3000000b
 DropCapability=all
@@ -1832,7 +1835,12 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z98c4c4e68b62",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "1018",
+          "tcp"
+        ]
+      ],
       "forwardPorts": [
         [
           "8443",
@@ -3045,6 +3053,45 @@ entries:
     attrs:
       expression: |
         raise SkipObject
+  - model: authentik_providers_ldap.ldapprovider
+    state: present
+    identifiers:
+      name: "ldap.media"
+    attrs:
+      base_dn: "dc=media,dc=nas"
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      bind_mode: direct
+      search_mode: direct
+      mfa_support: true
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: "sso-media"
+    attrs:
+      name: "media sign-in"
+      meta_launch_url: "blank://blank"
+      provider: !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.media"]]
+      backchannel_providers: []
+      policy_engine_mode: any
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-media"]]
+      order: 0
+    attrs:
+      group: !Find [authentik_core.group, [name, "application.media.access"]]
+      enabled: true
+      negate: false
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-media"]]
+      order: 1
+    attrs:
+      group: !Find [authentik_core.group, [name, "nas_admin"]]
+      enabled: true
+      negate: false
   - model: authentik_providers_oauth2.scopemapping
     state: present
     identifiers:
@@ -3181,3 +3228,21 @@ entries:
       group: !Find [authentik_core.group, [name, "nas_admin"]]
       enabled: true
       negate: false
+  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      name: "nas-ldap"
+    attrs:
+      type: ldap
+      service_connection: null
+      providers:
+        - !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.media"]]
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: "nas-outpost-ldap"
+    attrs:
+      user: !Find [authentik_core.user, [name, "Outpost nas-ldap Service-Account"]]
+      intent: api
+      expiring: false
+      key: !Env NAS_OUTPOST_LDAP

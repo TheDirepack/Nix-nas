@@ -79,7 +79,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ = readBlueprintFile(t, blueprint)
-	if strings.Count(text, "state: absent") != 6 || strings.Contains(text, "state: present") {
+	if strings.Count(text, "state: absent") != 9 || strings.Contains(text, "state: present") {
 		t.Errorf("the sign-in stays behind:\n%s", text)
 	}
 	if left, _ := readBlueprintFile(t, secrets); left != "" {
@@ -196,5 +196,88 @@ func TestScimProvisionsTheAccountsThatMayUseTheApplication(t *testing.T) {
 	signIn.Scim = nil
 	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root) == nil {
 		t.Error("a sign-in that gives the application nothing is written")
+	}
+}
+
+func ldapSource() string {
+	source := signInSource("demo")
+	return strings.Replace(source, `"sso": "oidc", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]`,
+		`"sso": "ldap", "ldap": {"url": "ldap://192.0.2.1:1018", "baseDn": "dc=demo,dc=nas"}, "callbacks": null`, 1)
+}
+
+func TestLDAPGeneratesProviderOutpostAndDerivedToken(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	root := filepath.Dir(effective)
+	key, secrets := filepath.Join(root, "key"), filepath.Join(root, "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, effective, ldapSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	for _, want := range []string{
+		`model: authentik_providers_ldap.ldapprovider`,
+		`name: "ldap.demo"`,
+		`base_dn: "dc=demo,dc=nas"`,
+		`bind_mode: direct`,
+		`search_mode: direct`,
+		`provider: !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.demo"]]`,
+		`model: authentik_outposts.outpost`,
+		`name: "nas-ldap"`,
+		`type: ldap`,
+		`identifier: "nas-outpost-ldap"`,
+		`key: !Env NAS_OUTPOST_LDAP`,
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("the blueprint does not contain %q once:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "authentik_policies.policybinding") != 2 {
+		t.Error("the LDAP application lacks its two group bindings")
+	}
+	variables, _ := readBlueprintFile(t, secrets)
+	token, found := strings.CutPrefix(strings.TrimSpace(variables), "NAS_OUTPOST_LDAP=")
+	if !found || len(token) != 64 || strings.Contains(text, token) {
+		t.Errorf("the importer gets %q instead of a derived outpost token", variables)
+	}
+
+	signIn := appmodel.SignIn{
+		Name: "sso-demo", SSO: "ldap", File: filepath.Join(root, "demo.env"),
+		LDAP: &appmodel.SignInLDAP{URL: "ldap://192.0.2.1:1018", BaseDN: "dc=demo,dc=nas"},
+	}
+	signIn.Environment.LDAPURL, signIn.Environment.LDAPBaseDN = "LDAP_URL", "LDAP_BASE_DN"
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readBlueprintFile(t, signIn.File); got != "LDAP_URL=ldap://192.0.2.1:1018\nLDAP_BASE_DN=dc=demo,dc=nas\n" {
+		t.Errorf("app env = %q", got)
+	}
+	if got, _ := readBlueprintFile(t, filepath.Join(root, ldapOutpostFile)); got != "AUTHENTIK_TOKEN="+token+"\n" {
+		t.Errorf("outpost env = %q", got)
+	}
+	if derive([]byte(signInKey), oidcKind, "sso-demo") == token || derive([]byte(signInKey), scimKind, "sso-demo") == token {
+		t.Error("the outpost token collides with another secret kind")
+	}
+
+	// Removing the last LDAP application retires the token, outpost, and provider in order.
+	if err := Commit(staged, manifest); err != nil {
+		t.Fatal(err)
+	}
+	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = readBlueprintFile(t, blueprint)
+	tokenPos := strings.Index(text, `identifier: "nas-outpost-ldap"`)
+	outpostPos := strings.Index(text, `name: "nas-ldap"`)
+	providerPos := strings.Index(text, `name: "ldap.demo"`)
+	if tokenPos < 0 || outpostPos < tokenPos || providerPos < outpostPos {
+		t.Errorf("LDAP retirement order wrong (token=%d, outpost=%d, provider=%d):\n%s", tokenPos, outpostPos, providerPos, text)
+	}
+
+	// Incomplete LDAP sign-in fails closed.
+	signIn.LDAP = nil
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root) == nil {
+		t.Error("an incomplete LDAP sign-in was written")
 	}
 }

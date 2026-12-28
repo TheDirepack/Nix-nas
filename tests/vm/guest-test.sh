@@ -2438,7 +2438,7 @@ authentik_api POST "providers/scim/$scim_provider_pk/sync/object/" \
   "{\"sync_object_model\": \"authentik_core.user\", \"sync_object_id\": \"$scim_member\", \"override_dry_run\": false}" >/dev/null
 wait_scim_event created vm-scim-member true
 scim_sync
-wait_scim_event created akadmin true
+wait_scim_event created "$(setup_administrator)" true
 ! scim_events | jq -e 'select(.userName == "vm-scim-outsider")' >/dev/null ||
   fail "Authentik created the account of a person without access"
 [[ "$(scim_events | jq -s '[.[] | select(.event == "refused")] | length')" == 2 ]] ||
@@ -2463,6 +2463,77 @@ wait_identity_import
 authentik_api GET 'providers/scim/?page_size=100' | jq -e '[.results[] | select(.name == "scim.vm-scim")] | length == 0' >/dev/null ||
   fail "the SCIM provider of a removed application stays in Authentik"
 pass "SCIM gives an application its accounts through the door of Caddy and nothing else"
+
+# An application with sso: ldap binds through the Authentik LDAP outpost over
+# the internal sign-in network. Only members of application.<id>.access and
+# nas_admin can bind, and LDAP never listens on the LAN.
+jq '.services["vm-ldap"] = {"name": "VM LDAP", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-ldap"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "ldap", "environment": {"ldapUrl": "LDAP_URL", "ldapBaseDn": "LDAP_BASE_DN"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-ldap.json
+link_document /tmp/nas-v2-ldap.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with LDAP sign-in was refused"; }
+wait_active nas-v2-vm-ldap.service
+wait_active nas-authentik-ldap-outpost.service
+wait_identity_import
+ldap_container=systemd-nas-v2-vm-ldap
+ldap_backend="$(oci_publication vm-ldap)"
+[[ "$(podman exec "$ldap_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["LDAP_URL"])')" == "ldap://192.0.2.1:1018" ]] ||
+  fail "the LDAP container did not receive the internal sign-in LDAP URL"
+[[ "$(podman exec "$ldap_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["LDAP_BASE_DN"])')" == "dc=vm-ldap,dc=nas" ]] ||
+  fail "the LDAP container did not receive its derived base DN"
+ldap_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+for ldap_port in 1018 3389 6636; do
+  [[ -z "$ldap_lan_address" ]] || ! timeout 3 bash -c "</dev/tcp/$ldap_lan_address/$ldap_port" 2>/dev/null ||
+    fail "LDAP listens on the LAN port $ldap_port"
+done
+ldap_net() { nsenter --net --target "$(podman inspect --format '{{.State.Pid}}' "$ldap_container")" "$@"; }
+for blocked_port in 22 1017 1021; do
+  ! ldap_net timeout 3 bash -c "</dev/tcp/192.0.2.1/$blocked_port" 2>/dev/null ||
+    fail "an LDAP container reached host port $blocked_port over the sign-in network"
+done
+AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+ldap_group="$(authentik_api GET 'core/groups/?name=application.vm-ldap.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-ldap.access") | .pk')"
+ldap_member="$(authentik_api POST core/users/ '{"username": "vm-ldap-member", "name": "VM LDAP member"}' | jq -er .pk)"
+ldap_outsider="$(authentik_api POST core/users/ '{"username": "vm-ldap-outsider", "name": "VM LDAP outsider"}' | jq -er .pk)"
+authentik_api POST "core/users/$ldap_member/set_password/" '{"password": "vm-ldap-member-password"}' >/dev/null
+authentik_api POST "core/users/$ldap_outsider/set_password/" '{"password": "vm-ldap-outsider-password"}' >/dev/null
+authentik_api POST "core/groups/$ldap_group/add_user/" "{\"pk\": $ldap_member}" >/dev/null
+ldap_login_code() {
+  jq -cn --arg u "$1" --arg p "$2" '{username: $u, password: $p}' |
+    curl --silent --max-time 15 --output /dev/null --write-out '%{http_code}' \
+      -H 'Content-Type: application/json' --data-binary @- "http://$ldap_backend/ldap/login"
+}
+ldap_deadline=$((SECONDS + TEST_TIMEOUT))
+until [[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 200 ]]; do
+  ((SECONDS < ldap_deadline)) || { journalctl -b -n 60 --no-pager -u nas-authentik-ldap-outpost.service >&2 || true; fail "a member of application.vm-ldap.access could not bind via LDAP"; }
+  sleep 2
+done
+[[ "$(ldap_login_code "$(setup_administrator)" nasadmin-vm-password)" == 200 ]] ||
+  fail "a nas_admin member could not bind via LDAP"
+[[ "$(ldap_login_code vm-ldap-outsider vm-ldap-outsider-password)" == 403 ]] ||
+  fail "a user outside application.vm-ldap.access bound via LDAP"
+[[ "$(ldap_login_code vm-ldap-member wrong-password)" == 401 ]] ||
+  fail "LDAP bind accepted a wrong password"
+authentik_api PATCH "core/users/$ldap_member/" '{"is_active": false}' >/dev/null
+[[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 401 ]] ||
+  fail "a disabled user could still bind via LDAP"
+authentik_api PATCH "core/users/$ldap_member/" '{"is_active": true}' >/dev/null
+authentik_api POST "core/groups/$ldap_group/remove_user/" "{\"pk\": $ldap_member}" >/dev/null
+[[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 403 ]] ||
+  fail "a user removed from application.vm-ldap.access could still bind via LDAP"
+authentik_api DELETE "core/users/$ldap_member/" >/dev/null
+authentik_api DELETE "core/users/$ldap_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with LDAP could not be removed"
+wait_inactive nas-v2-vm-ldap.service
+wait_inactive nas-authentik-ldap-outpost.service
+wait_identity_import
+authentik_api GET 'providers/ldap/?page_size=100' | jq -e '[.results[] | select(.name == "ldap.vm-ldap")] | length == 0' >/dev/null ||
+  fail "the LDAP provider of a removed application stays in Authentik"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | select(.name == "nas-ldap")] | length == 0' >/dev/null ||
+  fail "the LDAP outpost stays in Authentik after the last LDAP application is removed"
+pass "LDAP binds only members of application.<id>.access and nas_admin over the internal network, never on the LAN"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json

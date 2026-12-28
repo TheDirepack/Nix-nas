@@ -157,10 +157,10 @@ in
         message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
       }
       {
-        assertion = lib.all (port: port < 1000 || port > nasInternal.scimDoor) (appliancePorts
+        assertion = lib.all (port: port < 1000 || port > nasInternal.ldapDoor) (appliancePorts
           ++ lib.optionals cfg.tftp.enable [ cfg.tftp.port cfg.tftp.internalPort ])
-          && (!cfg.tftp.enable || cfg.tftp.responsePortStart > nasInternal.scimDoor || cfg.tftp.responsePortEnd < 1000);
-        message = "Caddy uses the ports 1000 to ${toString nasInternal.scimDoor}; no other service of the NAS may have one of them.";
+          && (!cfg.tftp.enable || cfg.tftp.responsePortStart > nasInternal.ldapDoor || cfg.tftp.responsePortEnd < 1000);
+        message = "Caddy and the V2 sign-in doors use the ports 1000 to ${toString nasInternal.ldapDoor}; no other service of the NAS may have one of them.";
       }
       {
         assertion = overlays == { } || (cfg.networking.enable && cfg.networking.firewall.enable);

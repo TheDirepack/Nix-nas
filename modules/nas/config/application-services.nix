@@ -17,6 +17,7 @@ let
     authentikApiTokenFile
     authentikPort
     authentikOutpostPort
+    ldapDoor
     caddyLoopbackAddress
     nasAuthentikBlueprints
     cockpitNasPlugin
@@ -56,6 +57,8 @@ let
       # The worker opens these listeners as well. Only the server gets one.
       http = [ ];
       https = [ ];
+      ldap = [ ];
+      ldaps = [ ];
       metrics = [ ];
       trusted_proxy_cidrs = [ "${caddyLoopbackAddress}/32" ];
     };
@@ -395,6 +398,70 @@ in
         ProtectHome = true;
         ProtectSystem = "strict";
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+      };
+    };
+
+    systemd.services.nas-authentik-ldap-outpost = {
+      description = "Authentik LDAP outpost for Managed Services V2 applications";
+      partOf = [ "nas-protected-services.target" ];
+      requires = [ "authentik.service" ];
+      after = [ "authentik.service" ];
+      unitConfig.AssertFileNotEmpty = "${secretRoot}/sign-in/outpost-ldap.env";
+      environment = {
+        AUTHENTIK_HOST = "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}";
+        AUTHENTIK_INSECURE = "true";
+        AUTHENTIK_LISTEN__LDAP = "127.0.0.1:${toString ldapDoor}";
+        AUTHENTIK_LISTEN__LDAPS = "";
+        AUTHENTIK_LISTEN__METRICS = "";
+      };
+      serviceConfig = {
+        User = "authentik";
+        Group = "authentik";
+        EnvironmentFile = "${secretRoot}/sign-in/outpost-ldap.env";
+        ExecStart = "${pkgs.authentik-outposts.ldap}/bin/ldap";
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        Restart = "on-failure";
+        RestartSec = "2s";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+        IPAddressDeny = "any";
+        IPAddressAllow = "127.0.0.1";
+      };
+    };
+
+    # Isolated containers reach the LDAP outpost over the internal sign-in
+    # bridge (192.0.2.1), never on the LAN. FreeBind lets the socket open before
+    # Podman creates the bridge.
+    systemd.sockets.nas-authentik-ldap-signin = {
+      description = "Sign-in network socket for the Authentik LDAP outpost";
+      partOf = [ "nas-protected-services.target" "nas-authentik-ldap-outpost.service" ];
+      wantedBy = [ "nas-authentik-ldap-outpost.service" ];
+      socketConfig = {
+        ListenStream = "192.0.2.1:${toString ldapDoor}";
+        FreeBind = true;
+      };
+    };
+    systemd.services.nas-authentik-ldap-signin = {
+      description = "Forward isolated container LDAP connections to the Authentik LDAP outpost";
+      partOf = [ "nas-protected-services.target" "nas-authentik-ldap-outpost.service" ];
+      requires = [ "nas-authentik-ldap-outpost.service" "nas-authentik-ldap-signin.socket" ];
+      after = [ "nas-authentik-ldap-outpost.service" "nas-authentik-ldap-signin.socket" ];
+      serviceConfig = {
+        User = "authentik";
+        Group = "authentik";
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString ldapDoor}";
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" ];
+        IPAddressDeny = "any";
+        IPAddressAllow = [ "127.0.0.1" "192.0.2.0/24" ];
       };
     };
 

@@ -107,6 +107,9 @@ type State struct {
 	}
 	// Agents are the settings of the MCP clients, which no document names.
 	Agents map[string]agents.Agent `json:"-"`
+	// allLDAP keeps every active LDAP provider during Prepare so adding one
+	// service never drops an earlier one from the shared LDAP outpost.
+	allLDAP []string `json:"-"`
 }
 
 type stateRoute struct {
@@ -292,6 +295,7 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 	if len(clients) != 0 {
 		rendered.WriteString(agentPolicyEntry)
 	}
+	var retireApps []string
 	for _, slug := range manifest.Applications {
 		if agent, found := clients[slug]; found {
 			if err := renderAgent(&rendered, slug, agent); err != nil {
@@ -315,7 +319,7 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 				return nil, Manifest{}, err
 			}
 			if slices.Contains(previous.Applications, slug) {
-				retireUnused(&rendered, app.signIn, signIn)
+				retireApps = append(retireApps, app.signIn)
 			}
 		} else {
 			fmt.Fprintf(&rendered, `  - model: authentik_core.application
@@ -340,6 +344,18 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
       negate: false
 `, slug, index, group)
 		}
+	}
+	activeLDAP := effective.allLDAP
+	if len(activeLDAP) == 0 {
+		activeLDAP = ldapProviders(effective.Derived.SignIns)
+	}
+	if len(activeLDAP) > 0 {
+		renderLDAPOutpost(&rendered, activeLDAP)
+	} else if slices.ContainsFunc(previous.Applications, func(slug string) bool { _, ok := routerule.SignInOwner(slug); return ok }) {
+		retireLDAPOutpost(&rendered)
+	}
+	for _, service := range retireApps {
+		retireUnused(&rendered, service, effective.Derived.SignIns[service])
 	}
 	for _, slug := range previous.Applications {
 		if slices.Contains(slugs, slug) {
@@ -391,9 +407,13 @@ func Prepare(effectivePath, blueprint, manifestPath, next, host, signInKey, secr
 	if err != nil {
 		return err
 	}
+	allLDAP := ldapProviders(effective.Derived.SignIns)
 	effective = newSignIns(effective, previous.Applications)
 	if len(effective.Derived.SignIns) == 0 {
 		return nil
+	}
+	if len(ldapProviders(effective.Derived.SignIns)) > 0 {
+		effective.allLDAP = allLDAP
 	}
 	raw, added, err := Render(effective, host, Manifest{})
 	if err != nil {

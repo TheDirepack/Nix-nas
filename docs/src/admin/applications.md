@@ -141,6 +141,20 @@ Authentik creates an account for each member of `application.<id>.access` and `n
 
 The accounts follow the application entry `sso-<id>` in Authentik, and its bindings: the access group and `nas_admin`. Do not edit the entry. A virtual machine and a session cannot use the block.
 
+### Let an application sign users in with LDAP
+
+An application that supports LDAP authentication without OpenID Connect can bind through Authentik's LDAP outpost:
+
+```yaml
+identity:
+  sso: ldap
+  environment:
+    ldapUrl: LDAP_URL
+    ldapBaseDn: LDAP_BASE_DN
+```
+
+The NAS creates the LDAP provider `ldap.<id>` with base DN `dc=<id>,dc=nas`, binds it only to `application.<id>.access` and `nas_admin`, and starts the local Authentik LDAP outpost on port 1018 (`127.0.0.1:1018` for host services, `192.0.2.1:1018` over the internal sign-in network for isolated containers). LDAP never listens on the LAN. Users bind directly as `cn=<username>,ou=users,dc=<id>,dc=nas` with their Authentik password (or `<password>;<TOTP>` when MFA is set). Every bind is checked live against Authentik, so disabling an account or removing a user from the group stops the next bind immediately. When no enabled application uses `sso: ldap`, the outpost stops and is removed from Authentik.
+
 ## Let an application create other applications
 
 Some applications start tools for their users, for example a workspace that needs its own Blender for each project. Such an application never gets access to Podman or to the settings of the NAS. You name what it may copy instead:

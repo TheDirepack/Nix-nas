@@ -1,7 +1,8 @@
 """Application of the VM tests for the sign-in of V2 applications.
 
-It takes the SCIM requests of Authentik and writes one JSON line for each to its
-log, never a secret. The container image is built in tests/nixos/vm-common.nix.
+It handles SCIM provisioning requests from Authentik and LDAP simple binds
+against the Authentik LDAP outpost, writing one JSON line per event to stderr,
+never a secret. The container image is built in tests/nixos/vm-common.nix.
 """
 
 from __future__ import annotations
@@ -10,11 +11,14 @@ import hmac
 import http.server
 import json
 import os
+import socket
 import sys
+import urllib.parse
 import uuid
 
 PORT = 8080
 SCIM_PREFIX = "/scim/v2"
+LDAP_PATH = "/ldap/login"
 SERVICE_CONFIG = {
     "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
     "patch": {"supported": False},
@@ -29,6 +33,53 @@ SERVICE_CONFIG = {
 
 def log(**event: object) -> None:
     print(json.dumps(event, sort_keys=True), file=sys.stderr, flush=True)
+
+
+def _ber_len(length: int) -> bytes:
+    if length < 0x80:
+        return bytes([length])
+    raw = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def _ber_tlv(tag: int, value: bytes) -> bytes:
+    return bytes([tag]) + _ber_len(len(value)) + value
+
+
+def _ber_read(data: bytes, offset: int) -> tuple[int, bytes, int]:
+    tag = data[offset]
+    length = data[offset + 1]
+    pos = offset + 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(data[pos : pos + count], "big")
+        pos += count
+    return tag, data[pos : pos + length], pos + length
+
+
+def ldap_simple_bind(ldap_url: str, dn: str, password: str) -> int:
+    parsed = urllib.parse.urlparse(ldap_url)
+    host = parsed.hostname or ""
+    port = parsed.port or 389
+    bind_op = _ber_tlv(
+        0x60,
+        _ber_tlv(0x02, b"\x03") + _ber_tlv(0x04, dn.encode()) + _ber_tlv(0x80, password.encode()),
+    )
+    message = _ber_tlv(0x30, _ber_tlv(0x02, b"\x01") + bind_op)
+    with socket.create_connection((host, port), timeout=10) as conn:
+        conn.sendall(message)
+        response = conn.recv(4096)
+    tag, seq, _ = _ber_read(response, 0)
+    if tag != 0x30:
+        return -1
+    _, _, pos = _ber_read(seq, 0)
+    op_tag, op_body, _ = _ber_read(seq, pos)
+    if op_tag != 0x61:
+        return -1
+    res_tag, res_body, _ = _ber_read(op_body, 0)
+    if res_tag != 0x0A or not res_body:
+        return -1
+    return int.from_bytes(res_body, "big")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -80,9 +131,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         log(event="unknown", method=self.command, path=self.path)
         self.reply(404, {"detail": "unknown"})
 
+    def ldap_login(self) -> None:
+        ldap_url = os.environ.get("LDAP_URL", "")
+        base_dn = os.environ.get("LDAP_BASE_DN", "")
+        if not ldap_url or not base_dn:
+            return self.reply(503, {"detail": "ldap not configured"})
+        payload = self.body()
+        username = payload.get("username", "")
+        password = payload.get("password", "")
+        if (
+            not isinstance(username, str)
+            or not isinstance(password, str)
+            or not username
+            or not password
+            or any(ch in username for ch in ',=+<>#;\\"\r\n\x00')
+        ):
+            return self.reply(400, {"detail": "invalid credentials payload"})
+        dn = f"cn={username},ou=users,{base_dn}"
+        try:
+            code = ldap_simple_bind(ldap_url, dn, password)
+        except OSError:
+            log(event="ldap", userName=username, resultCode=-1)
+            return self.reply(502, {"detail": "ldap unreachable"})
+        log(event="ldap", userName=username, resultCode=code)
+        if code == 0:
+            return self.reply(200, {"user": username, "resultCode": code})
+        if code == 50:
+            return self.reply(403, {"resultCode": code})
+        return self.reply(401, {"resultCode": code})
+
     def route(self) -> None:
         if self.path.startswith(SCIM_PREFIX + "/"):
             return self.scim()
+        if self.path == LDAP_PATH and self.command == "POST":
+            return self.ldap_login()
         self.reply(404, {"detail": "unknown"})
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = route

@@ -100,6 +100,7 @@ services:
     workload: {kind: daemon}
     runtime: {type: compose, source: "/var/lib/nas-control/apps/media/compose.yaml"}
     networkProfile: isolated-deny
+    identity: {sso: ldap, target: server, environment: {ldapUrl: LDAP_URL, ldapBaseDn: LDAP_BASE_DN}}
     storage: [{resource: photos, mountPath: /media, access: read, target: server}]
     credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key, target: server}]
     sandbox: {mode: strict, tmpfs: [{path: /tmp}]}

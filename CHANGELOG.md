@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - An application can take its accounts from Authentik through SCIM (`identity.provisioning: scim`). Authentik creates the accounts of the members of `application.<service>.access` and of `nas_admin` before their first sign-in, sends no group, and removes an account when its user leaves both groups. The application checks a token that the NAS derives for it alone. Authentik reaches it over `127.0.0.1:1017`, which no other local user and no other computer can open.
+- An application can authenticate users through Authentik's LDAP outpost (`identity.sso: ldap`). Each application gets its own provider (`ldap.<service>`, base DN `dc=<service>,dc=nas`) bound only to `application.<service>.access` and `nas_admin` with direct live bind and search. The outpost listens only on `127.0.0.1:1018` (and `192.0.2.1:1018` over the internal sign-in bridge for isolated containers), never on the LAN, and stops when no enabled application uses LDAP.
 
 ### Changed
 

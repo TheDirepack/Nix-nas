@@ -119,3 +119,55 @@ func TestScimRefusesWhatItCannotReach(t *testing.T) {
 		}
 	}
 }
+
+const ldapBlock = "identity: {sso: ldap, environment: {ldapUrl: LDAP_URL, ldapBaseDn: LDAP_BASE_DN}}"
+
+func TestLDAPDerivesAddressAndBaseDN(t *testing.T) {
+	effective, err := compileSignIn(t, signInUnit+ldapBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]
+	if signIn.SSO != "ldap" || signIn.Container || signIn.Isolated ||
+		!reflect.DeepEqual(signIn.LDAP, &appmodel.SignInLDAP{URL: "ldap://127.0.0.1:1018", BaseDN: "dc=demo,dc=nas"}) ||
+		signIn.Environment.LDAPURL != "LDAP_URL" || signIn.Environment.LDAPBaseDN != "LDAP_BASE_DN" {
+		t.Errorf("host ldap sign-in = %+v", signIn)
+	}
+
+	effective, err = compileSignIn(t, "runtime: {type: oci, image: example}\n    "+ldapBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn = effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]
+	if signIn.SSO != "ldap" || !signIn.Container || !signIn.Isolated ||
+		!reflect.DeepEqual(signIn.LDAP, &appmodel.SignInLDAP{URL: "ldap://192.0.2.1:1018", BaseDN: "dc=demo,dc=nas"}) {
+		t.Errorf("isolated ldap sign-in = %+v", signIn)
+	}
+
+	// LDAP can combine with SCIM on the same application.
+	both := "identity: {sso: ldap, provisioning: scim, scimRoute: web, scimPath: /scim/v2, environment: {ldapUrl: LDAP_URL, ldapBaseDn: LDAP_BASE_DN, scimToken: SCIM_TOKEN}}"
+	effective, err = compileSignIn(t, signInUnit+signInRoutes+both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signIn = effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]; signIn.SSO != "ldap" || signIn.LDAP == nil || signIn.Scim == nil {
+		t.Errorf("ldap+scim sign-in = %+v", signIn)
+	}
+}
+
+func TestLDAPRefusesUnreachableOrMisconfiguredApplications(t *testing.T) {
+	for name, test := range map[string]struct{ service, code string }{
+		"no network":       {"runtime: {type: oci, image: example}\n    network: {mode: none}\n    " + ldapBlock, "sign-in-network"},
+		"VLAN":             {"runtime: {type: oci, image: example}\n    network: {mode: isolated, vlanId: 30}\n    " + ldapBlock, "sign-in-network"},
+		"missing baseDn":   {signInUnit + "identity: {sso: ldap, environment: {ldapUrl: LDAP_URL}}", "sign-in-field"},
+		"oidc callback":    {signInUnit + signInRoutes + strings.Replace(ldapBlock, "sso: ldap", "sso: ldap, callbackPaths: [/demo/cb]", 1), "sign-in-field"},
+		"duplicate vars":   {signInUnit + strings.Replace(ldapBlock, "LDAP_BASE_DN", "LDAP_URL", 1), "sign-in-environment"},
+		"ldap without sso": {signInUnit + signInRoutes + strings.Replace(scimBlock, "scimToken: SCIM_TOKEN", "scimToken: SCIM_TOKEN, ldapUrl: LDAP_URL", 1), "sign-in-field"},
+		"virtual machine":  {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}\n    " + ldapBlock, "sign-in-runtime"},
+	} {
+		var refused *DocumentError
+		if _, err := compileSignIn(t, test.service); !errors.As(err, &refused) || refused.Code != test.code {
+			t.Errorf("%s: %v, want %s", name, err, test.code)
+		}
+	}
+}

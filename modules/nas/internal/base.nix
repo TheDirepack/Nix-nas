@@ -28,6 +28,9 @@ let
   signInDoor = 1016;
   # Caddy answers Authentik on this loopback port (appmodel.ScimDoor).
   scimDoor = 1017;
+  # The Authentik LDAP outpost answers host services on 127.0.0.1 and isolated
+  # containers on 192.0.2.1 (appmodel.LDAPDoor / firewallrule.LDAPDoor).
+  ldapDoor = 1018;
   # The loopback guard names the user of Authentik by number. Static users of
   # NixOS stop at 326, and the dynamic ones start at 400.
   authentikUid = 399;
@@ -187,7 +190,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses signInDoor scimDoor authentikUid optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor scimDoor ldapDoor authentikUid optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

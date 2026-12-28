@@ -39,8 +39,13 @@ in
         config.nas.identity.authentikOutpostPort < 1024
         && bindsLowPort services.authentik
         && bindsLowPort services.nas-authentik-proxy-outpost
-        && !(bindsLowPort services.authentik-worker);
-      message = "boundary: Authentik and its outpost need privileged ports, which local users cannot take over.";
+        && bindsLowPort services.nas-authentik-ldap-outpost
+        && !(bindsLowPort services.authentik-worker)
+        && services.nas-authentik-ldap-outpost.environment.AUTHENTIK_LISTEN__LDAP == "127.0.0.1:1018"
+        && services.nas-authentik-ldap-outpost.environment.AUTHENTIK_LISTEN__LDAPS == ""
+        && services.nas-authentik-ldap-outpost.serviceConfig.IPAddressAllow == "127.0.0.1"
+        && sockets.nas-authentik-ldap-signin.socketConfig.ListenStream == "192.0.2.1:1018";
+      message = "boundary: Authentik and its outposts need privileged local listeners, never LAN listeners.";
     }
     {
       assertion =

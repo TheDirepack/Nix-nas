@@ -1,6 +1,6 @@
 # ADR-0008: Applications declare their sign-in
 
-Status: accepted for #339 and #466. Steps 1 to 3 of the work below are implemented.
+Status: accepted for #339 and #466. Steps 1 to 4 of the work below are implemented.
 
 ## Context
 
@@ -23,7 +23,7 @@ A service may have a block `identity`. It names what the application supports; V
 1. `sso: oidc`, where the application creates an account at the first sign-in, and Vaultwarden as its first user.
 2. The way from an isolated container to Authentik: name, certificate and the one port it needs. Without it OIDC works only for applications that run on the host.
 3. `provisioning: scim` for applications that take accounts from Authentik. Done; see below.
-4. `ldap`, which needs one more outpost, and Syncthing's page as its first user.
+4. `ldap`, which needs one more outpost. Done; see below.
 5. `proxy-basic`. The existing identity routes already are `proxy-headers` and `gate`, so these two need no new block.
 
 ## SCIM
@@ -35,6 +35,15 @@ A service may have a block `identity`. It names what the application supports; V
 - **The token.** HMAC-SHA-256 of `application-sign-in-key` over `scim-token`, a zero byte and the name of the provider. The kind of secret is part of the input, so the token of an application is not its client secret. The application gets it in the file under `/run` that already carries the client secret, and Authentik gets it through the environment of the importer. A missing key stops the generation before anything is written.
 - **The way to the application.** Authentik is a program on the host and the application can be in an isolated container, whose published port only Caddy may open. Caddy therefore answers on `127.0.0.1:1017` and sends `/<service>/...` to the SCIM path at the target of the named route. No other site and no other address is involved: the application needs no public route for SCIM, and the LAN cannot reach it. The nftables table `nas-loopback-guard` lets only `root` and the user of Authentik connect. That user has a fixed number (399), because the table names users by number. The application checks the token itself.
 - **Fail closed.** A provider is removed with its application. A missing key, a missing route or an unknown mode stops the generation. A token that the application does not check makes SCIM useless, never a way in: the door gives no access to anything but the SCIM path.
+
+## LDAP
+
+`sso: ldap` lets an application authenticate users by LDAP simple bind against Authentik's own LDAP outpost (`pkgs.authentik-outposts.ldap`). The document names the two environment variables that receive the outpost URL and the derived base DN (`ldapUrl`, `ldapBaseDn`).
+
+- **Per-application directory and bindings.** Each application gets its own provider `ldap.<service>` with unique base DN `dc=<service>,dc=nas` attached to `sso-<service>` (bound only to `application.<service>.access` and `nas_admin`), with `bind_mode: direct` and `search_mode: direct` so disabled accounts and group removals take effect on the very next bind.
+- **Shared outpost and derived token.** One V2-managed outpost `nas-ldap` serves all enabled LDAP providers. Its API token (`nas-outpost-ldap`) is derived by HMAC-SHA-256 of `application-sign-in-key` over `outpost-token`, a zero byte and `nas-ldap`, written to a root-only file under `/run/nas-secret-runtime/live/sign-in/outpost-ldap.env`, and injected into the blueprint via `!Env`. When no enabled application uses `sso: ldap`, the outpost unit stops and the blueprint retires the token and outpost.
+- **Network confinement.** `nas-authentik-ldap-outpost.service` listens only on `127.0.0.1:1018` (`IPAddressAllow=127.0.0.1`, `AUTHENTIK_LISTEN__LDAPS=""`, `AUTHENTIK_LISTEN__METRICS=""`). Isolated containers reach it on `192.0.2.1:1018` over the shared sign-in bridge via `nas-authentik-ldap-signin.socket` (`systemd-socket-proxyd`, `FreeBind=true`), permitted by `firewalld` (`firewallrule.AdmitSignIn`, `GOBRA-FW-09`). LDAP never listens on the LAN. Both units carry `PartOf=nas-protected-services.target`.
+- **Why Syncthing does not use `sso: ldap`.** Syncthing's `application.syncthing.access` capability is granted to every user who syncs a personal folder, whereas the Syncthing web UI (`/syncthing/`) is a single-tenant administrator console restricted to `application.syncthing.admin` and `nas_admin`. Binding Syncthing's UI to `sso: ldap` (`application.syncthing.access`) would expose every user's synced folders to all sync users, replace single sign-on with a second password prompt without passkeys, and require XML configuration instead of environment variables. Syncthing therefore stays behind Caddy `auth.mode: identity` (`capability: admin`). Jellyfin lives in the external `Nix-nas-presets` repository rather than being bundled here; `tests/vm/sign-in-app.py` exercises `sso: ldap` end-to-end in the VM suite.
 
 ## Consequences
 
