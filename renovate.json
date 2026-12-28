@@ -10,8 +10,16 @@
   "enabledManagers": [
     "nix",
     "custom.regex",
-    "github-actions"
+    "github-actions",
+    "gomod",
+    "npm"
   ],
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true
+  },
   "packageRules": [
     {
       "description": "Keep OCI deployments immutable and review image changes as PRs",

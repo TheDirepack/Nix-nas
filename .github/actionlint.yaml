@@ -1,0 +1,5 @@
+# GitHub offers this runner, but actionlint 1.7 does not know it yet. Remove the
+# file when it does.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
