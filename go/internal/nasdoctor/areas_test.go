@@ -27,7 +27,7 @@ func runningAppliance() *host {
 			"nas-managed-services-reconcile.service": "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
 			identitySync:                             "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
 		},
-		requires: "nas-zfs-mount-guard.service postgresql.service authentik.service caddy.service",
+		requires: "nas-storage-mount-guard.service postgresql.service authentik.service caddy.service",
 		wants:    "network-online.target grafana.service nas-doctor.timer nas-managed-services-reconcile.service",
 		applications: `{"services":[{"id":"files","label":"Files","problems":[],"milestones":{"converged":"yes"}}],
 			"authentikProjection":{"outcome":"converged"}}`,
@@ -90,8 +90,8 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 		}, map[string]string{"services": "unknown", "identity": "unknown"}, `files: The credential "token" is locked; unlock the NAS`},
 		// The target is active, because systemd counts the skip as a success.
 		{"essential unit skipped", func(_ *testing.T, _ *Doctor, h *host) {
-			h.units["nas-zfs-mount-guard.service"] = skipped
-		}, map[string]string{"storage": "failed"}, "nas-zfs-mount-guard.service was skipped"},
+			h.units["nas-storage-mount-guard.service"] = skipped
+		}, map[string]string{"storage": "failed"}, "nas-storage-mount-guard.service was skipped"},
 		{"sign-in down", func(_ *testing.T, _ *Doctor, h *host) {
 			h.units["nas-authentik-proxy-outpost.service"] = "ActiveState=failed Result=start-limit-hit"
 		}, map[string]string{"access": "failed"}, "used up its start attempts"},

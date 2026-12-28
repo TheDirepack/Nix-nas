@@ -11,7 +11,7 @@
       storagePath = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Directory for VM disk images. Empty defaults to nas.zfsRoot/virtual-machines.";
+        description = "Directory for VM disk images. Empty defaults to nas.storageRoot/virtual-machines.";
       };
       runAsRoot = lib.mkOption {
         type = lib.types.bool;

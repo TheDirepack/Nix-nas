@@ -14,7 +14,7 @@ The page **Changes** of the NAS in Cockpit lists the changes of the NAS, the new
 | The NAS itself | an automatic update, the setup, a state restore, each saved version of the applications | the unit |
 | Authentik | new, changed and deleted users, groups and settings; new passwords; secrets that somebody looked at | the Authentik user |
 
-A saved version of the applications is a commit in the Git repository `<zfsRoot>/nas-control/config-history.git`. The list shows its number, so you can look up what the version changed.
+A saved version of the applications is a commit in the Git repository `<storageRoot>/nas-control/config-history.git`. The list shows its number, so you can look up what the version changed.
 
 Not in the list are:
 

@@ -36,7 +36,7 @@ func TestUnknownActionFailsBeforeAnySubprocessBeyondStatus(t *testing.T) {
 
 func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 	env := newTestEnv(t)
-	env.managed(jobRow("snapshot", "nas-zfs-manual-snapshot.service"))
+	env.managed(jobRow("snapshot", "nas-storage-manual-snapshot.service"))
 	env.host.on([]string{"systemctl", "start"}, ok("started"), nil)
 	if jobs := env.app.managedServicesStatus().Jobs(); len(jobs) != 1 || jobs[0].ID.String() != "snapshot" {
 		t.Fatalf("jobs %v", jobs)
@@ -46,7 +46,7 @@ func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 		t.Fatalf("%v %v", result, err)
 	}
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "--no-block", "nas-zfs-manual-snapshot.service"}) {
+	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "--no-block", "nas-storage-manual-snapshot.service"}) {
 		t.Fatalf("start %v", starts)
 	}
 	commands := result.Commands[0]

@@ -90,7 +90,7 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 	plan := canonicalPlan{
 		SchemaVersion: setupconfig.SchemaVersion,
 		Storage: canonicalStorage{
-			Backend: s.Cfg.StorageBackend, Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, Algorithm: s.Cfg.Algorithm,
+			Backend: s.Cfg.StorageBackend, Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, Root: s.Cfg.StorageRoot, Algorithm: s.Cfg.Algorithm,
 			CreatePool: config.Storage.CreatePool, Devices: devices,
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
@@ -192,11 +192,11 @@ func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storag
 	case storageplanrule.NotDestructive:
 		return setuprule.ApprovedDevices{}, setupErrorf(storageNotDestructive)
 	case storageplanrule.AlreadyStarted:
-		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
+		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.StoragePool)
 	case storageplanrule.Repeated:
 		return setuprule.ApprovedDevices{}, setupErrorf("The storage plan names the same disk twice")
 	case storageplanrule.NoPool:
-		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool)
+		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.StoragePool)
 	case storageplanrule.Empty, storageplanrule.Changed:
 	}
 	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh the page and review the plan again")

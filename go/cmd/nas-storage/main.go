@@ -1,4 +1,5 @@
-// Command nas-zfs implements the managed ZFS lifecycle entry points.
+// Command nas-storage implements the lifecycle of the managed volume: lock,
+// unlock, creation and the export of the recovery key. ZFS is the only backend.
 package main
 
 import (
@@ -24,7 +25,7 @@ import (
 )
 
 type settings struct {
-	Pool, Dataset, Mountpoint, Algorithm, KeyFile, FingerprintProperty  string
+	Pool, Volume, Mountpoint, Cipher, KeyFile, FingerprintProperty      string
 	ZFS, Zpool, MountpointTool, Mktemp, Install, Remove, ID, NasSecrets cmdexec.Program
 }
 
@@ -80,16 +81,16 @@ func validProperty(s string) (res bool) {
 
 // validate refuses any setting that a command could read differently.
 //
-// @ ensures err == nil ==> len(s.Pool) > 0 && len(s.Dataset) <= 255 && len(s.Pool)+1 < len(s.Dataset)
-// @ ensures err == nil ==> s.Dataset[:len(s.Pool)] == s.Pool && s.Dataset[len(s.Pool)] == '/'
-// @ ensures err == nil ==> forall i int :: { s.Dataset[i] } len(s.Pool) <= i && i < len(s.Dataset) && s.Dataset[i] == '/' ==> syspath.ComponentSpec(s.Dataset, i+1)
+// @ ensures err == nil ==> len(s.Pool) > 0 && len(s.Volume) <= 255 && len(s.Pool)+1 < len(s.Volume)
+// @ ensures err == nil ==> s.Volume[:len(s.Pool)] == s.Pool && s.Volume[len(s.Pool)] == '/'
+// @ ensures err == nil ==> forall i int :: { s.Volume[i] } len(s.Pool) <= i && i < len(s.Volume) && s.Volume[i] == '/' ==> syspath.ComponentSpec(s.Volume, i+1)
 // @ ensures err == nil ==> syspath.CleanSpec(s.Mountpoint) && syspath.CleanSpec(s.KeyFile)
 // @ ensures err == nil ==> 0 < len(s.FingerprintProperty) && s.FingerprintProperty[0] != '-'
-// @ ensures err == nil ==> s.Algorithm == "aes-128-gcm" || s.Algorithm == "aes-192-gcm" || s.Algorithm == "aes-256-gcm"
+// @ ensures err == nil ==> s.Cipher == "aes-128-gcm" || s.Cipher == "aes-192-gcm" || s.Cipher == "aes-256-gcm"
 // @ decreases
 func (s settings) validate() (err error) {
 	// @ openDupPkgInv
-	if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {
+	if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Volume, s.Pool) {
 		return errors.New("managed dataset must be a child of a valid ZFS pool")
 	}
 	if !validPath(s.Mountpoint) || !validPath(s.KeyFile) {
@@ -98,7 +99,7 @@ func (s settings) validate() (err error) {
 	if !validProperty(s.FingerprintProperty) {
 		return errors.New("invalid ZFS key fingerprint property")
 	}
-	if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Algorithm) {
+	if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Cipher) {
 		return errors.New("invalid ZFS encryption algorithm")
 	}
 	return nil
@@ -141,7 +142,7 @@ func (a *app) runRoot(ctx context.Context, command cmdexec.Privileged) (res cmde
 	return a.runner.RunRoot(ctx, command)
 }
 
-const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-mount-existing|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
+const usage = "Usage: nas-storage {lock|unlock|mount-existing|create-volume|export-recovery-key /absolute/output-file}"
 
 type exitError int
 
@@ -184,7 +185,7 @@ func processArgs() (res []string) {
 
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
-		fmt.Fprintln(os.Stderr, "nas-zfs: unable to disable process dumps:", err)
+		fmt.Fprintln(os.Stderr, "nas-storage: unable to disable process dumps:", err)
 		os.Exit(1)
 	}
 	syscall.Umask(0o077)
@@ -212,14 +213,14 @@ func run(args []string) int {
 		return 0
 	}
 	switch name {
-	case "nas-zfs-lock", "nas-zfs-unlock", "nas-zfs-mount-existing", "nas-zfs-create-encrypted-dataset", "nas-zfs-export-recovery-key":
+	case "lock", "unlock", "mount-existing", "create-volume", "export-recovery-key":
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
-	if name == "nas-zfs-export-recovery-key" {
+	if name == "export-recovery-key" {
 		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "Usage: nas-zfs-export-recovery-key /absolute/output-file")
+			fmt.Fprintln(os.Stderr, "Usage: nas-storage export-recovery-key /absolute/output-file")
 			return 2
 		}
 		if !filepath.IsAbs(args[0]) {
@@ -231,21 +232,21 @@ func run(args []string) int {
 			return 2
 		}
 	} else if len(args) != 0 {
-		fmt.Fprintln(os.Stderr, "Usage:", name)
+		fmt.Fprintln(os.Stderr, "Usage: nas-storage", name)
 		return 2
 	}
 	err := execute(name, args)
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+	fmt.Fprintf(os.Stderr, "nas-storage %s: %v\n", name, err)
 	if status, ok := asExit(err); ok {
 		return int(status)
 	}
 	return 1
 }
 
-// @ requires name == "nas-zfs-export-recovery-key" ==> len(args) == 1
+// @ requires name == "export-recovery-key" ==> len(args) == 1
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 // @ requires acc(hardening.DumpsDisabled(), _)
 func execute(name string, args []string) error {
@@ -259,7 +260,7 @@ func execute(name string, args []string) error {
 	ctx, cancel, signals := watchSignals()
 	defer releaseSignals(cancel, signals)
 	runner := cmdexec.NewOS()
-	if name == "nas-zfs-unlock" || name == "nas-zfs-mount-existing" {
+	if name == "unlock" || name == "mount-existing" {
 		// The oneshot runs as root. Direct invocations retain the caller's privileges.
 		runner = &cmdexec.OS{}
 		// @ fold runner.Mem()
@@ -267,15 +268,15 @@ func execute(name string, args []string) error {
 	a := &app{settings: s, runner: runner}
 	// @ fold acc(a.RunnerMem(), _)
 	switch name {
-	case "nas-zfs-lock":
+	case "lock":
 		err = a.lock(ctx)
-	case "nas-zfs-unlock":
+	case "unlock":
 		err = a.unlock(ctx)
-	case "nas-zfs-mount-existing":
+	case "mount-existing":
 		err = a.mountExisting(ctx)
-	case "nas-zfs-create-encrypted-dataset":
+	case "create-volume":
 		err = a.create(ctx)
-	case "nas-zfs-export-recovery-key":
+	case "export-recovery-key":
 		err = a.export(ctx, args[0])
 	default:
 		return exitError(2)
@@ -286,22 +287,22 @@ func execute(name string, args []string) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	if err == nil && name == "nas-zfs-create-encrypted-dataset" {
-		fmt.Printf("Created %s as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services.\n", s.Dataset)
+	if err == nil && name == "create-volume" {
+		fmt.Printf("Created %s as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services.\n", s.Volume)
 	}
 	return err
 }
 
-// loadSettings decodes NAS_ZFS_CONFIG. The json stub cannot describe the
+// loadSettings decodes NAS_STORAGE_CONFIG. The json stub cannot describe the
 // decoded fields, so the contract grants no knowledge of them.
 //
 // @ trusted
 // @ decreases _
 func loadSettings() (s settings, err error) {
-	decoder := json.NewDecoder(strings.NewReader(os.Getenv("NAS_ZFS_CONFIG")))
+	decoder := json.NewDecoder(strings.NewReader(os.Getenv("NAS_STORAGE_CONFIG")))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return settings{}, fmt.Errorf("invalid managed ZFS configuration: %w", err)
+		return settings{}, fmt.Errorf("invalid storage configuration: %w", err)
 	}
 	return s, nil
 }
@@ -367,7 +368,7 @@ func (a *app) readKey(ctx context.Context) (res secret.HexKey, err error) {
 	// @ unfold acc(a.RunnerMem(), _)
 	reader := newReader(settings, a.runner, stdin)
 	// @ fold reader.StdinMem()
-	return reader.ReadZFSKey(ctx, source)
+	return reader.ReadStorageKey(ctx, source)
 }
 
 // newReader reads the managed key for this process's own identity.

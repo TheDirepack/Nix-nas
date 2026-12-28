@@ -11,11 +11,11 @@ let
   sound = {
     services = {
       nas-zfs-unlock = needs [ "zfs.target" ];
-      nas-zfs-mount-guard = needs [ "nas-zfs-unlock.service" ] // { partOf = [ "nas-protected-services.target" ]; };
-      nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" ];
+      nas-storage-mount-guard = needs [ "nas-storage-unlock.service" ] // { partOf = [ "nas-protected-services.target" ]; };
+      nas-copyparty-share-root = needs [ "nas-storage-mount-guard.service" ];
       copyparty = needs [ "nas-copyparty-share-root.service" ];
-      nas-managed-services-seed = needs [ "nas-zfs-mount-guard.service" ];
-      nas-containers-storage-check = needs [ "nas-zfs-mount-guard.service" ];
+      nas-managed-services-seed = needs [ "nas-storage-mount-guard.service" ];
+      nas-containers-storage-check = needs [ "nas-storage-mount-guard.service" ];
       firewalld = unit;
       nas-managed-services-reconcile = needs [
         "nas-managed-services-seed.service" "nas-containers-storage-check.service" "firewalld.service"
@@ -43,14 +43,14 @@ let
     targets = {
       zfs = unit;
       nas-protected-services = unit // {
-        requires = [ "nas-zfs-mount-guard.service" "authentik.service" "caddy.service" ];
+        requires = [ "nas-storage-mount-guard.service" "authentik.service" "caddy.service" ];
       };
     };
   };
   problems = change: import ./unit-graph.nix {
     inherit lib;
     config = {
-      nas = { zfsRoot = "/tank"; firstStart.enable = false; };
+      nas = { storageRoot = "/tank"; firstStart.enable = false; };
       systemd = lib.recursiveUpdate sound change;
     };
   };
@@ -64,9 +64,9 @@ let
       services.grafana.requiredBy = [ "nas-protected-services.target" ];
     };
     indirectDependency = finds "copyparty.service must not depend on authentik.service" {
-      services.nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" "authentik.service" ];
+      services.nas-copyparty-share-root = needs [ "nas-storage-mount-guard.service" "authentik.service" ];
     };
-    lostRequirement = finds "copyparty.service no longer requires nas-zfs-mount-guard.service" {
+    lostRequirement = finds "copyparty.service no longer requires nas-storage-mount-guard.service" {
       services.nas-copyparty-share-root.requires = [ ];
     };
     unorderedRequirement = finds "caddy.service requires nas-caddy-select.service but may start before it" {

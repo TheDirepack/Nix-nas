@@ -311,8 +311,8 @@ func userFilesRow(policy *Policy) Row {
 	const id, label = "user-files", "User files"
 	jobs, _ := readJobs(policy)
 	for _, job := range jobs {
-		if job.reads(policy.ZFSRoot.String()) {
-			return Row{id, label, "ok", "Own job", "The job " + job.Name + " stores directories of " + policy.ZFSRoot.String() +
+		if job.reads(policy.StorageRoot.String()) {
+			return Row{id, label, "ok", "Own job", "The job " + job.Name + " stores directories of " + policy.StorageRoot.String() +
 				". Compare its list with your shares."}
 		}
 	}

@@ -151,7 +151,7 @@ func WriteNewPrivateFile(root *os.Root, name string, h Holder) error {
 }
 
 // DiscloseToStdout prints a secret for the commands whose documented
-// contract is to print one (show-zfs-key, show-ntfy-password,
+// contract is to print one (show-storage-key, show-ntfy-password,
 // show-authentik-bootstrap). It accepts no writer so it cannot be pointed at
 // a log, buffer or file.
 //
@@ -258,15 +258,15 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 	return nil
 }
 
-// ReadStagedZFSKey checks and reads the same staged file descriptor.
+// ReadStagedKey checks and reads the same staged file descriptor.
 //
 // @ ensures err == nil ==> res.Inner().Mem() && len(res.Inner().View()) == 64
 // @ ensures err == nil ==> forall i int :: { res.Inner().View()[i] } 0 <= i && i < 64 ==> hexSpec(res.Inner().View()[i])
 // @ decreases
-func ReadStagedZFSKey(path string) (res HexKey, err error) {
+func ReadStagedKey(path string) (res HexKey, err error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return HexKey{}, fmt.Errorf("open staged ZFS key: %w", err)
+		return HexKey{}, fmt.Errorf("open staged storage key: %w", err)
 	}
 	// @ assert unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC
 	file := os.NewFile(uintptr(fd), path) // #nosec G115 -- open succeeded
@@ -276,26 +276,26 @@ func ReadStagedZFSKey(path string) (res HexKey, err error) {
 		return HexKey{}, err
 	}
 	if st.Mode != unix.S_IFREG|0o400 || st.Uid != 0 || st.Gid != 0 {
-		return HexKey{}, errors.New("ZFS key must be a regular file with mode 0400 and owned by root:root")
+		return HexKey{}, errors.New("storage key must be a regular file with mode 0400 and owned by root:root")
 	}
 	// @ assert st.Mode == unix.S_IFREG|0o400 && st.Uid == 0 && st.Gid == 0
-	return ReadHexZFSKey(file)
+	return ReadHexKey(file)
 }
 
-// ReadHexZFSKey accepts exactly the 64 bytes of a ZFS hex key.
+// ReadHexKey accepts exactly the 64 bytes of a hex key.
 //
 // @ ensures err == nil ==> res.Inner().Mem() && len(res.Inner().View()) == 64
 // @ ensures err == nil ==> forall i int :: { res.Inner().View()[i] } 0 <= i && i < 64 ==> hexSpec(res.Inner().View()[i])
 // @ decreases
-func ReadHexZFSKey(reader io.Reader) (res HexKey, err error) {
+func ReadHexKey(reader io.Reader) (res HexKey, err error) {
 	var buf /*@@@*/ [65]byte
 	n, err := io.ReadFull(reader, buf[:])
 	defer zero(buf[:])
 	if n != 64 || !errors.Is(err, io.ErrUnexpectedEOF) {
-		return HexKey{}, errors.New("invalid ZFS key length")
+		return HexKey{}, errors.New("invalid storage key length")
 	}
 	value := FromBytes(buf[:n])
-	key, err := NewHexKey(value, 64, "ZFS key")
+	key, err := NewHexKey(value, 64, "storage key")
 	if err != nil {
 		value.Destroy()
 	}
@@ -312,7 +312,7 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) (r
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 		return errors.New("recovery-key destination must be a filename")
 	}
-	staging := ".nas-zfs-key-" + rand.Text()
+	staging := ".nas-storage-key-" + rand.Text()
 	if err := root.Mkdir(staging, 0o700); err != nil {
 		return err
 	}

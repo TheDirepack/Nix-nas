@@ -1,7 +1,7 @@
 // Package storage asks the backend of the managed pool what setup, health, the
 // update and the backup need to know. It is the only place where they meet the
 // commands of ZFS. What a backend can do, and which disks it accepts, is decided
-// in storageplanrule. The commands nas-setup-storage and nas-zfs change storage.
+// in storageplanrule. The commands nas-setup-storage and nas-storage change storage.
 package storage
 
 import (

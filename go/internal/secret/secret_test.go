@@ -492,7 +492,7 @@ func TestPrivateCleanupReportsRemovalFailureAlongsidePrimaryError(t *testing.T) 
 	}
 }
 
-func TestReadStagedZFSKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
+func TestReadStagedKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "key")
 	if err := os.WriteFile(path, []byte(strings.Repeat("ab", 32)), 0o600); err != nil {
@@ -502,10 +502,10 @@ func TestReadStagedZFSKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadStagedZFSKey(link); !errors.Is(err, unix.ELOOP) {
+	if _, err := ReadStagedKey(link); !errors.Is(err, unix.ELOOP) {
 		t.Fatalf("open symlink: %v", err)
 	}
-	if _, err := ReadStagedZFSKey(path); err == nil || !strings.Contains(err.Error(), "mode 0400") {
+	if _, err := ReadStagedKey(path); err == nil || !strings.Contains(err.Error(), "mode 0400") {
 		t.Fatalf("open key with unsafe permissions: %v", err)
 	}
 }
@@ -517,7 +517,7 @@ func TestPublishRecoveryKeyReplacesFileAndPreservesFailedDestination(t *testing.
 	}
 	defer root.Close()
 	value := strings.Repeat("A0", 32)
-	key, err := ReadHexZFSKey(strings.NewReader(value))
+	key, err := ReadHexKey(strings.NewReader(value))
 	if err != nil {
 		t.Fatal(err)
 	}

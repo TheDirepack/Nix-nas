@@ -48,8 +48,8 @@ type Policy struct {
 	RestoreVerification bool
 	// ReplicationTarget is empty when ZFS replication is disabled.
 	ReplicationTarget string
-	ZFSPool           string
-	ZFSRoot           syspath.Abs
+	StoragePool       string
+	StorageRoot       syspath.Abs
 	RecordDirectory   syspath.Abs
 	// HangarConfiguration holds jobs and repos, HangarState the records.
 	HangarConfiguration syspath.Abs
@@ -67,7 +67,7 @@ type policyFile struct {
 	Enabled             *bool   `json:"enabled"`
 	ReplicationTarget   *string `json:"replicationTarget"`
 	RestoreVerification *bool   `json:"restoreVerification"`
-	ZFSRoot             *string `json:"zfsRoot"`
+	StorageRoot         *string `json:"storageRoot"`
 	HangarConfiguration *string `json:"hangarConfiguration"`
 	HangarState         *string `json:"hangarState"`
 	RcloneConfiguration *string `json:"rcloneConfiguration"`
@@ -130,9 +130,9 @@ func LoadPolicy(path string) (*Policy, error) {
 		*field.target = *field.value
 	}
 	// Setup chooses the pool, so the policy of the build does not know it.
-	policy.ZFSPool = os.Getenv("NAS_ZFS_POOL")
-	if !setuprule.ValidPool(policy.ZFSPool) {
-		return nil, fail("NAS_ZFS_POOL must name the pool of the NAS")
+	policy.StoragePool = os.Getenv("NAS_STORAGE_POOL")
+	if !setuprule.ValidPool(policy.StoragePool) {
+		return nil, fail("NAS_STORAGE_POOL must name the pool of the NAS")
 	}
 	if file.ReplicationTarget == nil {
 		return nil, fail("Backup policy field replicationTarget must be a string")
@@ -142,7 +142,7 @@ func LoadPolicy(path string) (*Policy, error) {
 		value  *string
 		target *syspath.Abs
 	}{
-		"zfsRoot":             {file.ZFSRoot, &policy.ZFSRoot},
+		"storageRoot":         {file.StorageRoot, &policy.StorageRoot},
 		"hangarConfiguration": {file.HangarConfiguration, &policy.HangarConfiguration},
 		"hangarState":         {file.HangarState, &policy.HangarState},
 		"rcloneConfiguration": {file.RcloneConfiguration, &policy.RcloneConfiguration},

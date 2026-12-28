@@ -35,7 +35,7 @@ let
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
-      "cmd/nas-zfs"
+      "cmd/nas-storage"
     ];
     meta.mainProgram = "nas-secrets";
   };
@@ -91,9 +91,9 @@ let
     text = ''
       export NAS_PRESET_CATALOGUE=${lib.escapeShellArg (if cfg.presets.catalogue == null then "" else cfg.presets.catalogue)}
       export NAS_PRESET_APPS=/var/lib/nas-control/apps
-      export NAS_PRESET_ROOT=${lib.escapeShellArg cfg.zfsRoot}
+      export NAS_PRESET_ROOT=${lib.escapeShellArg cfg.storageRoot}
       ${storageChoice}
-      export NAS_PRESET_DATASET="$NAS_ZFS_DATASET"
+      export NAS_PRESET_DATASET="$NAS_STORAGE_VOLUME"
       export NAS_PRESET_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
       exec ${nasPresetProgram}/bin/nas-preset "$@"
     '';

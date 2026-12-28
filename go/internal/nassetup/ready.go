@@ -83,6 +83,6 @@ func (s *Setup) accountPlanReady(plan *accountPlan) bool {
 }
 
 func (s *Setup) verificationReady() bool {
-	check, err := s.runRootNoninteractive([]string{"nas-zfs-mount-check"}, RunOpts{NoCheck: true})
+	check, err := s.runRootNoninteractive([]string{"nas-storage", "mount-check"}, RunOpts{NoCheck: true})
 	return err == nil && check.ReturnCode == 0 && s.identityCommandReady([]string{"nas-identity-sync", "status"})
 }

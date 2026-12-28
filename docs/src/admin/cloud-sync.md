@@ -60,7 +60,7 @@ secret_access_key = EXAMPLE
 ```nix
 nas.cloudSync.tasks.scans = {
   direction = "push";
-  folder = "office/scans";       # below <zfsRoot>/shares
+  folder = "office/scans";       # below <storageRoot>/shares
   remote = "bucket:my-nas/scans";
   onCalendar = "hourly";
 };

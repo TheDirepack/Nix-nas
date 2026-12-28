@@ -131,7 +131,7 @@ func (b BcryptHash) appendTo(dst []byte) (res []byte) { return b.s.appendRaw(dst
 // @ pure
 func (b BcryptHash) secret() (res Secret) { return b.s }
 
-// Fingerprint matches sha256sum on the hex-encoded ZFS key file.
+// Fingerprint matches sha256sum on the hex-encoded storage key file.
 //
 // @ requires acc(k.Inner().Mem(), 1/16)
 // @ ensures acc(k.Inner().Mem(), 1/16)

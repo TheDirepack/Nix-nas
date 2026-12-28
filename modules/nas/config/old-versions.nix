@@ -21,11 +21,11 @@ in
     onFailure = failureAlert;
     wantedBy = [ "nas-protected-services.target" ];
     partOf = [ "nas-protected-services.target" ];
-    requires = [ "nas-zfs-mount-guard.service" ];
-    after = [ "nas-zfs-mount-guard.service" "copyparty.service" ];
+    requires = [ "nas-storage-mount-guard.service" ];
+    after = [ "nas-storage-mount-guard.service" "copyparty.service" ];
     unitConfig = {
       AssertPathExists = "${secretRoot}/ready";
-      AssertPathIsMountPoint = cfg.zfsRoot;
+      AssertPathIsMountPoint = cfg.storageRoot;
     };
     path = [ config.boot.zfs.package ];
     serviceConfig = {

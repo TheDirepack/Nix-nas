@@ -25,11 +25,7 @@ let
     nasUpdate
     nasUpsInitPassword
     nasV2
-    nasZfsCreateEncryptedDataset
-    nasZfsExportRecoveryKey
-    nasZfsLock
-    nasZfsMountCheck
-    nasZfsUnlock
+    nasStorage
     syncthingGuiPort
     authentikOutpostPort
     authentikPort
@@ -176,7 +172,7 @@ in
     };
 
     # Seed mutable upstream configuration only when absent.
-    # Per-type ZFS app data (copyparty) lives under cfg.zfsRoot; main partition
+    # Per-type ZFS app data (copyparty) lives under cfg.storageRoot; main partition
     # retains only Caddy, PAM/Cockpit, and ZFS unencrypt.
     systemd.tmpfiles.rules = [
       "d ${copypartyDataDir}/root 0750 copyparty copyparty -"
@@ -215,11 +211,7 @@ in
       nasCockpitApi
       nasRebuild
       nasUpdate
-      nasZfsMountCheck
-      nasZfsUnlock
-      nasZfsLock
-      nasZfsCreateEncryptedDataset
-      nasZfsExportRecoveryKey
+      nasStorage
       nasUpsInitPassword
       zfs
       sanoid

@@ -2,7 +2,7 @@
 
 {
   options.nas = {
-    zfsRoot = lib.mkOption {
+    storageRoot = lib.mkOption {
       type = lib.types.strMatching "^/[^[:space:]]*$";
       default = "/tank";
       description = "Where the pool of the NAS is mounted. Setup chooses the pool itself.";
@@ -17,7 +17,7 @@
       example = lib.literalExpression ''{ media.dataset = "tank/media"; }'';
       description = ''
         Datasets of the pool of the NAS that another system made, by the name of the
-        folder that shows them in <nas.zfsRoot>/shares. The NAS mounts them and
+        folder that shows them in <nas.storageRoot>/shares. The NAS mounts them and
         the datasets below them there and changes neither their data nor their
         properties. It mounts no other dataset. One whose key is not loaded stays
         away until you run `zfs load-key` and restart nas-existing-datasets.service.

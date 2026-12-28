@@ -67,7 +67,7 @@ class RebuildFailureDiagnosticsTests(unittest.TestCase):
             self.assertIn(evidence, result.stderr)
         self.assertIn("zfs get -Hrpt snapshot creation", calls)
         self.assertIn("cat /var/cache/sanoid/snapshots.txt", calls)
-        self.assertTrue(any("nas-zfs-snapshot-health.service" in call for call in calls))
+        self.assertTrue(any("nas-storage-snapshot-health.service" in call for call in calls))
 
     def test_diagnostic_failures_do_not_replace_failed_rebuild_status(self):
         result, calls = self.rebuild(124, diagnostic_status=23)

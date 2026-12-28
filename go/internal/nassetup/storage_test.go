@@ -257,7 +257,7 @@ func TestStorageRuntimeUnlocksOnlyWhenEncryptionWasSelected(t *testing.T) {
 		var storage, root []string
 		for _, line := range runner.lines() {
 			switch {
-			case strings.Contains(line, "systemd-run") && strings.HasSuffix(line, "-- nas-zfs-mount-check"):
+			case strings.Contains(line, "systemd-run") && strings.HasSuffix(line, "-- nas-storage mount-check"):
 				storage = append(storage, "mount-check")
 			case strings.Contains(line, "systemd-run") && strings.HasSuffix(line, "-- systemd-tmpfiles --create --graceful"):
 				storage = append(storage, "tmpfiles")
@@ -270,7 +270,7 @@ func TestStorageRuntimeUnlocksOnlyWhenEncryptionWasSelected(t *testing.T) {
 		}
 		want := []string{"systemctl restart nas-managed-services-seed.service"}
 		if selected {
-			want = []string{"systemctl start nas-zfs-unlock.service", "systemctl restart nas-managed-services-seed.service"}
+			want = []string{"systemctl start nas-storage-unlock.service", "systemctl restart nas-managed-services-seed.service"}
 		}
 		if strings.Join(root, ";") != strings.Join(want, ";") {
 			t.Fatalf("root commands %v want %v", root, want)
@@ -303,7 +303,7 @@ func TestStorageReadinessFailsClosed(t *testing.T) {
 		}
 		if tc.pool && tc.dataset {
 			last := runner.calls[len(runner.calls)-1]
-			if !strings.HasSuffix(last.line(), "nas-zfs-mount-check") || last.opts.Timeout != s.Cfg.CommandTimeout || !last.opts.NoCheck {
+			if !strings.HasSuffix(last.line(), "nas-storage mount-check") || last.opts.Timeout != s.Cfg.CommandTimeout || !last.opts.NoCheck {
 				t.Fatalf("mount check must be bounded: %+v", last)
 			}
 		}

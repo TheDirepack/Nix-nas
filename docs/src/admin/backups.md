@@ -260,7 +260,7 @@ same-pool snapshot is not independent disaster recovery.
 ## Manual checks
 
 ```console
-sudo systemctl start nas-syncoid.service
+sudo systemctl start nas-storage-replication.service
 sudo systemctl start hangar-backup@nas.service
 ```
 

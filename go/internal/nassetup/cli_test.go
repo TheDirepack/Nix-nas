@@ -348,7 +348,7 @@ func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 		t.Fatalf("mode %v", info.Mode())
 	}
 	choice, err := os.ReadFile(s.Cfg.StorageChoicePath)
-	if err != nil || string(choice) != "NAS_STORAGE_BACKEND=zfs\nNAS_ZFS_POOL=box\nNAS_ZFS_DATASET=box/nas\nNAS_ZFS_ALGORITHM=aes-128-gcm\n" {
+	if err != nil || string(choice) != "NAS_STORAGE_BACKEND=zfs\nNAS_STORAGE_POOL=box\nNAS_STORAGE_VOLUME=box/nas\nNAS_STORAGE_CIPHER=aes-128-gcm\n" {
 		t.Fatalf("%s, %v", choice, err)
 	}
 	saved, err := s.readConfigSource(path)
@@ -546,7 +546,7 @@ func TestAnExistingPoolIsInspectedAndImported(t *testing.T) {
 		t.Fatalf("%s%s", stdout, stderr)
 	}
 	code, stdout, stderr = runCLI(t, s, "", "import-pool", "--pool=tank", "--dataset=tank/box")
-	if choice, err := os.ReadFile(s.Cfg.StorageChoicePath); err != nil || !strings.Contains(string(choice), "NAS_ZFS_DATASET=tank/box\n") {
+	if choice, err := os.ReadFile(s.Cfg.StorageChoicePath); err != nil || !strings.Contains(string(choice), "NAS_STORAGE_VOLUME=tank/box\n") {
 		t.Fatalf("%s, %v", choice, err)
 	}
 	if code != 0 || !strings.Contains(stdout, `"poolPresent": true`) || !imported {

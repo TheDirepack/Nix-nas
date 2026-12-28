@@ -57,12 +57,12 @@ let
       trap 'rm -rf -- "$configuration"' EXIT
       {
         cat ${sanoidTemplate}
-        printf '[%s]\nuse_template=production\nrecursive=%s\n' "$NAS_ZFS_DATASET" "$recursive"
+        printf '[%s]\nuse_template=production\nrecursive=%s\n' "$NAS_STORAGE_VOLUME" "$recursive"
         existing=(${lib.escapeShellArgs existingSnapshots})
         for dataset in "''${existing[@]}"; do
           depth="$recursive"
           # The dataset of the NAS has its own snapshots.
-          if [[ "$NAS_ZFS_DATASET" == "$dataset"/* ]]; then depth=no; fi
+          if [[ "$NAS_STORAGE_VOLUME" == "$dataset"/* ]]; then depth=no; fi
           printf '[%s]\nuse_template=production\nrecursive=%s\n' "$dataset" "$depth"
         done
       } > "$configuration/sanoid.conf"

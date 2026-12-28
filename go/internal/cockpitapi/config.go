@@ -15,9 +15,9 @@ import (
 // fields directly.
 type Config struct {
 	StorageBackend   storageplanrule.Backend
-	ZFSPool          string
-	ZFSDataset       string
-	ZFSRoot          string
+	StoragePool      string
+	StorageVolume    string
+	StorageRoot      string
 	ConfigDir        string
 	PortalModel      string
 	FirstStartConfig string
@@ -79,9 +79,9 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 	// #nosec G101 -- the token warning setting names a runtime marker file.
 	return Config{
 		StorageBackend:    storage.Selected(),
-		ZFSPool:           setting("NAS_ZFS_POOL", "tank"),
-		ZFSDataset:        setting("NAS_ZFS_DATASET", "tank/nas"),
-		ZFSRoot:           setting("NAS_ZFS_ROOT", "/tank"),
+		StoragePool:       setting("NAS_STORAGE_POOL", "tank"),
+		StorageVolume:     setting("NAS_STORAGE_VOLUME", "tank/nas"),
+		StorageRoot:       setting("NAS_STORAGE_ROOT", "/tank"),
 		ConfigDir:         setting("NAS_CONFIG_DIR", "/etc/nixos/nixos-nas"),
 		PortalModel:       setting("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
 		FirstStartConfig:  setting("NAS_FIRST_START_CONFIG", "/var/lib/nas-first-start/first-start.json"),

@@ -91,21 +91,21 @@ func TestPublishRecoveryKeyUsesNoninteractiveSudo(t *testing.T) {
 	script := `#!/bin/sh
 set -eu
 test "$#" = 5
-test "$1 $2 $3 $4" = "-n -- /pinned/nas-zfs --publish-recovery-key"
+test "$1 $2 $3 $4" = "-n -- /pinned/nas-storage --publish-recovery-key"
 cat > "$5"
 `
 	if err := os.WriteFile(sudo, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	value := strings.Repeat("A0", 32)
-	key, err := secret.ReadHexZFSKey(strings.NewReader(value))
+	key, err := secret.ReadHexKey(strings.NewReader(value))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer key.Secret().Destroy()
 	output := filepath.Join(dir, "key")
 	runner := OS{Escalate: true}
-	result, err := runner.PublishZFSRecoveryKey(context.Background(), "/pinned/nas-zfs", Word(output), key)
+	result, err := runner.PublishRecoveryKey(context.Background(), "/pinned/nas-storage", Word(output), key)
 	if err != nil || !result.OK() {
 		t.Fatalf("publish status %d, error %v", result.Code, err)
 	}

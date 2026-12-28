@@ -198,7 +198,7 @@ def entries(**overrides: str | None) -> dict[str, str]:
         "application-sign-in-key": "a" * 64,
         "authentik-outpost-token": "outpost-token-0123456789",
         "state-bundle-signing-key": "b" * 64,
-        "zfs-dataset-key": "c" * 64,
+        "storage-key": "c" * 64,
     }
     values.update(overrides)
     return {key: value for key, value in values.items() if value is not None}

@@ -172,8 +172,8 @@ in
       options = "zfsutil";
       requiredBy = [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
+      requires = [ "nas-storage-mount-guard.service" ];
+      after = [ "nas-storage-mount-guard.service" ];
       before = [
         "nas-managed-services-reconcile.service"
         "nas-v2-vm-oci-persist.service"

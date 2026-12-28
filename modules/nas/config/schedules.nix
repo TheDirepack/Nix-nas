@@ -29,10 +29,10 @@ in
   };
 
   config.systemd.timers = {
-    nas-zfs-pool-health = calendar "hourly" "5min";
-    nas-zfs-capacity-health = daily;
+    nas-storage-pool-health = calendar "hourly" "5min";
+    nas-storage-capacity-health = daily;
     nas-storage-record = calendar "hourly" "5min";
-    nas-zfs-snapshot-health = daily;
+    nas-storage-snapshot-health = daily;
     nas-doctor = daily;
     nas-identity-sync = every cfg.identity.syncInterval;
     nas-podman-image-prune = calendar "weekly" "6h";
@@ -48,7 +48,7 @@ in
     nas-backup-restore-verify = calendar cfg.backup.restoreVerification.onCalendar "6h";
   }
   // lib.optionalAttrs cfg.zfsReplication.enable {
-    nas-syncoid = calendar cfg.zfsReplication.onCalendar "2h";
+    nas-storage-replication = calendar cfg.zfsReplication.onCalendar "2h";
   }
   // lib.optionalAttrs (cfg.installationReady && cfg.autoUpdate.enable) {
     nas-auto-update = calendar cfg.autoUpdate.onCalendar "1h";

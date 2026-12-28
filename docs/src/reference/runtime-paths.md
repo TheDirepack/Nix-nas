@@ -14,7 +14,7 @@
 | PostgreSQL `authentik` DB | Identities, groups, flows, applications | Consistent database backup required |
 | `/var/lib/copyparty/user.d` | Authoritative mutable CopyParty configuration | Backup |
 | CopyParty databases | Shares, sessions, indexes where configured | SQLite-consistent dump in the backup |
-| `<zfsRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; in a backup only with a job of your own |
+| `<storageRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; in a backup only with a job of your own |
 | `/var/lib/syncthing` | Syncthing identity and configuration | Backup |
 | `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Backup |
 | `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each backup of the NAS |
@@ -23,7 +23,7 @@
 | `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx` | KeePass database with these secrets | Backup, and your notes outside the NAS |
 | `/var/lib/hangar/state` | Results of the last backups | Not needed |
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
-| `<zfsRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
+| `<storageRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
 | `/run/nas-application-api/<id>/applications.sock` | Socket on which one application asks for [changes of others](../admin/applications.md#let-an-application-create-other-applications) | Runtime only |
 | `/var/lib/nas-control/agents/agents.json` | [Agents](../admin/agents.md) and their limits; the page of the NAS in Cockpit writes it | In the state bundle, so in each backup |
@@ -37,7 +37,7 @@
 | `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled |
 | `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |
 | `/var/lib/ntfy-sh` | Notification state | Backup when enabled |
-| `<zfsRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
+| `<storageRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
 | `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | Backup |
 
 A backup repository on the same ZFS pool protects against accidental changes but not against loss of the pool. When the pool is encrypted it also needs the key from the KeePassXC database, so it helps after a failure of the system disk only if a copy of that file exists elsewhere. Syncoid or another independent off-pool copy is required for that failure mode.

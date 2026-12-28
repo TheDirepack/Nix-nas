@@ -28,7 +28,7 @@ in
     sourceTree = "/run/nas-backup/tree";
     replicationTarget = lib.optionalString cfg.zfsReplication.enable cfg.zfsReplication.target;
     restoreVerification = backup.enable && backup.restoreVerification.enable;
-    zfsRoot = cfg.zfsRoot;
+    storageRoot = cfg.storageRoot;
     recordDirectory = "/var/lib/nas-backup/status";
     # Names the ZFS snapshots that a run made, so it must survive a power cut.
     runtimeState = "/var/lib/nas-backup/runtime-state.json";

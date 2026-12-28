@@ -25,11 +25,11 @@ let
       target=${lib.escapeShellArg cfg.zfsReplication.target}
       # A colon before the first slash marks another host.
       place="''${target%%/*}"
-      if [[ "$place" == "$NAS_ZFS_POOL" ]]; then
-        echo "nas.zfsReplication.target is in the pool $NAS_ZFS_POOL of the NAS. A copy there is lost together with the data; choose another pool or another host." >&2
+      if [[ "$place" == "$NAS_STORAGE_POOL" ]]; then
+        echo "nas.zfsReplication.target is in the pool $NAS_STORAGE_POOL of the NAS. A copy there is lost together with the data; choose another pool or another host." >&2
         exit 1
       fi
-      exec syncoid ${lib.escapeShellArgs syncoidArgs} "$NAS_ZFS_DATASET" "$target"
+      exec syncoid ${lib.escapeShellArgs syncoidArgs} "$NAS_STORAGE_VOLUME" "$target"
     '';
   };
 in
@@ -132,16 +132,16 @@ in
       };
     };
 
-    systemd.services.nas-syncoid = lib.mkIf cfg.zfsReplication.enable {
+    systemd.services.nas-storage-replication = lib.mkIf cfg.zfsReplication.enable {
       description = "Replicate the NAS ZFS dataset with Syncoid";
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" "network-online.target" ];
+      requires = [ "nas-storage-mount-guard.service" ];
+      after = [ "nas-storage-mount-guard.service" "network-online.target" ];
       wants = [ "network-online.target" ];
       # A running copy holds the dataset, which would keep the NAS from locking.
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
+      unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = [ (recordBackupRun "start" "replication") ];

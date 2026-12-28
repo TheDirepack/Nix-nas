@@ -431,7 +431,7 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 		}
 		if present {
 			// This makes a pool writable again whose inspection was cut short.
-			if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), false); err != nil {
+			if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.StoragePool.String(), false); err != nil {
 				return err
 			}
 		}

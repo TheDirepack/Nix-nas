@@ -72,7 +72,7 @@ let
     operator = item: map (name: { key = name; }) (requiredOf item.key);
   })));
 
-  storage = [ "nas-zfs-mount-guard.service" "nas-zfs-unlock.service" "zfs.target" ];
+  storage = [ "nas-storage-mount-guard.service" "nas-storage-unlock.service" "zfs.target" ];
   # Everything whose failure may stop the unit named on the left. An optional
   # application, monitoring or onboarding must never appear on the right.
   essential = {
@@ -107,8 +107,8 @@ let
   # setup, or behind the mount assertion of the guard.
   allowedConditions = {
     "nas-first-login.service" = [ "ConditionPathExists" ];
-    "nas-zfs-mount-guard.service" = [ "ConditionPathExists" ];
-    "nas-zfs-unlock.service" = [ "ConditionPathExists" ];
+    "nas-storage-mount-guard.service" = [ "ConditionPathExists" ];
+    "nas-storage-unlock.service" = [ "ConditionPathExists" ];
     "nas-managed-services-reconcile.service" = [ "ConditionPathExists" ];
     "nas-managed-services-seed.service" = [ "ConditionPathIsMountPoint" ];
     "nas-containers-storage-check.service" = [ "ConditionPathIsMountPoint" ];
@@ -147,8 +147,8 @@ let
       map (key: { inherit key; }) (lib.optionals (lib.hasSuffix ".service" item.key && systemd.services ? ${service})
         (stopsWith item.key systemd.services.${service}));
   });
-  protectedMarks = [ "/run/nas-secret-runtime" config.nas.zfsRoot ];
-  usesProtected = unit: lib.intersectLists unit.after [ "nas-zfs-mount-guard.service" "nas-protected-services.target" ] != [ ]
+  protectedMarks = [ "/run/nas-secret-runtime" config.nas.storageRoot ];
+  usesProtected = unit: lib.intersectLists unit.after [ "nas-storage-mount-guard.service" "nas-protected-services.target" ] != [ ]
     || (let text = builtins.unsafeDiscardStringContext (builtins.toJSON [
       (unit.serviceConfig or { }) (unit.environment or { }) (unit.script or "") (unit.preStart or "") (unit.unitConfig or { })
     ]); in lib.any (mark: lib.hasInfix mark text) protectedMarks);

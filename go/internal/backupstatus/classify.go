@@ -71,7 +71,7 @@ type Classification struct {
 
 // Classify classifies a Restic repository string. mounts is nil when the
 // mount table is unavailable; resolve follows symlinks of a local path.
-func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(string) string) Classification {
+func Classify(reference, zfsPool, storageRoot string, mounts []Mount, resolve func(string) string) Classification {
 	scheme, _, found := strings.Cut(reference, ":")
 	if !found || !inputrule.Word(scheme, inputrule.Lower, inputrule.LowerDigits, len(scheme)) {
 		scheme = ""
@@ -97,7 +97,7 @@ func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(s
 		resolve = realpath
 	}
 	lexical, resolved := path.Clean(candidate), path.Clean(resolve(candidate))
-	underPool := backuprule.Under(lexical, zfsRoot) || backuprule.Under(resolved, zfsRoot)
+	underPool := backuprule.Under(lexical, storageRoot) || backuprule.Under(resolved, storageRoot)
 	mount := ContainingMount(resolved, mounts)
 	found = mount != nil
 	if !found {

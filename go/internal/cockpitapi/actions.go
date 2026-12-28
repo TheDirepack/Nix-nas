@@ -26,11 +26,11 @@ type ActionResult struct {
 // Cockpit page offers those whose unit is installed. The prefix keeps the names
 // apart from the jobs of V2 applications.
 var hostJobs = map[string]syspath.Unit{
-	"nas-alert-test":            syspath.MustUnit("nas-alert-test.service"),
-	"nas-backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
-	"nas-zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
-	"nas-zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
-	"nas-zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
+	"nas-alert-test":              syspath.MustUnit("nas-alert-test.service"),
+	"nas-backup-restore-verify":   syspath.MustUnit("nas-backup-restore-verify.service"),
+	"nas-storage-manual-snapshot": syspath.MustUnit("nas-storage-manual-snapshot.service"),
+	"nas-storage-manual-scrub":    syspath.MustUnit("nas-storage-manual-scrub.service"),
+	"nas-storage-replication":     syspath.MustUnit("nas-storage-replication.service"),
 }
 
 // RunAction restarts the protected services, or starts a job of the appliance

@@ -116,7 +116,7 @@ another way into your home network, such as a VPN on the router.
    devices lose the connection at once. If you delete only the device, a key that can
    be used again registers the NAS at the next unlock.
 2. Set `enable = false` and apply the configuration.
-3. Delete `<zfsRoot>/remote-access/tailscale` or `<zfsRoot>/remote-access/netbird`,
+3. Delete `<storageRoot>/remote-access/tailscale` or `<storageRoot>/remote-access/netbird`,
    and the entry of the key in KeePassXC.
 
 To move the NAS to another control server, do step 1, stop the service (`tailscaled`

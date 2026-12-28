@@ -132,7 +132,7 @@ locked_boot() {
   printf '%s\n' "$keepass_password" | sudo -u "${NAS_ADMIN_USER:-admin}" nas-secrets activate-stdin
   systemctl is-active --quiet nas-protected-services.target
   [[ -f /run/nas-secrets/ready ]] || fail "secret readiness marker is missing"
-  nas-zfs-mount-check
+  nas-storage mount-check
 }
 
 copyparty() {

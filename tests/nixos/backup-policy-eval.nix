@@ -13,7 +13,7 @@ let
   } {
     inherit installationReady;
     zfsReplication = { enable = replication; target = "backup:tank/nas"; };
-    zfsRoot = "/tank";
+    storageRoot = "/tank";
     secrets = { inherit keepassDatabase; };
     backup = { enable = backup; restoreVerification.enable = true; };
   });

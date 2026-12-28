@@ -37,7 +37,7 @@ sudo nas-preset install ./notes.yaml
 
 Before anything changes, the NAS shows what the preset asks for: its address, the access that it gets, the folders that it uses and the images that it downloads. It accepts storage only in the folder of the application and in the shares, and installs exactly the text that you saw. Nobody checked a preset from another place, so read this list as you would for a program that you install.
 
-The installation creates the storage below `nas.zfsRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+The installation creates the storage below `nas.storageRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
 
 The copy is yours. Change it like every other application; a newer preset never touches it. `sudo nas-preset diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
 

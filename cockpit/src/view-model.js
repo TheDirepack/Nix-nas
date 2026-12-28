@@ -32,9 +32,9 @@ export const LINK_LABELS = {
 const HOST_JOBS = [
   ["nas-alert-test", "Send a test alert", "nas-alert-test.service"],
   ["nas-backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
-  ["nas-zfs-manual-snapshot", "Take a snapshot", "nas-zfs-manual-snapshot.service"],
-  ["nas-zfs-manual-scrub", "Check all data for damage", "nas-zfs-manual-scrub.service"],
-  ["nas-zfs-replication", "Replicate the snapshots now", "nas-syncoid.service"],
+  ["nas-storage-manual-snapshot", "Take a snapshot", "nas-storage-manual-snapshot.service"],
+  ["nas-storage-manual-scrub", "Check all data for damage", "nas-storage-manual-scrub.service"],
+  ["nas-storage-replication", "Replicate the snapshots now", "nas-storage-replication.service"],
 ];
 const HOST_PAGES = [
   ["Grafana", "/metrics/", "grafana.service"],

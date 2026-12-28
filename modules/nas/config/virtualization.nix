@@ -5,12 +5,12 @@ let
     cfg
   ;
   containersLegacyPath = "/var/lib/containers";
-  containersStoragePath = "${cfg.zfsRoot}/containers/storage";
+  containersStoragePath = "${cfg.storageRoot}/containers/storage";
   containersStorageCheck = pkgs.writeShellScript "nas-containers-storage-check" ''
     set -euo pipefail
     legacy=${lib.escapeShellArg containersLegacyPath}
     graphroot=${lib.escapeShellArg containersStoragePath}
-    ${pkgs.util-linux}/bin/mountpoint -q -- ${lib.escapeShellArg cfg.zfsRoot} || {
+    ${pkgs.util-linux}/bin/mountpoint -q -- ${lib.escapeShellArg cfg.storageRoot} || {
       echo "Refusing Podman storage operations before the NAS ZFS data root is mounted" >&2
       exit 1
     }
@@ -36,8 +36,8 @@ in
 {
   config = {
     systemd.tmpfiles.rules = [
-      "d ${cfg.zfsRoot}/containers 0755 root root -"
-      "d ${cfg.zfsRoot}/containers/storage 0710 root root -"
+      "d ${cfg.storageRoot}/containers 0755 root root -"
+      "d ${cfg.storageRoot}/containers/storage 0710 root root -"
       # L (without +): only create the symlink when absent, so existing Podman
       # storage under /var/lib/containers is never deleted or replaced.
       "L /var/lib/containers - - - - ${containersStoragePath}"
@@ -48,18 +48,18 @@ in
     # Podman from starting until the operator migrates.
     systemd.services.nas-containers-storage-check = {
       description = "Check for Podman storage left at the legacy graphroot";
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
+      requires = [ "nas-storage-mount-guard.service" ];
+      after = [ "nas-storage-mount-guard.service" ];
       before = [ "podman.service" "nas-managed-services-reconcile.service" ];
       # A locked appliance has nothing to check, and that is no failure.
-      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
+      unitConfig.ConditionPathIsMountPoint = cfg.storageRoot;
       serviceConfig = {
         Type = "oneshot";
         ExecStart = containersStorageCheck;
       };
     };
     systemd.services.podman = {
-      unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
+      unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
       requires = [ "nas-containers-storage-check.service" ];
       after = [ "nas-containers-storage-check.service" ];
     };
@@ -67,7 +67,7 @@ in
     # keeps its image, because its registry can be unreachable.
     systemd.services.nas-podman-image-prune = {
       description = "Remove Podman images that a newer pull replaced";
-      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
+      unitConfig.ConditionPathIsMountPoint = cfg.storageRoot;
       requires = [ "nas-containers-storage-check.service" ];
       after = [ "nas-containers-storage-check.service" ];
       serviceConfig = {

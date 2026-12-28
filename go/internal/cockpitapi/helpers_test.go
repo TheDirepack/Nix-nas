@@ -89,7 +89,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	root := t.TempDir()
 	env := &testEnv{host: &fakeHost{}, root: root, now: 1000}
 	app := New(Config{
-		StorageBackend: "zfs", ZFSPool: "tank", ZFSDataset: "tank/nas", ZFSRoot: "/tank",
+		StorageBackend: "zfs", StoragePool: "tank", StorageVolume: "tank/nas", StorageRoot: "/tank",
 		ConfigDir:        filepath.Join(root, "config"),
 		PortalModel:      filepath.Join(root, "portal.json"),
 		FirstStartConfig: filepath.Join(root, "first-start.json"),

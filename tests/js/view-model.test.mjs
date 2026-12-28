@@ -66,13 +66,13 @@ test("managed service and application link models follow V2 state", () => {
     ["accountSettings", "identity"],
   );
   data.services = {
-    "nas-zfs-manual-scrub.service": {loadState: "loaded"},
-    "nas-syncoid.service": {loadState: "not-found"},
+    "nas-storage-manual-scrub.service": {loadState: "loaded"},
+    "nas-storage-replication.service": {loadState: "not-found"},
     "grafana.service": {loadState: "loaded"},
   };
   assert.deepEqual(
     visibleOperations(data).map(([id]) => id),
-    ["nas-zfs-manual-scrub", "snapshot", "protected-restart"],
+    ["nas-storage-manual-scrub", "snapshot", "protected-restart"],
   );
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });

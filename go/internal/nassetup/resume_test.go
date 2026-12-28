@@ -43,7 +43,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 				return ok(`{"createdPool":true,"createdDataset":true}`), nil
 			}
 			return ok(`{"createdPool":false,"createdDataset":false}`), nil
-		case strings.HasSuffix(line, "nas-zfs-mount-check") && !mounted:
+		case strings.HasSuffix(line, "nas-storage mount-check") && !mounted:
 			return Completed{ReturnCode: 1}, nil
 		case strings.Contains(line, "activate-setup-stdin"):
 			activated = true

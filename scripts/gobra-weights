@@ -1,8 +1,8 @@
 cmd/nas-cockpit-api 65
 cmd/nas-secrets 133
 cmd/nas-setup-storage 95
+cmd/nas-storage 97
 cmd/nas-unlock-api 28
-cmd/nas-zfs 97
 internal/applyrule 19
 internal/backuprule 10
 internal/claimrule 22

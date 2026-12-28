@@ -211,8 +211,8 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if storageStarted && !poolPresent {
 		// Nothing imports the pool at boot before setup has completed.
 		s.progress("importing the ZFS pool of the interrupted setup")
-		if err := s.storage(true, 0).AdoptPool(s.Cfg.ZFSPool.String(), false); err != nil {
-			return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it: %v", s.Cfg.ZFSPool, err)
+		if err := s.storage(true, 0).AdoptPool(s.Cfg.StoragePool.String(), false); err != nil {
+			return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it: %v", s.Cfg.StoragePool, err)
 		}
 	}
 	check, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
@@ -274,8 +274,8 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	}
 	run.journal, err = opjournal.Open(s.Cfg.JournalPath, Workflow, fingerprint, map[string]any{
 		"configPath":     s.configPathForJournal(args.Config),
-		"storagePool":    s.Cfg.ZFSPool.String(),
-		"storageDataset": s.Cfg.ZFSDataset.String(),
+		"storagePool":    s.Cfg.StoragePool.String(),
+		"storageDataset": s.Cfg.StorageVolume.String(),
 		"planDigest":     digest.String(),
 		"encryptStorage": args.EncryptStorage,
 	})
@@ -586,7 +586,7 @@ func (r *firstStart) verification(prev syncthingDone) (verified, error) {
 	r.s.progress("verifying storage and identity state")
 	identity, err := runStage(r.journal, firststartrule.StepVerification, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
 		func() (json.RawMessage, error) {
-			if _, err := r.s.runRoot([]string{"nas-zfs-mount-check"}, RunOpts{}); err != nil {
+			if _, err := r.s.runRoot([]string{"nas-storage", "mount-check"}, RunOpts{}); err != nil {
 				return nil, err
 			}
 			completed, err := r.s.runRoot([]string{"nas-identity-sync", "status"}, RunOpts{})

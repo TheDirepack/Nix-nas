@@ -198,7 +198,7 @@ let
   # started, raises no failure of its own.
   scheduleTimers = lib.optional cfg.backup.enable "hangar-backup@nas.timer"
     ++ lib.optional (cfg.backup.enable && cfg.backup.restoreVerification.enable) "nas-backup-restore-verify.timer"
-    ++ lib.optional cfg.zfsReplication.enable "nas-syncoid.timer"
+    ++ lib.optional cfg.zfsReplication.enable "nas-storage-replication.timer"
     ++ map (name: "${nasInternal.cloudSyncUnit name}.timer") (lib.attrNames cfg.cloudSync.tasks);
   scheduleRules = lib.concatMapStrings (timer: lib.concatLines [
     "      - alert: NasBackupScheduleStopped"

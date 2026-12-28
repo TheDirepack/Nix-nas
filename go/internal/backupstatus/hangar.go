@@ -231,7 +231,7 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		unknown.location, unknown.problem = backuprule.Invalid, "The repository "+id+" is incomplete. Edit it in Hangar."
 		return unknown
 	}
-	classified := Classify(reference, policy.ZFSPool, policy.ZFSRoot.String(), mounts, nil)
+	classified := Classify(reference, policy.StoragePool, policy.StorageRoot.String(), mounts, nil)
 	sum := sha256.Sum256([]byte(reference))
 	result := destination{backend: classified.Backend, location: classified.Location, identity: id + ":" + hex.EncodeToString(sum[:])}
 	if file.Kind == "rclone" && policy.remoteIsHere(file.Remote) {

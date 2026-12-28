@@ -32,13 +32,13 @@ let
       restartIfChanged = false;
       partOf = [ "nas-protected-services.target" ];
       wants = [ "network-online.target" ];
-      requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "network-online.target" "nas-zfs-mount-guard.service" ];
+      requires = [ "nas-storage-mount-guard.service" ];
+      after = [ "network-online.target" "nas-storage-mount-guard.service" ];
       unitConfig.AssertPathExists = "${secretRoot}/ready";
       path = [ pkgs.rclone ];
       environment = {
         SSL_CERT_FILE = config.security.pki.caBundle;
-        inherit (storageDefaults) NAS_ZFS_DATASET;
+        inherit (storageDefaults) NAS_STORAGE_VOLUME;
       };
       serviceConfig = {
         Type = "oneshot";
@@ -65,7 +65,7 @@ let
         # Of the pool, only the share tree exists here, and only the folder of a
         # pull can be written.
         ProtectSystem = "strict";
-        TemporaryFileSystem = "${cfg.zfsRoot}:ro";
+        TemporaryFileSystem = "${cfg.storageRoot}:ro";
         BindReadOnlyPaths = [ shareRoot ];
         ReadWritePaths = lib.optional writes "\"-${lib.replaceStrings [ "%" ] [ "%%" ] "${shareRoot}/${task.folder}"}\"";
         # TemporaryFileSystem would also hide /var from the recording commands.

@@ -10,10 +10,10 @@ let
     pkgs
     shareRoot
     zfsKeyFingerprintProperty
-    zfsKeyPath
+    storageKeyPath
     storageChoice
   ;
-  rollbackBlockers = [ "nas-syncoid" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
+  rollbackBlockers = [ "nas-storage-replication" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
   zfsCockpitWrapper = pkgs.writeShellApplication {
     name = "zfs";
     runtimeInputs = [
@@ -85,8 +85,8 @@ let
     };
   });
 
-  nasZfsMountCheck = pkgs.writeShellApplication {
-    name = "nas-zfs-mount-check";
+  nasStorageMountCheck = pkgs.writeShellApplication {
+    name = "nas-storage-mount-check";
     runtimeInputs = [
       pkgs.coreutils
       pkgs.findutils
@@ -95,11 +95,11 @@ let
     ];
     text = ''
       set -euo pipefail
-      expected_root=${lib.escapeShellArg cfg.zfsRoot}
+      expected_root=${lib.escapeShellArg cfg.storageRoot}
       ${storageChoice}
-      expected_dataset="$NAS_ZFS_DATASET"
+      expected_dataset="$NAS_STORAGE_VOLUME"
       real_zfs=${pkgs.zfs}/bin/zfs
-      expected_key_file=${lib.escapeShellArg zfsKeyPath}
+      expected_key_file=${lib.escapeShellArg storageKeyPath}
       fingerprint_property=${lib.escapeShellArg zfsKeyFingerprintProperty}
       expected_encryption=auto
       if [[ -s /var/lib/nas-setup/state.json ]]; then
@@ -151,8 +151,8 @@ let
         echo "$expected_dataset must use keyformat=hex, got '$keyformat'" >&2
         exit 1
       }
-      [[ "$keylocation" == "file://${zfsKeyPath}" ]] || {
-        echo "$expected_dataset must use keylocation=file://${zfsKeyPath}, got '$keylocation'" >&2
+      [[ "$keylocation" == "file://${storageKeyPath}" ]] || {
+        echo "$expected_dataset must use keylocation=file://${storageKeyPath}, got '$keylocation'" >&2
         exit 1
       }
       [[ "$keystatus" == "available" ]] || {
@@ -169,9 +169,9 @@ let
     '';
   };
 
-  zfsConfig = builtins.toJSON {
-    Mountpoint = cfg.zfsRoot;
-    KeyFile = zfsKeyPath;
+  storageConfig = builtins.toJSON {
+    Mountpoint = cfg.storageRoot;
+    KeyFile = storageKeyPath;
     FingerprintProperty = zfsKeyFingerprintProperty;
     ZFS = "${pkgs.zfs}/bin/zfs";
     Zpool = "${pkgs.zfs}/bin/zpool";
@@ -188,52 +188,51 @@ let
     Target = "${shareRoot}/${name}";
   }) cfg.existingDatasets);
 
-  zfsCommand = name: classes: ''
-    export PATH=/run/wrappers/bin:$PATH
-    ${storageChoice}
-    NAS_ZFS_CONFIG="$(${pkgs.jq}/bin/jq --null-input --compact-output --argjson paths ${lib.escapeShellArg zfsConfig} \
-      '$paths + {Pool: env.NAS_ZFS_POOL, Dataset: env.NAS_ZFS_DATASET, Algorithm: env.NAS_ZFS_ALGORITHM}')"
-    export NAS_ZFS_CONFIG
-    export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}
-    export NAS_SECRETS_CONFIG=${nasSecretsConfig}
-    ${lib.optionalString (classes != [ ]) ''
-      ${lib.optionalString (name == "nas-zfs-create-encrypted-dataset") ''
+  # The operation classes that a subcommand holds while it runs. The others take
+  # no lock: activation holds the flock while it waits for unlock.
+  operationClasses = {
+    lock = [ "storage" "runtime" "secrets" ];
+    create-volume = [ "storage" "secrets" ];
+    export-recovery-key = [ "storage" "secrets" ];
+  };
+  coordinated = name: classes: ''
+    ${name})
+      ${lib.optionalString (name == "create-volume") ''
         # The first-start worker holds the flock across its root transient storage unit.
         if (( EUID == 0 )) && [[ "''${NAS_SETUP_ALLOW_ROOT:-}" == 1 ]]; then
-          exec ${nasKeepass}/bin/nas-zfs ${name} "$@"
+          exec ${nasKeepass}/bin/nas-storage "$@"
         fi
       ''}
-      exec /run/current-system/sw/bin/nas-operation-run --action ${name} \
+      exec /run/current-system/sw/bin/nas-operation-run --action nas-storage-${name} \
         ${lib.concatMapStringsSep " " (class: "--class ${class}") classes} --forward-termination -- \
-        ${nasKeepass}/bin/nas-zfs ${name} "$@"
-    ''}
-    ${lib.optionalString (classes == [ ]) ''
-      exec ${nasKeepass}/bin/nas-zfs ${name} "$@"
-    ''}
+        ${nasKeepass}/bin/nas-storage "$@"
+      ;;
   '';
 
-  # Activation holds the flock while waiting for this systemd oneshot.
-  nasZfsUnlock = pkgs.writeShellApplication {
-    name = "nas-zfs-unlock";
-    text = zfsCommand "nas-zfs-unlock" [ ];
-  };
-  nasZfsMountExisting = pkgs.writeShellApplication {
-    name = "nas-zfs-mount-existing";
-    text = zfsCommand "nas-zfs-mount-existing" [ ];
-  };
-  nasZfsLock = pkgs.writeShellApplication {
-    name = "nas-zfs-lock";
-    text = zfsCommand "nas-zfs-lock" [ "storage" "runtime" "secrets" ];
-  };
-  nasZfsCreateEncryptedDataset = pkgs.writeShellApplication {
-    name = "nas-zfs-create-encrypted-dataset";
+  # The one entry point to the storage of the NAS. It gives the commands the
+  # choice that setup made.
+  nasStorage = pkgs.writeShellApplication {
+    name = "nas-storage";
     runtimeInputs = [ pkgs.keepassxc ];
-    text = zfsCommand "nas-zfs-create-encrypted-dataset" [ "storage" "secrets" ];
-  };
-  nasZfsExportRecoveryKey = pkgs.writeShellApplication {
-    name = "nas-zfs-export-recovery-key";
-    runtimeInputs = [ pkgs.keepassxc ];
-    text = zfsCommand "nas-zfs-export-recovery-key" [ "storage" "secrets" ];
+    text = ''
+      export PATH=/run/wrappers/bin:$PATH
+      ${storageChoice}
+      NAS_STORAGE_CONFIG="$(${pkgs.jq}/bin/jq --null-input --compact-output --argjson paths ${lib.escapeShellArg storageConfig} \
+        '$paths + {Pool: env.NAS_STORAGE_POOL, Volume: env.NAS_STORAGE_VOLUME, Cipher: env.NAS_STORAGE_CIPHER}')"
+      export NAS_STORAGE_CONFIG
+      export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}
+      export NAS_SECRETS_CONFIG=${nasSecretsConfig}
+      case "''${1:-}" in
+      mount-check)
+        shift
+        exec ${nasStorageMountCheck}/bin/nas-storage-mount-check "$@"
+        ;;
+      ${lib.concatStringsSep "" (lib.mapAttrsToList coordinated operationClasses)}
+      *)
+        exec ${nasKeepass}/bin/nas-storage "$@"
+        ;;
+      esac
+    '';
   };
 
 in
@@ -241,11 +240,7 @@ in
   inherit
     zfsCockpitWrapper
     cockpitZfsPlugin
-    nasZfsMountCheck
-    nasZfsUnlock
-    nasZfsLock
-    nasZfsMountExisting
-    nasZfsCreateEncryptedDataset
-    nasZfsExportRecoveryKey
+    nasStorage
+    nasStorageMountCheck
   ;
 }

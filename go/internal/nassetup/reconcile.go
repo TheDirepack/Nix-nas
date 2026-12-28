@@ -29,7 +29,7 @@ func (s *Setup) reconcileFirstStart(note string) (reconcileResult, error) {
 				return reconcileResult{}, err
 			}
 			if !exists {
-				return reconcileResult{}, setupErrorf("Recover or import the original ZFS pool %s before acknowledging storage recovery", s.Cfg.ZFSPool)
+				return reconcileResult{}, setupErrorf("Recover or import the original ZFS pool %s before acknowledging storage recovery", s.Cfg.StoragePool)
 			}
 		}
 		if summary.Status == "running" {

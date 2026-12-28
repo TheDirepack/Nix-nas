@@ -8,7 +8,7 @@ let
     "nas-disk-test@*.service"
     "nas-update-*.service"
     "nas-auto-update.service"
-    "nas-syncoid.service"
+    "nas-storage-replication.service"
     "nas-backup-restore-verify.service"
     "nas-application-updates.service"
     "${cloudSyncUnit "*"}.service"

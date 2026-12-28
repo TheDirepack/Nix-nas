@@ -319,17 +319,17 @@ nas-managed-services-control document | jq -e '.document.services | type == "obj
 pass "nas-managed-services-control reports the seeded V2 authority"
 [[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
 wait_active nas-protected-services.target
-wait_active nas-zfs-unlock.service
-wait_active nas-zfs-mount-guard.service
-nas-zfs-mount-check
+wait_active nas-storage-unlock.service
+wait_active nas-storage-mount-guard.service
+nas-storage mount-check
 [[ "$(zfs get -H -o value encryptionroot vault/box)" == "vault/box" ]]
 [[ "$(zfs get -H -o value encryption vault/box)" == "aes-128-gcm" ]] || fail "the dataset does not use the chosen cipher"
 [[ "$(zfs get -H -o value keyformat vault/box)" == "hex" ]]
-[[ "$(zfs get -H -o value keylocation vault/box)" == "file:///run/nas-secret-runtime/live/zfs/dataset-key" ]]
+[[ "$(zfs get -H -o value keylocation vault/box)" == "file:///run/nas-secret-runtime/live/storage/key" ]]
 [[ "$(zfs get -H -o value keystatus vault/box)" == "available" ]]
 [[ "$(zfs get -H -o value mounted vault/box)" == "yes" ]]
-[[ -f /run/nas-secrets/zfs/dataset-key ]]
-[[ "$(stat -c '%a:%U:%G' /run/nas-secrets/zfs/dataset-key)" == "400:root:root" ]]
+[[ -f /run/nas-secrets/storage/key ]]
+[[ "$(stat -c '%a:%U:%G' /run/nas-secrets/storage/key)" == "400:root:root" ]]
 nas-setup status | jq -e '
   .runtimeSecretsActive == true and
   .poolPresent == true and
@@ -370,9 +370,9 @@ zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,aclty
   diff /var/lib/nas-test/old-properties - || fail "the properties of the other system changed"
 pass "the existing datasets appear with their data, and nothing else of the pool does"
 
-! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
+! retry_on_operation_busy run_as_admin nas-storage create-volume >/tmp/nas-storage-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"
-grep -q 'already exists' /tmp/nas-zfs-create-existing.log
+grep -q 'already exists' /tmp/nas-storage-create-existing.log
 pass "direct encrypted-dataset command refuses to modify an existing encryption root"
 
 log "Fault-inject every encrypted dataset creation step"
@@ -380,20 +380,20 @@ log "Fault-inject every encrypted dataset creation step"
 # failure matrix repeatedly creates and tears down a brand-new vault/box. Locking first
 # means the preserved dataset is unmounted and no protected consumer can write to it.
 wait_reconciliation_idle
-retry_on_operation_busy run_as_admin nas-zfs-lock
+retry_on_operation_busy run_as_admin nas-storage lock
 wait_inactive nas-protected-services.target
 zfs rename vault/box vault/box-preserved
 [[ "$(zfs get -H -o value mounted vault/box-preserved)" == "no" ]]
 for step in create keylocation fingerprint canmount unmount unload-key; do
-  rm -f "/tmp/nas-zfs-fault-$step.out" "/tmp/nas-zfs-fault-$step.err"
+  rm -f "/tmp/nas-storage-fault-$step.out" "/tmp/nas-storage-fault-$step.err"
   if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
     env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_CREATE_FAIL_AFTER="$step" \
-    nas-zfs-create-encrypted-dataset \
-    >"/tmp/nas-zfs-fault-$step.out" 2>"/tmp/nas-zfs-fault-$step.err"; then
+    nas-storage create-volume \
+    >"/tmp/nas-storage-fault-$step.out" 2>"/tmp/nas-storage-fault-$step.err"; then
     fail "ZFS creation fault injection unexpectedly succeeded after $step"
   fi
-  grep -Fq "Injected ZFS creation failure after $step" "/tmp/nas-zfs-fault-$step.err" || {
-    cat "/tmp/nas-zfs-fault-$step.err" >&2
+  grep -Fq "Injected ZFS creation failure after $step" "/tmp/nas-storage-fault-$step.err" || {
+    cat "/tmp/nas-storage-fault-$step.err" >&2
     fail "ZFS creation did not reach injected failure point $step"
   }
   ! zfs list -H vault/box >/dev/null 2>&1 || {
@@ -401,7 +401,7 @@ for step in create keylocation fingerprint canmount unmount unload-key; do
     fail "failed ZFS creation after $step left the transient vault/box dataset behind"
   }
   zfs list -H vault/box-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
-  if find /run -maxdepth 1 -name 'nas-zfs-create.*' -type f -print -quit | grep . >/dev/null; then
+  if find /run -maxdepth 1 -name 'nas-storage-create.*' -type f -print -quit | grep . >/dev/null; then
     fail "failed ZFS creation after $step leaked a temporary root key file"
   fi
   pass "failure after $step removes the newly-created encrypted dataset and temporary key"
@@ -413,27 +413,27 @@ activate_secrets >/tmp/nas-reactivate-matrix.log 2>&1 || {
   fail "secret reactivation after fault matrix failed"
 }
 wait_active nas-protected-services.target
-wait_active nas-zfs-unlock.service
-wait_active nas-zfs-mount-guard.service
-nas-zfs-mount-check
+wait_active nas-storage-unlock.service
+wait_active nas-storage-mount-guard.service
+nas-storage mount-check
 pass "fault matrix of the encrypted dataset creation preserves and recovers the original dataset"
 
 log "Export and verify the offline recovery key"
-rm -f /tmp/nas-zfs-recovery.key
-retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-recovery.key
-[[ "$(stat -c '%a:%U:%G' /tmp/nas-zfs-recovery.key)" == "400:root:root" ]]
-cmp -s /tmp/nas-zfs-recovery.key /run/nas-secrets/zfs/dataset-key
+rm -f /tmp/nas-storage-recovery.key
+retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-storage export-recovery-key /tmp/nas-storage-recovery.key
+[[ "$(stat -c '%a:%U:%G' /tmp/nas-storage-recovery.key)" == "400:root:root" ]]
+cmp -s /tmp/nas-storage-recovery.key /run/nas-secrets/storage/key
 pass "recovery-key export matches the staged KeePassXC key"
 
-blocked_output="$(mktemp -d /tmp/nas-zfs-export-blocked.XXXXXX)"
+blocked_output="$(mktemp -d /tmp/nas-storage-export-blocked.XXXXXX)"
 touch "$blocked_output/marker"
 if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
-  nas-zfs-export-recovery-key "$blocked_output" >/tmp/nas-zfs-export-blocked.log 2>&1; then
+  nas-storage export-recovery-key "$blocked_output" >/tmp/nas-storage-export-blocked.log 2>&1; then
   fail "recovery-key export replaced a directory"
 fi
-grep -Fq 'publish recovery key:' /tmp/nas-zfs-export-blocked.log
+grep -Fq 'publish recovery key:' /tmp/nas-storage-export-blocked.log
 [[ -f "$blocked_output/marker" ]] || fail "failed publication damaged the existing destination"
-if find /tmp -maxdepth 1 -type d -name '.nas-zfs-key-*' -print -quit | grep . >/dev/null; then
+if find /tmp -maxdepth 1 -type d -name '.nas-storage-key-*' -print -quit | grep . >/dev/null; then
   fail "failed publication left a recovery-key staging directory"
 fi
 rm -- "$blocked_output/marker"
@@ -443,34 +443,34 @@ pass "failed publication preserves the existing destination and removes its stag
 fingerprint_property=org.nixos:keystore-sha256
 correct_fingerprint="$(zfs get -H -o value "$fingerprint_property" vault/box)"
 zfs set "$fingerprint_property=$(printf '0%.0s' {1..64})" vault/box
-if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-mismatch.key \
-  >/tmp/nas-zfs-mismatch.log 2>&1; then
+if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-storage export-recovery-key /tmp/nas-storage-mismatch.key \
+  >/tmp/nas-storage-mismatch.log 2>&1; then
   zfs set "$fingerprint_property=$correct_fingerprint" vault/box
   fail "recovery-key export accepted a mismatched fingerprint"
 fi
 zfs set "$fingerprint_property=$correct_fingerprint" vault/box
-grep -Fq 'does not match' /tmp/nas-zfs-mismatch.log
-[[ ! -e /tmp/nas-zfs-mismatch.key ]] || fail "fingerprint mismatch left a recovery key file"
+grep -Fq 'does not match' /tmp/nas-storage-mismatch.log
+[[ ! -e /tmp/nas-storage-mismatch.key ]] || fail "fingerprint mismatch left a recovery key file"
 pass "recovery-key export checks the managed fingerprint before writing"
 
 log "Reject standalone ZFS mutations while another operation owns the appliance flock"
 retry_on_operation_busy nas-operation-run --action zfs-test-holder --class runtime -- bash -eu -s <<'TEST_FLOCK'
   unset NAS_OPERATION_COORDINATION_TOKEN
-  for name in nas-zfs-lock nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key; do
+  for name in lock create-volume export-recovery-key; do
     args=()
-    if [[ "$name" == nas-zfs-export-recovery-key ]]; then
-      args=(/tmp/nas-zfs-busy.key)
+    if [[ "$name" == export-recovery-key ]]; then
+      args=(/tmp/nas-storage-busy.key)
     fi
     set +e
-    "$name" "${args[@]}" </dev/null
+    nas-storage "$name" "${args[@]}" </dev/null
     rc=$?
     set -e
     [[ "$rc" == 75 ]]
   done
 TEST_FLOCK
-[[ ! -e /tmp/nas-zfs-busy.key ]]
+[[ ! -e /tmp/nas-storage-busy.key ]]
 systemctl is-active --quiet nas-protected-services.target
-nas-zfs-mount-check
+nas-storage mount-check
 pass "ZFS command contention leaves the running stack and recovery output intact"
 
 log "Lock the dataset and prove reactivation restores it"
@@ -480,15 +480,15 @@ zfs snapshot vault/box@vm-visited
 curl --silent --show-error --fail --max-time 60 --unix-socket /run/nas-old-versions/http.sock --output /dev/null \
   -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin' 'http://localhost/versions/?at=vm-visited'
 findmnt --types zfs --noheadings --output SOURCE | grep -Fx 'vault/box@vm-visited' >/dev/null || fail "the snapshot was not visited"
-retry_on_operation_busy run_as_admin nas-zfs-lock
+retry_on_operation_busy run_as_admin nas-storage lock
 wait_inactive nas-protected-services.target
 wait_inactive nas-managed-services-dirty.path
 wait_inactive nas-managed-services-reconcile.path
-wait_inactive nas-zfs-mount-guard.service
-wait_inactive nas-zfs-unlock.service
+wait_inactive nas-storage-mount-guard.service
+wait_inactive nas-storage-unlock.service
 [[ "$(zfs get -H -o value keystatus vault/box)" == "unavailable" ]]
 [[ "$(zfs get -H -o value mounted vault/box)" == "no" ]]
-[[ ! -e /run/nas-secrets/zfs/dataset-key ]]
+[[ ! -e /run/nas-secrets/storage/key ]]
 [[ "$(zfs get -H -o value keystatus vault/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
 [[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the lock left a dataset mounted"
 
@@ -519,13 +519,13 @@ unlock_status="$(printf '%s' "$KEEPASS_PASSWORD" | \
 }
 jq -e '.unlocked == true and .locked == false' /tmp/nas-browser-unlock.json >/dev/null
 wait_active nas-protected-services.target
-nas-zfs-mount-check
+nas-storage mount-check
 [[ "$(zfs get -H -o value keystatus vault/box)" == "available" ]]
 [[ "$(zfs get -H -o value mounted vault/box)" == "yes" ]]
 wait_active nas-existing-datasets.service
 [[ "$(share_source '')" == vault/media ]] || fail "the existing datasets did not come back"
-unlock_exit="$(systemctl show nas-zfs-unlock.service --property=ExecMainExitTimestampMonotonic --value)"
-guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainStartTimestampMonotonic --value)"
+unlock_exit="$(systemctl show nas-storage-unlock.service --property=ExecMainExitTimestampMonotonic --value)"
+guard_start="$(systemctl show nas-storage-mount-guard.service --property=ExecMainStartTimestampMonotonic --value)"
 target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"
 ((unlock_exit > 0 && unlock_exit <= guard_start && guard_start <= target_start)) || \
   fail "protected services started outside the unlock and mount-guard ordering"
@@ -533,7 +533,7 @@ target_start="$(systemctl show nas-protected-services.target --property=ActiveEn
 wait_active copyparty.service
 wait_site /shares/ '30[27] https://*'
 ! journalctl -b --quiet --no-pager _PID=1 --grep 'ordering cycle' | grep . || fail "systemd broke an ordering cycle"
-pass "nas-zfs-lock and a browser unlock complete a full lock/unlock cycle"
+pass "nas-storage lock and a browser unlock complete a full lock/unlock cycle"
 
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-encrypted-failed || true
 [[ ! -s /tmp/nas-encrypted-failed ]] || { cat /tmp/nas-encrypted-failed >&2; fail "unexpected failed units remain"; }
