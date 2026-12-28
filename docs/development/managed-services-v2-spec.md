@@ -684,7 +684,7 @@ The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
 network, where remapping becomes a firewalld forward to a host port. The ports
-1000 to 1016 are reserved for publications (section 13), for the networks
+1000 to 1017 are reserved for publications (section 13), for the networks
 beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
@@ -805,6 +805,25 @@ Every container that signs users in gets `/run/nas-caddy-ca/ca-bundle.crt` as
 The compiler gets the public name from the platform inventory (`publicHost`).
 
 The first visible route with another mode than `identity` supplies the title, the icon and the address of the entry in Authentik.
+
+### 13.2 Accounts through SCIM
+
+```yaml
+identity:
+  provisioning: scim
+  scimRoute: web
+  scimPath: /scim/v2
+  environment:
+    scimToken: SCIM_TOKEN
+```
+
+`provisioning: scim` stands alone or beside `sso: oidc`. Each mode takes its own fields (`sign-in-field`): a field of a mode that the block does not use is refused. `scimRoute` must name a route of the service (`sign-in-scim-route`), and `scimPath` is a path without escapes, empty segments and slash at its end (`route-path`). V2 derives:
+
+- the SCIM provider `scim.<service>` as a backchannel provider of the application `sso-<service>`. Authentik provisions the users who pass the bindings of that application, which are `application.<service>.access` and `nas_admin`. The mapping `NAS SCIM without groups` skips every group, so the application learns no group of the NAS;
+- the token, HMAC-SHA-256 of `application-sign-in-key` over `scim-token`, a zero byte and the name of the provider, which differs from the client secret of the same provider. The importer of Authentik gets it as `NAS_SCIM_<SERVICE>`, the application as the variable that `environment.scimToken` names;
+- the address `http://127.0.0.1:1017/<service>`. Caddy answers there on the loopback address only, strips the identity headers and sends `/<service>/<rest>` to `<scimPath>/<rest>` at the target of the route, whatever the authentication of that route is. The nftables table `nas-loopback-guard` admits only `root`, Caddy and the user of Authentik to port 1017 (`appmodel.ScimDoor`).
+
+A SCIM provider that the document no longer asks for is removed with the next import. Authentik removes the accounts of people who left the bindings at its next full comparison (every four hours), and deactivates those of disabled accounts at once.
 
 ## 14. Editor
 

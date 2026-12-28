@@ -26,6 +26,11 @@ let
       console = lib.elem "console" overlay.management;
     }) (lib.attrNames cfg.networking.overlays)));
   signInDoor = 1016;
+  # Caddy answers Authentik on this loopback port (appmodel.ScimDoor).
+  scimDoor = 1017;
+  # The loopback guard names the user of Authentik by number. Static users of
+  # NixOS stop at 326, and the dynamic ones start at 400.
+  authentikUid = 399;
   siteAddresses = [ siteHost ] ++ lib.mapAttrsToList (_: network: "${siteHost}:${toString network.door}") overlayNetworks;
   siteOrigin = "https://${cfg.identity.publicHost}";
   ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
@@ -182,7 +187,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses signInDoor optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor scimDoor authentikUid optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

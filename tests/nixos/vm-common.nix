@@ -24,6 +24,16 @@ let
     '';
     config.Cmd = [ "/bin/httpd" "-f" "-p" "8080" "-h" "/www" ];
   };
+  # The application that takes the sign-in of V2 applications: tests/vm/sign-in-app.py.
+  testSignInImage = pkgs.dockerTools.buildLayeredImage {
+    name = "localhost/nas-v2-vm-sign-in";
+    tag = "v1";
+    contents = [ pkgs.python3Minimal ];
+    extraCommands = ''
+      cp ${../vm/sign-in-app.py} app.py
+    '';
+    config.Cmd = [ "/bin/python3" "/app.py" ];
+  };
   testOciImageV1 = testOciImage "v1" "nas-v2-oci-v1";
   testOciImageV2 = testOciImage "v2" "nas-v2-oci-v2";
 
@@ -270,6 +280,7 @@ in
     "nas-test/vpn-tls".source = vpnTls;
     "nas-test/oci-vm-probe-v1.tar".source = testOciImageV1;
     "nas-test/oci-vm-probe-v2.tar".source = testOciImageV2;
+    "nas-test/oci-vm-sign-in.tar".source = testSignInImage;
     "nas-test/hangar".source = pkgs.runCommand "nas-vm-hangar-fixture" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
       node ${../vm/hangar-fixture.cjs} ${nasInternal.hangar}/share/cockpit/hangar \
         ${config.systemd.tmpfiles.settings."10-nas-hangar"."/etc/hangar/jobs/nas.json".C.argument} $out

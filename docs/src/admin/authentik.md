@@ -29,6 +29,14 @@ Such an application identifies a person by the email address, and the NAS report
 
 If you take the access group away from a person, Authentik refuses the next sign-in. A session that is already open in the application ends when the application says so.
 
+What happens to a session that is already open depends on the application:
+
+| Application | Sign-in | After the person leaves the access group |
+| --- | --- | --- |
+| CopyParty, Syncthing, UPS web | Authentik through Caddy | Keeps the groups it was given for up to one hour, then Authentik refuses the next request. |
+| Vaultwarden | OpenID Connect | The session lasts until Vaultwarden's refresh token ends. Authentik does not check the group again when the application renews it, and the validity of the refresh token is 30 days. Disabling the account of the person does not end it either; delete the refresh tokens of the person in Authentik to end it earlier. |
+| An application with `provisioning: scim` | Any | Authentik disables the account in the application at once when the person is disabled, and removes it at the next full synchronisation, which runs every four hours. A session the application already issued ends when the application says so. |
+
 ## Managed Services blueprint status
 
 Run `sudo nas-managed-services-control status` and inspect `authentikProjection`.

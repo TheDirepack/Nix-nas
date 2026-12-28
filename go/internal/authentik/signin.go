@@ -24,13 +24,19 @@ import (
 // minSignInKey is the length of 16 random bytes in hexadecimal.
 const minSignInKey = 32
 
-// clientSecret derives the secret of one client, so an application that is
-// added while the NAS runs needs no new entry in the vault.
-func clientSecret(key []byte, name string) string {
+// derive returns the secret of one kind for one provider, so an application that
+// is added while the NAS runs needs no new entry in the vault. The kind keeps the
+// secrets of one provider apart: knowing one says nothing about another.
+func derive(key []byte, kind, name string) string {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("oidc-client-secret\x00" + name))
+	mac.Write([]byte(kind + "\x00" + name))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+const (
+	oidcKind = "oidc-client-secret"
+	scimKind = "scim-token"
+)
 
 func readSignInKey(path string) ([]byte, error) {
 	key, err := os.ReadFile(path) // #nosec G304 -- the caller names the file of the activated secrets
@@ -50,6 +56,11 @@ func secretVariable(service string) string {
 	return "NAS_SIGN_IN_" + strings.ToUpper(strings.ReplaceAll(service, "-", "_"))
 }
 
+// scimVariable is the variable for the token of the SCIM provider.
+func scimVariable(service string) string {
+	return "NAS_SCIM_" + strings.ToUpper(strings.ReplaceAll(service, "-", "_"))
+}
+
 // WriteSignIns gives every application its provider and client. A file is
 // never removed here, because a rollback can return to the units that name it.
 func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
@@ -65,15 +76,31 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 		if name, ok := routerule.SignInName(service); !ok || signIn.Name != name || filepath.Dir(signIn.File) != directory {
 			return fmt.Errorf("the sign-in of %q does not belong to it", service)
 		}
-		if issuer, err := url.Parse(signIn.Issuer); err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" {
-			return fmt.Errorf("the sign-in of %q has no address of Authentik", service)
-		}
 		variables := signIn.Environment
-		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=%s\n", variables.Issuer, signIn.Issuer, variables.ClientID, signIn.Name, variables.ClientSecret, clientSecret(key, signIn.Name))
-		if signIn.Container {
-			for _, name := range appmodel.CAVariables {
-				text += name + "=" + appmodel.ContainerCABundle + "\n"
+		var text string
+		switch signIn.SSO {
+		case "oidc":
+			if issuer, err := url.Parse(signIn.Issuer); err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" {
+				return fmt.Errorf("the sign-in of %q has no address of Authentik", service)
 			}
+			text = fmt.Sprintf("%s=%s\n%s=%s\n%s=%s\n", variables.Issuer, signIn.Issuer, variables.ClientID, signIn.Name, variables.ClientSecret, derive(key, oidcKind, signIn.Name))
+			if signIn.Container {
+				for _, name := range appmodel.CAVariables {
+					text += name + "=" + appmodel.ContainerCABundle + "\n"
+				}
+			}
+		case "":
+		default:
+			return fmt.Errorf("the sign-in of %q has an unknown mode", service)
+		}
+		if signIn.Scim != nil {
+			if variables.ScimToken == "" {
+				return fmt.Errorf("the SCIM sign-in of %q names no token variable", service)
+			}
+			text += fmt.Sprintf("%s=%s\n", variables.ScimToken, derive(key, scimKind, signIn.Name))
+		}
+		if text == "" {
+			return fmt.Errorf("the sign-in of %q gives the application nothing", service)
 		}
 		if err := statefile.WritePrivate(signIn.File, []byte(text)); err != nil {
 			return err
@@ -93,7 +120,13 @@ func signInSecrets(signIns map[string]appmodel.SignIn, keyPath string) (string, 
 	}
 	var text strings.Builder
 	for _, service := range slices.Sorted(maps.Keys(signIns)) {
-		fmt.Fprintf(&text, "%s=%s\n", secretVariable(service), clientSecret(key, signIns[service].Name))
+		signIn := signIns[service]
+		if signIn.SSO == "oidc" {
+			fmt.Fprintf(&text, "%s=%s\n", secretVariable(service), derive(key, oidcKind, signIn.Name))
+		}
+		if signIn.Scim != nil {
+			fmt.Fprintf(&text, "%s=%s\n", scimVariable(service), derive(key, scimKind, signIn.Name))
+		}
 	}
 	return text.String(), nil
 }
@@ -111,15 +144,100 @@ const signInEmail = `  - model: authentik_providers_oauth2.scopemapping
         return {"email": request.user.email, "email_verified": True}
 `
 
-// renderSignIn writes the provider, the application and its two bindings. The
-// application learns which of its own capabilities the user has, and no other
-// group of the NAS. title and launch are quoted already.
+// scimSkipGroups keeps groups out of SCIM: an application learns the accounts
+// of its users and no group of the NAS.
+const scimSkipGroups = `  - model: authentik_providers_scim.scimmapping
+    state: present
+    identifiers:
+      name: NAS SCIM without groups
+    attrs:
+      expression: |
+        raise SkipObject
+`
+
+// renderSignIn writes the application of a service with its providers and the
+// bindings that decide who may use it. The application learns which of its own
+// capabilities the user has, and no other group of the NAS. title and launch are
+// quoted already.
 func renderSignIn(output io.Writer, service, publicHost string, signIn appmodel.SignIn, capabilities map[string]string, title, launch string) error {
 	owner, ok := routerule.SignInOwner(signIn.Name)
 	access := capabilities["access"]
 	if _, own := routerule.OwnCapability(access, service); !ok || owner != service || !own {
 		return errors.New("compiled sign-in does not belong to its service")
 	}
+	provider, backchannel := "null", " []"
+	switch signIn.SSO {
+	case "oidc":
+		if err := renderOIDC(output, service, publicHost, signIn, capabilities); err != nil {
+			return err
+		}
+		provider = fmt.Sprintf("!Find [authentik_providers_oauth2.oauth2provider, [client_id, %q]]", signIn.Name)
+	case "":
+	default:
+		return errors.New("compiled sign-in has an unknown mode")
+	}
+	if signIn.Scim != nil {
+		name, err := renderScim(output, service, signIn)
+		if err != nil {
+			return err
+		}
+		backchannel = fmt.Sprintf("\n        - !Find [authentik_providers_scim.scimprovider, [name, %q]]", name)
+	}
+	if signIn.SSO == "" && signIn.Scim == nil {
+		return errors.New("compiled sign-in does nothing")
+	}
+	if _, err := fmt.Fprintf(output, `  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: %[1]q
+    attrs:
+      name: %[2]s
+      meta_launch_url: %[3]s
+      provider: %[4]s
+      backchannel_providers:%[5]s
+      policy_engine_mode: any
+`, signIn.Name, title, launch, provider, backchannel); err != nil {
+		return err
+	}
+	return nil
+}
+
+// retireUnused removes what an earlier version of the sign-in had and this one
+// does not. It follows the application, which names the provider.
+func retireUnused(output io.Writer, service string, signIn appmodel.SignIn) {
+	if signIn.SSO == "" {
+		retireOIDC(output, signIn.Name)
+	}
+	if signIn.Scim == nil {
+		retireScim(output, service)
+	}
+}
+
+func renderScim(output io.Writer, service string, signIn appmodel.SignIn) (name string, err error) {
+	name, ok := routerule.ScimProvider(service)
+	if !ok || signIn.Scim.Route == "" || !strings.HasPrefix(signIn.Scim.Path, "/") || strings.HasSuffix(signIn.Scim.Path, "/") {
+		return "", errors.New("compiled sign-in has no place for SCIM")
+	}
+	_, err = fmt.Fprintf(output, `  - model: authentik_providers_scim.scimprovider
+    state: present
+    identifiers:
+      name: %[1]q
+    attrs:
+      url: %[2]q
+      token: !Env %[3]s
+      auth_mode: token
+      verify_certificates: true
+      exclude_users_service_account: true
+      compatibility_mode: default
+      property_mappings:
+        - !Find [authentik_providers_scim.scimmapping, [managed, goauthentik.io/providers/scim/user]]
+      property_mappings_group:
+        - !Find [authentik_providers_scim.scimmapping, [name, NAS SCIM without groups]]
+`, name, appmodel.ScimURL(service), scimVariable(service))
+	return name, err
+}
+
+func renderOIDC(output io.Writer, service, publicHost string, signIn appmodel.SignIn, capabilities map[string]string) error {
 	var redirects strings.Builder
 	for _, callback := range signIn.Callbacks {
 		host := callback.Host
@@ -184,27 +302,26 @@ func renderSignIn(output io.Writer, service, publicHost string, signIn appmodel.
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-offline_access]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, NAS verified email]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, %[1]q]]
-  - model: authentik_core.application
-    state: present
-    identifiers:
-      slug: %[1]q
-    attrs:
-      name: %[6]s
-      meta_launch_url: %[7]s
-      provider: !Find [authentik_providers_oauth2.oauth2provider, [client_id, %[1]q]]
-      policy_engine_mode: any
-`, signIn.Name, granted.String(), nascommon.AdminGroup, secretVariable(service), redirects.String(), title, launch)
+`, signIn.Name, granted.String(), nascommon.AdminGroup, secretVariable(service), redirects.String())
 	return err
 }
 
 // retireSignIn removes what renderSignIn made. The application goes first,
-// because it names the provider.
+// because it names the providers.
 func retireSignIn(output io.Writer, name string) {
 	fmt.Fprintf(output, `  - model: authentik_core.application
     state: absent
     identifiers:
       slug: %[1]q
-  - model: authentik_providers_oauth2.oauth2provider
+`, name)
+	retireOIDC(output, name)
+	if service, ok := routerule.SignInOwner(name); ok {
+		retireScim(output, service)
+	}
+}
+
+func retireOIDC(output io.Writer, name string) {
+	fmt.Fprintf(output, `  - model: authentik_providers_oauth2.oauth2provider
     state: absent
     identifiers:
       client_id: %[1]q
@@ -213,4 +330,14 @@ func retireSignIn(output io.Writer, name string) {
     identifiers:
       name: %[1]q
 `, name)
+}
+
+func retireScim(output io.Writer, service string) {
+	if name, ok := routerule.ScimProvider(service); ok {
+		fmt.Fprintf(output, `  - model: authentik_providers_scim.scimprovider
+    state: absent
+    identifiers:
+      name: %q
+`, name)
+	}
 }

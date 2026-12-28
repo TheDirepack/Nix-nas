@@ -581,6 +581,30 @@ func SignInOwner(name string) (service string, ok bool) {
 	return name[4:], true
 }
 
+// ScimProvider names the SCIM provider of a service in Authentik. A service ID
+// has no dot, so the name is never that of a sign-in or of another service.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> name == "scim." + service
+// @ decreases
+func ScimProvider(service string) (name string, ok bool) {
+	if !ValidID(service) {
+		return "", false
+	}
+	return "scim." + service, true
+}
+
+// ScimOwner returns the service of a SCIM provider and refuses every other name.
+//
+// @ ensures ok ==> IDSpec(service) && len(name) > 5 && name[:5] == "scim." && service == name[5:]
+// @ decreases
+func ScimOwner(name string) (service string, ok bool) {
+	if len(name) <= 5 || name[:5] != "scim." || !ValidID(name[5:]) {
+		return "", false
+	}
+	return name[5:], true
+}
+
 // Serves reports whether a route at base also answers at path: at base itself
 // and below it, but not at a longer name that only starts the same way.
 //

@@ -283,8 +283,11 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
         nasManagedService: %s
 `, group, name)
 	}
-	if len(effective.Derived.SignIns) != 0 {
+	if slices.ContainsFunc(slices.Collect(maps.Values(effective.Derived.SignIns)), func(signIn appmodel.SignIn) bool { return signIn.SSO == "oidc" }) {
 		rendered.WriteString(signInEmail)
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(effective.Derived.SignIns)), func(signIn appmodel.SignIn) bool { return signIn.Scim != nil }) {
+		rendered.WriteString(scimSkipGroups)
 	}
 	if len(clients) != 0 {
 		rendered.WriteString(agentPolicyEntry)
@@ -307,8 +310,12 @@ func Render(effective State, publicHost string, previous Manifest) ([]byte, Mani
 		}
 		if app.signIn != "" {
 			capabilities := effective.Derived.Authorization[app.signIn].Capabilities
-			if err := renderSignIn(&rendered, app.signIn, publicHost, effective.Derived.SignIns[app.signIn], capabilities, title, launch); err != nil {
+			signIn := effective.Derived.SignIns[app.signIn]
+			if err := renderSignIn(&rendered, app.signIn, publicHost, signIn, capabilities, title, launch); err != nil {
 				return nil, Manifest{}, err
+			}
+			if slices.Contains(previous.Applications, slug) {
+				retireUnused(&rendered, app.signIn, signIn)
 			}
 		} else {
 			fmt.Fprintf(&rendered, `  - model: authentik_core.application

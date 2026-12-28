@@ -42,6 +42,7 @@ type State struct {
 	Derived  struct {
 		Routes   []appmodel.Route
 		Networks map[string]firewallrule.Network
+		SignIns  map[string]struct{ Scim *appmodel.SignInScim }
 	}
 }
 
@@ -444,5 +445,55 @@ func (policy Policy) Render(state State, lanHost string) (string, error) {
 		}
 		i = j
 	}
+	if err := policy.writeScimSite(&out, state); err != nil {
+		return "", err
+	}
 	return out.String(), nil
+}
+
+// writeScimSite leads the requests that Authentik sends to the accounts of an
+// application to the target of a route of that application. It answers on the
+// loopback address only, and the loopback guard admits no one but Authentik, so
+// the interface of SCIM is not an address of the LAN. The application checks the
+// token itself.
+func (policy Policy) writeScimSite(out *strings.Builder, state State) error {
+	var services []string
+	for _, service := range slices.Sorted(maps.Keys(state.Derived.SignIns)) {
+		if state.Derived.SignIns[service].Scim != nil && state.Services[service].Enabled {
+			services = append(services, service)
+		}
+	}
+	if len(services) == 0 {
+		return nil
+	}
+	fmt.Fprintf(out, "\nhttp://127.0.0.1:%d {\n  bind 127.0.0.1\n  import %s\n  request_header -Remote-*\n  request_header -X-Authentik-*\n", appmodel.ScimDoor, siteSnippet)
+	var tokens quoteTokens
+	for _, service := range services {
+		scim := state.Derived.SignIns[service].Scim
+		index := slices.IndexFunc(state.Derived.Routes, func(route appmodel.Route) bool {
+			return route.Service == service && route.Route == scim.Route
+		})
+		if !routerule.ValidID(service) || index < 0 {
+			return fmt.Errorf("the SCIM route of %q is missing", service)
+		}
+		route := state.Derived.Routes[index]
+		upstream, err := caddyRouteUpstream(route)
+		if err != nil {
+			return err
+		}
+		if _, err := syspath.NewAbs(scim.Path); err != nil || scim.Path == "/" || strings.HasSuffix(scim.Path, "/") ||
+			!nativerule.SafeCaddyWord(scim.Path) || strings.ContainsAny(scim.Path, "{}*?%$") {
+			return fmt.Errorf("the SCIM path of %q is unsafe", service)
+		}
+		// Caddy matches the cleaned path, but the application gets the original
+		// one, so a dot segment could lead out of the SCIM path.
+		fmt.Fprintf(out, "  handle /%s/* {\n    route {\n      @dots vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//\n      respond @dots 404\n      uri strip_prefix /%s\n      rewrite * %s\n      reverse_proxy %s",
+			service, service, tokens.quote(scim.Path+"{uri}"), upstream)
+		if route.Target.Type == "https" {
+			out.WriteString(" {\n        transport http {\n          tls\n        }\n      }")
+		}
+		out.WriteString("\n    }\n  }\n")
+	}
+	out.WriteString("  handle {\n    respond 404\n  }\n}\n")
+	return tokens.err
 }

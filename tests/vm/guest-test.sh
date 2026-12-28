@@ -2382,6 +2382,88 @@ link_document /tmp/nas-v2-link-before.json || fail "the application with a sign-
 wait_inactive nas-v2--sign-in-network.service
 pass "a container without other networks reaches its provider in Authentik, and nothing else"
 
+# Authentik creates the accounts of an application with SCIM, and removes them
+# again when their users leave the group.
+podman load --input /etc/nas-test/oci-vm-sign-in.tar >/tmp/nas-v2-sign-in-load.log
+jq '.services["vm-scim"] = {"name": "VM SCIM", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-scim"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"provisioning": "scim", "scimRoute": "web", "scimPath": "/scim/v2", "environment": {"scimToken": "SCIM_TOKEN"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-scim.json
+link_document /tmp/nas-v2-scim.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with SCIM was refused"; }
+wait_active nas-v2-vm-scim.service
+wait_identity_import
+scim_container=systemd-nas-v2-vm-scim
+scim_token="$(podman exec "$scim_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["SCIM_TOKEN"])')"
+[[ "${#scim_token}" == 64 ]] || fail "the application gets no token for SCIM"
+scim_door=http://127.0.0.1:1017/vm-scim
+scim_status() { curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$@"; }
+[[ "$(scim_status "$scim_door/ServiceProviderConfig")" == 401 ]] || fail "the application takes SCIM requests without its token"
+[[ "$(scim_status -H "Authorization: Bearer $scim_token" "$scim_door/ServiceProviderConfig")" == 200 ]] ||
+  fail "the application does not answer SCIM at the door of Caddy"
+[[ "$(scim_status --path-as-is -H "Authorization: Bearer $scim_token" "$scim_door/../ServiceProviderConfig")" == 404 ]] ||
+  fail "a dot segment leads out of the SCIM path"
+[[ "$(runuser -u authentik -- curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$scim_door/ServiceProviderConfig")" == 401 ]] ||
+  fail "Authentik does not reach the door of SCIM"
+! runuser -u nobody -- curl --silent --max-time 5 --output /dev/null "$scim_door/ServiceProviderConfig" ||
+  fail "a local user reached the door of SCIM"
+scim_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+[[ -z "$scim_lan_address" ]] || ! curl --silent --max-time 5 --output /dev/null "http://$scim_lan_address:1017/vm-scim/ServiceProviderConfig" ||
+  fail "the door of SCIM answers on the LAN"
+scim_events() { podman logs "$scim_container" 2>&1 | jq -R -c 'fromjson? | select(.event != null)'; }
+wait_scim_event() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  while ((SECONDS < deadline)); do
+    scim_events | jq -e --arg event "$1" --arg user "$2" --argjson active "${3:-null}" \
+      'select(.event == $event and .userName == $user and ($active == null or .active == $active))' >/dev/null && return 0
+    sleep 2
+  done
+  scim_events >&2
+  fail "the application did not see $1 of $2"
+}
+scim_sync() {
+  local schedule
+  schedule="$(authentik_api GET "tasks/schedules/?rel_obj_id=$scim_provider_pk&page_size=50" |
+    jq -er '[.results[] | select(.rel_obj_model == "scimprovider")][0].id')"
+  authentik_api POST "tasks/schedules/$schedule/send/" '{}' >/dev/null
+}
+AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+scim_group="$(authentik_api GET 'core/groups/?name=application.vm-scim.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-scim.access") | .pk')"
+scim_provider_pk="$(authentik_api GET 'providers/scim/?page_size=100' | jq -er '.results[] | select(.name == "scim.vm-scim") | .pk')"
+scim_member="$(authentik_api POST core/users/ '{"username": "vm-scim-member", "name": "VM SCIM member"}' | jq -er .pk)"
+scim_outsider="$(authentik_api POST core/users/ '{"username": "vm-scim-outsider", "name": "VM SCIM outsider"}' | jq -er .pk)"
+authentik_api POST "core/groups/$scim_group/add_user/" "{\"pk\": $scim_member}" >/dev/null
+authentik_api POST "providers/scim/$scim_provider_pk/sync/object/" \
+  "{\"sync_object_model\": \"authentik_core.user\", \"sync_object_id\": \"$scim_member\", \"override_dry_run\": false}" >/dev/null
+wait_scim_event created vm-scim-member true
+scim_sync
+wait_scim_event created akadmin true
+! scim_events | jq -e 'select(.userName == "vm-scim-outsider")' >/dev/null ||
+  fail "Authentik created the account of a person without access"
+[[ "$(scim_events | jq -s '[.[] | select(.event == "refused")] | length')" == 2 ]] ||
+  fail "Authentik sent a SCIM request that the application refused"
+! scim_events | jq -e 'select(.event == "unknown")' >/dev/null ||
+  fail "Authentik sent a request that the application does not know, such as one for groups"
+pass "Authentik creates the accounts of the members of the group and of the administrators, and no others"
+
+authentik_api PATCH "core/users/$scim_member/" '{"is_active": false}' >/dev/null
+wait_scim_event updated vm-scim-member false
+authentik_api PATCH "core/users/$scim_member/" '{"is_active": true}' >/dev/null
+authentik_api POST "core/groups/$scim_group/remove_user/" "{\"pk\": $scim_member}" >/dev/null
+scim_sync
+wait_scim_event deleted vm-scim-member
+pass "a disabled account is deactivated in the application and one that left the group is removed"
+
+authentik_api DELETE "core/users/$scim_member/" >/dev/null
+authentik_api DELETE "core/users/$scim_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with SCIM could not be removed"
+wait_inactive nas-v2-vm-scim.service
+wait_identity_import
+authentik_api GET 'providers/scim/?page_size=100' | jq -e '[.results[] | select(.name == "scim.vm-scim")] | length == 0' >/dev/null ||
+  fail "the SCIM provider of a removed application stays in Authentik"
+pass "SCIM gives an application its accounts through the door of Caddy and nothing else"
+
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
 change_applications replace-json-document - "$oci_revision" \

@@ -3,8 +3,10 @@ package caddy
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
@@ -66,5 +68,40 @@ func TestCaddyPathPatternsReenforceRoutePolicy(t *testing.T) {
 	patterns, err := caddyPathPatterns("/metrics", false)
 	if err != nil || !slices.Equal(patterns, []string{"/metrics", "/metrics/*"}) {
 		t.Fatalf("path of another hostname = %v, %v", patterns, err)
+	}
+}
+
+func TestScimSiteAnswersOnLoopbackForTheRouteThatTheDocumentNames(t *testing.T) {
+	state := func(path, route string) State {
+		var state State
+		state.Services = map[string]struct{ Enabled bool }{"demo": {Enabled: true}}
+		state.Derived.Routes = []appmodel.Route{{Service: "demo", Route: "web", AuthMode: "identity", RequiredCapability: "application.demo.access"}}
+		state.Derived.Routes[0].Target.Type, state.Derived.Routes[0].Target.Host, state.Derived.Routes[0].Target.Port = "http", "127.0.0.1", 8080
+		state.Derived.Routes[0].Exposure = appmodel.Exposure{Type: "path", Paths: []string{"/demo"}}
+		state.Derived.SignIns = map[string]struct{ Scim *appmodel.SignInScim }{"demo": {Scim: &appmodel.SignInScim{Route: route, Path: path}}}
+		return state
+	}
+	text, err := (Policy{}).Render(state("/scim/v2", "web"), "nas.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"http://127.0.0.1:1017 {\n  bind 127.0.0.1\n", "handle /demo/* {", "rewrite * \"/scim/v2{uri}\"", "reverse_proxy 127.0.0.1:8080\n", "  handle {\n    respond 404\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the site lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "forward_auth") && strings.Contains(text[strings.Index(text, "http://127.0.0.1:1017"):], "forward_auth") {
+		t.Error("the door of SCIM asks Authentik for a session")
+	}
+	for name, bad := range map[string]State{
+		"another route":  state("/scim/v2", "other"),
+		"a slash":        state("/scim/v2/", "web"),
+		"a placeholder":  state("/scim/{v2}", "web"),
+		"a query":        state("/scim?x", "web"),
+		"the whole root": state("/", "web"),
+	} {
+		if _, err := (Policy{}).Render(bad, "nas.example.test"); err == nil {
+			t.Errorf("%s: the door of SCIM is rendered", name)
+		}
 	}
 }

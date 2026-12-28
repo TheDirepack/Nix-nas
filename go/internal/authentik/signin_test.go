@@ -14,7 +14,7 @@ const signInKey = "00112233445566778899aabbccddeeff"
 func signInSource(service string) string {
 	source := strings.Replace(blueprintEffectiveSource(), `"authMode": "identity",
         "requiredCapability": "application.demo.access"`, `"authMode": "upstream", "requiredCapability": null`, 1)
-	return strings.Replace(source, `"routes": [`, `"signIns": {"`+service+`": {"name": "sso-demo", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]}},
+	return strings.Replace(source, `"routes": [`, `"signIns": {"`+service+`": {"name": "sso-demo", "sso": "oidc", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]}},
     "routes": [`, 1)
 }
 
@@ -48,7 +48,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 	}
 
 	// The application gets the same secret as Authentik.
-	signIn := appmodel.SignIn{Name: "sso-demo", Issuer: "https://nas.example.test/identity/application/o/sso-demo/", File: filepath.Join(root, "demo.env")}
+	signIn := appmodel.SignIn{Name: "sso-demo", SSO: "oidc", Issuer: "https://nas.example.test/identity/application/o/sso-demo/", File: filepath.Join(root, "demo.env")}
 	signIn.Environment.Issuer, signIn.Environment.ClientID, signIn.Environment.ClientSecret = "ISSUER", "ID", "SECRET"
 	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ = readBlueprintFile(t, blueprint)
-	if strings.Count(text, "state: absent") != 5 || strings.Contains(text, "state: present") {
+	if strings.Count(text, "state: absent") != 6 || strings.Contains(text, "state: present") {
 		t.Errorf("the sign-in stays behind:\n%s", text)
 	}
 	if left, _ := readBlueprintFile(t, secrets); left != "" {
@@ -136,8 +136,65 @@ func TestSignInOfAnotherServiceIsRefused(t *testing.T) {
 	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, key+".env", ""); err == nil {
 		t.Error("a service signs its users in as another one")
 	}
-	signIn := appmodel.SignIn{Name: "sso-other", Issuer: "https://nas.example.test/identity/application/o/sso-other/", File: filepath.Join(filepath.Dir(key), "demo.env")}
+	signIn := appmodel.SignIn{Name: "sso-other", SSO: "oidc", Issuer: "https://nas.example.test/identity/application/o/sso-other/", File: filepath.Join(filepath.Dir(key), "demo.env")}
 	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, filepath.Dir(key)) == nil {
 		t.Error("a service gets the client of another one")
+	}
+}
+
+func scimSource() string {
+	source := signInSource("demo")
+	return strings.Replace(source, `"sso": "oidc", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]`,
+		`"scim": {"route": "web", "path": "/scim/v2"}, "callbacks": null`, 1)
+}
+
+func TestScimProvisionsTheAccountsThatMayUseTheApplication(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	root := filepath.Dir(effective)
+	key, secrets := filepath.Join(root, "key"), filepath.Join(root, "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, effective, scimSource())
+	// An earlier version of the application signed its users in with OpenID Connect.
+	writeBlueprintSource(t, manifest, `{"schemaVersion": 1, "groups": ["application.demo.access", "application.demo.admin"], "applications": ["sso-demo"]}`)
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	for _, want := range []string{
+		`name: "scim.demo"`, `url: "http://127.0.0.1:1017/demo"`, "token: !Env NAS_SCIM_DEMO\n", "raise SkipObject",
+		"provider: null\n      backchannel_providers:\n        - !Find [authentik_providers_scim.scimprovider, [name, \"scim.demo\"]]",
+		"state: absent\n    identifiers:\n      client_id: \"sso-demo\"",
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("the blueprint does not contain %q once:\n%s", want, text)
+		}
+	}
+	// The users of the application are those that may use it, because
+	// Authentik compares them with the bindings of the backchannel application.
+	if strings.Count(text, "authentik_policies.policybinding") != 2 || strings.Contains(text, "filter_group") {
+		t.Error("the accounts of the application do not follow its bindings")
+	}
+	variables, _ := readBlueprintFile(t, secrets)
+	token, found := strings.CutPrefix(strings.TrimSpace(variables), "NAS_SCIM_DEMO=")
+	if !found || len(token) != 64 || strings.Contains(text, token) {
+		t.Errorf("the importer gets %q instead of a token that only it sees", variables)
+	}
+
+	signIn := appmodel.SignIn{Name: "sso-demo", File: filepath.Join(root, "demo.env"), Scim: &appmodel.SignInScim{Route: "web", Path: "/scim/v2"}}
+	signIn.Environment.ScimToken = "SCIM_TOKEN"
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readBlueprintFile(t, signIn.File); got != "SCIM_TOKEN="+token+"\n" {
+		t.Error("the application gets another token than Authentik")
+	}
+	secret := derive([]byte(signInKey), oidcKind, "sso-demo")
+	if secret == token {
+		t.Error("the token of SCIM is the client secret")
+	}
+
+	signIn.Scim = nil
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root) == nil {
+		t.Error("a sign-in that gives the application nothing is written")
 	}
 }

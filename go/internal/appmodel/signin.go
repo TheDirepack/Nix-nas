@@ -3,6 +3,7 @@ package appmodel
 import (
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
@@ -40,16 +41,26 @@ var CAVariables = []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDL
 // from it. It belongs to the secrets that a lock removes.
 const SignInDirectory = "/run/nas-secret-runtime/live/sign-in"
 
+// ScimDoor is the port of Caddy on 127.0.0.1 that leads the SCIM requests of
+// Authentik to the applications that take them. It follows the doors of the
+// networks and of the sign-in.
+const ScimDoor = 1017
+
 // SignIn is the derived sign-in of one application in Authentik.
 type SignIn struct {
 	// Name is the slug, the client ID and the name of the provider.
 	Name string `json:"name"`
+	// SSO is how users sign in. It is empty when Authentik only provisions the
+	// accounts.
+	SSO string `json:"sso,omitempty"`
 	// Issuer is the address of the provider, which the application compares with
 	// the one that Authentik names.
-	Issuer string `json:"issuer"`
+	Issuer string `json:"issuer,omitempty"`
 	// File receives the variables that Environment names.
 	File      string           `json:"file"`
 	Callbacks []SignInCallback `json:"callbacks"`
+	// Scim is set when Authentik creates the accounts of the application.
+	Scim *SignInScim `json:"scim,omitempty"`
 	// Container is set for an application that does not see the files of the NAS,
 	// and so needs its certificate authority.
 	Container bool `json:"container,omitempty"`
@@ -60,10 +71,24 @@ type SignIn struct {
 	// Target is the container of a Compose application that signs users in.
 	Target      string `json:"target,omitempty"`
 	Environment struct {
-		Issuer       string `json:"issuer"`
-		ClientID     string `json:"clientId"`
-		ClientSecret string `json:"clientSecret"`
+		Issuer       string `json:"issuer,omitempty"`
+		ClientID     string `json:"clientId,omitempty"`
+		ClientSecret string `json:"clientSecret,omitempty"`
+		ScimToken    string `json:"scimToken,omitempty"`
 	} `json:"environment"`
+}
+
+// SignInScim names where the SCIM requests of Authentik end: the target of a
+// route of the application, below Path.
+type SignInScim struct {
+	Route string `json:"route"`
+	Path  string `json:"path"`
+}
+
+// ScimURL is the address at which Authentik reaches the application: the
+// loopback door of Caddy, below the ID of the service.
+func ScimURL(service string) string {
+	return "http://127.0.0.1:" + strconv.Itoa(ScimDoor) + "/" + service
 }
 
 // SignInCallback is an address to which Authentik may return the browser. An

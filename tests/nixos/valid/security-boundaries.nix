@@ -46,6 +46,7 @@ in
       assertion =
         admits 8384 [ "caddy" "syncthing" ]
         && admits config.nas.identity.authentikOutpostPort [ "caddy" ]
+        && admits 1017 [ "authentik" ]
         && admits obs.victoriaMetricsPort [ "caddy" "telegraf" "victoriametrics" "grafana" "vmalert-nas" ]
         && admits obs.vmalertPort [ ]
         && admits obs.alertmanagerPort [ "caddy" "vmalert-nas" ]

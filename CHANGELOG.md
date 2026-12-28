@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- An application can take its accounts from Authentik through SCIM (`identity.provisioning: scim`). Authentik creates the accounts of the members of `application.<service>.access` and of `nas_admin` before their first sign-in, sends no group, and removes an account when its user leaves both groups. The application checks a token that the NAS derives for it alone. Authentik reaches it over `127.0.0.1:1017`, which no other local user and no other computer can open.
+
 ### Changed
 
 - The rollback of an update restores the Authentik database when the new version changed its tables.

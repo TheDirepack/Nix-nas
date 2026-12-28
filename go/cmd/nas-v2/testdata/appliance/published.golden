@@ -439,6 +439,25 @@ https://share.nas.test:443 {
     }
   }
 }
+
+http://127.0.0.1:1017 {
+  bind 127.0.0.1
+  import nas_site_policy
+  request_header -Remote-*
+  request_header -X-Authentik-*
+  handle /photos/* {
+    route {
+      @dots vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//
+      respond @dots 404
+      uri strip_prefix /photos
+      rewrite * "/scim/v2{uri}"
+      reverse_proxy 127.174.117.245:1000
+    }
+  }
+  handle {
+    respond 404
+  }
+}
 -- @ROOT@/runtime/portal.json 0644 --
 {
   "schemaVersion": 2,
@@ -1003,7 +1022,7 @@ After=caddy.service nas-caddy-ca-export.service
 AssertFileNotEmpty=/run/nas-caddy-ca/ca-bundle.crt
 AssertFileNotEmpty=/run/nas-secrets/api-key
 AssertFileNotEmpty=/run/nas-secrets/photos.env
-AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.bb6069345f74.env
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.845cf5b33bf6.env
 
 [Container]
 Image="example.invalid/photos:1"
@@ -1023,7 +1042,7 @@ Volume=/srv/the catalogue 100%%:/catalogue:ro,idmap
 Volume=/srv/thumbs:/thumbs:rw,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 EnvironmentFile="/run/nas-secrets/photos.env"
-EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.bb6069345f74.env"
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.845cf5b33bf6.env"
 PodmanArgs=--cpus=1.5
 PodmanArgs=--memory-reservation=1000000b
 Memory=2000000b
@@ -3019,6 +3038,13 @@ entries:
       scope_name: email
       expression: |
         return {"email": request.user.email, "email_verified": True}
+  - model: authentik_providers_scim.scimmapping
+    state: present
+    identifiers:
+      name: NAS SCIM without groups
+    attrs:
+      expression: |
+        raise SkipObject
   - model: authentik_providers_oauth2.scopemapping
     state: present
     identifiers:
@@ -3059,6 +3085,21 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-offline_access]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, NAS verified email]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "sso-photos"]]
+  - model: authentik_providers_scim.scimprovider
+    state: present
+    identifiers:
+      name: "scim.photos"
+    attrs:
+      url: "http://127.0.0.1:1017/photos"
+      token: !Env NAS_SCIM_PHOTOS
+      auth_mode: token
+      verify_certificates: true
+      exclude_users_service_account: true
+      compatibility_mode: default
+      property_mappings:
+        - !Find [authentik_providers_scim.scimmapping, [managed, goauthentik.io/providers/scim/user]]
+      property_mappings_group:
+        - !Find [authentik_providers_scim.scimmapping, [name, NAS SCIM without groups]]
   - model: authentik_core.application
     state: present
     identifiers:
@@ -3067,6 +3108,8 @@ entries:
       name: "photos sign-in"
       meta_launch_url: "blank://blank"
       provider: !Find [authentik_providers_oauth2.oauth2provider, [client_id, "sso-photos"]]
+      backchannel_providers:
+        - !Find [authentik_providers_scim.scimprovider, [name, "scim.photos"]]
       policy_engine_mode: any
   - model: authentik_policies.policybinding
     state: present

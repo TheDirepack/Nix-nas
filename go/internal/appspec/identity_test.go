@@ -65,3 +65,57 @@ func TestSignInRefusesWhatItCannotServe(t *testing.T) {
 		}
 	}
 }
+
+const scimBlock = "identity: {provisioning: scim, scimRoute: web, scimPath: /scim/v2, environment: {scimToken: SCIM_TOKEN}}"
+
+func TestScimNeedsOnlyARouteAndAToken(t *testing.T) {
+	effective, err := compileSignIn(t, signInUnit+signInRoutes+scimBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]
+	if signIn.SSO != "" || signIn.Issuer != "" || signIn.Container || signIn.Isolated || len(signIn.Callbacks) != 0 ||
+		!reflect.DeepEqual(signIn.Scim, &appmodel.SignInScim{Route: "web", Path: "/scim/v2"}) || signIn.Environment.ScimToken != "SCIM_TOKEN" {
+		t.Errorf("sign-in = %+v", signIn)
+	}
+	attachment := items(effective["services"].(object)["demo"].(object), "credentials")[0].(object)
+	if attachment["use"] != "environment-file" {
+		t.Errorf("the application gets %v", attachment)
+	}
+
+	// SCIM does not need Authentik from inside the application, so a container
+	// without a network takes it.
+	if _, err := compileSignIn(t, "runtime: {type: oci, image: example}\n    network: {mode: isolated, vlanId: 30}\n    "+signInRoutes+scimBlock); err != nil {
+		t.Errorf("a VLAN refuses SCIM: %v", err)
+	}
+	both := strings.Replace(signInBlock, "identity: {", "identity: {provisioning: scim, scimRoute: web, scimPath: /scim/v2, ", 1)
+	both = strings.Replace(both, "clientSecret: SECRET}", "clientSecret: SECRET, scimToken: SCIM_TOKEN}", 1)
+	effective, err = compileSignIn(t, signInUnit+signInRoutes+both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signIn = effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]; signIn.SSO != "oidc" || signIn.Scim == nil {
+		t.Errorf("an application with both modes gets %+v", signIn)
+	}
+}
+
+func TestScimRefusesWhatItCannotReach(t *testing.T) {
+	for name, test := range map[string]struct{ service, code string }{
+		"no route":                  {signInUnit + signInRoutes + strings.Replace(scimBlock, "scimRoute: web", "scimRoute: api", 1), "sign-in-scim-route"},
+		"slash at the end":          {signInUnit + signInRoutes + strings.Replace(scimBlock, "/scim/v2", "/scim/v2/", 1), "route-path"},
+		"escaped path":              {signInUnit + signInRoutes + strings.Replace(scimBlock, "/scim/v2", "/scim/%76%32", 1), "route-path"},
+		"the root":                  {signInUnit + signInRoutes + strings.Replace(scimBlock, "/scim/v2", "/", 1), "route-path"},
+		"no token":                  {signInUnit + signInRoutes + strings.Replace(scimBlock, ", environment: {scimToken: SCIM_TOKEN}", "", 1), "sign-in-field"},
+		"callbacks without oidc":    {signInUnit + signInRoutes + strings.Replace(scimBlock, "scimPath", "callbackPaths: [/demo/cb], scimPath", 1), "sign-in-field"},
+		"client without oidc":       {signInUnit + signInRoutes + strings.Replace(scimBlock, "scimToken: SCIM_TOKEN", "scimToken: SCIM_TOKEN, clientId: ID", 1), "sign-in-field"},
+		"scim without provisioning": {signInUnit + signInRoutes + strings.Replace(signInBlock, "sso: oidc", "sso: oidc, scimRoute: web", 1), "sign-in-field"},
+		"token as the CA variable":  {signInUnit + signInRoutes + strings.Replace(scimBlock, "SCIM_TOKEN", "SSL_CERT_FILE", 1), "sign-in-environment"},
+		"no mode":                   {signInUnit + signInRoutes + "identity: {environment: {scimToken: SCIM_TOKEN}}", "schema-validation"},
+		"virtual machine":           {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}\n    " + signInRoutes + scimBlock, "sign-in-runtime"},
+	} {
+		var refused *DocumentError
+		if _, err := compileSignIn(t, test.service); !errors.As(err, &refused) || refused.Code != test.code {
+			t.Errorf("%s: %v, want %s", name, err, test.code)
+		}
+	}
+}

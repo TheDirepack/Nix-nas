@@ -49,6 +49,8 @@ let
       users = [ caddyUser config.services.syncthing.user ];
     }
     ++ [ { port = authentikOutpostPort; users = [ caddyUser ]; } ]
+    # Only the importer and the worker of Authentik send SCIM requests.
+    ++ [ { port = nasInternal.scimDoor; users = [ "authentik" ]; } ]
     ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; }
     ++ lib.optional obs.enable {
       port = obs.victoriaMetricsPort;
