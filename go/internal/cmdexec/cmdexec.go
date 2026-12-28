@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
@@ -492,6 +494,8 @@ type OS struct {
 	// NonInteractive uses `sudo -n` so a missing cached authorization fails
 	// instead of prompting (setup workers).
 	NonInteractive bool
+	// client is the user of the KeePassXC client, or nil for the own one.
+	client *syscall.Credential
 }
 
 // @ pred (r *OS) Mem() { acc(r) }
@@ -504,6 +508,20 @@ func NewOS() (res *OS) {
 	res = &OS{Escalate: os.Geteuid() != 0}
 	// @ fold res.Mem()
 	return res
+}
+
+// KeePassAsOwner lets root run the KeePassXC client as the owner of the folder
+// with the database. The client saves by replacing the database with a new file;
+// one of root would lock the administrator out of their own database.
+//
+// @ trusted
+// @ preserves r.Mem()
+// @ decreases _
+func (r *OS) KeePassAsOwner(folder string) {
+	var owner unix.Stat_t
+	if os.Geteuid() == 0 && unix.Stat(folder, &owner) == nil && owner.Uid != 0 {
+		r.client = &syscall.Credential{Uid: owner.Uid, Gid: owner.Gid}
+	}
 }
 
 // Grace bounds how long a cancelled child may run after SIGTERM.
@@ -531,20 +549,26 @@ func stream(o Output, inherit *os.File, buf *bytes.Buffer) (res io.Writer) {
 // @ decreases _
 func closeQuietly(f *os.File) { _ = f.Close() }
 
-// spawnAndWait sets the cancellation signal, starts cmd, feeds the payload
+// spawnAndWait sets the user and the cancellation signal, starts cmd, feeds the payload
 // on its own goroutine, and waits. started is false only when Start failed.
 // The child's output lands in the collector or buffers that cmd refers to.
 //
 // @ trusted
-// @ requires acc(cmd)
+// @ requires acc(cmd) && acc(r.Mem(), _)
 // @ requires stdin == nil ==> pipe == nil && readEnd == nil
 // @ requires collector != nil ==> collector.Mem() && cmd.Stdout === collector
 // @ ensures acc(cmd)
 // @ ensures collector != nil ==> collector.Mem()
 // @ ensures started ==> acc(cmd.Process) && cmd.Process.Pid > 1
 // @ decreases _
-func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File /*@, ghost collector *secret.Collector @*/) (started bool, err error) {
+func (r *OS) spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File /*@, ghost collector *secret.Collector @*/) (started bool, err error) {
 	// SIGTERM lets nas-secrets roll back; SIGKILL follows only after Grace.
+	if r.client != nil && cmd.Args[0] == string(KeePassXC) {
+		if cmd.SysProcAttr == nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{}
+		}
+		cmd.SysProcAttr.Credential = r.client
+	}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	if err := cmd.Start(); err != nil {
 		if pipe != nil {
@@ -598,7 +622,7 @@ func permitsSecretStdin(argv []string) (allowed bool) {
 	return true
 }
 
-// @ requires ctx != nil && len(argv) >= 1
+// @ requires ctx != nil && len(argv) >= 1 && acc(r.Mem(), _)
 // @ requires forall i int :: { &argv[i] } 0 <= i && i < len(argv) ==> acc(&argv[i])
 // @ requires stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
 // @ requires low(argv[0]) && low(len(argv)) && low(secretOut) && low(stdin != nil)
@@ -654,7 +678,7 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 		defer closeQuietly(rd)
 	}
 	// @ assert stdin == nil ==> cmd.Stdin == nil && pipe == nil
-	started, werr := spawnAndWait(cmd, stdin, pipe, readEnd /*@, collector @*/)
+	started, werr := r.spawnAndWait(cmd, stdin, pipe, readEnd /*@, collector @*/)
 	// @ declassify(started)
 	if !started {
 		return secret.Empty(), Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], werr)
