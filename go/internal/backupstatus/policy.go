@@ -67,7 +67,6 @@ type policyFile struct {
 	Enabled             *bool   `json:"enabled"`
 	ReplicationTarget   *string `json:"replicationTarget"`
 	RestoreVerification *bool   `json:"restoreVerification"`
-	ZFSPool             *string `json:"zfsPool"`
 	ZFSRoot             *string `json:"zfsRoot"`
 	HangarConfiguration *string `json:"hangarConfiguration"`
 	HangarState         *string `json:"hangarState"`
@@ -130,10 +129,11 @@ func LoadPolicy(path string) (*Policy, error) {
 		}
 		*field.target = *field.value
 	}
-	if file.ZFSPool == nil || !setuprule.ValidPool(*file.ZFSPool) {
-		return nil, fail("Backup policy field zfsPool must be a ZFS pool name")
+	// Setup chooses the pool, so the policy of the build does not know it.
+	policy.ZFSPool = os.Getenv("NAS_ZFS_POOL")
+	if !setuprule.ValidPool(policy.ZFSPool) {
+		return nil, fail("NAS_ZFS_POOL must name the pool of the NAS")
 	}
-	policy.ZFSPool = *file.ZFSPool
 	if file.ReplicationTarget == nil {
 		return nil, fail("Backup policy field replicationTarget must be a string")
 	}

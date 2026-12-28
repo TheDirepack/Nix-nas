@@ -2,7 +2,7 @@ package storageplanrule
 
 import "github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 
-// Backend is what stores the data of a pool; nas.storageBackend names it.
+// Backend is what stores the data of a pool; the operator chooses it in setup.
 type Backend string
 
 // ZFS is the only backend of this version.
@@ -88,6 +88,31 @@ func LayoutRedundancy(topology string) (res Redundancy) {
 	return NoRedundancy
 }
 
+// SpareDisks is how many of the disks of a new pool may fail without a loss.
+// The others hold the data.
+//
+// @ requires count >= 0
+// @ ensures 0 <= res && (count > 0 ==> res < count)
+// @ ensures topology == "mirror" && count > 0 ==> res == count - 1
+// @ ensures topology == "single" || topology == "stripe" ==> res == 0
+// @ decreases
+func SpareDisks(topology string, count int) (res int) {
+	switch topology {
+	case "mirror":
+		res = count - 1
+	case "raidz1":
+		res = 1
+	case "raidz2":
+		res = 2
+	case "raidz3":
+		res = 3
+	}
+	if res < 0 || res >= count {
+		return 0
+	}
+	return res
+}
+
 // PoolVerdict is why a combination cannot work.
 type PoolVerdict int
 
@@ -107,13 +132,13 @@ const (
 )
 
 // AllowEncryption reports whether the choice of the operator can be carried
-// out: offered is what this system build includes.
+// out.
 //
-// @ ensures res == (!wanted || offered && backend == ZFS)
+// @ ensures res == (!wanted || backend == ZFS)
 // @ decreases
-func AllowEncryption(backend Backend, wanted, offered bool) (res bool) {
+func AllowEncryption(backend Backend, wanted bool) (res bool) {
 	can, _ := CapabilitiesOf(backend)
-	return !wanted || offered && can.Encryption != ""
+	return !wanted || can.Encryption != ""
 }
 
 // AllowDisk decides whether one disk can hold data of the backend.

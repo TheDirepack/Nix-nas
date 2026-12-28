@@ -26,27 +26,28 @@ test("wizard pins the same PatternFly generation as the cockpit plugin", async (
   }
 });
 
-test("only the configured pool is offered and what blocks its import is named", async () => {
-  const {importablePools, importProblem, volumeLabel} =
+test("every pool on the disks is offered and what blocks its import is named", async () => {
+  const {freePoolName, importablePools, importProblem, volumeLabel} =
     await import("../../setup/first-start-wizard/src/pools.js");
   const options = {
     pool: "tank",
-    dataset: "tank/nas",
     poolPresent: false,
-    importable: [{name: "old"}, {name: "tank"}],
+    importable: [{name: "old"}, {name: "tank"}, {name: "tank2"}],
   };
-  assert.deepEqual(importablePools(options), {own: {name: "tank"}, others: [{name: "old"}]});
-  assert.deepEqual(importablePools({...options, poolPresent: true}), {own: null, others: []});
-  assert.deepEqual(importablePools(null), {own: null, others: []});
+  assert.deepEqual(importablePools(options), options.importable);
+  assert.deepEqual(importablePools({...options, poolPresent: true}), []);
+  assert.deepEqual(importablePools(null), []);
+  assert.equal(freePoolName(options), "tank3");
+  assert.equal(freePoolName({pool: "box"}), "box");
 
-  assert.equal(importProblem(options, {blocking: [], volumes: [{name: "tank/media"}]}), "");
+  assert.equal(importProblem("tank/nas", {blocking: [], volumes: [{name: "tank/media"}]}), "");
   assert.match(
-    importProblem(options, {blocking: ["org.example:new"], volumes: []}),
+    importProblem("tank/nas", {blocking: ["org.example:new"], volumes: []}),
     /org\.example:new/,
   );
   assert.match(
-    importProblem(options, {blocking: [], volumes: [{name: "tank/nas"}]}),
-    /nas\.zfsDataset/,
+    importProblem("tank/nas", {blocking: [], volumes: [{name: "tank/nas"}]}),
+    /Choose another name/,
   );
 
   assert.equal(
@@ -57,4 +58,23 @@ test("only the configured pool is offered and what blocks its import is named", 
     volumeLabel({name: "tank/private", kind: "filesystem", used: 0, key: "passphrase"}),
     /locked with a passphrase$/,
   );
+});
+
+test("a proposal says what it holds and survives, and a change leaves it", async () => {
+  const {matchingPreset, presetLabel} = await import("../../setup/first-start-wizard/src/disks.js");
+  const raid = {topology: "raidz2", devices: ["a", "b", "c", "d"], size: 8e12, spare: 2};
+  const stripe = {topology: "stripe", devices: ["a", "b"], size: 8e12, spare: 0};
+  assert.equal(
+    presetLabel(raid),
+    "RAIDZ2 on 4 disks — about 8 TB for data, nothing is lost when 2 disks fail",
+  );
+  assert.match(presetLabel(stripe), /everything is lost when a disk fails$/);
+  assert.match(
+    presetLabel({topology: "single", devices: ["a"], size: 4e12, spare: 0}),
+    /^Single disk on one disk/,
+  );
+  const presets = [raid, stripe];
+  assert.equal(matchingPreset(presets, {topology: "raidz2", devices: ["d", "c", "b", "a"]}), 0);
+  assert.equal(matchingPreset(presets, {topology: "raidz2", devices: ["a", "b", "c", "e"]}), -1);
+  assert.equal(matchingPreset(presets, {topology: "mirror", devices: ["a", "b"]}), -1);
 });

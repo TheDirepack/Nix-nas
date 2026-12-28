@@ -104,11 +104,11 @@ func (a *app) requireManagedRoot(ctx context.Context) error {
 }
 
 // importPool imports the configured pool without mounting anything when it is
-// not imported yet. nas.zfsImportAtBoot stays off until the operator has
-// verified the pool, so after a reboot unlock is the first step that needs
-// it. A pool last used by another host still needs an explicit `zpool import
-// -f`, because -f is never passed here. A concurrent unlock can import the
-// pool between this check and the import; that race is success, not failure.
+// not imported yet. The NAS imports no pool at boot, so after a reboot unlock is
+// the first step that needs it. A pool last used by another host still needs an
+// explicit `zpool import -f`, because -f is never passed here. A concurrent
+// unlock can import the pool between this check and the import; that race is
+// success, not failure.
 //
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
@@ -146,9 +146,6 @@ func (a *app) poolImported(ctx context.Context) (imported bool, err error) {
 // @ requires ctx != nil && acc(a.RunnerMem(), _)
 // @ ensures acc(a.RunnerMem(), _)
 func (a *app) unlock(ctx context.Context) error {
-	if !a.cfg().Encryption {
-		return errors.New("nas.zfsEncryption.enable is false; no managed ZFS key is configured")
-	}
 	if err := a.importPool(ctx); err != nil {
 		return fmt.Errorf("unable to import ZFS pool %s: %w", a.cfg().Pool, err)
 	}

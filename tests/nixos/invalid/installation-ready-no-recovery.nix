@@ -8,6 +8,5 @@
   nas = {
     installationReady = lib.mkForce true;
     trustedInterfaces = lib.mkForce [ "eth0" ];
-    zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
   };
 }

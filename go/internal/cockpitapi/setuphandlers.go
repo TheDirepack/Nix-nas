@@ -27,19 +27,32 @@ func (a *App) startFirstStartHTTP(request FirstStartRequest) (StartOutcome, erro
 // poolImportSeconds allows for a pool with many disks or a log to replay.
 const poolImportSeconds = 300
 
-// decodeImportBody returns whether another system may have used the pool last.
-func decodeImportBody(body []byte) (bool, error) {
+// poolArguments turns a request about an existing pool into the arguments of
+// nas-setup, which checks the names.
+func poolArguments(verb string, body []byte) ([]string, error) {
 	text, err := objectBody(body)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var wire struct {
-		UsedElsewhere bool `json:"usedElsewhere"`
+		Pool          string `json:"pool"`
+		Dataset       string `json:"dataset"`
+		UsedElsewhere bool   `json:"usedElsewhere"`
 	}
-	if !decodeStrict([]byte(text), &wire) {
-		return false, apiErrorf("The import request is invalid")
+	if !decodeStrict([]byte(text), &wire) || verb == "inspect-pool" && (wire.Dataset != "" || wire.UsedElsewhere) {
+		return nil, apiErrorf("The request about the pool is invalid")
 	}
-	return wire.UsedElsewhere, nil
+	arguments := []string{verb}
+	if wire.Pool != "" {
+		arguments = append(arguments, "--pool="+wire.Pool)
+	}
+	if wire.Dataset != "" {
+		arguments = append(arguments, "--dataset="+wire.Dataset)
+	}
+	if wire.UsedElsewhere {
+		arguments = append(arguments, "--used-elsewhere")
+	}
+	return arguments, nil
 }
 
 const storageHostBusy = "A storage-host operation is still active; retry after it exits"
@@ -54,21 +67,18 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstStartConfig}, false, seconds(60), &input)
 		return 200, plan, err
 	case routeInspect:
-		if err := emptyBody(body); err != nil {
-			return 0, nil, err
-		}
-		found, err := a.commandDocument([]string{a.setupEntry(), "inspect-pool"}, false, seconds(poolImportSeconds), nil)
-		return 200, found, err
-	case routeImport:
-		usedElsewhere, err := decodeImportBody(body)
+		arguments, err := poolArguments("inspect-pool", body)
 		if err != nil {
 			return 0, nil, err
 		}
-		command := []string{a.setupEntry(), "import-pool"}
-		if usedElsewhere {
-			command = append(command, "--used-elsewhere")
+		found, err := a.commandDocument(append([]string{a.setupEntry()}, arguments...), false, seconds(poolImportSeconds), nil)
+		return 200, found, err
+	case routeImport:
+		arguments, err := poolArguments("import-pool", body)
+		if err != nil {
+			return 0, nil, err
 		}
-		options, err := a.commandDocument(command, false, seconds(poolImportSeconds), nil)
+		options, err := a.commandDocument(append([]string{a.setupEntry()}, arguments...), false, seconds(poolImportSeconds), nil)
 		return 200, options, err
 	case routeRun:
 		request, err := DecodeFirstStartBody(body)

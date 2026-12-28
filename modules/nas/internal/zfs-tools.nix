@@ -11,6 +11,7 @@ let
     shareRoot
     zfsKeyFingerprintProperty
     zfsKeyPath
+    storageChoice
   ;
   rollbackBlockers = [ "nas-syncoid" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
   zfsCockpitWrapper = pkgs.writeShellApplication {
@@ -95,16 +96,15 @@ let
     text = ''
       set -euo pipefail
       expected_root=${lib.escapeShellArg cfg.zfsRoot}
-      expected_dataset=${lib.escapeShellArg cfg.zfsDataset}
+      ${storageChoice}
+      expected_dataset="$NAS_ZFS_DATASET"
       real_zfs=${pkgs.zfs}/bin/zfs
-      ${lib.optionalString cfg.zfsEncryption.enable ''
       expected_key_file=${lib.escapeShellArg zfsKeyPath}
       fingerprint_property=${lib.escapeShellArg zfsKeyFingerprintProperty}
       expected_encryption=auto
       if [[ -s /var/lib/nas-setup/state.json ]]; then
         expected_encryption="$(${pkgs.jq}/bin/jq -er '.storage.encrypted | if . then "true" else "false" end' /var/lib/nas-setup/state.json)"
       fi
-      ''}
 
       mountpoint --quiet -- "$expected_root" || {
         echo "$expected_root is not a mount point" >&2
@@ -131,7 +131,6 @@ let
         exit 1
       }
 
-      ${lib.optionalString cfg.zfsEncryption.enable ''
       encryption_algorithm="$($real_zfs get -H -o value encryption "$expected_dataset")"
       actual_encryption=true
       [[ "$encryption_algorithm" == off ]] && actual_encryption=false
@@ -167,16 +166,11 @@ let
         exit 1
       }
       fi
-      ''}
     '';
   };
 
   zfsConfig = builtins.toJSON {
-    Pool = cfg.zfsPool;
-    Dataset = cfg.zfsDataset;
     Mountpoint = cfg.zfsRoot;
-    Algorithm = cfg.zfsEncryption.algorithm;
-    Encryption = cfg.zfsEncryption.enable;
     KeyFile = zfsKeyPath;
     FingerprintProperty = zfsKeyFingerprintProperty;
     ZFS = "${pkgs.zfs}/bin/zfs";
@@ -196,7 +190,10 @@ let
 
   zfsCommand = name: classes: ''
     export PATH=/run/wrappers/bin:$PATH
-    export NAS_ZFS_CONFIG=${lib.escapeShellArg zfsConfig}
+    ${storageChoice}
+    NAS_ZFS_CONFIG="$(${pkgs.jq}/bin/jq --null-input --compact-output --argjson paths ${lib.escapeShellArg zfsConfig} \
+      '$paths + {Pool: env.NAS_ZFS_POOL, Dataset: env.NAS_ZFS_DATASET, Algorithm: env.NAS_ZFS_ALGORITHM}')"
+    export NAS_ZFS_CONFIG
     export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}
     export NAS_SECRETS_CONFIG=${nasSecretsConfig}
     ${lib.optionalString (classes != [ ]) ''

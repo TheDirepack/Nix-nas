@@ -1,43 +1,118 @@
 import React from 'react';
-import { Alert, Button, Checkbox, FormGroup, HelperText, HelperTextItem } from '@patternfly/react-core';
-import { LAYOUTS, diskLabel, diskUsable, layoutFits, recommendedLayout } from '../disks.js';
+import {
+  Alert, Button, Checkbox, ExpandableSection, FormGroup, HelperText, HelperTextItem, Radio, TextInput,
+} from '@patternfly/react-core';
+import {
+  LAYOUTS, diskLabel, diskUsable, layoutFits, matchingPreset, presetLabel, recommendedLayout,
+} from '../disks.js';
 import { fetchJson } from '../http.js';
-import { importablePools } from '../pools.js';
+import { freePoolName, importablePools } from '../pools.js';
 import ExistingPool from './ExistingPool.jsx';
+
+// What the operator creates when nothing is changed: the recommended proposal.
+const initialSettings = (options) => {
+  const pool = freePoolName(options);
+  const [preset] = options.presets || [];
+  return {
+    devices: preset?.devices || [],
+    topology: preset?.topology || 'single',
+    pool,
+    dataset: pool === options.pool ? options.dataset : `${pool}/nas`,
+    algorithm: options.algorithm,
+  };
+};
+
+const AdvancedSettings = ({ options, settings, busy, onChange }) => {
+  const { devices, topology, pool, dataset, algorithm } = settings;
+  const layoutOk = layoutFits(LAYOUTS.find((layout) => layout.value === topology), devices.length);
+  const select = (device, checked) => {
+    const next = checked ? [...devices, device] : devices.filter((path) => path !== device);
+    onChange({ devices: next, topology: recommendedLayout(next.length) });
+  };
+  const rename = (value) =>
+    onChange(dataset === `${pool}/nas` ? { pool: value, dataset: `${value}/nas` } : { pool: value });
+  return <>
+    <FormGroup label="Data disks" fieldId="wizard-data-disks">
+      <div id="wizard-data-disks">
+        {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
+          <Checkbox key={device.path} id={`wizard-disk-${index}`} label={diskLabel(device)}
+            isDisabled={!diskUsable(device) || busy} isChecked={devices.includes(device.stablePath)}
+            onChange={(_event, checked) => select(device.stablePath, checked)} />)}
+      </div>
+    </FormGroup>
+    <FormGroup label="Pool layout" fieldId="wizard-pool-topology">
+      <select id="wizard-pool-topology" value={topology} disabled={busy}
+        onChange={(event) => onChange({ topology: event.target.value })}>
+        {LAYOUTS.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
+      </select>
+      {devices.length > 0 && !layoutOk && <HelperText>
+        <HelperTextItem variant="error">This layout does not fit {devices.length} selected disk{devices.length === 1 ? '' : 's'}.</HelperTextItem>
+      </HelperText>}
+    </FormGroup>
+    <FormGroup label="Pool name" fieldId="wizard-pool-name">
+      <TextInput id="wizard-pool-name" value={pool} isDisabled={busy}
+        onChange={(_event, value) => rename(value.trim())} />
+    </FormGroup>
+    <FormGroup label="Dataset of the appliance" fieldId="wizard-pool-dataset">
+      <TextInput id="wizard-pool-dataset" value={dataset} isDisabled={busy}
+        onChange={(_event, value) => onChange({ dataset: value.trim() })} />
+    </FormGroup>
+    <FormGroup label="Cipher" fieldId="wizard-pool-cipher">
+      <select id="wizard-pool-cipher" value={algorithm} disabled={busy}
+        onChange={(event) => onChange({ algorithm: event.target.value })}>
+        {(options.algorithms || []).map((name) => <option key={name} value={name}>{name}</option>)}
+      </select>
+      <HelperText>
+        <HelperTextItem>Used when you keep the encryption on. You decide that when you review the plan.</HelperTextItem>
+      </HelperText>
+    </FormGroup>
+  </>;
+};
 
 const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
   const [options, setOptions] = React.useState(null);
-  const [devices, setDevices] = React.useState([]);
-  const [chosenLayout, setChosenLayout] = React.useState('');
+  const [settings, setSettings] = React.useState(null);
+  const [advanced, setAdvanced] = React.useState(false);
+  const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
     let cancelled = false;
     fetchJson('api/storage-options').then((value) => {
-      if (!cancelled) setOptions(value);
+      if (cancelled) return;
+      setOptions(value);
+      setSettings(initialSettings(value));
+      setAdvanced(!value.presets?.length);
+      // A new pool must not be what a click too many makes of a disk with data.
+      setCreating(!value.poolPresent && importablePools(value).length === 0);
     }).catch((reason) => {
       if (!cancelled) setError(reason.message);
     });
     return () => { cancelled = true; };
   }, []);
 
-  const topology = chosenLayout || recommendedLayout(devices.length);
-  const enoughDisks = layoutFits(LAYOUTS.find((layout) => layout.value === topology), devices.length);
-
+  const change = (values) => {
+    setError('');
+    setSettings((current) => ({ ...current, ...values }));
+  };
+  const presets = options?.presets || [];
   const pools = importablePools(options);
+  const ready = options?.poolPresent || (creating && settings && settings.pool && settings.dataset &&
+    layoutFits(LAYOUTS.find((layout) => layout.value === settings.topology), settings.devices.length));
 
   const create = async () => {
     setBusy(true);
     setError('');
     try {
-      const storage = options.poolPresent
-        ? { createPool: false }
-        : { createPool: true, devices, topology, wipeDevices: true };
+      const { devices, topology, ...names } = settings;
+      const request = options.poolPresent
+        ? { storage: { createPool: false } }
+        : { storage: { createPool: true, devices, topology, wipeDevices: true }, ...names };
       const plan = await fetchJson('api/first-start/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ storage }),
+        body: JSON.stringify(request),
       });
       onCreated(plan);
     } catch (reason) {
@@ -49,42 +124,38 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
 
   return <div className="nas-wizard-step">
     <h2>Create the storage plan</h2>
-    <p>Select the data disks for this appliance. Creating a plan does not format disks.
+    <p>Choose where this appliance keeps its data. Creating a plan does not format disks.
       You will review the exact devices and confirm erasure before running setup.</p>
     {error && <Alert variant="danger" isInline title="Storage plan unavailable">{error}</Alert>}
     {!options && !error && <p>Inspecting storage devices...</p>}
-    {options?.poolPresent && <p>The configured ZFS pool already exists. Setup will use it without recreating it.</p>}
-    {pools.own && <ExistingPool options={options} pool={pools.own} onImported={setOptions} />}
-    {pools.others.length > 0 && <Alert variant="info" isInline title="The disks hold other pools">
-      This appliance uses the pool {options.pool}. To keep {pools.others.map((pool) => pool.name).join(', ')}, set
-      nas.zfsPool and nas.zfsDataset in /etc/nixos/machine/local.nix to its name, run nas-rebuild switch, and open this page again.
-    </Alert>}
-    {options && !options.poolPresent && !pools.own && <>
-      <FormGroup label="Data disks" fieldId="wizard-data-disks">
-        <div id="wizard-data-disks">
-          {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
-            <Checkbox key={device.path} id={`wizard-disk-${index}`} label={diskLabel(device)}
-              isDisabled={!diskUsable(device) || busy} isChecked={devices.includes(device.stablePath)}
-              onChange={(_event, checked) => {
-                setError('');
-                setDevices((current) => checked
-                  ? [...current, device.stablePath] : current.filter((path) => path !== device.stablePath));
-              }} />)}
-        </div>
-      </FormGroup>
-      <FormGroup label="Pool layout" fieldId="wizard-pool-topology">
-        <select id="wizard-pool-topology" value={topology} disabled={busy} onChange={(event) => {
-          setError('');
-          setChosenLayout(event.target.value);
-        }}>
-          {LAYOUTS.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
-        </select>
-        {devices.length > 0 && !enoughDisks && <HelperText>
-          <HelperTextItem variant="error">This layout does not fit {devices.length} selected disk{devices.length === 1 ? '' : 's'}.</HelperTextItem>
-        </HelperText>}
-      </FormGroup>
+    {options?.poolPresent && <p>The pool {options.pool} is ready. Setup will use it without recreating it.</p>}
+    {pools.map((pool) => <ExistingPool key={pool.name} pool={pool} onImported={(value) => {
+      setCreating(false);
+      setOptions(value);
+    }} />)}
+    {pools.length > 0 && !creating && <Button variant="secondary" onClick={() => setCreating(true)}>
+      Create a new pool instead
+    </Button>}
+    {creating && settings && !options.poolPresent && <>
+      {presets.length > 0
+        ? <FormGroup role="radiogroup" label="Proposed pools" fieldId="wizard-presets">
+          <div id="wizard-presets">
+            {presets.map((preset, index) => <Radio key={preset.topology} id={`wizard-preset-${preset.topology}`}
+              name="wizard-preset" isDisabled={busy}
+              label={`${presetLabel(preset)}${index === 0 ? ' (recommended)' : ''}`}
+              isChecked={matchingPreset(presets, settings) === index}
+              onChange={() => change({ devices: preset.devices, topology: preset.topology })} />)}
+          </div>
+          <HelperText>
+            <HelperTextItem>These use the empty disks of the same size. Under Advanced you can select other disks and change everything else.</HelperTextItem>
+          </HelperText>
+        </FormGroup>
+        : <p>There is no empty disk to propose a pool for. Select the disks yourself.</p>}
+      <ExpandableSection toggleText="Advanced" isExpanded={advanced} onToggle={(_event, open) => setAdvanced(open)}>
+        <AdvancedSettings options={options} settings={settings} busy={busy} onChange={change} />
+      </ExpandableSection>
     </>}
-    {!pools.own && <Button onClick={create} isLoading={busy} isDisabled={busy || !options || (!options.poolPresent && !enoughDisks)}>
+    {(creating || options?.poolPresent) && <Button onClick={create} isLoading={busy} isDisabled={busy || !ready}>
       Review storage plan
     </Button>}
     {onCancel

@@ -187,7 +187,7 @@ plan_path=/var/lib/nas-test/setup/encrypted-first-start.json
 plan_refused() {
   local reason=$1 topology=$2 error=/tmp/nas-refused-plan.log
   shift 2
-  if jq -cn --arg topology "$topology" '{storage:{createPool:true,devices:$ARGS.positional,topology:$topology,wipeDevices:true}}' \
+  if jq -cn --arg topology "$topology" '{storage:{createPool:true,devices:$ARGS.positional,topology:$topology,wipeDevices:true}, pool:"vault"}' \
     --args "$@" | nas-setup create-first-start-plan --config "$plan_path" >/dev/null 2>"$error"; then
     fail "setup accepted a $topology that ZFS cannot build on $*"
   fi
@@ -216,17 +216,17 @@ pass "setup refuses disks that ZFS cannot use and says why"
 
 log "Adopt the pool of another system"
 old_passphrase='passphrase of the old system'
-zpool create -f -O mountpoint=/mnt/tank -O acltype=nfsv4 -O compression=lz4 tank "$ZFS_DEVICE"
-zfs create tank/media
-zfs create tank/media/films
-printf '%s\n' "$old_passphrase" | zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt tank/media/private
-zfs create tank/unknown
+zpool create -f -O mountpoint=/mnt/tank -O acltype=nfsv4 -O compression=lz4 vault "$ZFS_DEVICE"
+zfs create vault/media
+zfs create vault/media/films
+printf '%s\n' "$old_passphrase" | zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt vault/media/private
+zfs create vault/unknown
 echo film >/mnt/tank/media/films/film
 echo secret >/mnt/tank/media/private/secret
-zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly tank >/var/lib/nas-test/old-properties
-pool_features="$(zpool get -H -o property,value all tank | grep feature@)"
-zpool export tank
-plan_refused "already hold a ZFS pool named tank" single "$ZFS_DEVICE"
+zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly vault >/var/lib/nas-test/old-properties
+pool_features="$(zpool get -H -o property,value all vault | grep feature@)"
+zpool export vault
+plan_refused "already hold a ZFS pool named vault" single "$ZFS_DEVICE"
 wait_active nas-setup-api.service
 setup_sock=/run/nas-setup-api/setup.sock
 setup_api=http://localhost/setup/api
@@ -234,23 +234,23 @@ storage_request() {
   curl --fail-with-body --silent --show-error --max-time 120 -H 'Content-Type: application/json' --data-binary "$2" \
     --unix-socket "$setup_sock" "$setup_api/storage/$1"
 }
-storage_request inspect '{}' >/tmp/nas-pool-inspection.json
-jq -e '.blocking == [] and (.volumes | map(.name) | contains(["tank/media/films", "tank/unknown"])) and
-  (.volumes[] | select(.name == "tank/media/private") | .key == "passphrase")' /tmp/nas-pool-inspection.json >/dev/null || {
+storage_request inspect '{"pool":"vault"}' >/tmp/nas-pool-inspection.json
+jq -e '.blocking == [] and (.volumes | map(.name) | contains(["vault/media/films", "vault/unknown"])) and
+  (.volumes[] | select(.name == "vault/media/private") | .key == "passphrase")' /tmp/nas-pool-inspection.json >/dev/null || {
   cat /tmp/nas-pool-inspection.json >&2
   fail "the inspection does not show what the pool holds"
 }
-! zpool list -H tank >/dev/null 2>&1 || fail "the inspection left the pool imported"
-storage_request import '{}' >/tmp/nas-pool-import.json
+! zpool list -H vault >/dev/null 2>&1 || fail "the inspection left the pool imported"
+storage_request import '{"pool":"vault","dataset":"vault/box"}' >/tmp/nas-pool-import.json
 jq -e '.poolPresent == true and .importable == []' /tmp/nas-pool-import.json >/dev/null || {
   cat /tmp/nas-pool-import.json >&2
   fail "the pool was not imported"
 }
 [[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the import mounted datasets of the other system"
-[[ "$(zpool get -H -o property,value all tank | grep feature@)" == "$pool_features" ]] || fail "the import upgraded the pool"
+[[ "$(zpool get -H -o property,value all vault | grep feature@)" == "$pool_features" ]] || fail "the import upgraded the pool"
 pass "setup shows the pool of another system without writing to it and imports it without an upgrade"
 
-jq -cn '{storage:{createPool:false}}' | \
+jq -cn '{storage:{createPool:false}, algorithm:"aes-128-gcm"}' | \
   nas-setup create-first-start-plan --config "$plan_path" >/tmp/nas-encrypted-plan.json
 plan_digest="$(jq -er '.planDigest' /tmp/nas-encrypted-plan.json)"
 make_setup_payload() {
@@ -273,7 +273,7 @@ stale_code="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payloa
 jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/null || \
   fail "setup API stale plan rejection was not diagnostic"
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected API setup created secrets"
-! zfs list -H tank/nas >/dev/null 2>&1 || fail "rejected API setup created storage"
+! zfs list -H vault/box >/dev/null 2>&1 || fail "rejected API setup created storage"
 pass "setup API rejects a stale plan digest before mutation"
 if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-start --config "$plan_path" \
@@ -283,7 +283,7 @@ if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
 fi
 grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected CLI setup created secrets"
-! zfs list -H tank/nas >/dev/null 2>&1 || fail "rejected CLI setup created storage"
+! zfs list -H vault/box >/dev/null 2>&1 || fail "rejected CLI setup created storage"
 job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$plan_digest" | \
   curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
@@ -322,11 +322,12 @@ wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
 nas-zfs-mount-check
-[[ "$(zfs get -H -o value encryptionroot tank/nas)" == "tank/nas" ]]
-[[ "$(zfs get -H -o value keyformat tank/nas)" == "hex" ]]
-[[ "$(zfs get -H -o value keylocation tank/nas)" == "file:///run/nas-secret-runtime/live/zfs/dataset-key" ]]
-[[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
-[[ "$(zfs get -H -o value mounted tank/nas)" == "yes" ]]
+[[ "$(zfs get -H -o value encryptionroot vault/box)" == "vault/box" ]]
+[[ "$(zfs get -H -o value encryption vault/box)" == "aes-128-gcm" ]] || fail "the dataset does not use the chosen cipher"
+[[ "$(zfs get -H -o value keyformat vault/box)" == "hex" ]]
+[[ "$(zfs get -H -o value keylocation vault/box)" == "file:///run/nas-secret-runtime/live/zfs/dataset-key" ]]
+[[ "$(zfs get -H -o value keystatus vault/box)" == "available" ]]
+[[ "$(zfs get -H -o value mounted vault/box)" == "yes" ]]
 [[ -f /run/nas-secrets/zfs/dataset-key ]]
 [[ "$(stat -c '%a:%U:%G' /run/nas-secrets/zfs/dataset-key)" == "400:root:root" ]]
 nas-setup status | jq -e '
@@ -342,17 +343,20 @@ log "Show the datasets of the other system in the share tree"
 share_source() { findmnt --noheadings --raw --types zfs --output SOURCE --mountpoint "/tank/shares/vm-media$1" || true; }
 touch /var/lib/nas-test/existing-datasets
 systemctl start nas-existing-datasets.service
-[[ "$(share_source '')" == tank/media && "$(cat /tank/shares/vm-media/films/film)" == film ]] || \
+[[ "$(share_source '')" == vault/media && "$(cat /tank/shares/vm-media/films/film)" == film ]] || \
   fail "the existing datasets are not in the share tree"
 [[ -z "$(share_source /private)" && "$(stat -c '%a:%U' /tank/shares/vm-media/private)" == 555:root ]] || \
   fail "the place of a locked dataset takes data"
-printf '%s\n' "$old_passphrase" | zfs load-key tank/media/private
+printf '%s\n' "$old_passphrase" | zfs load-key vault/media/private
 systemctl restart nas-existing-datasets.service
 [[ "$(cat /tank/shares/vm-media/private/secret)" == secret ]] || fail "an unlocked dataset is not mounted"
 [[ "$(cat "/proc/$(systemctl show copyparty.service --property=MainPID --value)/root/tank/copyparty/shares/vm-media/private/secret")" == secret ]] || \
   fail "CopyParty does not see the existing datasets"
-[[ "$(zfs get -H -o value mounted tank/unknown)" == no ]] || fail "a dataset that nobody listed is mounted"
-zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly tank | grep -v '^tank/nas' | \
+systemctl start sanoid.service
+zfs list -H -t snapshot -o name vault/box | grep '^vault/box@autosnap_' >/dev/null || fail "the chosen dataset gets no snapshots"
+[[ -z "$(zfs list -H -t snapshot -o name -r vault/media vault/unknown)" ]] || fail "a dataset without a schedule got snapshots"
+[[ "$(zfs get -H -o value mounted vault/unknown)" == no ]] || fail "a dataset that nobody listed is mounted"
+zfs get -H -s local,default,inherited -o name,property,value -r mountpoint,acltype,compression,readonly vault | grep -v '^vault/box' | \
   diff /var/lib/nas-test/old-properties - || fail "the properties of the other system changed"
 pass "the existing datasets appear with their data, and nothing else of the pool does"
 
@@ -363,13 +367,13 @@ pass "direct encrypted-dataset command refuses to modify an existing encryption 
 
 log "Fault-inject every encrypted dataset creation step"
 # Keep the known-good encryption root out of the command's configured name while the
-# failure matrix repeatedly creates and tears down a brand-new tank/nas. Locking first
+# failure matrix repeatedly creates and tears down a brand-new vault/box. Locking first
 # means the preserved dataset is unmounted and no protected consumer can write to it.
 wait_reconciliation_idle
 retry_on_operation_busy run_as_admin nas-zfs-lock
 wait_inactive nas-protected-services.target
-zfs rename tank/nas tank/nas-preserved
-[[ "$(zfs get -H -o value mounted tank/nas-preserved)" == "no" ]]
+zfs rename vault/box vault/box-preserved
+[[ "$(zfs get -H -o value mounted vault/box-preserved)" == "no" ]]
 for step in create keylocation fingerprint canmount unmount unload-key; do
   rm -f "/tmp/nas-zfs-fault-$step.out" "/tmp/nas-zfs-fault-$step.err"
   if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
@@ -382,17 +386,17 @@ for step in create keylocation fingerprint canmount unmount unload-key; do
     cat "/tmp/nas-zfs-fault-$step.err" >&2
     fail "ZFS creation did not reach injected failure point $step"
   }
-  ! zfs list -H tank/nas >/dev/null 2>&1 || {
-    zfs list -r tank >&2 || true
-    fail "failed ZFS creation after $step left the transient tank/nas dataset behind"
+  ! zfs list -H vault/box >/dev/null 2>&1 || {
+    zfs list -r vault >&2 || true
+    fail "failed ZFS creation after $step left the transient vault/box dataset behind"
   }
-  zfs list -H tank/nas-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
+  zfs list -H vault/box-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
   if find /run -maxdepth 1 -name 'nas-zfs-create.*' -type f -print -quit | grep . >/dev/null; then
     fail "failed ZFS creation after $step leaked a temporary root key file"
   fi
   pass "failure after $step removes the newly-created encrypted dataset and temporary key"
 done
-zfs rename tank/nas-preserved tank/nas
+zfs rename vault/box-preserved vault/box
 ls -la /run/lock/nas-secrets.lock /run/nas-operations/ /run/nas-secret-runtime/ >&2 || true
 activate_secrets >/tmp/nas-reactivate-matrix.log 2>&1 || {
   cat /tmp/nas-reactivate-matrix.log >&2 || true
@@ -427,14 +431,14 @@ rmdir -- "$blocked_output"
 pass "failed publication preserves the existing destination and removes its staged key"
 
 fingerprint_property=org.nixos:keystore-sha256
-correct_fingerprint="$(zfs get -H -o value "$fingerprint_property" tank/nas)"
-zfs set "$fingerprint_property=$(printf '0%.0s' {1..64})" tank/nas
+correct_fingerprint="$(zfs get -H -o value "$fingerprint_property" vault/box)"
+zfs set "$fingerprint_property=$(printf '0%.0s' {1..64})" vault/box
 if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-mismatch.key \
   >/tmp/nas-zfs-mismatch.log 2>&1; then
-  zfs set "$fingerprint_property=$correct_fingerprint" tank/nas
+  zfs set "$fingerprint_property=$correct_fingerprint" vault/box
   fail "recovery-key export accepted a mismatched fingerprint"
 fi
-zfs set "$fingerprint_property=$correct_fingerprint" tank/nas
+zfs set "$fingerprint_property=$correct_fingerprint" vault/box
 grep -Fq 'does not match' /tmp/nas-zfs-mismatch.log
 [[ ! -e /tmp/nas-zfs-mismatch.key ]] || fail "fingerprint mismatch left a recovery key file"
 pass "recovery-key export checks the managed fingerprint before writing"
@@ -462,20 +466,20 @@ pass "ZFS command contention leaves the running stack and recovery output intact
 log "Lock the dataset and prove reactivation restores it"
 wait_reconciliation_idle
 # A visited snapshot is a mount of its own, which must not keep the dataset open.
-zfs snapshot tank/nas@vm-visited
+zfs snapshot vault/box@vm-visited
 curl --silent --show-error --fail --max-time 60 --unix-socket /run/nas-old-versions/http.sock --output /dev/null \
   -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin' 'http://localhost/versions/?at=vm-visited'
-findmnt --types zfs --noheadings --output SOURCE | grep -Fx 'tank/nas@vm-visited' >/dev/null || fail "the snapshot was not visited"
+findmnt --types zfs --noheadings --output SOURCE | grep -Fx 'vault/box@vm-visited' >/dev/null || fail "the snapshot was not visited"
 retry_on_operation_busy run_as_admin nas-zfs-lock
 wait_inactive nas-protected-services.target
 wait_inactive nas-managed-services-dirty.path
 wait_inactive nas-managed-services-reconcile.path
 wait_inactive nas-zfs-mount-guard.service
 wait_inactive nas-zfs-unlock.service
-[[ "$(zfs get -H -o value keystatus tank/nas)" == "unavailable" ]]
-[[ "$(zfs get -H -o value mounted tank/nas)" == "no" ]]
+[[ "$(zfs get -H -o value keystatus vault/box)" == "unavailable" ]]
+[[ "$(zfs get -H -o value mounted vault/box)" == "no" ]]
 [[ ! -e /run/nas-secrets/zfs/dataset-key ]]
-[[ "$(zfs get -H -o value keystatus tank/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
+[[ "$(zfs get -H -o value keystatus vault/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
 [[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the lock left a dataset mounted"
 
 # The lock stops Caddy and Authentik with the protected services. The browser can
@@ -506,10 +510,10 @@ unlock_status="$(printf '%s' "$KEEPASS_PASSWORD" | \
 jq -e '.unlocked == true and .locked == false' /tmp/nas-browser-unlock.json >/dev/null
 wait_active nas-protected-services.target
 nas-zfs-mount-check
-[[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
-[[ "$(zfs get -H -o value mounted tank/nas)" == "yes" ]]
+[[ "$(zfs get -H -o value keystatus vault/box)" == "available" ]]
+[[ "$(zfs get -H -o value mounted vault/box)" == "yes" ]]
 wait_active nas-existing-datasets.service
-[[ "$(share_source '')" == tank/media ]] || fail "the existing datasets did not come back"
+[[ "$(share_source '')" == vault/media ]] || fail "the existing datasets did not come back"
 unlock_exit="$(systemctl show nas-zfs-unlock.service --property=ExecMainExitTimestampMonotonic --value)"
 guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainStartTimestampMonotonic --value)"
 target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"

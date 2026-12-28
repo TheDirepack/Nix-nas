@@ -141,7 +141,7 @@ func (s *Setup) fixedEncryption(journal *journalSummary, poolPresent bool) *bool
 	switch {
 	case journal != nil && journal.EncryptStorage != nil:
 		return journal.EncryptStorage
-	case !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, true, s.Cfg.ZFSEncryption):
+	case !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, true):
 		return &fixed
 	case poolPresent:
 		if exists, err := s.datasetExists(StatusStorageProbeSeconds * time.Second); err == nil && exists {

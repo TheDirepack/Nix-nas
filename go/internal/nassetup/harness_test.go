@@ -158,6 +158,8 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		StorageBackend:         storageplanrule.ZFS,
 		ZFSPool:                testPool,
 		ZFSDataset:             testDataset,
+		Algorithm:              algorithms[0],
+		StorageChoicePath:      filepath.Join(root, "storage", "choice.env"),
 		ZFSRoot:                filepath.Join(root, "tank"),
 		ShareRoot:              filepath.Join(root, "tank/shares"),
 		StatePath:              filepath.Join(root, "setup/state.json"),

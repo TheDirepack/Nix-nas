@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Checkbox } from '@patternfly/react-core';
+import { Alert, Button, Checkbox, FormGroup, TextInput } from '@patternfly/react-core';
 import { fetchJson } from '../http.js';
 import { importProblem, volumeLabel } from '../pools.js';
 
@@ -7,7 +7,8 @@ const post = (path, body) =>
   fetchJson(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 // Shows the pool of another system before it is imported.
-const ExistingPool = ({ options, pool, onImported }) => {
+const ExistingPool = ({ pool, onImported }) => {
+  const [dataset, setDataset] = React.useState(`${pool.name}/nas`);
   const [inspection, setInspection] = React.useState(null);
   const [released, setReleased] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -24,36 +25,40 @@ const ExistingPool = ({ options, pool, onImported }) => {
       setBusy(false);
     }
   };
-  const problem = inspection ? importProblem(options, inspection) : '';
+  const problem = inspection ? importProblem(dataset, inspection) : '';
 
   return (
-    <div id="wizard-existing-pool">
+    <div id={`wizard-existing-pool-${pool.name}`}>
       <p>
         The disks hold the ZFS pool {pool.name} ({pool.state}). Setup can use it and keeps everything in it. The
-        appliance adds the dataset {options.dataset} for its own data.
+        appliance adds a dataset for its own data.
       </p>
       {pool.notice && <p>{pool.notice}</p>}
       {error && <Alert variant="danger" isInline title="The pool cannot be used">{error}</Alert>}
       {!inspection && (
-        <Button onClick={() => run(async () => setInspection(await post('api/storage/inspect', {})))}
+        <Button onClick={() => run(async () => setInspection(await post('api/storage/inspect', { pool: pool.name })))}
           isLoading={busy} isDisabled={busy}>
           Show what the pool holds
         </Button>
       )}
       {inspection && (
         <>
-          <ul id="wizard-pool-volumes" className="nas-device-list">
+          <ul id={`wizard-volumes-${pool.name}`} className="nas-device-list">
             {inspection.volumes.map((volume) => <li key={volume.name}>{volumeLabel(volume)}</li>)}
           </ul>
+          <FormGroup label="Dataset of the appliance" fieldId={`wizard-dataset-${pool.name}`}>
+            <TextInput id={`wizard-dataset-${pool.name}`} value={dataset} isDisabled={busy}
+              onChange={(_event, value) => setDataset(value.trim())} />
+          </FormGroup>
           {problem && <Alert variant="warning" isInline title="Check this first">{problem}</Alert>}
           {pool.usedElsewhere && (
-            <Checkbox id="wizard-pool-released" isChecked={released} isDisabled={busy}
+            <Checkbox id={`wizard-released-${pool.name}`} isChecked={released} isDisabled={busy}
               label="The system that used this pool is off or no longer has these disks. Two systems that write to one pool destroy it."
               onChange={(_event, checked) => setReleased(checked)} />
           )}
           <Button isLoading={busy}
             isDisabled={busy || inspection.blocking.length > 0 || (pool.usedElsewhere && !released)}
-            onClick={() => run(async () => onImported(await post('api/storage/import', { usedElsewhere: pool.usedElsewhere })))}>
+            onClick={() => run(async () => onImported(await post('api/storage/import', { pool: pool.name, dataset, usedElsewhere: pool.usedElsewhere })))}>
             Import the pool
           </Button>
           <p>The import does not upgrade the pool, so the other system can still read it later.</p>

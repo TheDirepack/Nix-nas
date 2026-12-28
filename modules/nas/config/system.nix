@@ -18,6 +18,7 @@ let
     nasPreset
     nasManagedServicesControl
     nasSecrets
+    storageChoiceFile
     nasSetup
     nasState
     nasRebuild
@@ -185,6 +186,7 @@ in
       "C ${copypartyUserConfigDir}/00-local-overrides.conf 0660 copyparty copyparty - ${copypartyUserSeed}"
       "d /var/lib/nas-identity-sync 0700 root root -"
       "d /var/lib/nas-setup 0750 root wheel -"
+      "d ${dirOf storageChoiceFile} 0755 root root -"
       # One file per month. Reading one must not keep it, so only its last change counts.
       "d /var/lib/nas-audit 0700 root root m:${toString cfg.auditLog.keepDays}d"
       "d /run/nas-operations 2770 root nas-operations -"
