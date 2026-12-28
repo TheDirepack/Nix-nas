@@ -13,7 +13,10 @@ import (
 )
 
 // zfs keeps a pool in ZFS.
-type zfs struct{ tools }
+type zfs struct {
+	tools
+	programs Programs
+}
 
 func (z zfs) listed(program, name string) (bool, error) {
 	result, err := z.run(program, "list", "-H", name)

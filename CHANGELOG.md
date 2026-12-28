@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** the units, commands and settings of the storage no longer name ZFS. `nas-zfs` and its entry points are the one command `nas-storage` (`lock`, `unlock`, `mount-check`, `create-volume`, `export-recovery-key`, and the new `snapshot`, `snapshot-due`, `scrub`, `replicate` and `check`); `nas-zfs-*` units are `nas-storage-*`, `sanoid.service` is `nas-storage-snapshots.service` and `nas-syncoid` is `nas-storage-replication`; `nas.zfsRoot` is `nas.storageRoot`; the staged key `zfs/dataset-key` is `storage/key`. The health, capacity and snapshot checks, the manual snapshot and scrub, and the replication run in Go through the storage backend, not in shell.
 - The NAS records how its pool is built, with the model and serial number of each disk, in `/var/lib/nas-storage`, in the backup and in the KeePassXC database. The record is only for a recovery; `nas-doctor` warns when it differs from the pool.
 - The setup wizard proposes pools for the empty disks, with their space and the number of disks that may fail. Under **Advanced** you change the disks, the layout, the name of the pool, its dataset and the cipher, and any pool on the disks can be imported.
 - **Breaking:** the pool is no Nix setting. The options `nas.zfsPool`, `nas.zfsDataset`, `nas.zfsImportAtBoot` and `nas.zfsEncryption` are gone; setup keeps its choice in `/var/lib/nas-storage`. The pool is imported by the unlock and never at boot.

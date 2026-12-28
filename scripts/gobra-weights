@@ -1,7 +1,6 @@
 cmd/nas-cockpit-api 65
 cmd/nas-secrets 133
 cmd/nas-setup-storage 95
-cmd/nas-storage 97
 cmd/nas-unlock-api 28
 internal/applyrule 19
 internal/backuprule 10
@@ -36,6 +35,7 @@ internal/setuprule 134
 internal/statefile 8
 internal/stateio 31
 internal/staterule 16
+internal/storagelife 97
 internal/storageplanrule 54
 internal/syspath 13
 internal/txn 49

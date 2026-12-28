@@ -85,90 +85,6 @@ let
     };
   });
 
-  nasStorageMountCheck = pkgs.writeShellApplication {
-    name = "nas-storage-mount-check";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.findutils
-      pkgs.jq
-      pkgs.util-linux
-    ];
-    text = ''
-      set -euo pipefail
-      expected_root=${lib.escapeShellArg cfg.storageRoot}
-      ${storageChoice}
-      expected_dataset="$NAS_STORAGE_VOLUME"
-      real_zfs=${pkgs.zfs}/bin/zfs
-      expected_key_file=${lib.escapeShellArg storageKeyPath}
-      fingerprint_property=${lib.escapeShellArg zfsKeyFingerprintProperty}
-      expected_encryption=auto
-      if [[ -s /var/lib/nas-setup/state.json ]]; then
-        expected_encryption="$(${pkgs.jq}/bin/jq -er '.storage.encrypted | if . then "true" else "false" end' /var/lib/nas-setup/state.json)"
-      fi
-
-      mountpoint --quiet -- "$expected_root" || {
-        echo "$expected_root is not a mount point" >&2
-        exit 1
-      }
-
-      mount_rows="$(findmnt --raw --noheadings --output SOURCE,FSTYPE,TARGET --target "$expected_root")"
-      expected_mount_visible=false
-      while read -r actual_source actual_type actual_target; do
-        if [[ "$actual_source" == "$expected_dataset" && "$actual_type" == "zfs" && "$actual_target" == "$expected_root" ]]; then
-          expected_mount_visible=true
-          break
-        fi
-      done <<< "$mount_rows"
-      [[ "$expected_mount_visible" == true ]] || {
-        echo "$expected_root is not visibly backed by ZFS dataset '$expected_dataset': $mount_rows" >&2
-        exit 1
-      }
-
-      configured_mountpoint="$("$real_zfs" get -H -o value mountpoint "$expected_dataset")"
-      mounted="$("$real_zfs" get -H -o value mounted "$expected_dataset")"
-      [[ "$configured_mountpoint" == "$expected_root" && "$mounted" == "yes" ]] || {
-        echo "$expected_dataset must have mountpoint=$expected_root and mounted=yes" >&2
-        exit 1
-      }
-
-      encryption_algorithm="$($real_zfs get -H -o value encryption "$expected_dataset")"
-      actual_encryption=true
-      [[ "$encryption_algorithm" == off ]] && actual_encryption=false
-      if [[ "$expected_encryption" != auto && "$actual_encryption" != "$expected_encryption" ]]; then
-        echo "$expected_dataset encryption state does not match the reviewed first-start choice" >&2
-        exit 1
-      fi
-      if [[ "$actual_encryption" == true ]]; then
-      encryptionroot="$($real_zfs get -H -o value encryptionroot "$expected_dataset")"
-      keyformat="$($real_zfs get -H -o value keyformat "$expected_dataset")"
-      keylocation="$($real_zfs get -H -o value keylocation "$expected_dataset")"
-      keystatus="$($real_zfs get -H -o value keystatus "$expected_dataset")"
-      [[ "$encryptionroot" == "$expected_dataset" ]] || {
-        echo "$expected_dataset must be its own ZFS encryption root, got '$encryptionroot'" >&2
-        exit 1
-      }
-      [[ "$keyformat" == "hex" ]] || {
-        echo "$expected_dataset must use keyformat=hex, got '$keyformat'" >&2
-        exit 1
-      }
-      [[ "$keylocation" == "file://${storageKeyPath}" ]] || {
-        echo "$expected_dataset must use keylocation=file://${storageKeyPath}, got '$keylocation'" >&2
-        exit 1
-      }
-      [[ "$keystatus" == "available" ]] || {
-        echo "$expected_dataset encryption key is not loaded" >&2
-        exit 1
-      }
-      stored_fingerprint="$($real_zfs get -H -o value "$fingerprint_property" "$expected_dataset")"
-      staged_fingerprint="$(sha256sum "$expected_key_file" | cut -d ' ' -f1)"
-      [[ "$stored_fingerprint" == "$staged_fingerprint" ]] || {
-        echo "$expected_dataset does not match the KeePassXC-staged ZFS key fingerprint" >&2
-        exit 1
-      }
-      fi
-    '';
-  };
-
   storageConfig = builtins.toJSON {
     Mountpoint = cfg.storageRoot;
     KeyFile = storageKeyPath;
@@ -187,6 +103,57 @@ let
     Dataset = entry.dataset;
     Target = "${shareRoot}/${name}";
   }) cfg.existingDatasets);
+
+  # What the commands of the storage need beside the choice of the operator.
+  # Sanoid takes, expires and checks the scheduled snapshots, and Syncoid
+  # replicates; only the ZFS backend of nas-storage runs them.
+  sanoidPolicy = {
+    autosnap = true;
+    autoprune = true;
+    frequently = 0;
+    hourly = 24;
+    daily = 14;
+    weekly = 8;
+    monthly = 12;
+    yearly = 3;
+    monitor = true;
+    frequently_warn = 0;
+    frequently_crit = 0;
+    hourly_warn = "90m";
+    hourly_crit = "4h";
+    daily_warn = "28h";
+    daily_crit = "36h";
+    weekly_warn = "9d";
+    weekly_crit = "12d";
+    monthly_warn = "35d";
+    monthly_crit = "45d";
+    yearly_warn = "400d";
+    yearly_crit = "500d";
+  };
+  sanoidTemplate = pkgs.writeText "sanoid-template.conf" (lib.generators.toINI { } {
+    template_production = sanoidPolicy;
+  });
+  syncoidArgs =
+    # A raw stream stays encrypted on the target. For an unencrypted dataset it
+    # only keeps the blocks compressed.
+    [ "--sendoptions=w" ]
+    ++ lib.optional cfg.zfsReplication.recursive "--recursive"
+    ++ lib.optional cfg.zfsReplication.useExistingSnapshots "--no-sync-snap"
+    ++ cfg.zfsReplication.extraArgs;
+  storageTools = builtins.toJSON {
+    Root = cfg.storageRoot;
+    KeyFile = storageKeyPath;
+    SetupState = "/var/lib/nas-setup/state.json";
+    FingerprintProperty = zfsKeyFingerprintProperty;
+    Sanoid = "${pkgs.sanoid}/bin/sanoid";
+    SanoidTemplate = "${sanoidTemplate}";
+    SanoidCacheDir = "/var/cache/nas-storage-snapshots";
+    SanoidRunDir = "/run/nas-storage-snapshots";
+    SnapshotExisting = lib.catAttrs "dataset"
+      (lib.filter (entry: entry.snapshots) (lib.attrValues cfg.existingDatasets));
+    Syncoid = "${pkgs.sanoid}/bin/syncoid";
+    SyncoidArgs = syncoidArgs;
+  };
 
   # The operation classes that a subcommand holds while it runs. The others take
   # no lock: activation holds the flock while it waits for unlock.
@@ -213,20 +180,17 @@ let
   # choice that setup made.
   nasStorage = pkgs.writeShellApplication {
     name = "nas-storage";
-    runtimeInputs = [ pkgs.keepassxc ];
+    runtimeInputs = [ pkgs.keepassxc pkgs.util-linux pkgs.zfs ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       ${storageChoice}
       NAS_STORAGE_CONFIG="$(${pkgs.jq}/bin/jq --null-input --compact-output --argjson paths ${lib.escapeShellArg storageConfig} \
         '$paths + {Pool: env.NAS_STORAGE_POOL, Volume: env.NAS_STORAGE_VOLUME, Cipher: env.NAS_STORAGE_CIPHER}')"
       export NAS_STORAGE_CONFIG
+      export NAS_STORAGE_TOOLS=${lib.escapeShellArg storageTools}
       export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}
       export NAS_SECRETS_CONFIG=${nasSecretsConfig}
       case "''${1:-}" in
-      mount-check)
-        shift
-        exec ${nasStorageMountCheck}/bin/nas-storage-mount-check "$@"
-        ;;
       ${lib.concatStringsSep "" (lib.mapAttrsToList coordinated operationClasses)}
       *)
         exec ${nasKeepass}/bin/nas-storage "$@"
@@ -241,6 +205,6 @@ in
     zfsCockpitWrapper
     cockpitZfsPlugin
     nasStorage
-    nasStorageMountCheck
+    storageTools
   ;
 }

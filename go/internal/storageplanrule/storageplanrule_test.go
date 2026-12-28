@@ -131,3 +131,22 @@ func TestStorageIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestCapacityLevel(t *testing.T) {
+	for used, want := range map[int]Fullness{0: CapacityFine, 79: CapacityFine, 80: CapacityWarning, 89: CapacityWarning, 90: CapacityCritical, 100: CapacityCritical} {
+		if got := CapacityLevel(used); got != want {
+			t.Errorf("%d%%: %v", used, got)
+		}
+	}
+}
+
+func TestReplicationTargetInPool(t *testing.T) {
+	for target, want := range map[string]bool{
+		"tank": true, "tank/replicas": true, "tanks/replicas": false, "ta": false, "": false,
+		"backup@host:tank/replicas": false, "other/tank": false,
+	} {
+		if got := InPool(target, "tank"); got != want {
+			t.Errorf("%q: %v", target, got)
+		}
+	}
+}

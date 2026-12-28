@@ -4,34 +4,10 @@ let
   inherit (nasInternal)
     cfg
     recordBackupRun
-    storageChoice
   ;
   smartAlert = pkgs.writeShellScript "nas-smart-alert" ''
     exec ${nasInternal.nasAlert}/bin/nas-alert "$SMARTD_SUBJECT" "$SMARTD_FULLMESSAGE"
   '';
-
-  syncoidArgs =
-    # A raw stream stays encrypted on the target. For an unencrypted dataset it
-    # only keeps the blocks compressed.
-    [ "--sendoptions=w" ]
-    ++ lib.optional cfg.zfsReplication.recursive "--recursive"
-    ++ lib.optional cfg.zfsReplication.useExistingSnapshots "--no-sync-snap"
-    ++ cfg.zfsReplication.extraArgs;
-  replicate = pkgs.writeShellApplication {
-    name = "nas-replicate";
-    runtimeInputs = [ pkgs.sanoid ];
-    text = ''
-      ${storageChoice}
-      target=${lib.escapeShellArg cfg.zfsReplication.target}
-      # A colon before the first slash marks another host.
-      place="''${target%%/*}"
-      if [[ "$place" == "$NAS_STORAGE_POOL" ]]; then
-        echo "nas.zfsReplication.target is in the pool $NAS_STORAGE_POOL of the NAS. A copy there is lost together with the data; choose another pool or another host." >&2
-        exit 1
-      fi
-      exec syncoid ${lib.escapeShellArgs syncoidArgs} "$NAS_STORAGE_VOLUME" "$target"
-    '';
-  };
 in
 {
   config = {
@@ -133,7 +109,7 @@ in
     };
 
     systemd.services.nas-storage-replication = lib.mkIf cfg.zfsReplication.enable {
-      description = "Replicate the NAS ZFS dataset with Syncoid";
+      description = "Replicate the storage volume of the NAS";
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
       requires = [ "nas-storage-mount-guard.service" ];
@@ -145,7 +121,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = [ (recordBackupRun "start" "replication") ];
-        ExecStart = "${replicate}/bin/nas-replicate";
+        ExecStart = "${nasInternal.nasStorage}/bin/nas-storage replicate ${lib.escapeShellArg cfg.zfsReplication.target}";
         ExecStopPost = [ (recordBackupRun "record" "replication") ];
         Nice = 10;
         IOSchedulingClass = "best-effort";

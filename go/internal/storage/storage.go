@@ -41,6 +41,11 @@ type Backend interface {
 	Layout(pool string) (Layout, error)
 	// Work names what the imported pools do for hours, or is empty.
 	Work() (string, error)
+	// CheckPool reports what is wrong with the pool and its disks.
+	CheckPool(pool string) (Report, error)
+	// Scrub starts a check of all data of the pool and returns when it has
+	// started.
+	Scrub(pool string) error
 
 	// Importable lists the pools that are on the disks but not imported, as
 	// after a new installation of the system disk.
@@ -80,6 +85,10 @@ type Backend interface {
 	Space(volume string) (Space, error)
 	// Mountpoint is where the backend mounts the volume.
 	Mountpoint(volume string) (string, error)
+	// CheckMount demands that the volume is mounted exactly where the NAS
+	// expects it and, when it is encrypted, unlocked with the staged key. It
+	// names the first thing that is not so.
+	CheckMount(volume string, want Mounted) error
 	// CreateVolume makes a volume that is mounted at the path.
 	CreateVolume(volume, mountpoint string, settings []string) error
 	// DestroyVolume removes a volume with its snapshots. One with a clone is
@@ -88,6 +97,20 @@ type Backend interface {
 
 	// CreateSnapshot makes a read-only copy of the volume as it is now.
 	CreateSnapshot(volume, name string) error
+	// CreateSnapshots does the same for the volume and every volume below it,
+	// all at the same moment.
+	CreateSnapshots(volume, name string) error
+	// TakeDueSnapshots takes the snapshots that the schedule of the NAS
+	// demands now and removes the expired ones. A name that CreateSnapshots
+	// was given never expires.
+	TakeDueSnapshots(volume string) error
+	// CheckSnapshots reports whether the newest scheduled snapshots are as
+	// fresh as the schedule demands.
+	CheckSnapshots(volume string) (Report, error)
+	// Replicate copies the volume and its snapshots to the target, which is a
+	// volume in another pool or on another host. A target in the pool of the
+	// volume is refused, because the copy would be lost with the data.
+	Replicate(volume, target string) error
 	// Snapshots lists the snapshots of exactly this volume as volume@name.
 	Snapshots(volume string) ([]string, error)
 	// NewestSnapshots lists the snapshots of exactly this volume, the newest
@@ -126,13 +149,35 @@ func Selected() storageplanrule.Backend {
 }
 
 // Open returns the backend with this name. An unknown one answers no question.
-func Open(name storageplanrule.Backend, run Run) Backend {
+func Open(name storageplanrule.Backend, run Run) Backend { return OpenWith(name, run, Programs{}) }
+
+// OpenWith is Open for a backend that also needs the programs of its schedule.
+func OpenWith(name storageplanrule.Backend, run Run, programs Programs) Backend {
 	if name != storageplanrule.ZFS {
 		run = func(...string) (Result, error) {
 			return Result{}, fmt.Errorf("unknown storage backend %q", name)
 		}
 	}
-	return zfs{tools{name, run}}
+	return zfs{tools{name, run}, programs}
+}
+
+// Programs are what the ZFS backend runs beside zfs and zpool: Sanoid takes,
+// expires and checks the scheduled snapshots, and Syncoid replicates.
+type Programs struct {
+	Sanoid string
+	// SanoidTemplate is the file with the policy that every volume of the
+	// schedule follows.
+	SanoidTemplate string
+	SanoidCacheDir string
+	SanoidRunDir   string
+	// SnapshotExisting are volumes that another system made and that the
+	// schedule covers too.
+	SnapshotExisting []string
+	Syncoid          string
+	SyncoidArgs      []string
+	// FingerprintProperty holds the fingerprint of the key of an encrypted
+	// volume.
+	FingerprintProperty string
 }
 
 // tools runs the commands of a backend, and those that all of them share.
@@ -152,6 +197,31 @@ func (t tools) answer(argv ...string) (string, error) {
 	}
 	return strings.TrimSpace(result.Stdout), nil
 }
+
+// Mounted is what the mount guard demands of a volume.
+type Mounted struct {
+	// Mountpoint is where the volume must be mounted.
+	Mountpoint string
+	// Encrypted is the choice that setup reviewed, or nil when either is fine.
+	Encrypted *bool
+	// KeyFile is where the staged key must be, if the volume is encrypted.
+	KeyFile string
+	// StagedFingerprint reads the fingerprint of the staged key. It is only
+	// called for an encrypted volume.
+	StagedFingerprint func() (string, error)
+}
+
+// Report says what a check found. A report without Problems is fine.
+type Report struct {
+	// Summary is one line for a report without problems.
+	Summary  string
+	Problems []string
+	// Devices are the disks and groups that are not in order, one per line.
+	Devices []string
+}
+
+// OK reports whether the check found nothing wrong.
+func (r Report) OK() bool { return len(r.Problems) == 0 }
 
 // VolumeState is whether the data of a volume can be reached.
 type VolumeState struct{ Mounted, Locked bool }

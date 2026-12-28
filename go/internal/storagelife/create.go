@@ -1,4 +1,4 @@
-package main
+package storagelife
 
 // @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
 

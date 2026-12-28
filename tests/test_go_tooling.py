@@ -299,11 +299,11 @@ class GoToolingTests(unittest.TestCase):
         self.assertEqual(
             disabled,
             {
-                "cmd/nas-storage",
                 "internal/diskcheck",
                 "internal/hostfs",
                 "internal/secret",
                 "internal/stateio",
+                "internal/storagelife",
             },
         )
 

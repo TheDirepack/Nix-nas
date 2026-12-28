@@ -70,9 +70,13 @@ systemd starts and Gobra proves:
 | Unlock and lock | `nas-storage unlock`, `nas-storage lock`, `nas-storage-unlock.service` |
 | Replace, add and test disks | `nas-cockpit-api disks-change` with the package `disks`, `nas-disk-test@.service` |
 | Guard the mount | `nas-storage mount-check`, `nas-storage-mount-guard.service` |
+| Snapshots, scrub, replication | `nas-storage snapshot`, `snapshot-due`, `scrub`, `replicate`; `nas-storage-snapshots.service`, `nas-storage-replication.service` |
+| Checks of health, capacity and snapshots | `nas-storage check pool\|capacity\|snapshots`, `nas-storage-*-health.service` |
 
 Every unit and command is named for the task, not for the backend, and asks at run time
-which backend the operator chose. `storage.Backend` is an interface; ZFS is its first
+which backend the operator chose. The units run no tool of a backend: `nas-storage` calls
+Sanoid and Syncoid from the ZFS implementation of `storage.Backend`, and the units do not
+name them. `storage.Backend` is an interface; ZFS is its first
 implementation.
 
 ## Consequences

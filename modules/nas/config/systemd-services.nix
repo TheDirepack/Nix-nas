@@ -22,7 +22,6 @@ let
     nasIdentitySync
     nasSetup
     nasUpdate
-    nasSanoid
     nasStorage
     observabilitySecretDir
     postgresqlDataDir
@@ -615,7 +614,7 @@ in
       ];
     };
 
-    sanoid = {
+    nas-storage-snapshots = {
       description = "Take and expire the snapshots of the NAS";
       onFailure = failureAlert;
       after = [ "zfs.target" ];
@@ -625,9 +624,9 @@ in
       serviceConfig = {
         # The snapshot check must wait until the snapshots exist.
         Type = "oneshot";
-        ExecStart = "${nasSanoid}/bin/nas-sanoid --cron";
-        CacheDirectory = "sanoid";
-        RuntimeDirectory = "sanoid";
+        ExecStart = "${nasStorage}/bin/nas-storage snapshot-due";
+        CacheDirectory = "nas-storage-snapshots";
+        RuntimeDirectory = "nas-storage-snapshots";
         CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
         LockPersonality = true;
         NoNewPrivileges = true;
@@ -645,35 +644,28 @@ in
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
     nas-storage-manual-snapshot = {
-      description = "Take an administrator-requested ZFS snapshot";
+      description = "Take an administrator-requested storage snapshot";
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
         TimeoutStartSec = "5min";
+        # The scheduled snapshots never expire this name.
+        ExecStart = "${nasStorage}/bin/nas-storage snapshot";
       };
-      # Sanoid takes only the snapshots that are due and never prunes this name.
-      script = ''
-        ${storageChoice}
-        exec ${pkgs.zfs}/bin/zfs snapshot -r \
-          "$NAS_STORAGE_VOLUME"@manual-"$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H-%M-%SZ)"
-      '';
     };
 
     nas-storage-manual-scrub = {
-      description = "Start an administrator-requested ZFS scrub";
+      description = "Start an administrator-requested storage scrub";
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
         TimeoutStartSec = "5min";
+        ExecStart = "${nasStorage}/bin/nas-storage scrub";
       };
-      script = ''
-        ${storageChoice}
-        exec ${pkgs.zfs}/bin/zpool scrub "$NAS_STORAGE_POOL"
-      '';
     };
 
     nas-storage-record = {
@@ -703,30 +695,13 @@ in
     nas-storage-pool-health = {
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
-      description = "Check ZFS pool health with Sanoid";
+      description = "Check the health of the pool of the NAS";
+      environment = lib.optionalAttrs cfg.alerting.enable {
+        NAS_STORAGE_ALERT = "${nasAlert}/bin/nas-alert";
+      };
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = pkgs.writeShellScript "nas-storage-pool-health" ''
-          set -uo pipefail
-          if report="$(${nasSanoid}/bin/nas-sanoid --monitor-health 2>&1)"; then
-            printf '%s\n' "$report"
-            exit 0
-          fi
-          printf '%s\n' "$report" >&2
-          ${lib.optionalString cfg.alerting.enable ''
-            # The report holds sizes and progress. Send it again only when other
-            # devices are affected, and once a day until the pool is healthy.
-            devices="$(${pkgs.zfs}/bin/zpool status -P \
-              | ${pkgs.gawk}/bin/awk '$2 ~ /^(DEGRADED|FAULTED|UNAVAIL|REMOVED|OFFLINE|SUSPENDED)$/ {print $1 ": " $2}')"
-            sent="$RUNTIME_DIRECTORY/sent"
-            current="$(${pkgs.coreutils}/bin/date +%F) $devices"
-            if [[ "$(${pkgs.coreutils}/bin/cat "$sent" 2>/dev/null)" != "$current" ]]; then
-              ${nasAlert}/bin/nas-alert 'A ZFS pool needs attention' "$report"$'\n'"$devices" \
-                && printf '%s\n' "$current" > "$sent"
-            fi
-          ''}
-          exit 1
-        '';
+        ExecStart = "${nasStorage}/bin/nas-storage check pool --alert";
         RuntimeDirectory = "nas-storage-pool-health";
         RuntimeDirectoryPreserve = true;
       };
@@ -736,24 +711,25 @@ in
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
       onFailure = failureAlert;
-      description = "Check ZFS pool capacity with Sanoid";
+      description = "Check the capacity of the pool of the NAS";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasSanoid}/bin/nas-sanoid --monitor-capacity";
+        ExecStart = "${nasStorage}/bin/nas-storage check capacity";
       };
     };
 
     nas-storage-snapshot-health = {
       # After a time off or locked, the latest snapshots are old. Take the due
       # ones first, so that only a snapshot that cannot be taken is an alert.
-      after = [ "zfs.target" "sanoid.service" ];
-      wants = [ "zfs.target" "sanoid.service" ];
+      after = [ "zfs.target" "nas-storage-snapshots.service" ];
+      wants = [ "zfs.target" "nas-storage-snapshots.service" ];
       onFailure = failureAlert;
-      description = "Check ZFS snapshot freshness with Sanoid";
+      description = "Check the freshness of the snapshots of the NAS";
       serviceConfig = {
         Type = "oneshot";
-        # Monitor-only Sanoid otherwise permits a five-hour-old snapshot inventory.
-        ExecStart = "${nasSanoid}/bin/nas-sanoid --monitor-snapshots --force-update";
+        ExecStart = "${nasStorage}/bin/nas-storage check snapshots";
+        CacheDirectory = "nas-storage-snapshots";
+        RuntimeDirectory = "nas-storage-snapshots";
       };
     };
 

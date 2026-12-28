@@ -36,7 +36,6 @@ let
       "nas-*"
       "podman-*.service"
       "zfs-*"
-      "sanoid*"
       "NetworkManager.service"
       "firewalld.service"
       "sshd.service"

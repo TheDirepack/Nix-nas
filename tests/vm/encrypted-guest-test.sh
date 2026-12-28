@@ -362,7 +362,7 @@ systemctl restart nas-existing-datasets.service
 [[ "$(cat /tank/shares/vm-media/private/secret)" == secret ]] || fail "an unlocked dataset is not mounted"
 [[ "$(cat "/proc/$(systemctl show copyparty.service --property=MainPID --value)/root/tank/copyparty/shares/vm-media/private/secret")" == secret ]] || \
   fail "CopyParty does not see the existing datasets"
-systemctl start sanoid.service
+systemctl start nas-storage-snapshots.service
 zfs list -H -t snapshot -o name vault/box | grep '^vault/box@autosnap_' >/dev/null || fail "the chosen dataset gets no snapshots"
 [[ -z "$(zfs list -H -t snapshot -o name -r vault/media vault/unknown)" ]] || fail "a dataset without a schedule got snapshots"
 [[ "$(zfs get -H -o value mounted vault/unknown)" == no ]] || fail "a dataset that nobody listed is mounted"

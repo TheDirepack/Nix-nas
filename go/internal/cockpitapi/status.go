@@ -361,7 +361,7 @@ func (a *App) overview() (Overview, error) {
 		syspath.MustUnit("authentik-worker.service"),
 		syspath.MustUnit("cockpit.socket"),
 		syspath.MustUnit("caddy.service"),
-		syspath.MustUnit("sanoid.service"),
+		syspath.MustUnit("nas-storage-snapshots.service"),
 		syspath.MustUnit("grafana.service"),
 		syspath.MustUnit("victoriametrics.service"),
 		syspath.MustUnit("alertmanager.service"),
