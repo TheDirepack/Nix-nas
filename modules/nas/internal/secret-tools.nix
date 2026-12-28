@@ -115,6 +115,7 @@ let
     runtimeRoot = "/run/nas-secret-runtime";
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
+    storageRecord = "/var/lib/nas-storage/layout.json";
     protectedTarget = "nas-protected-services.target";
     authentikCredentialDir = authentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;

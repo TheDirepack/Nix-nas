@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The NAS records how its pool is built, with the model and serial number of each disk, in `/var/lib/nas-storage`, in the backup and in the KeePassXC database. The record is only for a recovery; `nas-doctor` warns when it differs from the pool.
 - The setup wizard proposes pools for the empty disks, with their space and the number of disks that may fail. Under **Advanced** you change the disks, the layout, the name of the pool, its dataset and the cipher, and any pool on the disks can be imported.
 - **Breaking:** the pool is no Nix setting. The options `nas.zfsPool`, `nas.zfsDataset`, `nas.zfsImportAtBoot` and `nas.zfsEncryption` are gone; setup keeps its choice in `/var/lib/nas-storage`. The pool is imported by the unlock and never at boot.
 - The rollback of an update restores the Authentik database when the new version changed its tables.

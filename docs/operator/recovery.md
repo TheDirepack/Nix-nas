@@ -92,7 +92,7 @@ the risk; it does not arm a timed connectivity rollback.
    sudo zpool status -v tank
    ```
 
-   Replace `tank` with the name of your pool, which is `NAS_ZFS_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
+   Replace `tank` with the name of your pool, which is `NAS_ZFS_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. The entry `storage-layout` of the KeePassXC database also names the pool, its dataset and the model and serial number of each disk, so you can check that no disk is missing. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
 6. Mount the target root and boot filesystems.
 7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete, and `/var/lib/nas-storage`, which names its pool. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.

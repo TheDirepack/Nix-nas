@@ -327,6 +327,25 @@ class CloudSyncTests(Base):
                 self.assertFalse((self.app.secret_root / "cloud-sync/rclone-config").exists())
 
 
+class StorageRecordTests(Base):
+    def test_every_unlock_copies_a_changed_layout_to_the_database(self) -> None:
+        for text, stored in (
+            ('{"pool":"tank"}\n', '{"pool":"tank"}'),
+            ('{"pool":"vault"}\n', '{"pool":"vault"}'),
+            ("{\n}\n", '{"pool":"vault"}'),
+            (None, '{"pool":"vault"}'),
+        ):
+            with self.subTest(text=text):
+                if text is None:
+                    self.app.storage_record.unlink()
+                else:
+                    self.app.storage_record.write_text(text, encoding="utf-8")
+                result = self.app.run("activate-stdin")
+                self.assert_ok(result)
+                self.assertEqual(self.app.entries()["storage-layout"], stored)
+                self.assertEqual("no current copy of the storage layout" in result.stderr, text in (None, "{\n}\n"))
+
+
 class RemoteAccessTests(Base):
     features = {"tailscale": True, "netbird": True}
 

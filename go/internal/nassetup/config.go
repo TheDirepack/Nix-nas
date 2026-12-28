@@ -59,6 +59,7 @@ type Config struct {
 	ZFSRoot                string
 	Algorithm              string
 	StorageChoicePath      string
+	StorageRecordPath      string
 	ShareRoot              string
 	SyncthingEnabled       bool
 	StatePath              string
@@ -133,6 +134,7 @@ func ConfigFromEnv() (Config, error) {
 		ZFSRoot:                zfsRoot,
 		Algorithm:              envString("NAS_ZFS_ALGORITHM", algorithms[0]),
 		StorageChoicePath:      envString("NAS_STORAGE_CHOICE", "/var/lib/nas-storage/choice.env"),
+		StorageRecordPath:      envString("NAS_STORAGE_RECORD", storage.RecordPath),
 		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(zfsRoot, "shares")),
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),

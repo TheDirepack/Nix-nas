@@ -74,3 +74,47 @@ func TestAPoolThatIsNotImportedHasNoRecord(t *testing.T) {
 		t.Errorf("%+v, %+v", record, checks)
 	}
 }
+
+func TestRecordOfThePoolIsCompared(t *testing.T) {
+	const same = `{"backend":"zfs","pool":"tank","volume":"tank/nas","encryption":"","groups":[{"role":"normal","layout":"mirror","disks":[{"id":"1"},{"id":"2"}]}]}`
+	const guids = `{"pools":{"tank":{"vdevs":{"tank":{"vdevs":{"mirror-0":{"vdev_type":"mirror","vdevs":{
+		"a":{"vdev_type":"disk","guid":1},"b":{"vdev_type":"disk","guid":2}}}}}}}}}`
+	for name, test := range map[string]struct {
+		record, status string
+		present        int
+		want           Status // empty for no check
+	}{
+		"same":                        {same, guids, 0, OK},
+		"another disk":                {strings.Replace(same, `"2"`, `"3"`, 1), guids, 0, Warning},
+		"no answer":                   {same, "", 0, Indeterminate},
+		"no record":                   {"", guids, 0, Warning},
+		"damaged record":              {"{", guids, 0, Warning},
+		"the recorded pool is gone":   {same, guids, 1, ""},
+		"the choice names a new pool": {strings.ReplaceAll(same, "tank", "vault"), guids, 1, Critical},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, _ := fixture(t)
+			d.cfg.Pool, d.cfg.Dataset = "tank", "tank/nas"
+			d.run = func(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
+				switch strings.Join(argv[:2], " ") {
+				case "zpool list":
+					return nascommon.CommandResult{ReturnCode: test.present}, nil
+				case "zpool status":
+					return nascommon.CommandResult{Stdout: test.status}, nil
+				}
+				return nascommon.CommandResult{Stdout: "off\n"}, nil
+			}
+			if test.record != "" {
+				write(t, d.cfg.StorageRecord, test.record)
+			}
+			if checks := d.recordChecks(); checks != nil {
+				t.Fatalf("before setup: %+v", checks)
+			}
+			write(t, d.cfg.SetupState, "{}")
+			switch checks := d.recordChecks(); {
+			case test.want == "" && checks != nil, test.want != "" && (len(checks) != 1 || checks[0].Status != test.want):
+				t.Errorf("%+v", checks)
+			}
+		})
+	}
+}

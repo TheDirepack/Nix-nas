@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -58,6 +59,7 @@ type Config struct {
 	StorageBackend   storageplanrule.Backend
 	Pool             string
 	Dataset          string
+	StorageRecord    string
 	SetupJournal     string
 	FirstStart       string
 	ManagedSpec      string
@@ -104,6 +106,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		StorageBackend:   storageplanrule.Backend(pick("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
+		StorageRecord:    pick("NAS_STORAGE_RECORD", storage.RecordPath),
 		CloudSync:        pick(cloudsync.PolicyEnv, cloudsync.DefaultPolicyPath),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
@@ -207,6 +210,7 @@ func (d *Doctor) Build(deep bool) Report {
 	add("storage", d.storageChecks()...)
 	pool, layout := d.poolRecord()
 	add("storage", layout...)
+	add("storage", d.recordChecks()...)
 	applications, access := d.applicationChecks()
 	checks = append(checks, d.unitChecks(seen)...)
 	add("services", d.unitCheck(), applications)
