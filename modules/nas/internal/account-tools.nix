@@ -32,6 +32,7 @@ let
   nasServiceCommands = buildNasGoModule {
     pname = "nas-service-commands";
     subPackages = [
+      "cmd/nas-backup-status"
       "cmd/nas-doctor"
       "cmd/nas-identity-sync"
       "cmd/nas-lan-management"
@@ -268,7 +269,6 @@ let
     pname = "nas-control";
     subPackages = [
       "cmd/nas-backup-secrets"
-      "cmd/nas-backup-status"
       "cmd/nas-cloud-sync"
       "cmd/nas-disk-test"
       "cmd/nas-old-versions"
@@ -288,7 +288,7 @@ let
     text = ''
       ${storageChoice}
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
-      exec ${nasControl}/bin/nas-backup-status "$@"
+      exec ${nasServiceCommands}/libexec/nas-backup-status "$@"
     '';
   };
   # A recording that fails must not change the result of the run, but the status
