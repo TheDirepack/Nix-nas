@@ -1106,7 +1106,11 @@ def verify_vault_sign_in(origin: str, username: str, password: str, allowed: boo
             const done = arguments[1];
             fetch('/vault/identity/connect/token', {
               method: 'POST',
-              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                // Every client sends it. Vaultwarden refuses a sign-in without it.
+                'Bitwarden-Client-Version': '2026.10.1',
+              },
               body: arguments[0],
             }).then(async response => {
               const body = await response.json();

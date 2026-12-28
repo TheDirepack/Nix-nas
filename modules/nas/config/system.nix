@@ -225,6 +225,20 @@ in
     ]
     ++ lib.optional cfg.alerting.enable nasAlert;
 
+    # Of two packages with the same command, the system path takes any one. A
+    # program without its wrapper runs without the settings of the NAS.
+    system.checks = [
+      (pkgs.runCommand "nas-commands-are-unique" { } ''
+        twice="$(for package in ${toString (lib.unique (map (package: "${lib.getBin package}")
+          (lib.filter (package: (package.meta.priority or lib.meta.defaultPriority) <= lib.meta.defaultPriority)
+            config.environment.systemPackages)))}; do
+          [[ ! -d "$package/bin" ]] || ls "$package/bin"
+        done | grep '^nas-' | sort | uniq -d)"
+        [[ -z "$twice" ]] || { echo "Two packages of the system have these commands: $twice" >&2; exit 1; }
+        touch "$out"
+      '')
+    ];
+
     services.openssh = {
       enable = true;
       settings = {

@@ -91,6 +91,12 @@ type Stat_t struct {
 
 type SysProcAttr struct {
 	Setpgid bool
+	Credential *Credential
+}
+
+type Credential struct {
+	Uid uint32
+	Gid uint32
 }
 
 type Ucred struct {
