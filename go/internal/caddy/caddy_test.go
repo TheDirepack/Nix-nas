@@ -78,7 +78,10 @@ func TestScimSiteAnswersOnLoopbackForTheRouteThatTheDocumentNames(t *testing.T) 
 		state.Derived.Routes = []appmodel.Route{{Service: "demo", Route: "web", AuthMode: "identity", RequiredCapability: "application.demo.access"}}
 		state.Derived.Routes[0].Target.Type, state.Derived.Routes[0].Target.Host, state.Derived.Routes[0].Target.Port = "http", "127.0.0.1", 8080
 		state.Derived.Routes[0].Exposure = appmodel.Exposure{Type: "path", Paths: []string{"/demo"}}
-		state.Derived.SignIns = map[string]struct{ Scim *appmodel.SignInScim }{"demo": {Scim: &appmodel.SignInScim{Route: route, Path: path}}}
+		state.Derived.SignIns = map[string]struct {
+			Scim  *appmodel.SignInScim
+			Basic *appmodel.SignInBasic
+		}{"demo": {Scim: &appmodel.SignInScim{Route: route, Path: path}}}
 		return state
 	}
 	text, err := (Policy{}).Render(state("/scim/v2", "web"), "nas.example.test")
@@ -103,5 +106,49 @@ func TestScimSiteAnswersOnLoopbackForTheRouteThatTheDocumentNames(t *testing.T) 
 		if _, err := (Policy{}).Render(bad, "nas.example.test"); err == nil {
 			t.Errorf("%s: the door of SCIM is rendered", name)
 		}
+	}
+}
+
+func TestProxyBasicSiteForwardsAuthAndEnforcesBasicHeader(t *testing.T) {
+	var state State
+	state.Services = map[string]struct{ Enabled bool }{"demo": {Enabled: true}}
+	state.Derived.Routes = []appmodel.Route{{
+		Service: "demo", Route: "web", AuthMode: "upstream",
+		Networks: []string{appmodel.LAN},
+		Exposure: appmodel.Exposure{Type: "hostname", Hostnames: []string{"basic.example.test"}, Path: "/"},
+	}}
+	state.Derived.Routes[0].Target.Type, state.Derived.Routes[0].Target.Host, state.Derived.Routes[0].Target.Port = "http", "127.0.0.1", 8080
+	state.Derived.SignIns = map[string]struct {
+		Scim  *appmodel.SignInScim
+		Basic *appmodel.SignInBasic
+	}{"demo": {Basic: &appmodel.SignInBasic{Route: "web", Host: "basic.example.test"}}}
+	policy := Policy{IdentityHeaders: routerule.RequiredHeaders(), Upstream: "127.0.0.1:1022"}
+	text, err := policy.Render(state, "nas.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"https://basic.example.test {",
+		"@authentikOutpost path /outpost.goauthentik.io/*",
+		"reverse_proxy 127.0.0.1:1019 {",
+		"request_header -Authorization",
+		"forward_auth 127.0.0.1:1019 {",
+		"copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid Authorization",
+		"application[.]demo[.]access",
+		`not header_regexp Authorization "^Basic[[:space:]]+[A-Za-z0-9+/]+=*$"`,
+		"import nas_strip_session",
+		"stream_timeout 8h",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("proxy-basic site lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "request_header Remote-User") {
+		t.Errorf("proxy-basic route should not copy Remote-User headers:\n%s", text)
+	}
+	// Static Authorization header on proxy-basic must fail closed.
+	state.Derived.Routes[0].Proxy.RequestHeaders = map[string]string{"Authorization": "Basic Zm9v"}
+	if _, err := policy.Render(state, "nas.example.test"); err == nil {
+		t.Error("proxy-basic route accepted a static Authorization header")
 	}
 }

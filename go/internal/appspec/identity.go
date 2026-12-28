@@ -20,9 +20,10 @@ import (
 // field of another mode would name a variable that nothing fills, or a path that
 // nothing serves.
 var signInFields = map[string][]string{
-	"oidc": {"callbackPaths", "issuer", "clientId", "clientSecret"},
-	"ldap": {"ldapUrl", "ldapBaseDn"},
-	"scim": {"scimRoute", "scimPath", "scimToken"},
+	"oidc":        {"callbackPaths", "issuer", "clientId", "clientSecret"},
+	"ldap":        {"ldapUrl", "ldapBaseDn"},
+	"proxy-basic": {"basicRoute"},
+	"scim":        {"scimRoute", "scimPath", "scimToken"},
 }
 
 func validateIdentity(location string, service, profiles object) error {
@@ -32,19 +33,21 @@ func validateIdentity(location string, service, profiles object) error {
 	}
 	location += ".identity"
 	runtime, _ := service["runtime"].(object)["type"].(string)
-	if runtime == "vm" {
-		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
-	}
 	if service["workload"].(object)["kind"] == "session" {
 		return policyError("sign-in-workload", location, "a session cannot sign users in")
 	}
 	modes := map[string]bool{
-		"oidc": identity["sso"] == "oidc",
-		"ldap": identity["sso"] == "ldap",
-		"scim": identity["provisioning"] == "scim",
+		"oidc":        identity["sso"] == "oidc",
+		"ldap":        identity["sso"] == "ldap",
+		"proxy-basic": identity["sso"] == "proxy-basic",
+		"scim":        identity["provisioning"] == "scim",
 	}
-	if !modes["oidc"] && !modes["ldap"] && !modes["scim"] {
+	if !modes["oidc"] && !modes["ldap"] && !modes["proxy-basic"] && !modes["scim"] {
 		return policyError("sign-in-mode", location, "the application needs sso or provisioning")
+	}
+	needsEnv := modes["oidc"] || modes["ldap"] || modes["scim"]
+	if runtime == "vm" && needsEnv {
+		return policyError("sign-in-runtime", location, "a virtual machine takes no environment variables from the NAS")
 	}
 	if modes["oidc"] || modes["ldap"] {
 		if policy := servicePolicy(service, profiles); policy["mode"] == "none" || policy["mode"] == "isolated" &&
@@ -52,8 +55,8 @@ func validateIdentity(location string, service, profiles object) error {
 			return policyError("sign-in-network", location, "the application cannot reach Authentik: it needs the network of the NAS, or a container with a network of its own (network.mode: isolated) and without a VLAN")
 		}
 	}
-	if (runtime == "compose") != (identity["target"] != nil) {
-		return policyError("compose-target", location+".target", "the sign-in of a Compose application names its target service, and no other application has one")
+	if (runtime == "compose" && needsEnv) != (identity["target"] != nil) {
+		return policyError("compose-target", location+".target", "the sign-in of a Compose application names its target service when it takes variables, and no other application has one")
 	}
 	variables, _ := identity["environment"].(object)
 	if err := checkSignInFields(location, identity, variables, modes); err != nil {
@@ -66,6 +69,11 @@ func validateIdentity(location string, service, profiles object) error {
 			return policyError("sign-in-environment", location+".environment."+field, "every value needs a variable of its own, and the NAS sets "+strings.Join(appmodel.CAVariables, ", ")+" itself")
 		}
 		names = append(names, name)
+	}
+	if modes["proxy-basic"] {
+		if err := validateBasic(location, service, identity); err != nil {
+			return err
+		}
 	}
 	if modes["scim"] {
 		if err := validateScim(location, service, identity); err != nil {
@@ -92,6 +100,32 @@ func checkSignInFields(location string, identity, variables object, modes map[st
 				return policyError("sign-in-field", where, "the mode "+mode+" needs "+field)
 			case !modes[mode] && present:
 				return policyError("sign-in-field", where, field+" belongs to the mode "+mode+", which the application does not use")
+			}
+		}
+	}
+	return nil
+}
+
+func validateBasic(location string, service, identity object) error {
+	routeID, _ := identity["basicRoute"].(string)
+	raw, found := service["routes"].(object)[routeID]
+	if !found {
+		return policyError("sign-in-basic-route", location+".basicRoute", "the application has no route with this ID")
+	}
+	route := raw.(object)
+	exposure := route["exposure"].(object)
+	if exposure["type"] != "hostname" || len(stringItems(exposure, "hostnames")) != 1 {
+		return policyError("sign-in-basic-route", location+".basicRoute", "proxy-basic requires a hostname route with exactly one hostname")
+	}
+	if route["auth"].(object)["mode"] != "upstream" {
+		return policyError("sign-in-basic-route", location+".basicRoute", "a proxy-basic route must declare auth.mode: upstream")
+	}
+	if proxy, ok := route["proxy"].(object); ok {
+		if headers, ok := proxy["requestHeaders"].(object); ok {
+			for name := range headers {
+				if strings.EqualFold(name, "Authorization") {
+					return policyError("sign-in-basic-route", location+".basicRoute", "a proxy-basic route cannot set a static Authorization header")
+				}
 			}
 		}
 	}
@@ -213,21 +247,30 @@ func deriveSignIns(effective, profiles object, platform Platform) map[string]app
 			signIn.Environment.LDAPURL = variables["ldapUrl"].(string)
 			signIn.Environment.LDAPBaseDN = variables["ldapBaseDn"].(string)
 		}
+		if identity["sso"] == "proxy-basic" {
+			routeID := identity["basicRoute"].(string)
+			route := service["routes"].(object)[routeID].(object)
+			host := stringItems(route["exposure"].(object), "hostnames")[0]
+			signIn.SSO = "proxy-basic"
+			signIn.Basic = &appmodel.SignInBasic{Route: routeID, Host: host}
+		}
 		if identity["provisioning"] == "scim" {
 			signIn.Scim = &appmodel.SignInScim{Route: identity["scimRoute"].(string), Path: identity["scimPath"].(string)}
 			signIn.Environment.ScimToken = variables["scimToken"].(string)
 		}
-		signIn.File = signInFile(id, signIn)
-		signIns[id] = signIn
-
-		// The dot keeps the credential apart from every ID in a document.
-		credential := "sign-in." + id
-		effective["credentials"].(object)[credential] = object{"path": signIn.File, "required": true}
-		attachment := object{"credential": credential, "use": "environment-file"}
-		if signIn.Target != "" {
-			attachment["target"] = signIn.Target
+		needsEnv := signIn.SSO == "oidc" || signIn.SSO == "ldap" || signIn.Scim != nil
+		if needsEnv {
+			signIn.File = signInFile(id, signIn)
+			// The dot keeps the credential apart from every ID in a document.
+			credential := "sign-in." + id
+			effective["credentials"].(object)[credential] = object{"path": signIn.File, "required": true}
+			attachment := object{"credential": credential, "use": "environment-file"}
+			if signIn.Target != "" {
+				attachment["target"] = signIn.Target
+			}
+			service["credentials"] = append(items(service, "credentials"), attachment)
 		}
-		service["credentials"] = append(items(service, "credentials"), attachment)
+		signIns[id] = signIn
 	}
 	return signIns
 }

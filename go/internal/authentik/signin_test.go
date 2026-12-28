@@ -79,7 +79,7 @@ func TestSignInBecomesOneApplicationWithItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ = readBlueprintFile(t, blueprint)
-	if strings.Count(text, "state: absent") != 9 || strings.Contains(text, "state: present") {
+	if strings.Count(text, "state: absent") != 12 || strings.Contains(text, "state: present") {
 		t.Errorf("the sign-in stays behind:\n%s", text)
 	}
 	if left, _ := readBlueprintFile(t, secrets); left != "" {
@@ -279,5 +279,91 @@ func TestLDAPGeneratesProviderOutpostAndDerivedToken(t *testing.T) {
 	signIn.LDAP = nil
 	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root) == nil {
 		t.Error("an incomplete LDAP sign-in was written")
+	}
+}
+
+func proxyBasicSource() string {
+	source := signInSource("demo")
+	return strings.Replace(source, `"sso": "oidc", "callbacks": [{"host": "", "path": "/demo/cb"}, {"host": "demo.example.test", "path": "/cb"}]`,
+		`"sso": "proxy-basic", "basic": {"route": "web", "host": "basic.example.test"}, "callbacks": null`, 1)
+}
+
+func TestProxyBasicGeneratesProviderScopesOutpostAndToken(t *testing.T) {
+	effective, blueprint, manifest, staged := blueprintFixture(t)
+	root := filepath.Dir(effective)
+	key, secrets := filepath.Join(root, "key"), filepath.Join(root, "import.env")
+	writeBlueprintSource(t, key, signInKey+"\n")
+	writeBlueprintSource(t, effective, proxyBasicSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := readBlueprintFile(t, blueprint)
+	for _, want := range []string{
+		`model: authentik_providers_proxy.proxyprovider`,
+		`name: "proxy.demo"`,
+		`mode: forward_single`,
+		`external_host: "https://basic.example.test"`,
+		`basic_auth_enabled: true`,
+		`basic_auth_user_attribute: "nas.basic.demo.username"`,
+		`basic_auth_password_attribute: "nas.basic.demo.password"`,
+		`goauthentik.io/providers/oauth2/scope-openid`,
+		`goauthentik.io/providers/oauth2/scope-email`,
+		`goauthentik.io/providers/oauth2/scope-profile`,
+		`goauthentik.io/providers/oauth2/scope-entitlements`,
+		`goauthentik.io/providers/proxy/scope-proxy`,
+		`provider: !Find [authentik_providers_proxy.proxyprovider, [name, "proxy.demo"]]`,
+		`model: authentik_outposts.outpost`,
+		`name: "nas-proxy-basic"`,
+		`type: proxy`,
+		`identifier: "nas-outpost-proxy-basic"`,
+		`key: !Env NAS_OUTPOST_PROXY_BASIC`,
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("the blueprint does not contain %q once:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "authentik_policies.policybinding") != 2 {
+		t.Error("the proxy-basic application lacks its two group bindings")
+	}
+	variables, _ := readBlueprintFile(t, secrets)
+	token, found := strings.CutPrefix(strings.TrimSpace(variables), "NAS_OUTPOST_PROXY_BASIC=")
+	if !found || len(token) != 64 || strings.Contains(text, token) {
+		t.Errorf("the importer gets %q instead of a derived outpost token", variables)
+	}
+
+	signIn := appmodel.SignIn{
+		Name: "sso-demo", SSO: "proxy-basic",
+		Basic: &appmodel.SignInBasic{Route: "web", Host: "basic.example.test"},
+	}
+	if err := WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readBlueprintFile(t, filepath.Join(root, proxyBasicOutpostFile)); got != "AUTHENTIK_TOKEN="+token+"\n" {
+		t.Errorf("outpost env = %q", got)
+	}
+	if derive([]byte(signInKey), outpostKind, ldapOutpostName) == token {
+		t.Error("the proxy-basic outpost token collides with the LDAP outpost token")
+	}
+
+	// Removing the last proxy-basic application retires token, outpost, then provider.
+	if err := Commit(staged, manifest); err != nil {
+		t.Fatal(err)
+	}
+	writeBlueprintSource(t, effective, emptyBlueprintEffectiveSource())
+	if err := Generate(effective, blueprint, manifest, staged, "nas.example.test", key, secrets, ""); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = readBlueprintFile(t, blueprint)
+	tokenPos := strings.Index(text, `identifier: "nas-outpost-proxy-basic"`)
+	outpostPos := strings.Index(text, `name: "nas-proxy-basic"`)
+	providerPos := strings.Index(text, `name: "proxy.demo"`)
+	if tokenPos < 0 || outpostPos < tokenPos || providerPos < outpostPos {
+		t.Errorf("proxy-basic retirement order wrong (token=%d, outpost=%d, provider=%d):\n%s", tokenPos, outpostPos, providerPos, text)
+	}
+
+	// Incomplete proxy-basic sign-in fails closed.
+	signIn.Basic = nil
+	if WriteSignIns(map[string]appmodel.SignIn{"demo": signIn}, root) == nil {
+		t.Error("an incomplete proxy-basic sign-in was written")
 	}
 }

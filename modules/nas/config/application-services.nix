@@ -18,6 +18,7 @@ let
     authentikPort
     authentikOutpostPort
     ldapDoor
+    proxyBasicDoor
     caddyLoopbackAddress
     nasAuthentikBlueprints
     cockpitNasPlugin
@@ -462,6 +463,39 @@ in
         RestrictAddressFamilies = [ "AF_INET" ];
         IPAddressDeny = "any";
         IPAddressAllow = [ "127.0.0.1" "192.0.2.0/24" ];
+      };
+    };
+
+    systemd.services.nas-authentik-proxy-basic-outpost = {
+      description = "Authentik proxy outpost for Managed Services V2 HTTP Basic sign-in";
+      partOf = [ "nas-protected-services.target" ];
+      requires = [ "authentik.service" ];
+      after = [ "authentik.service" ];
+      unitConfig.AssertFileNotEmpty = "${secretRoot}/sign-in/outpost-proxy-basic.env";
+      environment = {
+        AUTHENTIK_HOST = "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}";
+        AUTHENTIK_HOST_BROWSER = "https://${cfg.identity.publicHost}${cfg.identity.authentikPath}";
+        AUTHENTIK_INSECURE = "true";
+        AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString proxyBasicDoor}";
+        AUTHENTIK_LISTEN__HTTPS = "";
+        AUTHENTIK_LISTEN__METRICS = "";
+      };
+      serviceConfig = {
+        User = "authentik";
+        Group = "authentik";
+        EnvironmentFile = "${secretRoot}/sign-in/outpost-proxy-basic.env";
+        ExecStart = "${pkgs.authentik-outposts.proxy}/bin/proxy";
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        Restart = "on-failure";
+        RestartSec = "2s";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
+        IPAddressDeny = "any";
+        IPAddressAllow = "127.0.0.1";
       };
     };
 

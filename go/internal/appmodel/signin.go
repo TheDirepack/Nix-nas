@@ -50,6 +50,10 @@ const ScimDoor = 1017
 // host applications (127.0.0.1) and isolated containers (192.0.2.1).
 const LDAPDoor = 1018
 
+// ProxyBasicDoor is the privileged loopback port on which the V2 Authentik
+// proxy outpost answers Caddy forward_auth for sso: proxy-basic hostname routes.
+const ProxyBasicDoor = 1019
+
 // SignIn is the derived sign-in of one application in Authentik.
 type SignIn struct {
 	// Name is the slug, the client ID and the name of the provider.
@@ -60,11 +64,14 @@ type SignIn struct {
 	// Issuer is the address of the provider, which the application compares with
 	// the one that Authentik names.
 	Issuer string `json:"issuer,omitempty"`
-	// File receives the variables that Environment names.
-	File      string           `json:"file"`
+	// File receives the variables that Environment names, or is empty when no
+	// variables are delivered to the application (proxy-basic without SCIM).
+	File      string           `json:"file,omitempty"`
 	Callbacks []SignInCallback `json:"callbacks"`
 	// LDAP is set when users sign in through the Authentik LDAP outpost.
 	LDAP *SignInLDAP `json:"ldap,omitempty"`
+	// Basic is set when the proxy sends HTTP Basic credentials from user attributes.
+	Basic *SignInBasic `json:"basic,omitempty"`
 	// Scim is set when Authentik creates the accounts of the application.
 	Scim *SignInScim `json:"scim,omitempty"`
 	// Container is set for an application that does not see the files of the NAS,
@@ -91,6 +98,13 @@ type SignIn struct {
 type SignInLDAP struct {
 	URL    string `json:"url"`
 	BaseDN string `json:"baseDn"`
+}
+
+// SignInBasic names the single-hostname route of an application protected by
+// Authentik proxy forward authentication with HTTP Basic credentials.
+type SignInBasic struct {
+	Route string `json:"route"`
+	Host  string `json:"host"`
 }
 
 // SignInScim names where the SCIM requests of Authentik end: the target of a

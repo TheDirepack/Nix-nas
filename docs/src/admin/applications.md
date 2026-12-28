@@ -155,6 +155,27 @@ identity:
 
 The NAS creates the LDAP provider `ldap.<id>` with base DN `dc=<id>,dc=nas`, binds it only to `application.<id>.access` and `nas_admin`, and starts the local Authentik LDAP outpost on port 1018 (`127.0.0.1:1018` for host services, `192.0.2.1:1018` over the internal sign-in network for isolated containers). LDAP never listens on the LAN. Users bind directly as `cn=<username>,ou=users,dc=<id>,dc=nas` with their Authentik password (or `<password>;<TOTP>` when MFA is set). Every bind is checked live against Authentik, so disabling an account or removing a user from the group stops the next bind immediately. When no enabled application uses `sso: ldap`, the outpost stops and is removed from Authentik.
 
+### Let the proxy send HTTP Basic credentials
+
+For an application that only understands HTTP Basic authentication, give it a route with a single hostname (`auth: {mode: upstream}`) and add `sso: proxy-basic`:
+
+```yaml
+identity:
+  sso: proxy-basic
+  basicRoute: web
+```
+
+The NAS creates the proxy provider `proxy.<id>` bound only to `application.<id>.access` and `nas_admin`, starts the local proxy outpost on `127.0.0.1:1019` (reachable only by Caddy and `root`), and configures Caddy to require an Authentik sign-in before forwarding `Authorization: Basic ...` to the application.
+
+Set each user's application credentials in Authentik under **Directory > Users > \<user\> > Attributes**:
+
+```yaml
+nas.basic.<id>.username: app-username
+nas.basic.<id>.password: app-password
+```
+
+If `nas.basic.<id>.password` is absent or empty, Caddy refuses the request with `403`. `nas.basic.<id>.username` defaults to the user's Authentik email address when omitted. Caddy strips any client-supplied `Authorization` header before authentication, removes Authentik headers and cookies before forwarding to the application, and stops the outpost when no enabled application uses `sso: proxy-basic`.
+
 ## Let an application create other applications
 
 Some applications start tools for their users, for example a workspace that needs its own Blender for each project. Such an application never gets access to Podman or to the settings of the NAS. You name what it may copy instead:

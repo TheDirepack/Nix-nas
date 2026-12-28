@@ -42,6 +42,11 @@ const (
 	ldapOutpostToken = "nas-outpost-ldap" // #nosec G101 -- public Authentik token identifier, not a secret
 	ldapOutpostEnv   = "NAS_OUTPOST_LDAP"
 	ldapOutpostFile  = "outpost-ldap.env"
+
+	proxyBasicOutpostName  = "nas-proxy-basic"
+	proxyBasicOutpostToken = "nas-outpost-proxy-basic" // #nosec G101 -- public Authentik token identifier, not a secret
+	proxyBasicOutpostEnv   = "NAS_OUTPOST_PROXY_BASIC"
+	proxyBasicOutpostFile  = "outpost-proxy-basic.env"
 )
 
 func readSignInKey(path string) ([]byte, error) {
@@ -77,10 +82,14 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 	if err != nil {
 		return err
 	}
-	hasLDAP := false
+	hasLDAP, hasProxyBasic := false, false
 	for _, service := range slices.Sorted(maps.Keys(signIns)) {
 		signIn := signIns[service]
-		if name, ok := routerule.SignInName(service); !ok || signIn.Name != name || filepath.Dir(signIn.File) != directory {
+		name, ok := routerule.SignInName(service)
+		if !ok || signIn.Name != name {
+			return fmt.Errorf("the sign-in of %q does not belong to it", service)
+		}
+		if signIn.File != "" && filepath.Dir(signIn.File) != directory {
 			return fmt.Errorf("the sign-in of %q does not belong to it", service)
 		}
 		variables := signIn.Environment
@@ -102,6 +111,11 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 			}
 			hasLDAP = true
 			text = fmt.Sprintf("%s=%s\n%s=%s\n", variables.LDAPURL, signIn.LDAP.URL, variables.LDAPBaseDN, signIn.LDAP.BaseDN)
+		case "proxy-basic":
+			if signIn.Basic == nil || signIn.Basic.Route == "" || signIn.Basic.Host == "" {
+				return fmt.Errorf("the proxy-basic sign-in of %q is incomplete", service)
+			}
+			hasProxyBasic = true
 		case "":
 		default:
 			return fmt.Errorf("the sign-in of %q has an unknown mode", service)
@@ -113,7 +127,13 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 			text += fmt.Sprintf("%s=%s\n", variables.ScimToken, derive(key, scimKind, signIn.Name))
 		}
 		if text == "" {
+			if signIn.SSO == "proxy-basic" && signIn.File == "" {
+				continue
+			}
 			return fmt.Errorf("the sign-in of %q gives the application nothing", service)
+		}
+		if filepath.Dir(signIn.File) != directory {
+			return fmt.Errorf("the sign-in of %q does not belong to it", service)
 		}
 		if err := statefile.WritePrivate(signIn.File, []byte(text)); err != nil {
 			return err
@@ -122,6 +142,12 @@ func WriteSignIns(signIns map[string]appmodel.SignIn, directory string) error {
 	if hasLDAP {
 		token := fmt.Sprintf("AUTHENTIK_TOKEN=%s\n", derive(key, outpostKind, ldapOutpostName))
 		if err := statefile.WritePrivate(filepath.Join(directory, ldapOutpostFile), []byte(token)); err != nil {
+			return err
+		}
+	}
+	if hasProxyBasic {
+		token := fmt.Sprintf("AUTHENTIK_TOKEN=%s\n", derive(key, outpostKind, proxyBasicOutpostName))
+		if err := statefile.WritePrivate(filepath.Join(directory, proxyBasicOutpostFile), []byte(token)); err != nil {
 			return err
 		}
 	}
@@ -138,7 +164,7 @@ func signInSecrets(signIns map[string]appmodel.SignIn, keyPath string) (string, 
 		return "", err
 	}
 	var text strings.Builder
-	hasLDAP := false
+	hasLDAP, hasProxyBasic := false, false
 	for _, service := range slices.Sorted(maps.Keys(signIns)) {
 		signIn := signIns[service]
 		if signIn.SSO == "oidc" {
@@ -147,12 +173,18 @@ func signInSecrets(signIns map[string]appmodel.SignIn, keyPath string) (string, 
 		if signIn.SSO == "ldap" {
 			hasLDAP = true
 		}
+		if signIn.SSO == "proxy-basic" {
+			hasProxyBasic = true
+		}
 		if signIn.Scim != nil {
 			fmt.Fprintf(&text, "%s=%s\n", scimVariable(service), derive(key, scimKind, signIn.Name))
 		}
 	}
 	if hasLDAP {
 		fmt.Fprintf(&text, "%s=%s\n", ldapOutpostEnv, derive(key, outpostKind, ldapOutpostName))
+	}
+	if hasProxyBasic {
+		fmt.Fprintf(&text, "%s=%s\n", proxyBasicOutpostEnv, derive(key, outpostKind, proxyBasicOutpostName))
 	}
 	return text.String(), nil
 }
@@ -204,6 +236,12 @@ func renderSignIn(output io.Writer, service, publicHost string, signIn appmodel.
 			return err
 		}
 		provider = fmt.Sprintf("!Find [authentik_providers_ldap.ldapprovider, [name, %q]]", name)
+	case "proxy-basic":
+		name, err := renderProxyBasic(output, service, signIn)
+		if err != nil {
+			return err
+		}
+		provider = fmt.Sprintf("!Find [authentik_providers_proxy.proxyprovider, [name, %q]]", name)
 	case "":
 	default:
 		return errors.New("compiled sign-in has an unknown mode")
@@ -243,9 +281,103 @@ func retireUnused(output io.Writer, service string, signIn appmodel.SignIn) {
 	if signIn.SSO != "ldap" {
 		retireLDAP(output, service)
 	}
+	if signIn.SSO != "proxy-basic" {
+		retireProxyBasic(output, service)
+	}
 	if signIn.Scim == nil {
 		retireScim(output, service)
 	}
+}
+
+func renderProxyBasic(output io.Writer, service string, signIn appmodel.SignIn) (name string, err error) {
+	name, ok := routerule.ProxyBasicProvider(service)
+	userAttr, passAttr, attrOK := routerule.BasicAuthAttributes(service)
+	if !ok || !attrOK || signIn.Basic == nil {
+		return "", errors.New("compiled sign-in has no valid proxy-basic target")
+	}
+	externalHost, err := blueprintLaunch(signIn.Basic.Host, "/")
+	if err != nil {
+		return "", errors.New("compiled sign-in has no safe proxy-basic hostname")
+	}
+	externalHost = strings.TrimSuffix(externalHost, "/")
+	quotedHost, err := quotedBlueprint(externalHost)
+	if err != nil {
+		return "", err
+	}
+	// Proxy providers must list their scope mappings explicitly or Authentik
+	// omits groups and user attributes (ak_proxy).
+	_, err = fmt.Fprintf(output, `  - model: authentik_providers_proxy.proxyprovider
+    state: present
+    identifiers:
+      name: %[1]q
+    attrs:
+      mode: forward_single
+      external_host: %[2]s
+      authentication_flow: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      basic_auth_enabled: true
+      basic_auth_user_attribute: %[3]q
+      basic_auth_password_attribute: %[4]q
+      intercept_header_auth: false
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+`, name, quotedHost, userAttr, passAttr)
+	return name, err
+}
+
+func proxyBasicProviders(signIns map[string]appmodel.SignIn) []string {
+	var names []string
+	for _, service := range slices.Sorted(maps.Keys(signIns)) {
+		if signIns[service].SSO != "proxy-basic" {
+			continue
+		}
+		if name, ok := routerule.ProxyBasicProvider(service); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func renderProxyBasicOutpost(output io.Writer, providers []string) {
+	var list strings.Builder
+	for _, name := range providers {
+		fmt.Fprintf(&list, "        - !Find [authentik_providers_proxy.proxyprovider, [name, %q]]\n", name)
+	}
+	fmt.Fprintf(output, `  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      name: %[1]q
+    attrs:
+      type: proxy
+      service_connection: null
+      providers:
+%[2]s  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: %[3]q
+    attrs:
+      user: !Find [authentik_core.user, [name, "Outpost %[1]s Service-Account"]]
+      intent: api
+      expiring: false
+      key: !Env %[4]s
+`, proxyBasicOutpostName, list.String(), proxyBasicOutpostToken, proxyBasicOutpostEnv)
+}
+
+func retireProxyBasicOutpost(output io.Writer) {
+	fmt.Fprintf(output, `  - model: authentik_core.token
+    state: absent
+    identifiers:
+      identifier: %[1]q
+  - model: authentik_outposts.outpost
+    state: absent
+    identifiers:
+      name: %[2]q
+`, proxyBasicOutpostToken, proxyBasicOutpostName)
 }
 
 func renderLDAP(output io.Writer, service string, signIn appmodel.SignIn) (name string, err error) {
@@ -423,7 +555,18 @@ func retireSignIn(output io.Writer, name string) {
 	retireOIDC(output, name)
 	if service, ok := routerule.SignInOwner(name); ok {
 		retireLDAP(output, service)
+		retireProxyBasic(output, service)
 		retireScim(output, service)
+	}
+}
+
+func retireProxyBasic(output io.Writer, service string) {
+	if name, ok := routerule.ProxyBasicProvider(service); ok {
+		fmt.Fprintf(output, `  - model: authentik_providers_proxy.proxyprovider
+    state: absent
+    identifiers:
+      name: %q
+`, name)
 	}
 }
 

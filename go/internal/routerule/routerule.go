@@ -13,9 +13,10 @@ import "strings"
 type Auth int
 
 const (
-	Identity Auth = 0
-	Public   Auth = 1
-	Upstream Auth = 2
+	Identity   Auth = 0
+	Public     Auth = 1
+	Upstream   Auth = 2
+	ProxyBasic Auth = 3
 )
 
 // Kind names one step of a route's directive sequence.
@@ -33,6 +34,7 @@ const (
 	StripPrefix           Kind = 8
 	Proxy                 Kind = 9
 	StripSession          Kind = 10
+	DenyWithoutBasicAuth  Kind = 11
 )
 
 // Step is one directive. Index selects the Index-th required, removed or static
@@ -60,26 +62,33 @@ const (
 	FaultTrustedAuth
 	FaultTrustedUnknown
 	FaultOnDemandUpstream
+	FaultStaticAuthorization
 )
 
 /*@
 ghost
 decreases
 pure func authSpec(mode string) Auth {
-	return mode == "identity" ? Identity : mode == "public" ? Public : Upstream
+	return mode == "identity" ? Identity : mode == "public" ? Public : mode == "proxy-basic" ? ProxyBasic : Upstream
 }
 
 ghost
 decreases
 pure func ModeSpec(mode string) bool {
-	return mode == "identity" || mode == "public" || mode == "upstream"
+	return mode == "identity" || mode == "public" || mode == "upstream" || mode == "proxy-basic"
+}
+
+ghost
+decreases
+pure func gatedSpec(a Auth) bool {
+	return a == Identity || a == ProxyBasic
 }
 
 ghost
 decreases
 pure func validShape(s Shape) bool {
 	return 0 <= s.Require && 0 <= s.Remove && 0 <= s.Static &&
-		(s.Auth == Identity || s.Auth == Public || s.Auth == Upstream)
+		(s.Auth == Identity || s.Auth == Public || s.Auth == Upstream || s.Auth == ProxyBasic)
 }
 
 // sessionSpec is the position after the header gates and the identity block,
@@ -87,7 +96,7 @@ pure func validShape(s Shape) bool {
 ghost
 decreases
 pure func sessionSpec(s Shape) int {
-	return s.Auth == Identity ? s.Require + 6 : s.Require + 1
+	return gatedSpec(s.Auth) ? s.Require + 6 : s.Require + 1
 }
 
 ghost
@@ -109,7 +118,8 @@ pure func blockSpec(s Shape, k int) Step {
 		k == s.Require + 2 ? Step{ForwardAuth, 0} :
 		k == s.Require + 3 ? Step{DenyWithoutIdentity, 0} :
 		k == s.Require + 4 ? Step{DenyWithoutCapability, 0} :
-		Step{SetRemoteHeaders, 0}
+		s.Auth == Identity ? Step{SetRemoteHeaders, 0} :
+		Step{DenyWithoutBasicAuth, 0}
 }
 
 ghost
@@ -128,15 +138,13 @@ pure func atSpec(s Shape, k int) Step {
 	return k == 0 ? Step{StripIdentity, 0} :
 		k <= s.Require ? Step{RequireHeader, k - 1} :
 		k == sessionSpec(s) ? Step{StripSession, 0} :
-		s.Auth == Identity && k < sessionSpec(s) ? blockSpec(s, k) :
+		gatedSpec(s.Auth) && k < sessionSpec(s) ? blockSpec(s, k) :
 		tailSpec(s, k)
 }
 
 // Plan facts. Every route strips identity first and proxies last, exactly once;
-// the identity directives exist only on identity routes, once each, in the
-// order forward-auth, both denials, remote headers, all before the proxy. Every
-// route drops the sign-in session exactly once, after forward-auth and before
-// the proxy.
+// the forward-auth directives exist only on gated (identity or proxy-basic)
+// routes, once each, in order before the session drop and proxy.
 ghost
 requires validShape(s)
 ensures lenSpec(s) >= 2
@@ -144,17 +152,20 @@ ensures atSpec(s, 0) == Step{StripIdentity, 0}
 ensures atSpec(s, lenSpec(s) - 1) == Step{Proxy, 0}
 ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) - 1 ==> atSpec(s, k).Kind != Proxy
 ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) && atSpec(s, k).Kind == StripIdentity ==>
-	k == 0 || (s.Auth == Identity && k == s.Require + 1)
+	k == 0 || (gatedSpec(s.Auth) && k == s.Require + 1)
 ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) ==>
-	(atSpec(s, k).Kind == ForwardAuth ==> s.Auth == Identity && k == s.Require + 2) &&
-	(atSpec(s, k).Kind == DenyWithoutIdentity ==> s.Auth == Identity && k == s.Require + 3) &&
-	(atSpec(s, k).Kind == DenyWithoutCapability ==> s.Auth == Identity && k == s.Require + 4) &&
-	(atSpec(s, k).Kind == SetRemoteHeaders ==> s.Auth == Identity && k == s.Require + 5)
-ensures s.Auth == Identity ==> atSpec(s, s.Require + 2).Kind == ForwardAuth && atSpec(s, s.Require + 3).Kind == DenyWithoutIdentity
-ensures s.Auth == Identity ==> atSpec(s, s.Require + 4).Kind == DenyWithoutCapability && atSpec(s, s.Require + 5).Kind == SetRemoteHeaders
-ensures s.Auth == Identity ==> s.Require + 5 < lenSpec(s) - 1
+	(atSpec(s, k).Kind == ForwardAuth ==> gatedSpec(s.Auth) && k == s.Require + 2) &&
+	(atSpec(s, k).Kind == DenyWithoutIdentity ==> gatedSpec(s.Auth) && k == s.Require + 3) &&
+	(atSpec(s, k).Kind == DenyWithoutCapability ==> gatedSpec(s.Auth) && k == s.Require + 4) &&
+	(atSpec(s, k).Kind == SetRemoteHeaders ==> s.Auth == Identity && k == s.Require + 5) &&
+	(atSpec(s, k).Kind == DenyWithoutBasicAuth ==> s.Auth == ProxyBasic && k == s.Require + 5)
+ensures gatedSpec(s.Auth) ==> atSpec(s, s.Require + 2).Kind == ForwardAuth && atSpec(s, s.Require + 3).Kind == DenyWithoutIdentity &&
+	atSpec(s, s.Require + 4).Kind == DenyWithoutCapability
+ensures s.Auth == Identity ==> atSpec(s, s.Require + 5).Kind == SetRemoteHeaders
+ensures s.Auth == ProxyBasic ==> atSpec(s, s.Require + 5).Kind == DenyWithoutBasicAuth
+ensures gatedSpec(s.Auth) ==> s.Require + 5 < lenSpec(s) - 1
 ensures s.Require < sessionSpec(s) && sessionSpec(s) < lenSpec(s) - 1
-ensures s.Auth == Identity ==> s.Require + 2 < sessionSpec(s)
+ensures gatedSpec(s.Auth) ==> s.Require + 2 < sessionSpec(s)
 ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) ==>
 	((atSpec(s, k).Kind == StripSession) == (k == sessionSpec(s)))
 decreases
@@ -237,7 +248,7 @@ pure func GrantSpec(groups, capability, admin string) bool {
 }
 @*/
 
-// ParseAuth admits exactly the three authentication modes.
+// ParseAuth admits exactly the four authentication modes.
 //
 // @ ensures ok == ModeSpec(mode)
 // @ ensures ok ==> res == authSpec(mode)
@@ -250,6 +261,8 @@ func ParseAuth(mode string) (res Auth, ok bool) {
 		return Public, true
 	case "upstream":
 		return Upstream, true
+	case "proxy-basic":
+		return ProxyBasic, true
 	}
 	return Public, false
 }
@@ -261,7 +274,7 @@ func ParseAuth(mode string) (res Auth, ok bool) {
 // @ decreases
 func Len(s Shape) (res int) {
 	res = s.Require + 2
-	if s.Auth == Identity {
+	if s.Auth == Identity || s.Auth == ProxyBasic {
 		res += 5
 	}
 	res += s.Remove + s.Static + 1
@@ -273,8 +286,9 @@ func Len(s Shape) (res int) {
 
 // At is the k-th directive of a route, for k below Len. planFacts proves the
 // order for every shape: identity is stripped first, the proxy comes last and
-// exactly once, the identity directives exist only on identity routes, once
-// each, before the proxy, and the session is dropped between the two.
+// exactly once, the forward-auth directives exist only on identity and
+// proxy-basic routes, once each, before the proxy, and the session is dropped
+// between the two.
 //
 // @ requires validShape(s) && 0 <= k && k < lenSpec(s)
 // @ ensures res == atSpec(s, k)
@@ -287,7 +301,7 @@ func At(s Shape, k int) (res Step) {
 		return Step{RequireHeader, k - 1}
 	}
 	base := s.Require + 1
-	if s.Auth == Identity {
+	if s.Auth == Identity || s.Auth == ProxyBasic {
 		base += 5
 		if k < base {
 			switch k - s.Require {
@@ -300,7 +314,10 @@ func At(s Shape, k int) (res Step) {
 			case 4:
 				return Step{DenyWithoutCapability, 0}
 			}
-			return Step{SetRemoteHeaders, 0}
+			if s.Auth == Identity {
+				return Step{SetRemoteHeaders, 0}
+			}
+			return Step{DenyWithoutBasicAuth, 0}
 		}
 	}
 	if k == base {
@@ -399,6 +416,7 @@ func foldEqual(a, b string) (res bool) {
 // @ ensures f == FaultNone ==> !(onDemand && s.Auth == Upstream)
 // @ ensures f == FaultNone ==> s.Require == nRequire && s.Remove == nRemove && s.Static == len(fixed) && s.Prefix == prefix
 // @ ensures f == FaultNone ==> forall k int :: { fixed[k] } 0 <= k && k < len(fixed) ==> staticSpec(fixed[k], registry)
+// @ ensures f == FaultNone && s.Auth == ProxyBasic ==> forall k int :: { fixed[k] } 0 <= k && k < len(fixed) ==> !foldSpec(fixed[k], "Authorization")
 // @ ensures f == FaultNone ==> len(claimed) == 0 || s.Auth == Identity
 // @ ensures f == FaultNone ==> forall k int :: { claimed[k] } 0 <= k && k < len(claimed) ==> hasExact(registry, claimed[k])
 // @ ensures !ModeSpec(mode) ==> f == FaultAuthMode
@@ -412,6 +430,7 @@ func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequi
 	// @ invariant acc(fixed, 1/2) && acc(registry, 1/2)
 	// @ invariant 0 <= i && i <= len(fixed)
 	// @ invariant forall j int :: { fixed[j] } 0 <= j && j < i ==> staticSpec(fixed[j], registry)
+	// @ invariant auth == ProxyBasic ==> forall j int :: { fixed[j] } 0 <= j && j < i ==> !foldSpec(fixed[j], "Authorization")
 	// @ decreases len(fixed) - i
 	for i := 0; i < len(fixed); i++ {
 		name := fixed[i]
@@ -421,6 +440,9 @@ func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequi
 		if FindFold(registry, name) >= 0 {
 			return Shape{}, FaultStaticIdentity, i
 		}
+		if auth == ProxyBasic && foldEqual(name, "Authorization") {
+			return Shape{}, FaultStaticAuthorization, i
+		}
 		// @ assert staticSpec(fixed[i], registry)
 	}
 	if len(claimed) != 0 && auth != Identity {
@@ -428,6 +450,7 @@ func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequi
 	}
 	// @ invariant acc(claimed, 1/2) && acc(registry, 1/2) && acc(fixed, 1/2)
 	// @ invariant forall j int :: { fixed[j] } 0 <= j && j < len(fixed) ==> staticSpec(fixed[j], registry)
+	// @ invariant auth == ProxyBasic ==> forall j int :: { fixed[j] } 0 <= j && j < len(fixed) ==> !foldSpec(fixed[j], "Authorization")
 	// @ invariant 0 <= i && i <= len(claimed)
 	// @ invariant forall j int :: { claimed[j] } 0 <= j && j < i ==> hasExact(registry, claimed[j])
 	// @ decreases len(claimed) - i
@@ -641,6 +664,44 @@ func LDAPBaseDN(service string) (dn string, ok bool) {
 		return "", false
 	}
 	return "dc=" + service + ",dc=nas", true
+}
+
+// ProxyBasicProvider names the proxy provider of a service in Authentik.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> name == "proxy." + service
+// @ decreases
+func ProxyBasicProvider(service string) (name string, ok bool) {
+	if !ValidID(service) {
+		return "", false
+	}
+	return "proxy." + service, true
+}
+
+// ProxyBasicOwner returns the service of a proxy-basic provider and refuses
+// every other name.
+//
+// @ ensures ok ==> IDSpec(service) && len(name) > 6 && name[:6] == "proxy." && service == name[6:]
+// @ decreases
+func ProxyBasicOwner(name string) (service string, ok bool) {
+	if len(name) <= 6 || name[:6] != "proxy." || !ValidID(name[6:]) {
+		return "", false
+	}
+	return name[6:], true
+}
+
+// BasicAuthAttributes derives the Authentik user attribute keys that hold one
+// service's HTTP Basic username and password. Because IDSpec forbids ".", two
+// services can never read each other's credentials or unrelated user attributes.
+//
+// @ ensures ok == IDSpec(service)
+// @ ensures ok ==> userAttr == "nas.basic." + service + ".username" && passAttr == "nas.basic." + service + ".password"
+// @ decreases
+func BasicAuthAttributes(service string) (userAttr, passAttr string, ok bool) {
+	if !ValidID(service) {
+		return "", "", false
+	}
+	return "nas.basic." + service + ".username", "nas.basic." + service + ".password", true
 }
 
 // Serves reports whether a route at base also answers at path: at base itself

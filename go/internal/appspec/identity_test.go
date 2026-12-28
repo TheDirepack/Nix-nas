@@ -171,3 +171,60 @@ func TestLDAPRefusesUnreachableOrMisconfiguredApplications(t *testing.T) {
 		}
 	}
 }
+
+const basicRoute = "routes:\n      web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [demo.nas.test], path: /}, auth: {mode: upstream}}\n    "
+const basicBlock = "identity: {sso: proxy-basic, basicRoute: web}"
+
+func TestProxyBasicBindsHostnameRouteWithoutEnvFile(t *testing.T) {
+	effective, err := compileSignIn(t, signInUnit+basicRoute+basicBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]
+	if signIn.SSO != "proxy-basic" || signIn.File != "" ||
+		!reflect.DeepEqual(signIn.Basic, &appmodel.SignInBasic{Route: "web", Host: "demo.nas.test"}) {
+		t.Errorf("proxy-basic sign-in = %+v", signIn)
+	}
+
+	// proxy-basic needs no environment file, so Compose needs no target and VMs work too.
+	effective, err = compileSignIn(t, "runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}\n    "+basicRoute+basicBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn = effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]
+	if signIn.SSO != "proxy-basic" || signIn.File != "" || signIn.Basic == nil {
+		t.Errorf("vm proxy-basic sign-in = %+v", signIn)
+	}
+
+	// proxy-basic can combine with SCIM on the same application.
+	both := "identity: {sso: proxy-basic, basicRoute: web, provisioning: scim, scimRoute: web, scimPath: /scim/v2, environment: {scimToken: SCIM_TOKEN}}"
+	effective, err = compileSignIn(t, signInUnit+basicRoute+both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signIn = effective["derived"].(object)["signIns"].(map[string]appmodel.SignIn)["demo"]; signIn.SSO != "proxy-basic" || signIn.Basic == nil || signIn.Scim == nil || signIn.File == "" {
+		t.Errorf("proxy-basic+scim sign-in = %+v", signIn)
+	}
+}
+
+func TestProxyBasicRefusesInvalidRoutesAndFields(t *testing.T) {
+	pathRoute := "routes:\n      web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/demo]}, auth: {mode: upstream}}\n    "
+	identityAuthRoute := "routes:\n      web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [demo.nas.test], path: /}, auth: {mode: identity}}\n    "
+	twoHostRoute := "routes:\n      web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [a.nas.test, b.nas.test], path: /}, auth: {mode: upstream}}\n    "
+	staticAuthRoute := "routes:\n      web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [demo.nas.test], path: /}, auth: {mode: upstream}, proxy: {requestHeaders: {Authorization: Basic Zm9vOmJhcg==}}}\n    "
+	for name, test := range map[string]struct{ service, code string }{
+		"missing basicRoute":   {signInUnit + basicRoute + "identity: {sso: proxy-basic}", "sign-in-field"},
+		"unknown basicRoute":   {signInUnit + basicRoute + "identity: {sso: proxy-basic, basicRoute: missing}", "sign-in-basic-route"},
+		"path route":           {signInUnit + pathRoute + basicBlock, "sign-in-basic-route"},
+		"two hostnames":        {signInUnit + twoHostRoute + basicBlock, "sign-in-basic-route"},
+		"non-upstream auth":    {signInUnit + identityAuthRoute + basicBlock, "sign-in-basic-route"},
+		"static authorization": {signInUnit + staticAuthRoute + basicBlock, "sign-in-basic-route"},
+		"unexpected env":       {signInUnit + basicRoute + "identity: {sso: proxy-basic, basicRoute: web, environment: {ldapUrl: LDAP_URL}}", "sign-in-field"},
+		"basicRoute with scim": {signInUnit + basicRoute + "identity: {provisioning: scim, scimRoute: web, scimPath: /scim/v2, basicRoute: web, environment: {scimToken: SCIM_TOKEN}}", "sign-in-field"},
+	} {
+		var refused *DocumentError
+		if _, err := compileSignIn(t, test.service); !errors.As(err, &refused) || refused.Code != test.code {
+			t.Errorf("%s: %v, want %s", name, err, test.code)
+		}
+	}
+}

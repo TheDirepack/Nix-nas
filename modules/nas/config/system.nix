@@ -51,6 +51,8 @@ let
     ++ [ { port = authentikOutpostPort; users = [ caddyUser ]; } ]
     # Only the importer and the worker of Authentik send SCIM requests.
     ++ [ { port = nasInternal.scimDoor; users = [ "authentik" ]; } ]
+    # Only Caddy asks the proxy-basic outpost for HTTP Basic credentials.
+    ++ [ { port = nasInternal.proxyBasicDoor; users = [ caddyUser ]; } ]
     ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; }
     ++ lib.optional obs.enable {
       port = obs.victoriaMetricsPort;

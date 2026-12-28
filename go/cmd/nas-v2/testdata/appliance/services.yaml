@@ -86,6 +86,7 @@ services:
     name: Console
     workload: {kind: daemon}
     runtime: {type: systemd, unit: console.service}
+    identity: {sso: proxy-basic, basicRoute: main}
     listeners:
       terminal: {protocol: tcp, exposure: {port: 9300}, targetPort: 9301, networks: [vpn]}
     routes:

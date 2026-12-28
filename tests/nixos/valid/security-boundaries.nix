@@ -40,11 +40,15 @@ in
         && bindsLowPort services.authentik
         && bindsLowPort services.nas-authentik-proxy-outpost
         && bindsLowPort services.nas-authentik-ldap-outpost
+        && bindsLowPort services.nas-authentik-proxy-basic-outpost
         && !(bindsLowPort services.authentik-worker)
         && services.nas-authentik-ldap-outpost.environment.AUTHENTIK_LISTEN__LDAP == "127.0.0.1:1018"
         && services.nas-authentik-ldap-outpost.environment.AUTHENTIK_LISTEN__LDAPS == ""
         && services.nas-authentik-ldap-outpost.serviceConfig.IPAddressAllow == "127.0.0.1"
-        && sockets.nas-authentik-ldap-signin.socketConfig.ListenStream == "192.0.2.1:1018";
+        && sockets.nas-authentik-ldap-signin.socketConfig.ListenStream == "192.0.2.1:1018"
+        && services.nas-authentik-proxy-basic-outpost.environment.AUTHENTIK_LISTEN__HTTP == "127.0.0.1:1019"
+        && services.nas-authentik-proxy-basic-outpost.environment.AUTHENTIK_LISTEN__HTTPS == ""
+        && services.nas-authentik-proxy-basic-outpost.serviceConfig.IPAddressAllow == "127.0.0.1";
       message = "boundary: Authentik and its outposts need privileged local listeners, never LAN listeners.";
     }
     {
@@ -52,6 +56,7 @@ in
         admits 8384 [ "caddy" "syncthing" ]
         && admits config.nas.identity.authentikOutpostPort [ "caddy" ]
         && admits 1017 [ "authentik" ]
+        && admits 1019 [ "caddy" ]
         && admits obs.victoriaMetricsPort [ "caddy" "telegraf" "victoriametrics" "grafana" "vmalert-nas" ]
         && admits obs.vmalertPort [ ]
         && admits obs.alertmanagerPort [ "caddy" "vmalert-nas" ]

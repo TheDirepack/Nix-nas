@@ -2535,6 +2535,168 @@ authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | sel
   fail "the LDAP outpost stays in Authentik after the last LDAP application is removed"
 pass "LDAP binds only members of application.<id>.access and nas_admin over the internal network, never on the LAN"
 
+# An application with sso: proxy-basic authenticates users through the dedicated
+# Authentik proxy-basic outpost on 127.0.0.1:1019, sends HTTP Basic credentials
+# from per-service user attributes, fails closed when the password attribute is
+# missing or the user is not in application.<id>.access / nas_admin, and never
+# leaks Authentik headers or cookies to the backend.
+basic_host="vm-basic.nas.test"
+jq --arg host "$basic_host" '.services["vm-basic"] = {"name": "VM Basic", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "hostname", "hostnames": [$host], "path": "/"}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "proxy-basic", "basicRoute": "web"}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-basic.json
+link_document /tmp/nas-v2-basic.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with proxy-basic sign-in was refused"; }
+wait_active nas-v2-vm-basic.service
+wait_active nas-authentik-proxy-basic-outpost.service
+wait_identity_import
+basic_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+[[ -z "$basic_lan_address" ]] || ! timeout 3 bash -c "</dev/tcp/$basic_lan_address/1019" 2>/dev/null ||
+  fail "the proxy-basic outpost listens on the LAN"
+! runuser -u nobody -- curl --silent --max-time 5 --output /dev/null http://127.0.0.1:1019/outpost.goauthentik.io/ping ||
+  fail "another local user reached the proxy-basic outpost on loopback"
+wait_http "http://127.0.0.1:1019/outpost.goauthentik.io/ping" -H "Host: $basic_host"
+AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+authentik_api GET 'providers/proxy/?page_size=100' | jq -e --arg host "https://$basic_host" '
+  .results[] | select(.name == "proxy.vm-basic") |
+  .mode == "forward_single" and
+  .external_host == $host and
+  .basic_auth_enabled == true and
+  .basic_auth_user_attribute == "nas.basic.vm-basic.username" and
+  .basic_auth_password_attribute == "nas.basic.vm-basic.password" and
+  .intercept_header_auth == false and
+  (.property_mappings | length) == 5
+' >/dev/null || fail "proxy.vm-basic provider does not match the expected basic-auth and scope configuration"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '
+  .results[] | select(.name == "nas-proxy-basic") | .type == "proxy" and (.providers | length) >= 1
+' >/dev/null || fail "nas-proxy-basic outpost was not attached to proxy.vm-basic"
+basic_deadline=$((SECONDS + TEST_TIMEOUT))
+basic_unauth=""
+while true; do
+  basic_unauth="$(curl --silent --show-error --insecure --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+    --resolve "$basic_host:443:127.0.0.1" \
+    -H 'Authorization: Basic Zm9yZ2VkOnBhc3M=' \
+    -H 'Remote-User: akadmin' \
+    -H 'X-Authentik-Username: akadmin' \
+    -H 'X-Authentik-Groups: nas_admin' \
+    "https://$basic_host/basic/whoami")"
+  case "$basic_unauth" in
+    302\ https://"$basic_host"/outpost.goauthentik.io/start*|302\ */outpost.goauthentik.io/start*) break ;;
+    200*) fail "unauthenticated proxy-basic request with forged headers reached the backend: $basic_unauth" ;;
+  esac
+  ((SECONDS < basic_deadline)) || {
+    journalctl -b -n 60 --no-pager -u nas-authentik-proxy-basic-outpost.service >&2 || true
+    fail "unauthenticated proxy-basic request with forged headers was not redirected to outpost sign-in: $basic_unauth"
+  }
+  sleep 2
+done
+basic_group="$(authentik_api GET 'core/groups/?name=application.vm-basic.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-basic.access") | .pk')"
+basic_member="$(authentik_api POST core/users/ '{"username": "vm-basic-member", "name": "VM Basic member"}' | jq -er .pk)"
+basic_outsider="$(authentik_api POST core/users/ '{"username": "vm-basic-outsider", "name": "VM Basic outsider", "attributes": {"nas.basic.vm-basic.username": "outsider-basic", "nas.basic.vm-basic.password": "outsider-secret"}}' | jq -er .pk)"
+authentik_api POST "core/users/$basic_member/set_password/" '{"password": "vm-basic-member-password"}' >/dev/null
+authentik_api POST "core/users/$basic_outsider/set_password/" '{"password": "vm-basic-outsider-password"}' >/dev/null
+authentik_api POST "core/groups/$basic_group/add_user/" "{\"pk\": $basic_member}" >/dev/null
+basic_sign_in_get() {
+  python3 - "$CONFIG_DIR/tests/vm" "https://$AUTHENTIK_PUBLIC_HOST" "https://$basic_host/basic/whoami" "$1" "$2" <<'PY'
+import json
+import sys
+import urllib.parse
+
+sys.path.insert(0, sys.argv[1])
+from agents import Client
+
+origin, url, user, password = sys.argv[2:6]
+client = Client(origin)
+current = url
+for _ in range(16):
+    status, headers, body = client.request(current)
+    if status in (301, 302, 303, 307, 308) and headers.get("Location"):
+        nxt = urllib.parse.urljoin(current, headers["Location"])
+        if "/if/flow/" in nxt or "/flows/" in nxt:
+            parsed = urllib.parse.urlsplit(nxt)
+            parts = [p for p in parsed.path.split("/") if p]
+            idx = parts.index("flow") if "flow" in parts else parts.index("flows")
+            slug = parts[idx + 1]
+            executor = f"/identity/api/v3/flows/executor/{slug}/?" + urllib.parse.urlencode({"query": parsed.query})
+            challenge = client.document(executor)
+            if challenge.get("component") == "ak-stage-access-denied":
+                print(json.dumps({"status": 403, "denied": True}))
+                sys.exit(0)
+            while True:
+                comp = challenge["component"]
+                if comp == "xak-flow-redirect":
+                    current = urllib.parse.urljoin(origin, challenge["to"])
+                    break
+                if comp == "ak-stage-access-denied":
+                    print(json.dumps({"status": 403, "denied": True}))
+                    sys.exit(0)
+                answers = {
+                    "ak-stage-identification": {"uid_field": user, "password": password},
+                    "ak-stage-password": {"password": password},
+                    "ak-stage-user-login": {"remember_me": False},
+                    "ak-stage-consent": {"token": challenge.get("token", "")},
+                }
+                if comp not in answers or challenge.get("response_errors"):
+                    raise RuntimeError(f"unexpected flow stage: {challenge}")
+                csrf = next((c.value for c in client.jar if c.name == "authentik_csrf"), "")
+                st, hdrs, raw = client.request(
+                    executor,
+                    json.dumps(answers[comp] | {"component": comp}).encode(),
+                    {"Content-Type": "application/json", "X-authentik-CSRF": csrf, "Referer": origin + "/"},
+                )
+                if st not in (200, 302):
+                    raise RuntimeError(f"flow post {comp}: {st} {raw[:200]!r}")
+                challenge = client.document(hdrs["Location"] if st == 302 else executor)
+            continue
+        current = nxt
+        continue
+    parsed_body = None
+    try:
+        parsed_body = json.loads(body.decode("utf-8"))
+    except Exception:
+        parsed_body = body.decode("utf-8", "replace")[:200]
+    print(json.dumps({"status": status, "body": parsed_body}))
+    sys.exit(0)
+raise RuntimeError("too many redirects during proxy-basic sign-in")
+PY
+}
+# Member without Basic password attribute must fail closed with 403.
+basic_deadline=$((SECONDS + TEST_TIMEOUT))
+basic_no_attr=""
+until basic_no_attr="$(basic_sign_in_get vm-basic-member vm-basic-member-password 2>/dev/null)" &&
+  jq -e '.status == 403' <<<"$basic_no_attr" >/dev/null; do
+  ((SECONDS < basic_deadline)) || {
+    journalctl -b -n 60 --no-pager -u nas-authentik-proxy-basic-outpost.service >&2 || true
+    fail "proxy-basic member without password attribute did not fail closed with 403: $basic_no_attr"
+  }
+  sleep 2
+done
+# Set per-service Basic attributes; member now reaches the backend with Basic auth and zero leaked Authentik state.
+basic_app_secret="vm-basic-app-secret-value"
+basic_app_digest="$(printf '%s' "$basic_app_secret" | sha256sum | awk '{ print $1 }')"
+authentik_api PATCH "core/users/$basic_member/" \
+  "{\"attributes\": {\"nas.basic.vm-basic.username\": \"app-basic-user\", \"nas.basic.vm-basic.password\": \"$basic_app_secret\"}}" >/dev/null
+basic_ok="$(basic_sign_in_get vm-basic-member vm-basic-member-password)"
+jq -e --arg user "app-basic-user" --arg digest "$basic_app_digest" \
+  '.status == 200 and .body.user == $user and .body.passwordSha256 == $digest' <<<"$basic_ok" >/dev/null ||
+  fail "proxy-basic member did not receive expected Basic credentials: $basic_ok"
+# Outsider is refused even when Basic attributes are populated.
+basic_denied="$(basic_sign_in_get vm-basic-outsider vm-basic-outsider-password)"
+jq -e '.status == 403' <<<"$basic_denied" >/dev/null ||
+  fail "proxy-basic outsider with attributes was not refused: $basic_denied"
+authentik_api DELETE "core/users/$basic_member/" >/dev/null
+authentik_api DELETE "core/users/$basic_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with proxy-basic could not be removed"
+wait_inactive nas-v2-vm-basic.service
+wait_inactive nas-authentik-proxy-basic-outpost.service
+wait_identity_import
+authentik_api GET 'providers/proxy/?page_size=100' | jq -e '[.results[] | select(.name == "proxy.vm-basic")] | length == 0' >/dev/null ||
+  fail "the proxy-basic provider of a removed application stays in Authentik"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | select(.name == "nas-proxy-basic")] | length == 0' >/dev/null ||
+  fail "the proxy-basic outpost stays in Authentik after the last proxy-basic application is removed"
+pass "proxy-basic sends per-service HTTP Basic credentials from user attributes, fails closed when missing or unauthorized, and never leaks Authentik headers"
+
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
 change_applications replace-json-document - "$oci_revision" \

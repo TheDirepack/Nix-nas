@@ -1,12 +1,16 @@
 """Application of the VM tests for the sign-in of V2 applications.
 
-It handles SCIM provisioning requests from Authentik and LDAP simple binds
-against the Authentik LDAP outpost, writing one JSON line per event to stderr,
-never a secret. The container image is built in tests/nixos/vm-common.nix.
+It handles SCIM provisioning requests from Authentik, LDAP simple binds against
+the Authentik LDAP outpost, and HTTP Basic verification behind the Authentik
+proxy-basic outpost, writing one JSON line per event to stderr, never a secret.
+The container image is built in tests/nixos/vm-common.nix.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import hmac
 import http.server
 import json
@@ -19,6 +23,7 @@ import uuid
 PORT = 8080
 SCIM_PREFIX = "/scim/v2"
 LDAP_PATH = "/ldap/login"
+BASIC_PATH = "/basic/whoami"
 SERVICE_CONFIG = {
     "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
     "patch": {"supported": False},
@@ -160,11 +165,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(403, {"resultCode": code})
         return self.reply(401, {"resultCode": code})
 
+    def basic_whoami(self) -> None:
+        header = self.headers.get("Authorization", "")
+        if not header.startswith("Basic "):
+            log(event="basic_refused", path=self.path)
+            return self.reply(401, {"detail": "basic auth required"})
+        try:
+            decoded = base64.b64decode(header.removeprefix("Basic ").strip(), validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            log(event="basic_refused", path=self.path)
+            return self.reply(401, {"detail": "invalid basic auth"})
+        if ":" not in decoded:
+            log(event="basic_refused", path=self.path)
+            return self.reply(401, {"detail": "malformed basic auth"})
+        username, password = decoded.split(":", 1)
+        leaked_headers = sorted(
+            name
+            for name in self.headers
+            if name.lower().startswith(("x-authentik-", "x_authentik_", "remote-", "remote_"))
+        )
+        leaked_cookies = sorted(
+            part.split("=", 1)[0].strip()
+            for part in self.headers.get("Cookie", "").split(";")
+            if part.split("=", 1)[0].strip().startswith("authentik_")
+        )
+        log(event="basic", userName=username, leakedHeaders=leaked_headers, leakedCookies=leaked_cookies)
+        if leaked_headers or leaked_cookies:
+            return self.reply(
+                500,
+                {
+                    "detail": "authentik state leaked",
+                    "leakedHeaders": leaked_headers,
+                    "leakedCookies": leaked_cookies,
+                },
+            )
+        digest = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        return self.reply(200, {"user": username, "passwordSha256": digest})
+
     def route(self) -> None:
         if self.path.startswith(SCIM_PREFIX + "/"):
             return self.scim()
         if self.path == LDAP_PATH and self.command == "POST":
             return self.ldap_login()
+        if self.path == BASIC_PATH and self.command == "GET":
+            return self.basic_whoami()
         self.reply(404, {"detail": "unknown"})
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = route

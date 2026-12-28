@@ -206,7 +206,7 @@ func registerListener(claims []workloadrule.PortClaim, listener object, service,
 	case workloadrule.ListenerReserved:
 		return nil, policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
 	}
-	lastDoor := appmodel.LDAPDoor
+	lastDoor := appmodel.ProxyBasicDoor
 	if first <= lastDoor && PublicationPort <= last {
 		return nil, policyError("listener-reserved", location+".exposure", fmt.Sprintf("Caddy uses the ports %d to %d", PublicationPort, lastDoor))
 	}
