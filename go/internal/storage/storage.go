@@ -30,6 +30,8 @@ type Run = func(argv ...string) (Result, error)
 // backend describes a disk, a group and a pool with the states ONLINE, DEGRADED
 // and UNAVAIL; it may add others for a disk or a pool that does not work.
 type Backend interface {
+	// Filesystem is the kernel file system type that this backend mounts.
+	Filesystem() string
 	// PoolPresent reports whether the pool is imported.
 	PoolPresent(pool string) (bool, error)
 	// Pools lists the imported pools.
@@ -185,6 +187,9 @@ type tools struct {
 	name storageplanrule.Backend
 	run  Run
 }
+
+// Filesystem is the kernel file system type that this backend mounts.
+func (t tools) Filesystem() string { return storageplanrule.MountFilesystem(t.name) }
 
 // answer is the output of a command that must succeed.
 func (t tools) answer(argv ...string) (string, error) {

@@ -10,6 +10,9 @@ func TestCapabilitiesOfZFS(t *testing.T) {
 	if !AllowEncryption(ZFS, true) || AllowEncryption("btrfs", true) || !AllowEncryption("btrfs", false) {
 		t.Fatal("encryption does not follow the backend")
 	}
+	if MountFilesystem(ZFS) != "zfs" || MountFilesystem("btrfs") != "" {
+		t.Fatal("mount filesystem does not follow the backend")
+	}
 }
 
 func TestAllowPool(t *testing.T) {

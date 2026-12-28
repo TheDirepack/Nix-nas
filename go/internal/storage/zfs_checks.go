@@ -42,7 +42,7 @@ func (z zfs) CheckMount(volume string, want Mounted) error {
 	}
 	visible := false
 	for row := range strings.Lines(rows) {
-		if fields := strings.Fields(row); len(fields) == 3 && fields[0] == volume && fields[1] == "zfs" && fields[2] == root {
+		if fields := strings.Fields(row); len(fields) == 3 && fields[0] == volume && fields[1] == z.Filesystem() && fields[2] == root {
 			visible = true
 		}
 	}

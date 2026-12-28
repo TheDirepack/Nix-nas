@@ -475,7 +475,7 @@ func TestBackupPrepareFailureCheckpointsCompletedCleanup(t *testing.T) {
 			dump := backupResourceFixture(runtime, "export")
 			a, b, c := "tank/a", "tank/b", "tank/c"
 			idZFS := func(id string, name *string) backupResource {
-				return backupResource{ID: id, Dataset: name, Path: "/" + *name, Consistency: "zfs-snapshot"}
+				return backupResource{ID: id, Dataset: name, Path: "/" + *name, Consistency: "snapshot"}
 			}
 			setBackupInventory(t, runtime, dump, idZFS("a", &a), idZFS("b", &b), idZFS("c", &c))
 			log := filepath.Join(filepath.Dir(runtime.State), "zfs.log")
@@ -632,8 +632,8 @@ func TestBackupPrepareKeepsTheResourcesThatWork(t *testing.T) {
 	moved, good := "tank/moved", "tank/good"
 	setBackupInventory(t, runtime,
 		backupResource{ID: "files", Path: files, Consistency: "filesystem"},
-		backupResource{ID: "moved", Dataset: &moved, Path: "/tank/moved", Consistency: "zfs-snapshot"},
-		backupResource{ID: "good", Dataset: &good, Path: "/tank/good", Consistency: "zfs-snapshot"})
+		backupResource{ID: "moved", Dataset: &moved, Path: "/tank/moved", Consistency: "snapshot"},
+		backupResource{ID: "good", Dataset: &good, Path: "/tank/good", Consistency: "snapshot"})
 	runtime.StorageTools = writeStorageTools(t, "zfs", `
 if [ "$1" = get ]; then
   if [ "$6" = tank/moved ]; then echo /elsewhere; else printf '/%s\n' "$6"; fi
@@ -671,8 +671,8 @@ func TestBackupPrepareSweepsOnlySnapshotsOfLostRuns(t *testing.T) {
 	runtime := backupFixture(t)
 	data, other := "tank/data", "tank/other"
 	setBackupInventory(t, runtime,
-		backupResource{ID: "data", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
-		backupResource{ID: "same", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
+		backupResource{ID: "data", Dataset: &data, Path: "/tank/data", Consistency: "snapshot"},
+		backupResource{ID: "same", Dataset: &data, Path: "/tank/data", Consistency: "snapshot"},
 		backupResource{ID: "live", Dataset: &other, Path: "/tank/other", Consistency: "filesystem"})
 	if err := runtime.persist(runtimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
 		Snapshots: []backupSnapshot{{Dataset: data, Name: "nas-v2-restic-7-7"}}}); err != nil {

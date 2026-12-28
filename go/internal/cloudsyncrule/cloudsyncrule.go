@@ -4,6 +4,8 @@
 // files it may delete. Every answer it cannot give is a refusal.
 package cloudsyncrule
 
+import "github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
+
 // Direction is what a task does. The zero value is no direction.
 type Direction int
 
@@ -57,12 +59,14 @@ pure func AllowedSpec(n, target, maxDelete, maxPercent int) bool {
 }
 @*/
 
-// OnDataset reports whether a mount is exactly the expected ZFS dataset.
+// OnDataset reports whether a mount is the expected volume on the backend's
+// kernel file system.
 //
-// @ ensures res == (found && filesystem == "zfs" && dataset != "" && source == dataset)
+// @ ensures res == (found && storageplanrule.MountFilesystemSpec(backend) != "" && filesystem == storageplanrule.MountFilesystemSpec(backend) && dataset != "" && source == dataset)
 // @ decreases
-func OnDataset(found bool, filesystem, source, dataset string) (res bool) {
-	return found && filesystem == "zfs" && dataset != "" && source == dataset
+func OnDataset(found bool, backend storageplanrule.Backend, filesystem, source, dataset string) (res bool) {
+	expected := storageplanrule.MountFilesystem(backend)
+	return found && expected != "" && filesystem == expected && dataset != "" && source == dataset
 }
 
 // Limit is the largest number of deletions that both limits permit. A limit

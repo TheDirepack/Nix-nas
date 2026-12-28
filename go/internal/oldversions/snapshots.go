@@ -30,7 +30,8 @@ type history struct {
 func (s *server) history(name string) (history, error) {
 	disk := filepath.Join(s.shares, name)
 	mount := backupstatus.ContainingMount(disk, s.mounts())
-	if mount == nil || mount.Filesystem != "zfs" {
+	expectedFS := s.backend.Filesystem()
+	if mount == nil || expectedFS == "" || mount.Filesystem != expectedFS {
 		return history{}, errors.New("the storage is not available")
 	}
 	place, err := filepath.Rel(mount.Point, disk)

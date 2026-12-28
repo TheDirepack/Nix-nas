@@ -71,7 +71,7 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"storage path control", "schemaVersion: 3\nstorageResources:\n  data: {path: \"/srv/a\\x01b\", stateClass: authoritative}\n", service(""), "unsafe-path"},
 		{"scope template missing", "schemaVersion: 3\nstorageResources:\n  data: {path: /srv/d, stateClass: derived, scope: instance, pathTemplate: \"/srv/{user}\"}\n", service(""), "storage-template"},
 		{"cache backup", "schemaVersion: 3\nstorageResources:\n  data: {path: /srv/d, stateClass: cache, backup: {enabled: true}}\n", service(""), "backup-state-class"},
-		{"snapshot needs dataset", "schemaVersion: 3\nstorageResources:\n  data: {path: /srv/d, stateClass: authoritative, backup: {enabled: true, consistency: zfs-snapshot}}\n", service(""), "backup-consistency"},
+		{"snapshot needs dataset", "schemaVersion: 3\nstorageResources:\n  data: {path: /srv/d, stateClass: authoritative, backup: {enabled: true, consistency: snapshot}}\n", service(""), "backup-consistency"},
 		{"control plane storage", "schemaVersion: 3\nstorageResources:\n  data: {path: /var/lib/nas-control-plane/nas-secrets, stateClass: authoritative}\n", strings.Replace(service("    storage: [{resource: data, mountPath: /cp}]\n"), "type: systemd, unit: demo.service", "type: oci, image: example", 1), "storage-protected"},
 		{"storage around the control plane", "schemaVersion: 3\nstorageResources:\n  data: {path: /var, stateClass: authoritative}\n", strings.Replace(service("    storage: [{resource: data, mountPath: /cp}]\n"), "type: systemd, unit: demo.service", "type: oci, image: example", 1), "storage-protected"},
 		{"python module", policyHead, strings.Replace(service(""), "type: systemd, unit: demo.service", "type: python, entrypoint: {module: demo}", 1), ""},

@@ -248,7 +248,7 @@ On the command line, `nas-managed-services-control check-updates` asks the regis
 
 ## Back up the data of an application
 
-A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: zfs-snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.

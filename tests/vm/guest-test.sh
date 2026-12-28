@@ -1636,7 +1636,7 @@ jq '.document
       "path": "/tank/vm-oci-state",
       "dataset": "tank/nas/vm-oci-state",
       "stateClass": "authoritative",
-      "backup": {"enabled": true, "consistency": "zfs-snapshot"}
+      "backup": {"enabled": true, "consistency": "snapshot"}
     }
   | .credentials["vm-oci-token"] = {"path": "/run/nas-secrets/vm-oci-probe/token", "required": true}
   | .services["vm-oci-probe"] = {

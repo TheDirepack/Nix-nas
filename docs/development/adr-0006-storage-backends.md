@@ -86,5 +86,5 @@ implementation.
 - Cockpit gets the health, the notice and the space of the pool from `storage` and
   shows no output of a command. Sanoid and Syncoid are configured as ZFS tools; a
   backend with other tools brings its own modules.
-- The consistency `zfs-snapshot` of a V2 resource names the mechanism of the backend
-  and belongs to the application schema. A second mechanism is a second word there.
+- The consistency `snapshot` of a V2 resource uses the chosen backend's snapshot
+  mechanism (`storage.Backend`) and stays independent of ZFS.

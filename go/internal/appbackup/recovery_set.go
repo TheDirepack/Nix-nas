@@ -143,7 +143,7 @@ func (set *RecoverySet) describe(ctx context.Context, sources RecoverySources, s
 		case resource.NativeDump != nil:
 			entry.Path = resource.NativeDump.ArtifactPath
 			entry.Data = entry.Path
-		case resource.Consistency == "zfs-snapshot" && resource.Dataset != nil:
+		case resource.Consistency == "snapshot" && resource.Dataset != nil:
 			// Without its snapshot the resource is not in this backup.
 			entry.Path, entry.Data = "", ""
 			if name := snapshots[*resource.Dataset]; name != "" {

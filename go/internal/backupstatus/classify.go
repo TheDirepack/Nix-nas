@@ -9,6 +9,8 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 var (
@@ -71,7 +73,7 @@ type Classification struct {
 
 // Classify classifies a Restic repository string. mounts is nil when the
 // mount table is unavailable; resolve follows symlinks of a local path.
-func Classify(reference, zfsPool, storageRoot string, mounts []Mount, resolve func(string) string) Classification {
+func Classify(reference, storagePool, storageRoot string, mounts []Mount, resolve func(string) string) Classification {
 	scheme, _, found := strings.Cut(reference, ":")
 	if !found || !inputrule.Word(scheme, inputrule.Lower, inputrule.LowerDigits, len(scheme)) {
 		scheme = ""
@@ -103,7 +105,8 @@ func Classify(reference, zfsPool, storageRoot string, mounts []Mount, resolve fu
 	if !found {
 		mount = &Mount{}
 	}
-	location := backuprule.LocalLocation(underPool, found, mount.Filesystem == "zfs" && backuprule.OnPool(mount.Source, zfsPool),
+	expectedFS := storageplanrule.MountFilesystem(storage.Selected())
+	location := backuprule.LocalLocation(underPool, found, expectedFS != "" && mount.Filesystem == expectedFS && backuprule.OnPool(mount.Source, storagePool),
 		volatileFilesystems[mount.Filesystem], mount.Point == "/")
 	return Classification{"local", location}
 }

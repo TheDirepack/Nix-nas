@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -32,17 +33,22 @@ func ReserveMountPoint(p syspath.Abs, uid, gid int) (mounted bool, err error) {
 	return false, MkdirExisting(p, uid, gid, 0o555)
 }
 
-// MountZFS mounts a dataset on the directory p. The mount goes to an open
-// descriptor, so a service that owns the parent cannot redirect it.
+// Mount mounts a volume of the backend's file system on the directory p. The
+// mount goes to an open descriptor, so a service that owns the parent cannot
+// redirect it.
 //
 // @ requires p.ZeroOrClean()
-// @ ensures p.IsZero() ==> err != nil
-func MountZFS(dataset string, p syspath.Abs) (err error) {
+// @ ensures p.IsZero() || storageplanrule.MountFilesystemSpec(backend) == "" ==> err != nil
+func Mount(source string, backend storageplanrule.Backend, p syspath.Abs) (err error) {
+	filesystem := storageplanrule.MountFilesystem(backend)
+	if filesystem == "" {
+		return errors.New("unknown storage filesystem")
+	}
 	target, err := openDir(p, false)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(target)
 	// @ assert unix.OpenFlags(target) == requiredDirectoryFlags
-	return unix.Mount(dataset, "/proc/self/fd/"+strconv.Itoa(target), "zfs", unix.MS_NOSUID|unix.MS_NODEV, "")
+	return unix.Mount(source, "/proc/self/fd/"+strconv.Itoa(target), filesystem, unix.MS_NOSUID|unix.MS_NODEV, "")
 }

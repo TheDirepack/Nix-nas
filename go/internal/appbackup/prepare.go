@@ -365,7 +365,7 @@ func (runtime Runtime) clean(ctx context.Context) (map[string][]string, error) {
 func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInventory, state runtimeState) (failures []string) {
 	datasets := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		if resource.Consistency == "zfs-snapshot" && resource.Dataset != nil && inputrule.Dataset(*resource.Dataset) {
+		if resource.Consistency == "snapshot" && resource.Dataset != nil && inputrule.Dataset(*resource.Dataset) {
 			datasets[*resource.Dataset] = true
 		}
 	}
@@ -390,7 +390,7 @@ func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInven
 
 func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource, state *runtimeState, snapshotPaths map[string]string) (string, error) {
 	if resource.Dataset == nil || !inputrule.Dataset(*resource.Dataset) {
-		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
+		return "", fmt.Errorf("backup resource %q requires a valid dataset for snapshot consistency", resource.ID)
 	}
 	dataset := *resource.Dataset
 	mountpoint, err := runtime.storage(ctx).Mountpoint(dataset)
@@ -433,7 +433,7 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 			return "", err
 		}
 		return resource.NativeDump.ArtifactPath, nil
-	case "zfs-snapshot":
+	case "snapshot":
 		return runtime.snapshotPath(ctx, resource, state, snapshotPaths)
 	default:
 		return "", fmt.Errorf("unsupported consistency %q", resource.Consistency)
@@ -487,7 +487,7 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 			continue
 		}
 		prepared := preparedPath{Source: path, Target: path}
-		if resource.Consistency == "zfs-snapshot" {
+		if resource.Consistency == "snapshot" {
 			prepared.Target = resource.Path
 			for _, point := range missedMounts(resource.Path, inventory, mounts) {
 				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: the file system at %s is not in its snapshot; declare it as storage of its own, or move it", resource.ID, point))

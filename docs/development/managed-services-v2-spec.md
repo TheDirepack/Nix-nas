@@ -447,7 +447,7 @@ storageResources:
     capabilities: [read, write]
     backup:
       enabled: true
-      consistency: zfs-snapshot
+      consistency: snapshot
     fileBrowser:
       visible: true
 
@@ -459,7 +459,7 @@ services:
         access: write
 ```
 
-`stateClass` is `authoritative`, `derived`, `cache` or `ephemeral`. The last two are not backed up. `backup.consistency` is `filesystem`, `zfs-snapshot`, `native-dump` or `none`; the job NAS of Hangar stores the compiled list. CopyParty can show a resource, and keeps its own access rules.
+`stateClass` is `authoritative`, `derived`, `cache` or `ephemeral`. The last two are not backed up. `backup.consistency` is `filesystem`, `snapshot`, `native-dump` or `none`; the job NAS of Hangar stores the compiled list. CopyParty can show a resource, and keeps its own access rules.
 
 The compiled list names for each resource the containers that write it (`writers`) with their images. The recovery set adds the build of each image. `nas-v2 control restore-data` compares both with the applied state (`restorerule`, `appbackup.Restore`) and moves `path` and `dataset` of the resource to a new place.
 

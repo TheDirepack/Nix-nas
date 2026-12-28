@@ -27,10 +27,10 @@ func TestResource(t *testing.T) {
 		{"cache backed up", "system", "", "cache", true, "filesystem", false, ResourceBackupClass},
 		{"ephemeral backed up", "system", "", "ephemeral", true, "filesystem", false, ResourceBackupClass},
 		{"cache not backed up", "system", "", "cache", false, "filesystem", false, ResourceOK},
-		{"snapshot without dataset", "system", "", "authoritative", true, "zfs-snapshot", false, ResourceBackupConsistency},
-		{"snapshot with dataset", "system", "", "authoritative", true, "zfs-snapshot", true, ResourceOK},
-		{"template before backup", "user", "", "cache", true, "zfs-snapshot", false, ResourceTemplate},
-		{"class before consistency", "system", "", "cache", true, "zfs-snapshot", false, ResourceBackupClass},
+		{"snapshot without dataset", "system", "", "authoritative", true, "snapshot", false, ResourceBackupConsistency},
+		{"snapshot with dataset", "system", "", "authoritative", true, "snapshot", true, ResourceOK},
+		{"template before backup", "user", "", "cache", true, "snapshot", false, ResourceTemplate},
+		{"class before consistency", "system", "", "cache", true, "snapshot", false, ResourceBackupClass},
 	} {
 		if got := Resource(c.scope, c.template, c.stateClass, c.backup, c.consistency, c.dataset); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)

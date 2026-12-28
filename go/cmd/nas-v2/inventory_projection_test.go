@@ -19,7 +19,7 @@ func TestBackupProjectionCLI(t *testing.T) {
  "db":{"path":"/data/db","stateClass":"authoritative","backup":{"enabled":true,"consistency":"native-dump"}},
  "dump":{"path":"/run/nas-control/backup-staging/db","stateClass":"derived"},
  "docs":{"path":"/data/docs","backup":{"enabled":true}},
- "media":{"path":"/data/media","dataset":"pool/media","backup":{"enabled":true,"consistency":"zfs-snapshot"}}},
+ "media":{"path":"/data/media","dataset":"pool/media","backup":{"enabled":true,"consistency":"snapshot"}}},
  "services":{"export":{"managed":true,"enabled":true,"workload":{"kind":"job"},"storage":[{"resource":"db","access":"read"},{"resource":"dump","access":"write"}]}},
  "derived":{"backupResources":["db","docs","media"],"runtime":{"export":{"ownerUnit":"export.service"}}}}`
 	raw := projectionOutput(t, 0, input, "backup-project")
@@ -36,7 +36,7 @@ func TestBackupProjectionCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &standalone); err != nil || standalone != *dump {
 		t.Fatal(raw, err)
 	}
-	for before, after := range map[string]string{"export.service": "-bad.service", "authoritative": "derived", "job": "daemon", "write": "read", "/data/docs": "/data/db", "pool/media": "", "/data/media": "/data/../etc", "/run/nas-control/backup-staging/db": "/data/docs", "zfs-snapshot": "invalid"} {
+	for before, after := range map[string]string{"export.service": "-bad.service", "authoritative": "derived", "job": "daemon", "write": "read", "/data/docs": "/data/db", "pool/media": "", "/data/media": "/data/../etc", "/run/nas-control/backup-staging/db": "/data/docs", "snapshot": "invalid"} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(input, before, after, 1), "backup-project") })
 	}
 }

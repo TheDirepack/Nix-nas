@@ -41,6 +41,26 @@ type Capabilities struct {
 	Replication string `json:"replication"`
 }
 
+/*@
+ghost
+decreases
+pure func MountFilesystemSpec(backend Backend) string {
+	return backend == ZFS ? "zfs" : ""
+}
+@*/
+
+// MountFilesystem is the kernel file system type that a backend mounts, or
+// empty for an unknown backend.
+//
+// @ ensures res == MountFilesystemSpec(backend)
+// @ decreases
+func MountFilesystem(backend Backend) (res string) {
+	if backend == ZFS {
+		return "zfs"
+	}
+	return ""
+}
+
 // CapabilitiesOf describes a backend; an unknown one can do nothing.
 //
 // @ ensures known == (backend == ZFS)

@@ -11,6 +11,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -189,7 +190,7 @@ func show(p placement) error {
 	if !p.Mount {
 		return nil
 	}
-	return hostfs.MountZFS(p.Dataset, target)
+	return hostfs.Mount(p.Dataset, storageplanrule.ZFS, target)
 }
 
 // evictExisting unmounts the existing datasets and forgets their keys, which the
