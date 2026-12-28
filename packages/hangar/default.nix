@@ -12,20 +12,25 @@
 , util-linux
 }:
 
+let
+  # The release of upstream that the fork starts from.
+  base = final: lib.head (lib.splitString "-" final.version);
+in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
-  version = "1.0.10-nas.1";
+  version = "1.0.12-nas.1";
 
   src = fetchFromGitHub {
     owner = "TheDirepack";
     repo = "hangar";
     tag = "v${final.version}";
-    hash = "sha256-lDekmwKpc8mDfZlPiprYMIiWuccmIaTnT/syBgQkUso=";
+    hash = "sha256-umyhROI2Y6sPzReMNSgza2hbXC7vYVy5shVfwU+lnsU=";
   };
 
   # The runner has the shebang of the store.
   buildInputs = [ python3 ];
   nativeCheckInputs = [ git nodejs python3 util-linux ];
+  postPatch = "install -m 0555 ${./repository-environment.py} libexec/repository-environment";
   dontBuild = true;
 
   # The tests of upstream and of the fork. Those that need a network, Podman,
@@ -39,6 +44,7 @@ stdenvNoCC.mkDerivation (final: {
     # The build has no /usr/bin/env, which the restic stub of this test names.
     substituteInPlace tests/integration/hangar-run-sizeguard.test.js \
       --replace-fail "#!/usr/bin/env python3" "#!$(command -v python3)"
+    bash ${./contract.sh}
     node --test tests/unit/*.test.js
     node --test tests/integration/hangar-run*.test.js
     runHook postCheck
@@ -51,11 +57,11 @@ stdenvNoCC.mkDerivation (final: {
     # The host installs and updates the tools, so nothing loads these files.
     rm $out/share/cockpit/hangar/html/modals/{provision,update}.html \
       $out/share/cockpit/hangar/js/features/provision-ui.js
-    install -Dm 0555 libexec/hangar-run $out/libexec/hangar-run
+    install -Dm 0555 -t $out/libexec libexec/hangar-run libexec/repository-environment
     install -m 0444 LICENSE README.md $out/share/doc/hangar/
     cat > $out/share/doc/hangar/MODIFICATIONS <<EOF
-    This is a modified version of Hangar 1.0.10, https://github.com/ismetozalp/hangar
-    The changes: https://github.com/TheDirepack/hangar/compare/v1.0.10...v${final.version}
+    This is a modified version of Hangar ${base final}, https://github.com/ismetozalp/hangar
+    The changes: https://github.com/TheDirepack/hangar/compare/v${base final}...v${final.version}
     EOF
     runHook postInstall
   '';
