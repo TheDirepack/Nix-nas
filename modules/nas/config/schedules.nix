@@ -31,6 +31,7 @@ in
   config.systemd.timers = {
     nas-zfs-pool-health = calendar "hourly" "5min";
     nas-zfs-capacity-health = daily;
+    nas-storage-record = calendar "hourly" "5min";
     nas-zfs-snapshot-health = daily;
     nas-doctor = daily;
     nas-identity-sync = every cfg.identity.syncInterval;

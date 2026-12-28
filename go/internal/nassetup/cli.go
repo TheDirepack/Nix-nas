@@ -31,6 +31,7 @@ commands:
   inspect-pool [--pool NAME]    Show what a pool of another system holds, without writing to it
   import-pool [--pool NAME] [--dataset NAME] [--used-elsewhere]
                                 Import a pool of another system before the plan is created
+  record-storage                Keep how the pool is built, for a recovery
   create-first-start-plan --config FILE
                                 Create the initial plan, or replace its storage until a run
                                 starts, from non-secret stdin JSON
@@ -199,6 +200,11 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		return s.storageOptions()
+	case "record-storage":
+		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
+			return nil, err
+		}
+		return nil, s.recordStorage(false)
 	case "create-first-start-plan":
 		fs := newFlagSet(command, stderr)
 		config := fs.String("config", "", "Initial setup JSON destination")

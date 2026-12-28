@@ -38,6 +38,7 @@ type raw struct {
 	RuntimeRoot                      string      `json:"runtimeRoot"`
 	LockFile                         string      `json:"lockFile"`
 	SetupState                       string      `json:"setupState"`
+	StorageRecord                    string      `json:"storageRecord"`
 	ProtectedTarget                  string      `json:"protectedTarget"`
 	AuthentikCredentialDir           string      `json:"authentikCredentialDir"`
 	AuthentikRuntimeEnvironmentFile  string      `json:"authentikRuntimeEnvironmentFile"`
@@ -117,6 +118,7 @@ type Settings struct {
 	RuntimeRoot                      syspath.Abs
 	LockFile                         syspath.Abs
 	SetupState                       syspath.Abs
+	StorageRecord                    syspath.Abs
 	ProtectedTarget                  syspath.Target
 	AuthentikCredentialDir           syspath.Abs
 	AuthentikRuntimeEnvironmentFile  syspath.Abs
@@ -138,6 +140,7 @@ type Settings struct {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
+// @ ensures err == nil ==> res.StorageRecord.IsClean()
 // @ ensures err == nil ==> res.AuthentikCredentialDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
@@ -197,6 +200,7 @@ func decode(data []byte) (r raw, err error) {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
+// @ ensures err == nil ==> res.StorageRecord.IsClean()
 // @ ensures err == nil ==> res.AuthentikCredentialDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
@@ -225,6 +229,7 @@ func Parse(data []byte) (res *Settings, err error) {
 		RuntimeRoot:                      abs(&errs, "runtimeRoot", r.RuntimeRoot),
 		LockFile:                         abs(&errs, "lockFile", r.LockFile),
 		SetupState:                       abs(&errs, "setupState", r.SetupState),
+		StorageRecord:                    abs(&errs, "storageRecord", r.StorageRecord),
 		AuthentikCredentialDir:           abs(&errs, "authentikCredentialDir", r.AuthentikCredentialDir),
 		AuthentikRuntimeEnvironmentFile:  abs(&errs, "authentikRuntimeEnvironmentFile", r.AuthentikRuntimeEnvironmentFile),
 		AuthentikUnlockedEnvironmentFile: abs(&errs, "authentikUnlockedEnvironmentFile", r.AuthentikUnlockedEnvironmentFile),

@@ -1,8 +1,10 @@
 package nasdoctor
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -84,6 +86,46 @@ func (d *Doctor) poolRecord() (*PoolRecord, []Check) {
 		return record, []Check{check(id, Info, "The pool has no redundancy: one failed disk loses the data that is not backed up")}
 	}
 	return record, []Check{check(id, OK, "The data survives the loss of a disk ("+string(layout.Redundancy)+")")}
+}
+
+// recordChecks compares the pool with the record for a recovery. The pool is
+// right when they differ.
+func (d *Doctor) recordChecks() []Check {
+	const id, renew = "storage.record", "Run systemctl start nas-storage-record.service"
+	if d.cfg.Pool == "" || d.setupAge() == 0 {
+		return nil
+	}
+	raw, err := os.ReadFile(d.cfg.StorageRecord)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []Check{check(id, Warning, "Nothing records how the pool is built, which a recovery may need").remediation(renew)}
+	}
+	var recorded storage.Record
+	if err == nil {
+		err = json.Unmarshal(raw, &recorded)
+	}
+	if err != nil {
+		return []Check{check(id, Warning, "The record of the pool cannot be read").detail(err.Error()).remediation(renew)}
+	}
+	present, err := d.storage().PoolPresent(d.cfg.Pool)
+	if err != nil {
+		return nil // poolCheck reports it
+	}
+	if !present {
+		if recorded.Pool == d.cfg.Pool {
+			return nil // poolCheck reports it
+		}
+		return []Check{check(id, Critical, "The NAS looks for another pool than the one it had").
+			detail("It looks for " + d.cfg.Pool + ", the record names " + recorded.Pool).
+			remediation("Restore /var/lib/nas-storage/choice.env from a backup")}
+	}
+	differences, err := d.storage().Differences(d.cfg.Pool, d.cfg.Dataset, recorded)
+	switch {
+	case err != nil:
+		return []Check{check(id, Indeterminate, "The pool cannot be compared with its record").detail(err.Error())}
+	case len(differences) != 0:
+		return []Check{check(id, Warning, "The record of the pool is out of date").detail("It differs in: " + strings.Join(differences, ", ")).remediation(renew)}
+	}
+	return []Check{check(id, OK, "The record of the pool is up to date")}
 }
 
 func deviceZones(path string) (storageplanrule.Zones, error) {
