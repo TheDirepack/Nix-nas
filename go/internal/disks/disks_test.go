@@ -51,7 +51,7 @@ func newMachine(t *testing.T) *machine {
 		}
 	}
 	m.Manager = &Manager{
-		sysfs: sysfs, records: t.TempDir(), run: m.answer, backend: storage.Open(storageplanrule.ZFS, m.answer),
+		sysfs: sysfs, records: t.TempDir(), run: m.answer, backend: storage.Open(storageplanrule.ZFS, m.answer), name: storageplanrule.ZFS,
 		number: func(path string) (string, error) {
 			if number, found := numbers[path]; found {
 				return number, nil

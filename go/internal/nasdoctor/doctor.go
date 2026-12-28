@@ -103,7 +103,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		Update:           osupdate.DefaultPaths(),
 		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
-		StorageBackend:   storageplanrule.Backend(pick("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
+		StorageBackend:   storage.Selected(),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		StorageRecord:    pick("NAS_STORAGE_RECORD", storage.RecordPath),

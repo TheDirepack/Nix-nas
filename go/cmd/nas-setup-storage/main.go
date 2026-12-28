@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -112,7 +113,7 @@ func (h osHost) run(stdin *secret.Payload, name string, args ...string) (output 
 // @ ensures acc(diskcheck.Readable(disks), _)
 // @ ensures err == nil ==> h.Checked(disks)
 func (h osHost) verify(disks []device) (err error) {
-	err = diskcheck.Verify(disks)
+	err = diskcheck.Verify(storageplanrule.ZFS, disks)
 	// @ ghost if err == nil {
 	// @     fold h.Checked(disks)
 	// @ }

@@ -81,7 +81,7 @@ func (s *Setup) recordStorage(host bool) error {
 	if json.Unmarshal(raw, &earlier) != nil {
 		earlier = storage.Record{} // a damaged record is replaced
 	}
-	record, err := s.storage(host, defaultProbe).Record(s.Cfg.ZFSPool.String(), s.Cfg.ZFSDataset.String(), s.Cfg.SysBlockRoot, earlier)
+	record, err := storage.Describe(s.storage(host, defaultProbe), s.Cfg.ZFSPool.String(), s.Cfg.ZFSDataset.String(), s.Cfg.SysBlockRoot, earlier)
 	if err != nil {
 		return err
 	}

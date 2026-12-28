@@ -5,12 +5,14 @@
 package storage
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
+	"os"
 	"strings"
+	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -24,25 +26,124 @@ type Result struct {
 // alias because Gobra cannot encode a field of a defined function type.
 type Run = func(argv ...string) (Result, error)
 
-// Backend answers questions about pools and the volumes in them.
-type Backend struct {
-	name storageplanrule.Backend
-	run  Run
+// Backend asks about pools and the volumes in them, and changes them. Every
+// backend describes a disk, a group and a pool with the states ONLINE, DEGRADED
+// and UNAVAIL; it may add others for a disk or a pool that does not work.
+type Backend interface {
+	// PoolPresent reports whether the pool is imported.
+	PoolPresent(pool string) (bool, error)
+	// Pools lists the imported pools.
+	Pools() ([]Pool, error)
+	// PoolDisks lists the imported pools with their disks.
+	PoolDisks() ([]PoolDisks, error)
+	// Layout reads the disks of an imported pool. The data needs every group of
+	// disks, so the weakest group decides about the redundancy.
+	Layout(pool string) (Layout, error)
+	// Work names what the imported pools do for hours, or is empty.
+	Work() (string, error)
+
+	// Importable lists the pools that are on the disks but not imported, as
+	// after a new installation of the system disk.
+	Importable() ([]Importable, error)
+	// InspectPool reads what a pool holds that is not imported. It writes
+	// nothing to the disks.
+	InspectPool(pool string) (Inspection, error)
+	// AdoptPool imports a pool that somebody else made and mounts nothing. The
+	// other system can still read it. usedElsewhere overrides that another
+	// system never exported the pool.
+	AdoptPool(pool string, usedElsewhere bool) error
+
+	// Replace moves the data of a member to the new disk. The old disk stays in
+	// the pool until that is finished, if it still works.
+	Replace(pool, member string, disk setuprule.ApprovedDevices) error
+	// Widen adds a disk to a group.
+	Widen(pool string, group Group, disk setuprule.ApprovedDevices) error
+	// AddGroup adds a new group of disks to the pool.
+	AddGroup(pool, layout string, disks setuprule.ApprovedDevices) error
+	// Grow uses the whole size of the disks of a group.
+	Grow(pool string, group Group) error
+
+	// VolumePresent reports whether the volume exists in an imported pool.
+	VolumePresent(volume string) (bool, error)
+	// VolumeEncryption is the cipher of the volume, or empty for a plain one.
+	VolumeEncryption(volume string) (string, error)
+	// VolumeState reads the state of the volume.
+	VolumeState(volume string) (VolumeState, error)
+	// VolumeSettings returns what the administrator set on the volume itself,
+	// in the form that CreateVolume and Clone take.
+	VolumeSettings(volume string) ([]string, error)
+	// ListVolumes reports whether the volumes of the imported pools can be read.
+	ListVolumes() error
+	// Children lists the volumes below the volume.
+	Children(volume string) ([]string, error)
+	// Space reads the space of the volume in bytes.
+	Space(volume string) (Space, error)
+	// Mountpoint is where the backend mounts the volume.
+	Mountpoint(volume string) (string, error)
+	// CreateVolume makes a volume that is mounted at the path.
+	CreateVolume(volume, mountpoint string, settings []string) error
+	// DestroyVolume removes a volume with its snapshots. One with a clone is
+	// refused.
+	DestroyVolume(volume string) error
+
+	// CreateSnapshot makes a read-only copy of the volume as it is now.
+	CreateSnapshot(volume, name string) error
+	// Snapshots lists the snapshots of exactly this volume as volume@name.
+	Snapshots(volume string) ([]string, error)
+	// NewestSnapshots lists the snapshots of exactly this volume, the newest
+	// first.
+	NewestSnapshots(volume string) ([]Snapshot, error)
+	// SnapshotPath is where the files of a snapshot of the volume mounted at
+	// mountpoint appear.
+	SnapshotPath(mountpoint, name string) string
+	// DestroySnapshot removes one snapshot. A snapshot that is already gone is a
+	// success; one with a hold or a clone is refused.
+	DestroySnapshot(volume, name string) error
+	// Clone makes a volume that starts with the content of a snapshot. Both
+	// share their blocks until one of them changes.
+	Clone(volume, name, clone, mountpoint string, settings []string) error
+	// ClonedFrom reports whether the volume needs a snapshot of the other one.
+	ClonedFrom(clone, volume string) (bool, error)
+	// Promote moves the shared snapshots to the clone, which then needs its
+	// origin no more.
+	Promote(clone string) error
+
+	// Devices lists the block devices of the host with the zone models below
+	// root, and why this backend refuses one.
+	Devices(root string) ([]Device, error)
+	// Erase removes the marks of filesystems, pools and partitions from the
+	// disks.
+	Erase(disks setuprule.ApprovedDevices) error
+
+	// structure is a Record with the disks as the pool names them.
+	structure(pool, volume string) (Record, error)
+}
+
+// Selected is the backend that the operator chose in setup. Every unit and
+// command of the NAS gets the choice in its environment.
+func Selected() storageplanrule.Backend {
+	return cmp.Or(storageplanrule.Backend(os.Getenv("NAS_STORAGE_BACKEND")), storageplanrule.ZFS)
 }
 
 // Open returns the backend with this name. An unknown one answers no question.
 func Open(name storageplanrule.Backend, run Run) Backend {
 	if name != storageplanrule.ZFS {
-		return Backend{name, func(...string) (Result, error) {
+		run = func(...string) (Result, error) {
 			return Result{}, fmt.Errorf("unknown storage backend %q", name)
-		}}
+		}
 	}
-	return Backend{name, run}
+	return zfs{tools{name, run}}
+}
+
+// tools runs the commands of a backend, and those that all of them share.
+type tools struct {
+	name storageplanrule.Backend
+	run  Run
 }
 
 // answer is the output of a command that must succeed.
-func (b Backend) answer(argv ...string) (string, error) {
-	result, err := b.run(argv...)
+func (t tools) answer(argv ...string) (string, error) {
+	result, err := t.run(argv...)
 	if err != nil {
 		return "", err
 	}
@@ -52,51 +153,8 @@ func (b Backend) answer(argv ...string) (string, error) {
 	return strings.TrimSpace(result.Stdout), nil
 }
 
-func (b Backend) listed(program, name string) (bool, error) {
-	result, err := b.run(program, "list", "-H", name)
-	if err != nil {
-		return false, err
-	}
-	if result.Code == 0 {
-		return true, nil
-	}
-	reason := strings.TrimSpace(result.Stderr)
-	if result.Code == 1 && reason == "" || strings.Contains(reason, "no such pool") || strings.Contains(reason, "does not exist") {
-		return false, nil
-	}
-	return false, fmt.Errorf("Unable to tell whether %s exists: %s", name, reason)
-}
-
-// PoolPresent reports whether the pool is imported.
-func (b Backend) PoolPresent(pool string) (bool, error) { return b.listed("zpool", pool) }
-
-// VolumePresent reports whether the volume exists in an imported pool.
-func (b Backend) VolumePresent(volume string) (bool, error) { return b.listed("zfs", volume) }
-
-// VolumeEncryption is the cipher of the volume, or empty for a plain one.
-func (b Backend) VolumeEncryption(volume string) (string, error) {
-	cipher, err := b.answer("zfs", "get", "-H", "-o", "value", "encryption", volume)
-	if cipher == "off" {
-		cipher = ""
-	}
-	return cipher, err
-}
-
 // VolumeState is whether the data of a volume can be reached.
 type VolumeState struct{ Mounted, Locked bool }
-
-// VolumeState reads the state of the volume.
-func (b Backend) VolumeState(volume string) (VolumeState, error) {
-	out, err := b.answer("zfs", "get", "-H", "-o", "value", "mounted,keystatus", volume)
-	if err != nil {
-		return VolumeState{}, err
-	}
-	values := strings.Fields(out)
-	if len(values) != 2 {
-		return VolumeState{}, fmt.Errorf("%w: %q", ErrAnswer, out)
-	}
-	return VolumeState{Mounted: values[0] == "yes", Locked: values[1] == "unavailable"}, nil
-}
 
 // ErrAnswer is an answer that this version does not understand.
 var ErrAnswer = errors.New("unexpected answer about the storage")
@@ -122,39 +180,6 @@ type Pool struct {
 	UsedPercent int
 }
 
-// Pools lists the imported pools.
-func (b Backend) Pools() ([]Pool, error) {
-	out, err := b.answer("zpool", "list", "-H", "-o", "name,health,capacity")
-	if err != nil {
-		return nil, err
-	}
-	pools := []Pool{}
-	for line := range strings.Lines(out) {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			return nil, fmt.Errorf("%w: %q", ErrAnswer, line)
-		}
-		pool := Pool{Name: fields[0], State: fields[1], UsedPercent: -1}
-		switch fields[1] {
-		case "ONLINE":
-			pool.Condition = Online
-		case "DEGRADED":
-			pool.Condition = Degraded
-		}
-		if used, err := strconv.Atoi(strings.TrimSuffix(fields[2], "%")); err == nil {
-			pool.UsedPercent = used
-		}
-		pools = append(pools, pool)
-	}
-	return pools, nil
-}
-
-// ListVolumes reports whether the volumes of the imported pools can be read.
-func (b Backend) ListVolumes() error {
-	_, err := b.answer("zfs", "list")
-	return err
-}
-
 // Layout is how a pool is built. Devices are the paths of its disks or
 // partitions.
 type Layout struct {
@@ -162,28 +187,11 @@ type Layout struct {
 	Devices    []string
 }
 
-// Layout reads the disks of an imported pool. The data needs every group of
-// disks, so the weakest group decides about the redundancy.
-func (b Backend) Layout(pool string) (Layout, error) {
-	status, err := b.status(pool)
-	if err != nil {
-		return Layout{}, err
-	}
-	layout := Layout{}
-	for _, group := range status[pool].groups() {
-		if group.Role == "logs" {
-			continue
-		}
-		if layout.Redundancy == "" || group.redundancy == storageplanrule.NoRedundancy {
-			layout.Redundancy = group.redundancy
-		}
-		for _, member := range group.Members {
-			layout.Devices = append(layout.Devices, member.Path)
-		}
-	}
-	if len(layout.Devices) == 0 {
-		return Layout{}, fmt.Errorf("%w: pool %s has no disks", ErrAnswer, pool)
-	}
-	slices.Sort(layout.Devices)
-	return layout, nil
+// Space is what a volume and those below it use, and what they can still use.
+type Space struct{ Used, Free uint64 }
+
+// Snapshot is a read-only copy of a volume.
+type Snapshot struct {
+	Name    string
+	Created time.Time
 }

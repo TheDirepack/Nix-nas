@@ -103,7 +103,7 @@ func envInt(name string, fallback, minimum, maximum int64) (int64, error) {
 
 // ConfigFromEnv reads the environment exported by the nas-setup wrapper.
 func ConfigFromEnv() (Config, error) {
-	backend := storageplanrule.Backend(envString("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS)))
+	backend := storage.Selected()
 	if _, known := storageplanrule.CapabilitiesOf(backend); !known {
 		return Config{}, fmt.Errorf("NAS_STORAGE_BACKEND: unknown storage backend %q", backend)
 	}

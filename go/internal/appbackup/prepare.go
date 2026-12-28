@@ -24,7 +24,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -239,7 +238,7 @@ func (runtime Runtime) storage(ctx context.Context) storage.Backend {
 }
 
 func openStorage(ctx context.Context, zfs string) storage.Backend {
-	return storage.Open(storageplanrule.ZFS, func(argv ...string) (storage.Result, error) {
+	return storage.Open(storage.Selected(), func(argv ...string) (storage.Result, error) {
 		output, err := runBackupCommand(ctx, zfs, argv[1:]...)
 		var failure *backupCommandFailure
 		var status *exec.ExitError
@@ -382,10 +381,11 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 	if err := runtime.persist(*state); err != nil {
 		return "", err
 	}
-	if err := runtime.storage(ctx).CreateSnapshot(dataset, name); err != nil {
+	backend := runtime.storage(ctx)
+	if err := backend.CreateSnapshot(dataset, name); err != nil {
 		return "", err
 	}
-	path := storage.SnapshotPath(resource.Path, name)
+	path := backend.SnapshotPath(resource.Path, name)
 	snapshotPaths[dataset] = path
 	return path, nil
 }

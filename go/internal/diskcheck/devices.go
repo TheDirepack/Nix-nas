@@ -58,12 +58,13 @@ pred CheckedUpTo(disks []device, n int) {
 }
 @*/
 
-// Verify rechecks every device against its reviewed identity.
+// Verify rechecks every device against its reviewed identity, and that the
+// backend can use it.
 //
 // @ requires acc(Readable(disks), _)
 // @ ensures acc(Readable(disks), _)
 // @ ensures err == nil ==> CheckedUpTo(disks, len(disks))
-func Verify(disks []device) (err error) {
+func Verify(backend storageplanrule.Backend, disks []device) (err error) {
 	// @ fold CheckedUpTo(disks, 0)
 	// @ invariant acc(Readable(disks), _)
 	// @ invariant 0 <= i && i <= len(disks)
@@ -74,7 +75,7 @@ func Verify(disks []device) (err error) {
 		// @ unfold acc(Readable(disks), _)
 		disk := disks[i]
 		// @ assert disk == expected
-		if err := verifyDisk(disk); err != nil {
+		if err := verifyDisk(backend, disk); err != nil {
 			return fmt.Errorf("recheck storage device %s: %w", disk.Path, err)
 		}
 		// @ fold CheckedUpTo(disks, i+1)
@@ -89,7 +90,7 @@ func Verify(disks []device) (err error) {
 //
 // @ ensures err == nil ==> diskChecked(disk)
 // @ decreases
-func verifyDisk(disk device) (err error) {
+func verifyDisk(backend storageplanrule.Backend, disk device) (err error) {
 	path, err := syspath.NewAbs(disk.Path)
 	if err != nil {
 		return err
@@ -119,8 +120,8 @@ func verifyDisk(disk device) (err error) {
 	if observed != disk {
 		return errors.New("device identity changed after confirmation")
 	}
-	if storageplanrule.AllowDisk(storageplanrule.ZFS, zones) != storageplanrule.PoolAllowed {
-		return errors.New("ZFS cannot use a host-managed SMR disk or one of an unknown kind")
+	if storageplanrule.AllowDisk(backend, zones) != storageplanrule.PoolAllowed {
+		return errors.New("the storage backend cannot use a host-managed SMR disk or one of an unknown kind")
 	}
 	// @ attest(fd, writable, zones, observed, disk)
 	return nil

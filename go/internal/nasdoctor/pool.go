@@ -118,7 +118,7 @@ func (d *Doctor) recordChecks() []Check {
 			detail("It looks for " + d.cfg.Pool + ", the record names " + recorded.Pool).
 			remediation("Restore /var/lib/nas-storage/choice.env from a backup")}
 	}
-	differences, err := d.storage().Differences(d.cfg.Pool, d.cfg.Dataset, recorded)
+	differences, err := storage.Differences(d.storage(), d.cfg.Pool, d.cfg.Dataset, recorded)
 	switch {
 	case err != nil:
 		return []Check{check(id, Indeterminate, "The pool cannot be compared with its record").detail(err.Error())}
