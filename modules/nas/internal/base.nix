@@ -133,13 +133,14 @@ let
   # add V2-managed application services or V2 jobs here: Requires= on this
   # target would bypass their mutable desired lifecycle state.
   protectedServiceUnits = [
+    "nas-zfs-unlock.service"
     "nas-zfs-mount-guard.service"
     "postgresql.service"
     "authentik-migrate.service"
     "authentik-worker.service"
     "authentik.service"
     "caddy.service"
-  ] ++ lib.optional cfg.zfsEncryption.enable "nas-zfs-unlock.service";
+  ];
 
   observabilityUidCollisions = lib.attrNames (lib.filterAttrs
     (name: user: name != "nas-observability" && (user.uid or null) == cfg.observability.serviceUid)
@@ -163,6 +164,25 @@ let
   ++ lib.optional cfg.syncthing.enable syncthingGuiPort
   ++ lib.optional cfg.vaultwarden.enable vaultwardenPort
   ++ managementPorts;
+
+  # What setup chose about the pool. The choice is no Nix setting, so that it
+  # needs no rebuild; nas-setup checks and writes it (go/internal/nassetup/choice.go).
+  storageChoiceFile = "/var/lib/nas-storage/choice.env";
+  # Before setup, these are what it proposes.
+  storageDefaults = {
+    NAS_STORAGE_BACKEND = "zfs";
+    NAS_ZFS_POOL = "tank";
+    NAS_ZFS_DATASET = "tank/nas";
+    NAS_ZFS_ALGORITHM = "aes-256-gcm";
+  };
+  storageChoice = ''
+    ${lib.toShellVars storageDefaults}
+    if [[ -e ${storageChoiceFile} ]]; then
+      # shellcheck source=/dev/null
+      . ${storageChoiceFile}
+    fi
+    export ${lib.concatStringsSep " " (lib.attrNames storageDefaults)}
+  '';
 
   # What the configuration opens on the LAN beside SSH, HTTPS and mDNS.
   optionalLanPorts = lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "netserver")
@@ -208,6 +228,7 @@ in
     shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     lanManagementRuntime oldVersionsSocket
+    storageChoice storageChoiceFile storageDefaults
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
     observabilityUidCollisions observabilityGidCollisions managementPorts

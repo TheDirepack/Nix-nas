@@ -12,8 +12,6 @@
     installationReady = lib.mkForce true;
     hostPolicy.consoleRecoveryVerified = true;
     trustedInterfaces = lib.mkForce [ "eth0" ];
-    zfsImportAtBoot = lib.mkForce true;
-    zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
     autoUpdate.enable = lib.mkForce false;
     backup.enable = lib.mkForce false;
   };

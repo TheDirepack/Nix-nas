@@ -139,16 +139,6 @@ in
         unavailable. Set this only after exercising the recovery path.
       '';
     };
-
-    zfsEncryption.acknowledgeUnencrypted = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Explicitly acknowledge that the managed ZFS dataset will be usable
-        without data-at-rest encryption. Required for installationReady when
-        nas.zfsEncryption.enable is false.
-      '';
-    };
   };
 
   config = {
@@ -160,21 +150,10 @@ in
           || cfg.hostPolicy.consoleRecoveryVerified;
         message = "installationReady requires an administrator SSH key with OpenSSH enabled or nas.hostPolicy.consoleRecoveryVerified = true after a tested console/KVM recovery drill.";
       }
-      {
-        assertion =
-          !cfg.installationReady
-          || cfg.zfsEncryption.enable
-          || cfg.zfsEncryption.acknowledgeUnencrypted;
-        message = "ZFS encryption is disabled. Enable nas.zfsEncryption.enable or explicitly set nas.zfsEncryption.acknowledgeUnencrypted = true after accepting the data-at-rest risk.";
-      }
     ];
 
     warnings =
-      lib.optional (!cfg.zfsEncryption.enable)
-        "WARNING: ZFS native encryption is DISABLED. First-start will create/use an unencrypted managed dataset unless encryption is enabled before storage creation."
-      ++ lib.optional (cfg.installationReady && !cfg.zfsEncryption.enable && cfg.zfsEncryption.acknowledgeUnencrypted)
-        "installationReady explicitly accepts an unencrypted managed ZFS dataset. Data at rest is not protected by ZFS native encryption."
-      ++ lib.optional (cfg.autoUpdate.enable && !cfg.autoUpdate.apply)
+      lib.optional (cfg.autoUpdate.enable && !cfg.autoUpdate.apply)
         "Automatic update checks/builds are scheduled, but automatic activation is disabled because nas.autoUpdate.apply = false."
       ++ lib.optional (cfg.installationReady && cfg.hostPolicy.consoleRecoveryVerified && !sshRecoveryConfigured)
         "installationReady relies on the operator-attested console/KVM recovery path because no administrator SSH key recovery path is configured.";

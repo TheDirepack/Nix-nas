@@ -22,13 +22,13 @@ let
     nasIdentitySync
     nasSetup
     nasUpdate
+    nasSanoid
     nasZfsMountCheck
     nasZfsMountExisting
     nasZfsUnlock
     observabilitySecretDir
     postgresqlDataDir
     powerSecretDir
-    sanoidMonitorConfig
     secretRoot
     shareRoot
     syncthingDataDir
@@ -36,6 +36,7 @@ let
     vaultwardenDataDir
     vaultwardenSecretDir
     vmStoragePath
+    storageChoice
     zfsKeyPath
   ;
 
@@ -118,8 +119,8 @@ in
       };
     };
 
-    nas-zfs-unlock = lib.mkIf cfg.zfsEncryption.enable {
-      description = "Unlock the KeePassXC-managed NAS ZFS encryption root";
+    nas-zfs-unlock = {
+      description = "Import, unlock and mount the pool of the NAS";
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
       requires = [ "zfs.target" ];
@@ -138,10 +139,9 @@ in
       description = "Verify the exact NAS ZFS dataset and mountpoint";
       partOf = [ "nas-protected-services.target" ];
       wants = [ "zfs.target" ];
-      requires = lib.optional cfg.zfsEncryption.enable "nas-zfs-unlock.service";
-      after = [ "zfs.target" ] ++ lib.optional cfg.zfsEncryption.enable "nas-zfs-unlock.service";
+      requires = [ "nas-zfs-unlock.service" ];
+      after = [ "zfs.target" "nas-zfs-unlock.service" ];
       unitConfig = {
-        RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
         AssertPathIsMountPoint = cfg.zfsRoot;
         ConditionPathExists = [ "/var/lib/nas-setup/state.json" ];
       };
@@ -282,7 +282,6 @@ in
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" ];
       unitConfig = {
-        RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
         ConditionPathIsMountPoint = cfg.zfsRoot;
       };
       serviceConfig = {
@@ -317,12 +316,7 @@ in
 
     # zfs mount -a would also mount every dataset that came with an existing
     # pool, at a path that another system chose. The NAS mounts its own.
-    zfs-mount =
-      if cfg.zfsEncryption.enable then { enable = lib.mkDefault false; }
-      else {
-        unitConfig.ConditionPathExists = "/var/lib/nas-setup/state.json";
-        serviceConfig.ExecStart = [ "" "${pkgs.zfs}/bin/zfs mount -R ${cfg.zfsDataset}" ];
-      };
+    zfs-mount.enable = lib.mkDefault false;
 
     copyparty = {
       onFailure = failureAlert;
@@ -352,7 +346,6 @@ in
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" ];
       unitConfig = {
-        RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
         ConditionPathIsMountPoint = cfg.zfsRoot;
       };
       serviceConfig = {
@@ -396,9 +389,8 @@ in
       wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig = {
-        RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
         ConditionPathIsMountPoint = cfg.zfsRoot;
-        ConditionPathExists = [ "${secretRoot}/ready" ] ++ lib.optional cfg.zfsEncryption.enable zfsKeyPath;
+        ConditionPathExists = [ "${secretRoot}/ready" zfsKeyPath ];
       };
     };
 
@@ -416,7 +408,7 @@ in
       unitConfig = {
         RequiresMountsFor = [ cfg.zfsRoot syncthingDataDir ];
         ConditionPathIsMountPoint = cfg.zfsRoot;
-        ConditionPathExists = [ "${secretRoot}/ready" ] ++ lib.optional cfg.zfsEncryption.enable zfsKeyPath;
+        ConditionPathExists = [ "${secretRoot}/ready" zfsKeyPath ];
       };
       serviceConfig = {
         UMask = "0007";
@@ -431,7 +423,7 @@ in
       partOf = [ "nas-protected-services.target" ];
       requires = [ "syncthing.service" ];
       after = [ "syncthing.service" ];
-      unitConfig.ConditionPathExists = [ "${secretRoot}/ready" ] ++ lib.optional cfg.zfsEncryption.enable zfsKeyPath;
+      unitConfig.ConditionPathExists = [ "${secretRoot}/ready" zfsKeyPath ];
     };
 
     nas-syncthing-sync = lib.mkIf cfg.syncthing.enable {
@@ -625,9 +617,30 @@ in
     };
 
     sanoid = {
+      description = "Take and expire the snapshots of the NAS";
       onFailure = failureAlert;
-      # The snapshot check must wait until the snapshots exist.
-      serviceConfig.Type = "oneshot";
+      after = [ "zfs.target" ];
+      # A change of the clock would skip or repeat an hour.
+      environment.TZ = "UTC";
+      startAt = "hourly";
+      serviceConfig = {
+        # The snapshot check must wait until the snapshots exist.
+        Type = "oneshot";
+        ExecStart = "${nasSanoid}/bin/nas-sanoid --cron";
+        CacheDirectory = "sanoid";
+        RuntimeDirectory = "sanoid";
+        CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
+        LockPersonality = true;
+        NoNewPrivileges = true;
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictSUIDSGID = true;
+      };
     };
     zfs-scrub.onFailure = failureAlert;
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
@@ -643,8 +656,9 @@ in
       };
       # Sanoid takes only the snapshots that are due and never prunes this name.
       script = ''
+        ${storageChoice}
         exec ${pkgs.zfs}/bin/zfs snapshot -r \
-          ${lib.escapeShellArg cfg.zfsDataset}@manual-"$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H-%M-%SZ)"
+          "$NAS_ZFS_DATASET"@manual-"$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H-%M-%SZ)"
       '';
     };
 
@@ -655,9 +669,12 @@ in
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.zfs}/bin/zpool scrub ${lib.escapeShellArg cfg.zfsPool}";
         TimeoutStartSec = "5min";
       };
+      script = ''
+        ${storageChoice}
+        exec ${pkgs.zfs}/bin/zpool scrub "$NAS_ZFS_POOL"
+      '';
     };
 
     nas-zfs-pool-health = {
@@ -668,7 +685,7 @@ in
         Type = "oneshot";
         ExecStart = pkgs.writeShellScript "nas-zfs-pool-health" ''
           set -uo pipefail
-          if report="$(${pkgs.sanoid}/bin/sanoid --monitor-health --configdir ${sanoidMonitorConfig} 2>&1)"; then
+          if report="$(${nasSanoid}/bin/nas-sanoid --monitor-health 2>&1)"; then
             printf '%s\n' "$report"
             exit 0
           fi
@@ -699,7 +716,7 @@ in
       description = "Check ZFS pool capacity with Sanoid";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --monitor-capacity --configdir ${sanoidMonitorConfig}";
+        ExecStart = "${nasSanoid}/bin/nas-sanoid --monitor-capacity";
       };
     };
 
@@ -713,7 +730,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         # Monitor-only Sanoid otherwise permits a five-hour-old snapshot inventory.
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --monitor-snapshots --force-update --configdir ${sanoidMonitorConfig}";
+        ExecStart = "${nasSanoid}/bin/nas-sanoid --monitor-snapshots --force-update";
       };
     };
 

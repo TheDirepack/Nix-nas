@@ -34,7 +34,8 @@ var directions = map[string]cloudsyncrule.Direction{
 type Task struct {
 	Direction string `json:"direction"`
 	// Folder is relative to the share tree.
-	Folder           string `json:"folder"`
+	Folder string `json:"folder"`
+	// Dataset holds the folder; empty for the dataset of the NAS.
 	Dataset          string `json:"dataset"`
 	Remote           string `json:"remote"`
 	MaxDelete        int    `json:"maxDelete"`
@@ -75,6 +76,11 @@ func LoadPolicy(path string) (*Policy, error) {
 		}
 	}
 	for name, task := range policy.Tasks {
+		if task.Dataset == "" {
+			// Setup chooses it, so the policy of the build does not know it.
+			task.Dataset = os.Getenv("NAS_ZFS_DATASET")
+			policy.Tasks[name] = task
+		}
 		if err := task.validate(name, policy.ShareRoot); err != nil {
 			return nil, fmt.Errorf("%s: task %q: %w", path, name, err)
 		}

@@ -10,7 +10,8 @@ let
   needs = names: unit // { requires = names; after = names; };
   sound = {
     services = {
-      nas-zfs-mount-guard = needs [ "zfs.target" ] // { partOf = [ "nas-protected-services.target" ]; };
+      nas-zfs-unlock = needs [ "zfs.target" ];
+      nas-zfs-mount-guard = needs [ "nas-zfs-unlock.service" ] // { partOf = [ "nas-protected-services.target" ]; };
       nas-copyparty-share-root = needs [ "nas-zfs-mount-guard.service" ];
       copyparty = needs [ "nas-copyparty-share-root.service" ];
       nas-managed-services-seed = needs [ "nas-zfs-mount-guard.service" ];
@@ -49,7 +50,7 @@ let
   problems = change: import ./unit-graph.nix {
     inherit lib;
     config = {
-      nas = { zfsRoot = "/tank"; zfsEncryption.enable = false; firstStart.enable = false; };
+      nas = { zfsRoot = "/tank"; firstStart.enable = false; };
       systemd = lib.recursiveUpdate sound change;
     };
   };

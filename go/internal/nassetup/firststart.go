@@ -166,8 +166,8 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if err := s.rejectCompletedFirstStart(); err != nil {
 		return nil, err
 	}
-	if !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, args.EncryptStorage, s.Cfg.ZFSEncryption) {
-		return nil, setupErrorf("This system build does not include KeePassXC-backed ZFS encryption support")
+	if !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, args.EncryptStorage) {
+		return nil, setupErrorf("The NAS cannot encrypt a pool of the file system %s", s.Cfg.StorageBackend)
 	}
 	config, err := s.readConfigSource(args.Config)
 	if err != nil {

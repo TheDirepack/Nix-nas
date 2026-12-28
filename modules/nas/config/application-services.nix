@@ -46,6 +46,7 @@ let
     vaultwardenDataDir
     vaultwardenPort
     vaultwardenSecretDir
+    storageChoiceFile
   ;
   authentikConfig = pkgs.formats.yaml { };
   authentikSettings = authentikConfig.generate "authentik.yml" {
@@ -347,6 +348,7 @@ in
         # operation admission check and stages private worker inputs in /run.
         ReadWritePaths = [
           "/var/lib/nas-setup"
+          (dirOf storageChoiceFile)
           "/var/lib/nas-first-start"
           "/var/lib/nas-audit"
           "/run/nas-operations"

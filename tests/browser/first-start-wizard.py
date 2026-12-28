@@ -66,15 +66,20 @@ def fill_wizard(
     click_button("Next")
 
     if args.create_plan:
+        wait.until(lambda current: first(current, ["#wizard-presets"]))
+        click_button("Advanced")
         container = wait.until(lambda current: first(current, ["#wizard-data-disks"]))
         selected = []
         for checkbox in container.find_elements(By.CSS_SELECTOR, 'input[type="checkbox"]'):
             label = driver.find_element(By.CSS_SELECTOR, f'label[for="{checkbox.get_attribute("id")}"]')
             path = label.text.split()[0]
-            if path in args.device:
-                if not checkbox.is_enabled():
-                    raise RuntimeError(f"Requested data disk is unavailable: {path}")
+            requested = path in args.device
+            if requested and not checkbox.is_enabled():
+                raise RuntimeError(f"Requested data disk is unavailable: {path}")
+            # The recommended proposal is already selected.
+            if checkbox.is_selected() != requested:
                 checkbox.click()
+            if requested:
                 selected.append(path)
         if sorted(selected) != sorted(args.device):
             raise RuntimeError("The browser did not discover every requested data disk")

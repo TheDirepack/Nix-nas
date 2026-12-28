@@ -4,7 +4,7 @@ The NAS intentionally starts **locked** when the KeePass-backed runtime secret t
 
 ## The ZFS pool
 
-With the default `nas.zfsImportAtBoot = false` the pool is not imported at boot. Unlocking imports it with `zpool import -N <nas.zfsPool>` before loading the dataset key. The import is never forced: if the pool was last used by another host, unlocking fails with the `zpool` error and you must decide whether to run `sudo zpool import -f <pool>` yourself. Setting `nas.zfsImportAtBoot = true` in `local.nix` and rebuilding imports the pool during boot instead.
+The pool is not imported at boot. Unlocking imports it with `zpool import -N <pool>` before loading the dataset key. The import is never forced: if the pool was last used by another host, unlocking fails with the `zpool` error and you must decide whether to run `sudo zpool import -f <pool>` yourself. `/var/lib/nas-storage/choice.env` names the pool that setup chose.
 
 ## Unlock from the browser
 

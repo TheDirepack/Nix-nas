@@ -347,7 +347,7 @@ def activate_after_reboot() -> None:
     require(("nas-vm-guest-test", "--oci-probe", "locked"))
     require(("nas-vm-guest-test", "--hangar", "locked"))
     if run("zpool", "list", "-H", "tank").returncode == 0:
-        raise CheckError("the pool was imported before unlock although nas.zfsImportAtBoot is false")
+        raise CheckError("the pool was imported before unlock")
     code, document = unlock_api("not-the-keepass-password")
     error = document.get("error")
     if code != "401" or not isinstance(error, str) or not error.strip():

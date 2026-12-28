@@ -46,10 +46,11 @@ type canonicalAccount struct {
 }
 
 type canonicalStorage struct {
+	Backend     storageplanrule.Backend    `json:"backend"`
 	Pool        PoolName                   `json:"pool"`
 	Dataset     DatasetName                `json:"dataset"`
 	Root        string                     `json:"root"`
-	Encryption  bool                       `json:"encryption"`
+	Algorithm   string                     `json:"algorithm"`
 	CreatePool  bool                       `json:"createPool"`
 	Devices     []setuprule.DeviceIdentity `json:"devices"`
 	Topology    string                     `json:"topology"`
@@ -89,7 +90,7 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 	plan := canonicalPlan{
 		SchemaVersion: setupconfig.SchemaVersion,
 		Storage: canonicalStorage{
-			Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, Encryption: s.Cfg.ZFSEncryption,
+			Backend: s.Cfg.StorageBackend, Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, Algorithm: s.Cfg.Algorithm,
 			CreatePool: config.Storage.CreatePool, Devices: devices,
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
