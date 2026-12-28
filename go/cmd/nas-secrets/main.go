@@ -89,6 +89,7 @@ func run() txn.Exit {
 	defer stopContext(cancel)
 	forwardSignals(cancel)
 	runner := cmdexec.NewOS()
+	runner.KeePassAsOwner(settings.Database.Dir().String())
 	var outcome io.Writer
 	output := io.Writer(os.Stdout)
 	if name == "activate-stdin-report" {
