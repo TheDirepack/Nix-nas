@@ -2463,10 +2463,8 @@ scim_provider_pk="$(authentik_api GET 'providers/scim/?page_size=100' | jq -er '
 scim_member="$(authentik_api POST core/users/ '{"username": "vm-scim-member", "name": "VM SCIM member"}' | jq -er .pk)"
 scim_outsider="$(authentik_api POST core/users/ '{"username": "vm-scim-outsider", "name": "VM SCIM outsider"}' | jq -er .pk)"
 authentik_api POST "core/groups/$scim_group/add_user/" "{\"pk\": $scim_member}" >/dev/null
-authentik_api POST "providers/scim/$scim_provider_pk/sync/object/" \
-  "{\"sync_object_model\": \"authentik_core.user\", \"sync_object_id\": \"$scim_member\", \"override_dry_run\": false}" >/dev/null
-wait_scim_event created vm-scim-member true
 scim_sync
+wait_scim_event created vm-scim-member true
 wait_scim_event created "$(setup_administrator)" true
 ! scim_events | jq -e 'select(.userName == "vm-scim-outsider")' >/dev/null ||
   fail "Authentik created the account of a person without access"
