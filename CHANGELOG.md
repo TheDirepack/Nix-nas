@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hangar is updated to 1.0.12. The sign-in that its form saves for S3, B2, Azure and Google Cloud now reaches Restic in every run, so backups to these services work.
 - The rollback of an update restores the Authentik database when the new version changed its tables.
 - The backup holds SQLite copies of the Grafana and ntfy databases and the identities of the VPN clients.
 - Cockpit offers the encrypted password database and the CA certificate of the NAS as downloads. `nas-doctor` warns while no copy outside the NAS is known and after every change of the database.

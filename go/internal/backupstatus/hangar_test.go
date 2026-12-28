@@ -131,6 +131,15 @@ func TestWhereTheRepositoryLives(t *testing.T) {
 	}
 }
 
+// packages/hangar/contract.sh asks hangar-run for the same value.
+func TestIdentityIsTheOneOfHangar(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.place("hangar/repos/cloud.json", map[string]any{"kind": "rest", "url": "https://user:pass@backup.example/nas"})
+	if got := f.loaded().destination("cloud", nil).identity; got != "cloud:75a65bd67beea1fab171338002402b777d5bfc491f06873208baf9f1a18bff7c" {
+		t.Error(got)
+	}
+}
+
 func TestSeveralJobsMustAllSucceedAndOneMustBeElsewhere(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("/tank/backups/restic")

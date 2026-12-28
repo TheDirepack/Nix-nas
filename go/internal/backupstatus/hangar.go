@@ -189,6 +189,15 @@ func showsSecrets(directory string) bool {
 	return unix.Statfs(directory, &state) == nil && state.Type == unix.FUSE_SUPER_MAGIC
 }
 
+// withoutLogin is what hangar-run hashes of a reference.
+func withoutLogin(reference string) string {
+	scheme, address, found := strings.Cut(reference, "://")
+	if !found {
+		return reference
+	}
+	return scheme + "://" + address[strings.LastIndex(address, "@")+1:]
+}
+
 // destination is where a job stores its snapshots.
 type destination struct {
 	backend  string
@@ -232,7 +241,7 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		return unknown
 	}
 	classified := Classify(reference, policy.ZFSPool, policy.ZFSRoot.String(), mounts, nil)
-	sum := sha256.Sum256([]byte(reference))
+	sum := sha256.Sum256([]byte(withoutLogin(reference)))
 	result := destination{backend: classified.Backend, location: classified.Location, identity: id + ":" + hex.EncodeToString(sum[:])}
 	if file.Kind == "rclone" && policy.remoteIsHere(file.Remote) {
 		result.location = backuprule.ThisHost
