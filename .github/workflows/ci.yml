@@ -35,7 +35,7 @@ jobs:
   # every problem.
   checks:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -69,7 +69,7 @@ jobs:
   # packages without naming them here.
   gobra:
     name: Gobra proofs (shard ${{ matrix.shard }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -132,7 +132,7 @@ jobs:
     name: Gobra proofs are complete
     if: always()
     needs: gobra
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,7 +160,7 @@ jobs:
   # of the appliance from the same sources and lock files.
   frontend:
     name: Frontend bundles and browser tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,7 +202,7 @@ jobs:
     # The summary requires the proofs and the frontend; waiting for them here
     # only adds time.
     needs: [checks]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,7 +253,7 @@ jobs:
   integration:
     name: NixOS VM test
     needs: [prepare]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Longer than globalTimeout of the test (185 minutes), which prints diagnostics.
     timeout-minutes: 210
     steps:
@@ -272,7 +272,7 @@ jobs:
   installer:
     name: Installer image, reboot, and final-VM checks
     needs: [prepare]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,7 +320,7 @@ jobs:
   installer-uefi:
     name: Installer image, UEFI install and first boot
     needs: [prepare]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,7 +351,7 @@ jobs:
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
     needs: [checks, gobra, proofs, frontend, prepare, integration, installer, installer-uefi]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Require every job of this kind of run
