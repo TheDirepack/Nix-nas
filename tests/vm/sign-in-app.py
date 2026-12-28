@@ -114,6 +114,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0][len(SCIM_PREFIX) :]
         if path == "/ServiceProviderConfig" and self.command == "GET":
             return self.reply(200, SERVICE_CONFIG)
+        if path == "/Users" and self.command == "GET":
+            resources = [{**u, "id": uid} for uid, u in self.users.items()]
+            return self.reply(
+                200,
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+                    "totalResults": len(resources),
+                    "startIndex": 1,
+                    "itemsPerPage": len(resources),
+                    "Resources": resources,
+                },
+            )
         if path == "/Users" and self.command == "POST":
             user = self.body()
             identifier = str(uuid.uuid4())

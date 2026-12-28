@@ -2427,7 +2427,36 @@ scim_sync() {
     jq -er '[.results[] | select(.rel_obj_model == "scimprovider")][0].id')"
   authentik_api POST "tasks/schedules/$schedule/send/" '{}' >/dev/null
 }
-AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+authentik_test_admin_token() {
+  local ak_bin admin_user
+  ak_bin="$(systemctl show -p ExecStart --value authentik.service | sed -n 's/.*path=\([^ ;]*\).*/\1/p')"
+  admin_user="$(setup_administrator)"
+  (
+    set -a
+    # shellcheck source=/dev/null
+    . /run/nas-authentik/environment
+    if [[ -r /run/nas-secrets/authentik/environment ]]; then
+      # shellcheck source=/dev/null
+      . /run/nas-secrets/authentik/environment
+    fi
+    set +a
+    runuser --user authentik --preserve-environment -- env \
+      HOME=/var/lib/authentik AUTHENTIK_ENV=production \
+      "$ak_bin" shell --command "
+import secrets
+from authentik.core.models import Token, TokenIntents, User
+user = User.objects.get(username='${admin_user}')
+token, _ = Token.objects.update_or_create(
+    identifier='vm-sign-in-test-admin',
+    defaults={'user': user, 'intent': TokenIntents.INTENT_API, 'expiring': False, 'key': secrets.token_hex(32)},
+)
+print(token.key)
+"
+  ) | tail -n 1
+}
+sign_in_admin_token="$(authentik_test_admin_token)"
+[[ "${#sign_in_admin_token}" == 64 ]] || fail "could not issue temporary Authentik admin token for sign-in drills"
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
 scim_group="$(authentik_api GET 'core/groups/?name=application.vm-scim.access&page_size=100' |
   jq -er '.results[] | select(.name == "application.vm-scim.access") | .pk')"
 scim_provider_pk="$(authentik_api GET 'providers/scim/?page_size=100' | jq -er '.results[] | select(.name == "scim.vm-scim") | .pk')"
@@ -2492,7 +2521,7 @@ for blocked_port in 22 1017 1021; do
   ! ldap_net timeout 3 bash -c "</dev/tcp/192.0.2.1/$blocked_port" 2>/dev/null ||
     fail "an LDAP container reached host port $blocked_port over the sign-in network"
 done
-AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
 ldap_group="$(authentik_api GET 'core/groups/?name=application.vm-ldap.access&page_size=100' |
   jq -er '.results[] | select(.name == "application.vm-ldap.access") | .pk')"
 ldap_member="$(authentik_api POST core/users/ '{"username": "vm-ldap-member", "name": "VM LDAP member"}' | jq -er .pk)"
@@ -2556,7 +2585,7 @@ basic_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4)
 ! runuser -u nobody -- curl --silent --max-time 5 --output /dev/null http://127.0.0.1:1019/outpost.goauthentik.io/ping ||
   fail "another local user reached the proxy-basic outpost on loopback"
 wait_http "http://127.0.0.1:1019/outpost.goauthentik.io/ping" -H "Host: $basic_host"
-AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
 authentik_api GET 'providers/proxy/?page_size=100' | jq -e --arg host "https://$basic_host" '
   .results[] | select(.name == "proxy.vm-basic") |
   .mode == "forward_single" and
@@ -2695,6 +2724,7 @@ authentik_api GET 'providers/proxy/?page_size=100' | jq -e '[.results[] | select
   fail "the proxy-basic provider of a removed application stays in Authentik"
 authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | select(.name == "nas-proxy-basic")] | length == 0' >/dev/null ||
   fail "the proxy-basic outpost stays in Authentik after the last proxy-basic application is removed"
+authentik_api DELETE 'core/tokens/vm-sign-in-test-admin/' >/dev/null
 pass "proxy-basic sends per-service HTTP Basic credentials from user attributes, fails closed when missing or unauthorized, and never leaks Authentik headers"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
