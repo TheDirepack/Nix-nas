@@ -42,7 +42,7 @@ func (move Move) mark() string {
 
 // PlanMoves names a new place for each resource and changes nothing.
 func (restore Restore) PlanMoves(ctx context.Context, resources map[string]Place, now time.Time) ([]Move, error) {
-	backend := openStorage(ctx, restore.ZFS)
+	backend := openStorage(ctx, restore.StorageTools)
 	mounts := backupstatus.ReadMountinfo(backupstatus.DefaultMountinfoPath)
 	if len(mounts) == 0 {
 		return nil, errors.New("the mount table cannot be read, so nothing shows whether a copy is complete")
@@ -77,7 +77,7 @@ func (restore Restore) CopyMoves(ctx context.Context, moves []Move) (err error) 
 			err = errors.Join(err, restore.dropCopies(ctx, moves))
 		}
 	}()
-	backend := openStorage(ctx, restore.ZFS)
+	backend := openStorage(ctx, restore.StorageTools)
 	for _, move := range moves {
 		if move.Previous.Dataset == "" {
 			if err := os.Mkdir(move.Copy.Path, 0o700); err != nil {
@@ -114,7 +114,7 @@ func (restore Restore) dropCopy(ctx context.Context, move Move) error {
 	if err := restore.remove(ctx, move.Copy); err != nil || move.Previous.Dataset == "" {
 		return err
 	}
-	return openStorage(context.WithoutCancel(ctx), restore.ZFS).DestroySnapshot(move.Previous.Dataset, move.mark())
+	return openStorage(context.WithoutCancel(ctx), restore.StorageTools).DestroySnapshot(move.Previous.Dataset, move.mark())
 }
 
 // dropPrevious removes the data of the version before. The copy takes over the
@@ -123,7 +123,7 @@ func (restore Restore) dropPrevious(ctx context.Context, move Move) error {
 	if move.Previous.Dataset == "" {
 		return restore.remove(ctx, move.Previous)
 	}
-	backend := openStorage(context.WithoutCancel(ctx), restore.ZFS)
+	backend := openStorage(context.WithoutCancel(ctx), restore.StorageTools)
 	cloned, err := backend.ClonedFrom(move.Copy.Dataset, move.Previous.Dataset)
 	if err == nil && cloned {
 		err = backend.Promote(move.Copy.Dataset)

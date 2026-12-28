@@ -21,7 +21,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 	flags.StringVar(&runtime.Paths, "paths", "/run/nas-control/backup-paths.json", "prepared paths")
 	flags.StringVar(&runtime.State, "state", "/var/lib/nas-backup/runtime-state.json", "pending backup operations")
 	flags.StringVar(&runtime.Staging, "staging-root", appbackup.StagingPath, "native-dump staging directory")
-	flags.StringVar(&runtime.ZFS, "zfs", "", "pinned ZFS executable")
+	flags.StringVar(&runtime.StorageTools, "storage-tools", "", "pinned storage tool directories")
 	flags.StringVar(&runtime.Systemctl, "systemctl", "", "pinned systemctl executable")
 	if err := flags.Parse(argv); err != nil || flags.NArg() != 0 {
 		return 2

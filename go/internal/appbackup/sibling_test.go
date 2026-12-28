@@ -23,7 +23,7 @@ esac
 	if err := os.WriteFile(zfs, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	restore := Restore{ZFS: zfs}
+	restore := Restore{StorageTools: dir}
 	model := Place{Path: filepath.Join(dir, "apps/tool/data")}
 	if err := os.MkdirAll(model.Path, 0o750); err != nil {
 		t.Fatal(err)

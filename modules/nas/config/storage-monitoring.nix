@@ -82,8 +82,10 @@ in
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
       path = [ config.boot.zfs.package pkgs.e2fsprogs pkgs.smartmontools pkgs.util-linux ];
+      environment = nasInternal.storageDefaults;
       serviceConfig = {
         Type = "exec";
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
         ExecStart = "${nasInternal.nasControl}/bin/nas-disk-test %i";
         # The program ends badblocks itself and records that it was stopped.
         KillMode = "mixed";

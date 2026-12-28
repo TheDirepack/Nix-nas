@@ -18,6 +18,8 @@ let
     recordBackupRun
     secretRoot
     storageChoiceFile
+    storageDefaults
+    storageToolPath
     syncthingConfigDir
     vaultwardenBackupDir
     vaultwardenDataDir
@@ -123,8 +125,8 @@ let
     runtime.runtimeState
     "--staging-root"
     backupStage
-    "--zfs"
-    "${pkgs.zfs}/bin/zfs"
+    "--storage-tools"
+    storageToolPath
     "--systemctl"
     "${pkgs.systemd}/bin/systemctl"
   ];
@@ -214,7 +216,7 @@ let
       --paths ${lib.escapeShellArg preparedPaths} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
       --staging-root ${lib.escapeShellArg backupStage} \
-      --zfs ${pkgs.zfs}/bin/zfs \
+      --storage-tools ${lib.escapeShellArg storageToolPath} \
       --systemctl ${pkgs.systemd}/bin/systemctl \
       || echo "Application data; see the messages above" >> "$failures"
 
@@ -559,9 +561,11 @@ in
           StartLimitIntervalSec = 0;
         };
         path = [ pkgs.coreutils ];
+        environment = storageDefaults;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          EnvironmentFile = "-${storageChoiceFile}";
           ExecStart = prepareTree;
           ExecStopPost = removePrepared;
           UMask = "0077";

@@ -62,7 +62,7 @@ type backupPreparation struct {
 }
 
 type Runtime struct {
-	Inventory, Paths, State, Staging, ZFS, Systemctl string
+	Inventory, Paths, State, Staging, StorageTools, Systemctl string
 }
 
 // Dumping a large database, copying attachments and freeing a snapshot take as
@@ -231,15 +231,43 @@ func (runtime Runtime) prepareDump(ctx context.Context, resource backupResource,
 	return nil
 }
 
-// storage is the backend of the consistency "zfs-snapshot". Its snapshots need
-// only the pinned zfs. A command that fails with a status is an answer.
+// storage is the backend of snapshot backups and updates. Each command the
+// backend runs is resolved in the pinned tool directories rather than PATH.
 func (runtime Runtime) storage(ctx context.Context) storage.Backend {
-	return openStorage(ctx, runtime.ZFS)
+	return openStorage(ctx, runtime.StorageTools)
 }
 
-func openStorage(ctx context.Context, zfs string) storage.Backend {
+func resolveStorageTool(toolPath, name string) (string, error) {
+	if _, err := syspath.NewName(name); err != nil {
+		return "", fmt.Errorf("storage command name %q: %w", name, err)
+	}
+	if toolPath == "" {
+		return "", errors.New("native backup command must use pinned storage tool directories")
+	}
+	for dir := range strings.SplitSeq(toolPath, string(os.PathListSeparator)) {
+		base, err := syspath.NewAbs(dir)
+		if err != nil {
+			return "", fmt.Errorf("storage tool directory %q: %w", dir, err)
+		}
+		candidate := filepath.Join(base.String(), name)
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("storage tool %q is not in %q: %w", name, toolPath, os.ErrNotExist)
+}
+
+func openStorage(ctx context.Context, toolPath string) storage.Backend {
 	return storage.Open(storage.Selected(), func(argv ...string) (storage.Result, error) {
-		output, err := runBackupCommand(ctx, zfs, argv[1:]...)
+		if len(argv) == 0 {
+			return storage.Result{}, errors.New("storage backend ran an empty command")
+		}
+		tool, err := resolveStorageTool(toolPath, argv[0])
+		if err != nil {
+			return storage.Result{}, err
+		}
+		output, err := runBackupCommand(ctx, tool, argv[1:]...)
 		var failure *backupCommandFailure
 		var status *exec.ExitError
 		if errors.As(err, &failure) && errors.As(err, &status) {

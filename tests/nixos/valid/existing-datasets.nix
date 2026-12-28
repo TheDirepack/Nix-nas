@@ -17,7 +17,7 @@ in
       message = "existing datasets: they appear before the shares are served, and ZFS mounts no other dataset by itself.";
     }
     {
-      assertion = lib.elem "tank/media" (builtins.fromJSON nasInternal.storageTools).SnapshotExisting;
+      assertion = lib.elem "tank/media" (builtins.fromJSON (builtins.unsafeDiscardStringContext nasInternal.storageTools)).SnapshotExisting;
       message = "existing datasets: snapshots follow the choice of the operator.";
     }
   ];

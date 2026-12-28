@@ -45,7 +45,7 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
         paths: pathlib.Path,
         state: pathlib.Path,
         staging: pathlib.Path,
-        zfs: pathlib.Path,
+        storage_tools: pathlib.Path,
         systemctl: pathlib.Path,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -60,8 +60,8 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
                 str(state),
                 "--staging-root",
                 str(staging),
-                "--zfs",
-                str(zfs),
+                "--storage-tools",
+                str(storage_tools),
                 "--systemctl",
                 str(systemctl),
             ],
@@ -107,12 +107,12 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
             ctl_fake.chmod(0o755)
             inventory_path.write_text(json.dumps(_native_inventory(artifact)), encoding="utf-8")
             result = self.run_backup(
-                "backup-prepare", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
+                "backup-prepare", inventory_path, paths_path, state_path, staging, bin_dir, ctl_fake
             )
             self.assertEqual(result.returncode, 2)
             self.assertIn("simulated preparation failure", json.dumps(json.loads(result.stdout)["failures"]))
             cleaned = self.run_backup(
-                "backup-cleanup", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
+                "backup-cleanup", inventory_path, paths_path, state_path, staging, bin_dir, ctl_fake
             )
             self.assertEqual(cleaned.returncode, 0, cleaned.stderr)
             entry = {"source": "database", **_native_inventory(artifact)["resources"][0]["nativeDump"]}
@@ -177,7 +177,7 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
             state_path = root / "state.json"
             inventory_path.write_text(json.dumps(_native_inventory(artifact)), encoding="utf-8")
             result = self.run_backup(
-                "backup-prepare", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
+                "backup-prepare", inventory_path, paths_path, state_path, staging, bin_dir, ctl_fake
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["paths"], [{"source": str(artifact), "target": str(artifact)}])
@@ -187,7 +187,7 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
                 rows = handle.execute("SELECT value FROM t").fetchall()
             self.assertEqual(rows, [("hello",)])
             cleanup = self.run_backup(
-                "backup-cleanup", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
+                "backup-cleanup", inventory_path, paths_path, state_path, staging, bin_dir, ctl_fake
             )
             self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
             self.assertEqual(json.loads(cleanup.stdout)["destroyed"], [])

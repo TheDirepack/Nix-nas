@@ -241,10 +241,13 @@ in
       description = "Answers requests of the application %i for other applications";
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
-      environment.NAS_V2_SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
-      environment.NAS_V2_JOURNALCTL = "${pkgs.systemd}/bin/journalctl";
-      environment.NAS_V2_ZFS = "${pkgs.zfs}/bin/zfs";
+      environment = nasInternal.storageDefaults // {
+        NAS_V2_SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
+        NAS_V2_JOURNALCTL = "${pkgs.systemd}/bin/journalctl";
+        NAS_V2_STORAGE_TOOLS = nasInternal.storageToolPath;
+      };
       serviceConfig = {
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
         ExecStart = "${nasInternal.nasV2}/bin/nas-v2 application-api %i";
         UMask = "0027";
         NoNewPrivileges = true;
@@ -267,8 +270,10 @@ in
         "${nasInternal.secretRoot}/ready"
         "/run/nas-control/applied/effective.json"
       ];
+      environment = nasInternal.storageDefaults;
       serviceConfig = {
         Type = "oneshot";
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
         ExecStart = "${nasInternal.nasManagedServicesControl}/bin/nas-managed-services-control check-updates --automatic";
         SuccessExitStatus = [ "SIGTERM" ];
         UMask = "0077";

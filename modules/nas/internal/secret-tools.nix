@@ -13,6 +13,7 @@ let
     pkgs
     secretRoot
     storageChoice
+    storageToolPath
   ;
 
   # Regenerate vendorHash with scripts/go-vendor-hash.py after a go.mod change.
@@ -70,9 +71,10 @@ let
   nasManagedServicesControl = pkgs.writeShellApplication {
     name = "nas-managed-services-control";
     text = ''
+      ${storageChoice}
       export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
       export NAS_V2_JOURNALCTL=${pkgs.systemd}/bin/journalctl
-      export NAS_V2_ZFS=${pkgs.zfs}/bin/zfs
+      export NAS_V2_STORAGE_TOOLS=${lib.escapeShellArg storageToolPath}
       export NAS_V2_PODMAN=${pkgs.podman}/bin/podman
       export NAS_V2_SKOPEO=${pkgs.skopeo}/bin/skopeo
       export NAS_V2_CP=${pkgs.coreutils}/bin/cp

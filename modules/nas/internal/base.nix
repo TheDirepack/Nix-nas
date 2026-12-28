@@ -157,6 +157,9 @@ let
   # What setup chose about the pool. The choice is no Nix setting, so that it
   # needs no rebuild; nas-setup checks and writes it (go/internal/nassetup/choice.go).
   storageChoiceFile = "/var/lib/nas-storage/choice.env";
+  # Binaries of the storage backends for commands that resolve pinned tools
+  # instead of using the ambient PATH.
+  storageToolPath = lib.makeBinPath [ pkgs.zfs ];
   # Before setup, these are what it proposes.
   storageDefaults = {
     NAS_STORAGE_BACKEND = "zfs";
@@ -217,7 +220,7 @@ in
     shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     lanManagementRuntime oldVersionsSocket
-    storageChoice storageChoiceFile storageDefaults
+    storageChoice storageChoiceFile storageDefaults storageToolPath
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
     observabilityUidCollisions observabilityGidCollisions managementPorts

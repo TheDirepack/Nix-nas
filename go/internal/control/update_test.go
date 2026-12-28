@@ -389,7 +389,7 @@ esac
 	if err := errors.Join(os.Mkdir(path, 0o700), os.WriteFile(zfs, []byte(script), 0o700)); err != nil {
 		t.Fatal(err)
 	}
-	restore := appbackup.Restore{ZFS: zfs, Updates: root}
+	restore := appbackup.Restore{StorageTools: root, Updates: root}
 	previous := appbackup.Place{Path: path, Dataset: "tank/data"}
 	control := Control{restore: restore}
 	moves, err := control.restore.PlanMoves(t.Context(), map[string]appbackup.Place{"data": previous}, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))

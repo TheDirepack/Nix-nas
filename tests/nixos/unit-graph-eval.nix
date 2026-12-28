@@ -90,6 +90,17 @@ let
     missingUnit = finds "essential unit nas-unlock-api.service is not defined" {
       services.nas-unlock-api.enable = false;
     };
+    missingStorageChoice = finds "nas-disk-test@.service uses storage without loading /var/lib/nas-storage/choice.env" {
+      services."nas-disk-test@" = unit // { serviceConfig.ExecStart = "/nix/store/x/bin/nas-disk-test %i"; };
+    };
+    storageChoiceLoaded = !finds "nas-disk-test@.service uses storage" {
+      services."nas-disk-test@" = unit // {
+        serviceConfig = {
+          ExecStart = "/nix/store/x/bin/nas-disk-test %i";
+          EnvironmentFile = "-/var/lib/nas-storage/choice.env";
+        };
+      };
+    };
   };
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) checks);
 in

@@ -36,9 +36,8 @@ let
       after = [ "network-online.target" "nas-storage-mount-guard.service" ];
       unitConfig.AssertPathExists = "${secretRoot}/ready";
       path = [ pkgs.rclone ];
-      environment = {
+      environment = storageDefaults // {
         SSL_CERT_FILE = config.security.pki.caBundle;
-        inherit (storageDefaults) NAS_STORAGE_VOLUME;
       };
       serviceConfig = {
         Type = "oneshot";

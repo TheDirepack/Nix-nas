@@ -34,7 +34,7 @@ func (restore Restore) MakeSibling(ctx context.Context, model, next Place) error
 		return err
 	}
 	defer root.Close()
-	backend := openStorage(context.WithoutCancel(ctx), restore.ZFS)
+	backend := openStorage(context.WithoutCancel(ctx), restore.StorageTools)
 	for i := range parts {
 		name, dataset, last := filepath.Join(parts[:i+1]...), "", i == len(parts)-1
 		if len(names) != 0 {
