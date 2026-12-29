@@ -42,14 +42,20 @@ ZFS snapshots and replication stay separate. They answer other failures.
 
 ### Buddy Backup
 
-Buddy Backup belongs in upstream Hangar. Use Hangar's existing Restic
-repositories and credentials, jobs and schedules, retention controls, run
-history, and browse and restore flows. Add peer enrollment or connection
-management to Hangar where the existing repository setup needs it.
+Upstream Hangar owns the Buddy Backup workflow, including adding and managing
+peers, configuring what each peer backs up, and browsing and restoring backups.
+Build it on Hangar's existing Restic repositories, jobs, schedules, retention,
+run history, and restore UI. Submit shared behavior upstream and keep
+appliance-specific adaptations in Nix-nas.
 
-Nix-nas supplies its prepared backup tree, manages credentials through its
-existing KeePass integration, and verifies appliance restores. Submit shared
-Buddy Backup changes to upstream Hangar and keep appliance wiring in Nix-nas.
+On Nix-nas, store all persistent Buddy Backup settings and secrets in the
+existing Hangar KeePass database, `NAS-backup.kdbx`. This includes peer
+identities, connection settings, credentials, and Buddy-specific policy.
+Use the existing `nas-backup-secrets` file interface so Hangar uses its normal
+configuration and the vault governs persistence and access while locked.
+Restic repositories hold the backup data, and Hangar keeps its usual run records.
+
+Nix-nas supplies the prepared backup tree and verifies appliance restores.
 
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
