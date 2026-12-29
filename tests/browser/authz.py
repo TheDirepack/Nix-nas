@@ -406,7 +406,11 @@ def verify_callback_return_paths(origin: str, username: str, password: str, path
 def verify_launcher_opens_console(origin: str, username: str, password: str) -> None:
     driver = browser()
     try:
-        browser_step(driver, f"Launcher login ({username})", lambda: login(driver, origin, username, password))
+        browser_step(
+            driver,
+            f"Launcher login ({username})",
+            lambda: login(driver, origin, username, password, "/identity/if/user/"),
+        )
         wait = WebDriverWait(driver, 60)
         launcher_link = wait.until(lambda current: first(current, ['a[href="/cockpit/"]', 'a[href$="/cockpit/"]']))
         browser_step(driver, "Launcher opens Cockpit", launcher_link.click)
@@ -1245,7 +1249,7 @@ def main() -> int:
             "akadmin",
             password,
             [
-                RouteExpectation("/", True, "/identity/if/user/"),
+                RouteExpectation("/", True, "/setup/"),
                 RouteExpectation("/setup", True),
                 RouteExpectation("/cockpit/", True),
             ],

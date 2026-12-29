@@ -587,7 +587,12 @@ verify_bootstrap_authentik_proxy
 [[ "$(readlink -f /run/nas-authentik/environment)" == "/var/lib/nas-control-plane/authentik-credentials/environment" ]] || \
   fail "Authentik did not select the first-boot environment"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
-assert_no_502_authentik_redirect / "locked base route"
+root_response="$(curl --silent --show-error --insecure --output /dev/null \
+  --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
+  --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/")"
+[[ "$root_response" == "303 https://$PUBLIC_HOST/setup/" ]] || fail "first boot did not lead to setup ($root_response)"
+pass "the first-boot homepage leads to setup"
+assert_no_502_authentik_redirect /setup/ "first-boot setup route"
 assert_no_502_authentik_redirect /cockpit "locked console route"
 start_browser_port_forward
 bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
