@@ -338,6 +338,7 @@ in
     unitConfig.ConditionPathExists = "/var/lib/nas-test/setup-reboot-e2e-state.json";
     serviceConfig = {
       Type = "oneshot";
+      EnvironmentFile = "-/var/lib/nas-storage/choice.env";
       TimeoutStartSec = "20min";
       ExecStart = "${guestTest}/bin/nas-vm-guest-test --setup-reboot-e2e --resume";
     };
