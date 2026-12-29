@@ -55,7 +55,9 @@ let
         | map(select(.level == "danger" or .level == "warning") | .text) | unique | .[]')"
       touch "$told"
       while IFS= read -r line; do
-        [[ -z "$line" ]] || grep -Fxq -- "$line" "$told" || ${nasInternal.nasAlert}/bin/nas-alert "Buddy Backup" "$line"
+        if [[ -n "$line" ]] && ! grep -Fxq -- "$line" "$told"; then
+          ${nasInternal.nasAlert}/bin/nas-alert "Buddy Backup" "$line"
+        fi
       done <<<"$now"
       printf "%s\n" "$now" >"$told"
     '';
