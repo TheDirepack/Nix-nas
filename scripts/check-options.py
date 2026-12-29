@@ -14,8 +14,11 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# Host and unit names such as nas.local are not options.
-MENTION = re.compile(r"(?<![\w./@-])nas(?!\.(?:local|example|service|timer)\b)(?:\.[a-z][A-Za-z0-9]*)+(?![\w-]*[(/])")
+# Host, unit, and Authentik Basic-attribute names such as nas.local and
+# nas.basic.<service>.* are not NixOS options.
+MENTION = re.compile(
+    r"(?<![\w./@-])nas(?!\.(?:local|example|service|timer|basic)\b)(?:\.[a-z][A-Za-z0-9]*)+(?![\w-]*[(/])"
+)
 
 
 def unread(options: list[str]) -> list[str]:

@@ -42,7 +42,7 @@ services:
       - {credential: environment, use: environment-file}
     networkProfile: isolated-deny
     authorization: {capabilities: [{id: admin, title: Administer Photos}]}
-    identity: {sso: oidc, callbackPaths: [/oauth/callback], environment: {issuer: OIDC_ISSUER, clientId: OIDC_ID, clientSecret: OIDC_SECRET}}
+    identity: {sso: oidc, provisioning: scim, scimRoute: main, scimPath: /scim/v2, callbackPaths: [/oauth/callback], environment: {issuer: OIDC_ISSUER, clientId: OIDC_ID, clientSecret: OIDC_SECRET, scimToken: SCIM_TOKEN}}
     listeners:
       sync: {protocol: tcp, exposure: {port: 9001}, networks: [lan, vpn]}
       media: {protocol: udp, exposure: {start: 9100, end: 9102}, firewall: false}
@@ -86,6 +86,7 @@ services:
     name: Console
     workload: {kind: daemon}
     runtime: {type: systemd, unit: console.service}
+    identity: {sso: proxy-basic, basicRoute: main}
     listeners:
       terminal: {protocol: tcp, exposure: {port: 9300}, targetPort: 9301, networks: [vpn]}
     routes:
@@ -100,6 +101,7 @@ services:
     workload: {kind: daemon}
     runtime: {type: compose, source: "/var/lib/nas-control/apps/media/compose.yaml"}
     networkProfile: isolated-deny
+    identity: {sso: ldap, target: server, environment: {ldapUrl: LDAP_URL, ldapBaseDn: LDAP_BASE_DN}}
     storage: [{resource: photos, mountPath: /media, access: read, target: server}]
     credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key, target: server}]
     sandbox: {mode: strict, tmpfs: [{path: /tmp}]}

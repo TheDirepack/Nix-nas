@@ -372,6 +372,14 @@ in
       ''}
       ${pkgs.systemd}/bin/systemctl start nas-managed-services-sign-in-prepare.service \
         || echo "Authentik has no entry for the new applications yet. One that needs it to start will fail." >&2
+      if ${pkgs.jq}/bin/jq -e '.derived.signIns | any(.sso == "ldap")' /run/nas-control/current/effective.json >/dev/null; then
+        ${pkgs.systemd}/bin/systemctl start --no-block nas-authentik-ldap-outpost.service \
+          || echo "The Authentik LDAP outpost did not start." >&2
+      fi
+      if ${pkgs.jq}/bin/jq -e '.derived.signIns | any(.sso == "proxy-basic")' /run/nas-control/current/effective.json >/dev/null; then
+        ${pkgs.systemd}/bin/systemctl start --no-block nas-authentik-proxy-basic-outpost.service \
+          || echo "The Authentik proxy-basic outpost did not start." >&2
+      fi
       ${lib.escapeShellArgs systemdReconcileArgs}
 
       # When Caddy is already running, load the complete current active config
@@ -427,6 +435,12 @@ in
       # apply before this one.
       ${pkgs.systemd}/bin/systemctl restart --no-block nas-caddy-select-applications.service \
         || echo "The application routes were not selected." >&2
+      if ! ${pkgs.jq}/bin/jq -e '.derived.signIns | any(.sso == "ldap")' /run/nas-control/settled/effective.json >/dev/null; then
+        ${pkgs.systemd}/bin/systemctl stop nas-authentik-ldap-outpost.service || true
+      fi
+      if ! ${pkgs.jq}/bin/jq -e '.derived.signIns | any(.sso == "proxy-basic")' /run/nas-control/settled/effective.json >/dev/null; then
+        ${pkgs.systemd}/bin/systemctl stop nas-authentik-proxy-basic-outpost.service || true
+      fi
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg appliedBeforeLink}
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
