@@ -2502,6 +2502,28 @@ find /nix/store -maxdepth 8 -type f \
   -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep . >/dev/null
 pass "observability stack, notification delivery, and Cockpit assets are present"
 
+# ZED reports a failed disk itself; the hourly check of the pool only backs it up.
+wait_active zfs-zed.service
+truncate -s 128M /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
+zpool create -f -m none vmzed mirror /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
+zpool offline -f vmzed /var/tmp/nas-vm-zed-b
+zed_topic="$(cat /run/nas-secrets/observability/ntfy-topic)"
+zed_deadline=$((SECONDS + 60))
+until curl --silent --config - "http://127.0.0.1:2586/$zed_topic/json?poll=1&since=all" \
+  <<<"user = \"admin:$(cat /run/nas-secrets/observability/ntfy-admin-password)\"" |
+  jq -es 'any(.[]; ((.title // "") | contains("vmzed")) and ((.message // "") | contains("FAULTED") and contains("nas-vm-zed-b")))' >/dev/null; do
+  ((SECONDS < zed_deadline)) || {
+    zpool status vmzed >&2 || true
+    zpool events vmzed >&2 || true
+    journalctl --boot --no-pager --lines=40 --unit=zfs-zed.service >&2 || true
+    fail "a failed disk sends no alert within a minute"
+  }
+  sleep 1
+done
+zpool destroy vmzed
+rm -f -- /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
+pass "a disk that fails sends an alert at once"
+
 log "Cockpit protected-restart action"
 protected_restart_ready() {
   wait_active nas-protected-services.target

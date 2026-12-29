@@ -41,7 +41,7 @@ It does not clear failed units or retry notification publication.
 
 The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUrl` names a public ntfy server, such as `https://ntfy.sh`, that wakes it. That server gets a hash of the topic and the message ID, not the text.
 
-Some alerts do not come from metrics: failed units, SMART results (a short self-test every night and a long one each month), ZFS events, and critical findings of the daily `nas-doctor` run. They go to ntfy directly. While the NAS is locked they wait in `/var/lib/nas-alert` and are sent after the unlock.
+Some alerts do not come from metrics: failed units, SMART results (a short self-test every night and a long one each month), ZFS events (a disk that fails or disappears, damaged data, a scrub with errors, and the end of a repair), and critical findings of the daily `nas-doctor` run. They go to ntfy directly. While the NAS is locked they wait in `/var/lib/nas-alert` and are sent after the unlock.
 
 There is no separate NAS alert-router database or custom deduplication state. Alertmanager owns alert-routing state, and ntfy owns notification-server state.
 

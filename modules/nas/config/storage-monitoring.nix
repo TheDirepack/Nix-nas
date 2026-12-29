@@ -8,6 +8,12 @@ let
   smartAlert = pkgs.writeShellScript "nas-smart-alert" ''
     exec ${nasInternal.nasAlert}/bin/nas-alert "$SMARTD_SUBJECT" "$SMARTD_FULLMESSAGE"
   '';
+  # The notification scripts of ZFS hand their text to a mail program. ZED ends
+  # a script after ten seconds, so the alert runs in a unit of its own.
+  zfsAlert = pkgs.writeShellScript "nas-zfs-alert" ''
+    exec ${pkgs.systemd}/bin/systemd-run --quiet --collect --no-block \
+      ${nasInternal.nasAlert}/bin/nas-alert "$1" "$(${pkgs.coreutils}/bin/head -c 3000)"
+  '';
 in
 {
   config = {
@@ -61,7 +67,16 @@ in
         interval = "Wed 03:00";
         randomizedDelaySec = "2h";
       };
-      zed.enableMail = false;
+      zed = {
+        enableMail = false;
+        settings = lib.mkIf cfg.alerting.enable {
+          ZED_EMAIL_ADDR = [ "root" ];
+          ZED_EMAIL_PROG = "${zfsAlert}";
+          ZED_EMAIL_OPTS = "'@SUBJECT@'";
+          # The limit applies to each kind of event of each disk.
+          ZED_NOTIFY_INTERVAL_SECS = 3600;
+        };
+      };
     };
 
     services.smartd = {
