@@ -574,10 +574,8 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 			return err
 		}
 	}
-	if f.ZFSEncryption {
-		if err := v.prepareZFS(ctx); err != nil {
-			return err
-		}
+	if err := v.prepareZFS(ctx); err != nil {
+		return err
 	}
 	if f.Backup {
 		if err := v.prepareBackup(ctx); err != nil {

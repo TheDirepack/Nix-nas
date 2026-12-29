@@ -3,7 +3,9 @@
   "extends": [
     "config:recommended"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "labels": [
     "dependencies"
   ],
@@ -42,6 +44,46 @@
         "github-actions"
       ],
       "groupName": "GitHub Actions"
+    },
+    {
+      "description": "The compiler of the Nix build and the one of go.mod are one version",
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "groupName": "Go toolchain"
+    },
+    {
+      "description": "Group the Go modules, because each change needs a new vendorHash",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDatasources": [
+        "go"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "Go modules"
+    },
+    {
+      "description": "Group the minor updates of the frontend",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "npm packages"
+    },
+    {
+      "description": "Releases of our fork of Hangar are prereleases",
+      "matchDepNames": [
+        "TheDirepack/hangar"
+      ],
+      "ignoreUnstable": false
     }
   ],
   "customManagers": [
@@ -80,6 +122,40 @@
       "currentValueTemplate": "main",
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{{depName}}}"
+    },
+    {
+      "customType": "regex",
+      "description": "Go compiler of the Nix build; .github/workflows/nix-hashes.yml updates its hashes",
+      "managerFilePatterns": [
+        "/^go/toolchain\\.nix$/"
+      ],
+      "matchStrings": [
+        "pname = \"(?<depName>go)\";\\s+version = \"(?<currentValue>[0-9.]+)\";"
+      ],
+      "datasourceTemplate": "golang-version"
+    },
+    {
+      "customType": "regex",
+      "description": "Packages from GitHub tags; .github/workflows/nix-hashes.yml updates their hashes",
+      "managerFilePatterns": [
+        "/^packages/.+\\.nix$/"
+      ],
+      "matchStrings": [
+        "version = \"(?<currentValue>[^\"]+)\";\\s+src = fetchFromGitHub \\{\\s+owner = \"(?<owner>[^\"]+)\";\\s+repo = \"(?<repo>[^\"]+)\";"
+      ],
+      "depNameTemplate": "{{{owner}}}/{{{repo}}}",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
+  ],
+  "ignorePaths": [
+    "**/node_modules/**"
+  ],
+  "gitIgnoredAuthors": [
+    "41898282+github-actions[bot]@users.noreply.github.com"
+  ],
+  "postUpdateOptions": [
+    "gomodUpdateImportPaths",
+    "gomodTidy"
   ]
 }

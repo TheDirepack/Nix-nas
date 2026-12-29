@@ -555,8 +555,9 @@ func TestAnExistingPoolIsImportedOnlyAsRequested(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	for body, want := range map[string]string{
-		"{}":                     "nas-setup import-pool",
-		`{"usedElsewhere":true}`: "nas-setup import-pool --used-elsewhere",
+		"{}":                                 "nas-setup import-pool",
+		`{"usedElsewhere":true}`:             "nas-setup import-pool --used-elsewhere",
+		`{"pool":"old","dataset":"old/box"}`: "nas-setup import-pool --pool=old --dataset=old/box",
 	} {
 		before := len(env.host.callsFor("nas-setup", "import-pool"))
 		got := exchange(t, socket, "POST", "/setup/api/storage/import", nil, body, "")
@@ -565,7 +566,7 @@ func TestAnExistingPoolIsImportedOnlyAsRequested(t *testing.T) {
 			t.Fatalf("%s: %+v, %+v", body, got, calls)
 		}
 	}
-	for _, body := range []string{`{"pool":"other"}`, `{"usedElsewhere":"yes"}`} {
+	for _, body := range []string{`{"force":true}`, `{"usedElsewhere":"yes"}`} {
 		if got := exchange(t, socket, "POST", "/setup/api/storage/import", nil, body, ""); got.status == 200 {
 			t.Errorf("%s was accepted", body)
 		}

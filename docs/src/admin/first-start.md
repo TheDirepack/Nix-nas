@@ -359,6 +359,12 @@ and what that can do, the redundancy, the encryption and the disks. The check
 `storage.layout` warns about an unsuitable disk and says when the pool has no
 redundancy.
 
+The NAS also records how the pool is built, with the model and serial number of each
+disk: in `/var/lib/nas-storage/layout.json`, in the backup and, from the next unlock
+on, in the entry `storage-layout` of the KeePassXC database. The record is only for a
+recovery. The check `storage.record` warns when it differs from the pool, and the
+record keeps what it knows about a disk that no longer answers.
+
 `wipeDevices` controls whether `wipefs` runs first; the destructive flag is
 required even when wiping is disabled because creating a pool writes ZFS labels.
 Existing pools and datasets are never destroyed or recreated by an idempotent

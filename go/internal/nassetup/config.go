@@ -57,7 +57,9 @@ type Config struct {
 	ZFSPool                PoolName
 	ZFSDataset             DatasetName
 	ZFSRoot                string
-	ZFSEncryption          bool
+	Algorithm              string
+	StorageChoicePath      string
+	StorageRecordPath      string
 	ShareRoot              string
 	SyncthingEnabled       bool
 	StatePath              string
@@ -130,7 +132,9 @@ func ConfigFromEnv() (Config, error) {
 		ZFSPool:                pool,
 		ZFSDataset:             dataset,
 		ZFSRoot:                zfsRoot,
-		ZFSEncryption:          os.Getenv("NAS_ZFS_ENCRYPTION_ENABLE") == "1",
+		Algorithm:              envString("NAS_ZFS_ALGORITHM", algorithms[0]),
+		StorageChoicePath:      envString("NAS_STORAGE_CHOICE", "/var/lib/nas-storage/choice.env"),
+		StorageRecordPath:      envString("NAS_STORAGE_RECORD", storage.RecordPath),
 		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(zfsRoot, "shares")),
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),

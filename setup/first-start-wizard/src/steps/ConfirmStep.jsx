@@ -53,7 +53,7 @@ const ConfirmStep = ({
       <ul>
         <li>Administrator: {administrator.username || '(unset)'}</li>
         <li>Pool: {storage.pool || '(plan pending)'}</li>
-        <li>ZFS encryption: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
+        <li>Encryption of the data: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
         <li>
           Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
         </li>

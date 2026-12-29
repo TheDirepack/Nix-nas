@@ -91,7 +91,6 @@ esac
                     "Pool": "tank",
                     "Mountpoint": "/tank",
                     "Algorithm": "aes-256-gcm",
-                    "Encryption": True,
                     "KeyFile": "/run/nas-secrets/zfs/key",
                     "FingerprintProperty": "org.nixos:key",
                     **{field: str(app.bin / field.lower()) for field in ("ZFS", "Zpool", "ID", "Mktemp", "Install")},

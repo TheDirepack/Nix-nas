@@ -94,7 +94,7 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
 5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
 
-6. **Step 2, Storage.** Tick the data disks, choose the pool layout (single, mirror, raidz1/2/3, stripe), and select **Review storage plan**. Mounted, swap-backed and read-only disks are unavailable. Check the listed devices, keep **encrypt the ZFS data partition** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
+6. **Step 2, Storage.** The wizard proposes pools for the empty disks of the same size, with the space and the number of disks that may fail, and selects the recommended one. Open **Advanced** to choose other disks, another layout (single, mirror, raidz1/2/3, stripe), the name of the pool, the dataset or the cipher. A combination that cannot work is refused with the reason and the disk. Mounted, swap-backed and read-only disks are unavailable, and a disk that holds data is never part of a proposal. If the disks hold a pool already, see [Use an existing ZFS pool](existing-pool.md). Select **Review storage plan**, check the listed devices, keep **Encrypt the data** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
 
 7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
 
@@ -104,7 +104,7 @@ Setup rebuilds Authentik and PostgreSQL on the system partition, creates your pe
 
 ## Step 4: Reboot and unlock
 
-After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. With the default `nas.zfsImportAtBoot = false` the ZFS pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
+After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. The pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
 
 1. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
 
@@ -120,13 +120,12 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 
 ## Step 5: Harden and mark the installation ready
 
-`nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nas-rebuild switch`:
+`nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start. Enable it only when all of this is true, then rebuild with `sudo nas-rebuild switch`:
 
-- `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
+- `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, and a root filesystem and boot loader are declared.
 - Backups are chosen deliberately: `nas.backup.enable = true`, with a repository outside the NAS added in Hangar after the setup, or `nas.zfsReplication.enable`. See [Backups](backups.md#set-up-the-backup).
 - Recovery access exists: an administrator SSH key in Nix, or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
 - You know what the chosen [protection profile](protection.md) does not cover, above all the system disk.
-- If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
 
 Then see [Maintenance](maintenance.md#updates) before enabling automatic updates.
 
@@ -209,7 +208,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
 
 ### Manual step 3: Edit `local.nix`
 
-`/root/machine/local.nix` holds the settings of this machine. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` and `nas.zfsImportAtBoot = false` for now.
+`/root/machine/local.nix` holds the settings of this machine. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` for now.
 
 1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique eight-hex-digit value once:
 
@@ -246,7 +245,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    };
    ```
 
-5. **Optional names.** `networking.hostName` (default `nas`) decides the browser address `https://<hostName>.local/`. The pool and dataset names default to `nas.zfsPool = "tank"`, `nas.zfsDataset = "tank/nas"`, `nas.zfsRoot = "/tank"`; setup creates exactly these.
+5. **Optional name.** `networking.hostName` (default `nas`) decides the browser address `https://<hostName>.local/`. You choose the pool, its name and its encryption in the setup wizard. It is always mounted at `nas.zfsRoot`, by default `/tank`.
 
 Other options (`nas.autoUpdate`, backups, UPS, virtualization and so on) can wait until after setup; see [Administrator configuration](configuration.md).
 

@@ -72,21 +72,26 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 
 // storageOptions is what the storage page of the wizard offers.
 type storageOptions struct {
-	Devices     []storage.Device `json:"devices"`
-	Pool        PoolName         `json:"pool"`
-	Dataset     DatasetName      `json:"dataset"`
-	PoolPresent bool             `json:"poolPresent"`
-	// Importable are the pools on the disks that are not imported. Only the one
-	// with the configured name can become the pool of the appliance.
+	Devices []storage.Device `json:"devices"`
+	// Presets are the pools to propose, the recommended one first.
+	Presets []storagePreset `json:"presets"`
+	Pool    PoolName        `json:"pool"`
+	Dataset DatasetName     `json:"dataset"`
+	// Algorithms are the ciphers to choose from, the current one is Algorithm.
+	Algorithm   string   `json:"algorithm"`
+	Algorithms  []string `json:"algorithms"`
+	PoolPresent bool     `json:"poolPresent"`
+	// Importable are the pools on the disks that are not imported.
 	Importable []storage.Importable `json:"importable"`
 }
 
 func (s *Setup) storageOptions() (storageOptions, error) {
-	options := storageOptions{Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset}
+	options := storageOptions{Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Algorithm: s.Cfg.Algorithm, Algorithms: algorithms}
 	var err error
 	if options.Devices, err = s.storageDeviceInventory(); err != nil {
 		return storageOptions{}, err
 	}
+	options.Presets = storagePresets(s.Cfg.StorageBackend, options.Devices)
 	if options.PoolPresent, err = s.poolExists(defaultProbe); err != nil {
 		return storageOptions{}, err
 	}
@@ -95,9 +100,12 @@ func (s *Setup) storageOptions() (storageOptions, error) {
 }
 
 // inspectPool reads a pool that another system made without writing to it.
-func (s *Setup) inspectPool() (found storage.Inspection, err error) {
+func (s *Setup) inspectPool(choice storageChoice) (found storage.Inspection, err error) {
 	err = s.Acquire("inspect-pool", OperationClasses, false, func() error {
 		if err := s.requireUnstarted(); err != nil {
+			return err
+		}
+		if err := s.chooseStorage(choice); err != nil {
 			return err
 		}
 		pool := s.Cfg.ZFSPool.String()
@@ -115,12 +123,18 @@ func (s *Setup) inspectPool() (found storage.Inspection, err error) {
 }
 
 // importPool imports a pool that another system made, so that a plan can use it.
-func (s *Setup) importPool(usedElsewhere bool) error {
+func (s *Setup) importPool(choice storageChoice, usedElsewhere bool) error {
 	return s.Acquire("import-pool", OperationClasses, false, func() error {
 		if err := s.requireUnstarted(); err != nil {
 			return err
 		}
-		return s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), usedElsewhere)
+		if err := s.chooseStorage(choice); err != nil {
+			return err
+		}
+		if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), usedElsewhere); err != nil {
+			return err
+		}
+		return s.saveStorageChoice()
 	})
 }
 
@@ -196,7 +210,7 @@ func (s *Setup) validateStorageRequest(request setupconfig.Storage, confirmed []
 		return storageCheck{poolPresent: true}, nil
 	}
 	if !request.CreatePool {
-		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool.String())
+		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Select disks for a new pool, or import an existing one.", s.Cfg.ZFSPool.String())
 	}
 	devices := append([]string(nil), request.Devices...)
 	sortedConfirmed := append([]string(nil), confirmed...)
@@ -363,6 +377,11 @@ type runtimePrepared struct {
 }
 
 func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bool) (runtimePrepared, error) {
+	// The activations of setup copy the record to the KeePassXC database. Only a
+	// recovery needs it and its unit tries again, so setup goes on without it.
+	if err := s.recordStorage(true); err != nil {
+		s.progress("The layout of the pool was not recorded: %v", err)
+	}
 	if encrypt {
 		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 		if err != nil {

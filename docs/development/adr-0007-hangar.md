@@ -18,11 +18,11 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.0.10 from the branch `nix-nas` of our fork,
+ship version 1.0.12 from the branch `nix-nas` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
-upstream: [#5](https://github.com/ismetozalp/hangar/pull/5) and
-[#6](https://github.com/ismetozalp/hangar/pull/6). The build runs the unit and
+upstream; [#5](https://github.com/ismetozalp/hangar/pull/5) and
+[#6](https://github.com/ismetozalp/hangar/pull/6) are in version 1.0.11. The build runs the unit and
 integration tests of upstream and of the fork. This is an exception to the rule that
 [upstream packages stay unmodified](dependencies.md#upstream-packages-stay-unmodified).
 

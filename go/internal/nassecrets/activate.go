@@ -441,6 +441,9 @@ func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage sysp
 	if err := v.afterCommit(ctx, committed); err != nil {
 		return a.report(ctx, err)
 	}
+	if err := a.storeLayout(ctx, v.sess); err != nil {
+		a.warn("WARNING: the KeePassXC database has no current copy of the storage layout: %v", err)
+	}
 	a.say("Runtime service secrets activated. Authentik remains the identity source of truth.")
 	return ExitOK
 }

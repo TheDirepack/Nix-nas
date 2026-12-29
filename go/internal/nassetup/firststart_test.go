@@ -245,8 +245,9 @@ func TestFirstStartRejectsAStalePlanDigest(t *testing.T) {
 func TestFirstStartRefusesUnsupportedEncryptionAndMissingAdministrator(t *testing.T) {
 	f := newFirstStartFixture(t)
 	f.args.EncryptStorage = true
+	f.s.Cfg.StorageBackend = "btrfs"
 	_, err := f.s.FirstStart(f.args)
-	mustErr(t, err, "does not include KeePassXC-backed ZFS encryption")
+	mustErr(t, err, "cannot encrypt a pool of the file system")
 	f = newFirstStartFixture(t)
 	f.args.Administrator = nil
 	_, err = f.s.FirstStart(f.args)

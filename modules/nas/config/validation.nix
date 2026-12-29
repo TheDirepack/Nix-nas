@@ -90,17 +90,9 @@ in
         message = "A name in nas.existingDatasets is one folder of the share tree, starts with a letter or a digit, and is not admin, users, tftp, s or dav.";
       }
       {
-        assertion = lib.all (dataset: within cfg.zfsPool dataset && !within cfg.zfsDataset dataset) existingDatasets;
-        message = "nas.existingDatasets takes datasets of nas.zfsPool outside nas.zfsDataset.";
-      }
-      {
         assertion = lib.length (lib.filter (pair: within pair.above pair.below)
           (lib.cartesianProduct { above = existingDatasets; below = existingDatasets; })) == lib.length existingDatasets;
         message = "A dataset in nas.existingDatasets is listed twice or lies below another one, which already shows it.";
-      }
-      {
-        assertion = cfg.zfsPool != "" && lib.hasPrefix "${cfg.zfsPool}/" cfg.zfsDataset;
-        message = "nas.zfsDataset must be a child dataset of nas.zfsPool, such as tank/nas.";
       }
       {
         assertion = !cfg.virtualization.enable || lib.hasPrefix "${cfg.zfsRoot}/" vmStoragePath;
@@ -246,12 +238,9 @@ in
         assertion =
           !cfg.zfsReplication.enable
           || (cfg.zfsReplication.target != ""
-            # A colon before the first slash marks a remote host.
-            && (builtins.match "[^/]*:.*" cfg.zfsReplication.target != null
-              || builtins.head (lib.splitString "/" cfg.zfsReplication.target) != cfg.zfsPool)
             && !(lib.hasPrefix "-" cfg.zfsReplication.target)
             && builtins.match "^[^[:space:]]+$" cfg.zfsReplication.target != null);
-        message = "nas.zfsReplication.enable requires a destination on another host or in another pool than nas.zfsPool, without whitespace or a leading dash.";
+        message = "nas.zfsReplication.enable requires a destination without whitespace or a leading dash.";
       }
       {
         assertion = lib.all (argument: argument != "" && !(lib.hasInfix "\n" argument)) cfg.zfsReplication.extraArgs;
@@ -293,10 +282,6 @@ in
         assertion = !cfg.installationReady || bootLoaderConfigured;
         message = "Configure and verify a boot loader in /etc/nixos/machine/local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
       }
-      {
-        assertion = !cfg.installationReady || nasInstallationReadyTestFixture || cfg.zfsImportAtBoot;
-        message = "Enable nas.zfsImportAtBoot only after the pool and child dataset have been created and verified.";
-      }
     ];
     warnings =
       lib.optional (cfg.installationReady && !(cfg.observability.enable && cfg.alerting.enable))
@@ -307,7 +292,7 @@ in
         "nas.autoUpdate.enable has no effect until nas.installationReady is true."
       ++ lib.optional cfg.tftp.writable
         "Writable CopyParty TFTP is unauthenticated. Enable it only temporarily on a tightly trusted provisioning interface."
-      ++ lib.optional cfg.zfsEncryption.enable
+      ++ lib.optional cfg.installationReady
         "The ZFS encryption key is unlocked interactively from KeePassXC after boot. Keep an off-host KDBX backup and a separately tested recovery copy."
       ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.allowControl)
         "NUT Web GUI control actions are enabled. Treat SET, instant commands, and forced shutdown as privileged destructive operations."

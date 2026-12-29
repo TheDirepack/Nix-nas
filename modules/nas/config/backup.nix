@@ -17,6 +17,7 @@ let
     nasV2
     recordBackupRun
     secretRoot
+    storageChoiceFile
     syncthingConfigDir
     vaultwardenBackupDir
     vaultwardenDataDir
@@ -144,6 +145,7 @@ let
     "${cfg.zfsRoot}/nas-control"
     "/var/lib/nas-identity-sync"
     "/var/lib/nas-setup"
+    (dirOf storageChoiceFile)
     # The recovery login of the documented installation.
     "/var/lib/nas/recovery-password-hash"
   ]
@@ -360,7 +362,7 @@ let
         export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR=${resticCache}
         while IFS= read -r -d "" entry; do
           export "''${entry?}"
-        done < <(jq -j '.env | to_entries[] | "\(.key)=\(.value)\u0000"' <<< "$plan")
+        done < <(${hangar}/libexec/repository-environment "${repositories}/$(jq -er .repo "${runtime.hangarConfiguration}/jobs/$1.json").json")
         available=$(df --output=avail -B1 "$verify_root" | tail -n 1 | tr -d "[:space:]")
         needed=$(restic --retry-lock 6h stats latest --host "$host" --path "$tree" --mode restore-size --json | jq -er .total_size)
         if ! [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \

@@ -12,6 +12,7 @@ let
     lib
     pkgs
     secretRoot
+    storageChoice
   ;
 
   # Regenerate vendorHash with scripts/go-vendor-hash.py after a go.mod change.
@@ -91,7 +92,8 @@ let
       export NAS_PRESET_CATALOGUE=${lib.escapeShellArg (if cfg.presets.catalogue == null then "" else cfg.presets.catalogue)}
       export NAS_PRESET_APPS=/var/lib/nas-control/apps
       export NAS_PRESET_ROOT=${lib.escapeShellArg cfg.zfsRoot}
-      export NAS_PRESET_DATASET=${lib.escapeShellArg cfg.zfsDataset}
+      ${storageChoice}
+      export NAS_PRESET_DATASET="$NAS_ZFS_DATASET"
       export NAS_PRESET_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
       exec ${nasPresetProgram}/bin/nas-preset "$@"
     '';
@@ -113,6 +115,7 @@ let
     runtimeRoot = "/run/nas-secret-runtime";
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
+    storageRecord = "/var/lib/nas-storage/layout.json";
     protectedTarget = "nas-protected-services.target";
     authentikCredentialDir = authentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;
@@ -126,7 +129,6 @@ let
       grafana = cfg.observability.enable && cfg.observability.grafana.enable;
       ntfy = cfg.observability.ntfy.enable;
       nutWeb = cfg.power.ups.enable && cfg.power.ups.web.enable;
-      zfsEncryption = cfg.zfsEncryption.enable;
       vaultwarden = cfg.vaultwarden.enable;
       cloudSync = cfg.cloudSync.tasks != { };
       tailscale = cfg.remoteAccess.tailscale.enable;

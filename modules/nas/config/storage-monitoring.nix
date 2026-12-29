@@ -4,8 +4,7 @@ let
   inherit (nasInternal)
     cfg
     recordBackupRun
-    sanoidPolicy
-    snapshotDatasets
+    storageChoice
   ;
   smartAlert = pkgs.writeShellScript "nas-smart-alert" ''
     exec ${nasInternal.nasAlert}/bin/nas-alert "$SMARTD_SUBJECT" "$SMARTD_FULLMESSAGE"
@@ -17,8 +16,22 @@ let
     [ "--sendoptions=w" ]
     ++ lib.optional cfg.zfsReplication.recursive "--recursive"
     ++ lib.optional cfg.zfsReplication.useExistingSnapshots "--no-sync-snap"
-    ++ cfg.zfsReplication.extraArgs
-    ++ [ cfg.zfsDataset cfg.zfsReplication.target ];
+    ++ cfg.zfsReplication.extraArgs;
+  replicate = pkgs.writeShellApplication {
+    name = "nas-replicate";
+    runtimeInputs = [ pkgs.sanoid ];
+    text = ''
+      ${storageChoice}
+      target=${lib.escapeShellArg cfg.zfsReplication.target}
+      # A colon before the first slash marks another host.
+      place="''${target%%/*}"
+      if [[ "$place" == "$NAS_ZFS_POOL" ]]; then
+        echo "nas.zfsReplication.target is in the pool $NAS_ZFS_POOL of the NAS. A copy there is lost together with the data; choose another pool or another host." >&2
+        exit 1
+      fi
+      exec syncoid ${lib.escapeShellArgs syncoidArgs} "$NAS_ZFS_DATASET" "$target"
+    '';
+  };
 in
 {
   config = {
@@ -59,17 +72,6 @@ in
           ''}
         </service-group>
       '';
-    };
-
-    services.sanoid = {
-      enable = true;
-      interval = "hourly";
-      templates.production = sanoidPolicy;
-      datasets = lib.genAttrs snapshotDatasets (dataset: {
-        use_template = [ "production" ];
-        # The managed dataset has its own snapshots.
-        recursive = if lib.hasPrefix "${dataset}/" cfg.zfsDataset then false else "zfs";
-      });
     };
 
     services.zfs = {
@@ -139,14 +141,11 @@ in
       wants = [ "network-online.target" ];
       # A running copy holds the dataset, which would keep the NAS from locking.
       partOf = [ "nas-protected-services.target" ];
-      unitConfig = {
-        RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
-        AssertPathIsMountPoint = cfg.zfsRoot;
-      };
+      unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = [ (recordBackupRun "start" "replication") ];
-        ExecStart = "${pkgs.sanoid}/bin/syncoid ${lib.escapeShellArgs syncoidArgs}";
+        ExecStart = "${replicate}/bin/nas-replicate";
         ExecStopPost = [ (recordBackupRun "record" "replication") ];
         Nice = 10;
         IOSchedulingClass = "best-effort";

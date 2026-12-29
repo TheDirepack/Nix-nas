@@ -24,8 +24,8 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 
 | Profile | Settings | Protects against | Does not protect against |
 |---|---|---|---|
-| **Standard** | ZFS encryption off in the wizard; `nas.zfsEncryption.acknowledgeUnencrypted = true` for `nas.installationReady` | Users without permission, other devices in the network | Anyone who holds a data disk or the system disk |
-| **Encrypted** (default) | ZFS encryption on in the wizard | A lost or returned data disk; a stolen NAS whose KeePassXC password is strong | Reading the system disk, see above; root on the unlocked NAS |
+| **Standard** | Encryption off in the wizard | Users without permission, other devices in the network | Anyone who holds a data disk or the system disk |
+| **Encrypted** (default) | Encryption on in the wizard | A lost or returned data disk; a stolen NAS whose KeePassXC password is strong | Reading the system disk, see above; root on the unlocked NAS |
 | **Hardened** | Encrypted, plus the [installation-ready gate](installation.md#step-5-harden-and-mark-the-installation-ready), an off-pool backup, an SSH key or a tested console for recovery, and MFA for every `nas_admin` | Also mistakes in the installation and the loss of one machine | The same limits as *Encrypted*: this profile does not encrypt the system disk |
 | **Development** | `nas.installationReady = false`, VM disks, test credentials | Nothing. Never put real data on it. | — |
 | **Recovery** | A NAS that is locked, or a host that you rebuild with `installationReady = false` | The pool stays locked until you enter the KeePassXC password | Someone at the console with the KDBX file and its password |
@@ -62,6 +62,7 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | KeePassXC entry | Used by | Change | Effect of a change or a loss |
 |---|---|---|---|
 | `zfs-dataset-key` | ZFS, at each unlock | No supported command | A lost key means a lost pool. Export it with `sudo nas-zfs-export-recovery-key` and keep it offline. |
+| `storage-layout` | Nobody; it says how the pool is built, for a recovery | Automatic, at the first unlock after a change of the pool | None; the next unlock writes it again |
 | `authentik-secret-key` | Authentik | Automatic, once, after setup | All sessions end |
 | `authentik-api-token` | `nas-identity-sync` | `sudo nas-secrets set-authentik-token`; see [service token](authentik.md#service-token) | Revoke the old token in Authentik |
 | `authentik-outpost-token` | The sign-in check of Caddy, also while locked | Follow [service token](authentik.md#service-token) | Nobody can sign in until it matches Authentik again |

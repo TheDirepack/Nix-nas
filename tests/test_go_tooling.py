@@ -102,6 +102,29 @@ class GoToolingTests(unittest.TestCase):
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn("program = nasCockpitApiScript;", accounts)
 
+    def test_the_refresh_takes_the_checksums_of_the_pinned_compiler(self) -> None:
+        script = load_script("refresh-nix-hashes")
+        text = f'version = "1.2.3";\nlinux-amd64 = "{"0" * 64}";\nlinux-arm64 = "{"0" * 64}";\n'
+
+        def release(version: str, digit: str) -> dict:
+            archives = [
+                {"os": "linux", "arch": arch, "kind": "archive", "sha256": digit * 63 + end}
+                for arch, end in (("amd64", "a"), ("arm64", "b"))
+            ]
+            return {
+                "version": version,
+                "files": [*archives, {"os": "", "arch": "", "kind": "source", "sha256": "f" * 64}],
+            }
+
+        self.assertEqual(
+            script.toolchain(text, [release("go1.2.4", "2"), release("go1.2.3", "1")]),
+            f'version = "1.2.3";\nlinux-amd64 = "{"1" * 63}a";\nlinux-arm64 = "{"1" * 63}b";\n',
+        )
+        with self.assertRaises(KeyError):
+            script.toolchain(text, [release("go1.2.4", "2")])
+        with self.assertRaises(SystemExit):
+            script.replace("hash hash", "(hash)", "new")
+
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
         language = re.search(r"^go (\d+)\.(\d+)", mod, re.MULTILINE)

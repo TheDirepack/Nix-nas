@@ -13,10 +13,25 @@ resort and needs a removal condition here. The two exceptions change no code:
 - `nas-authentik-migrate` reuses the environment of Authentik's `ak` launcher to
   run `lifecycle.migrate`.
 
+**Renovate updates the Nix side too.** `renovate.json` covers every version that a
+Nix build uses:
+
+| Version | How Renovate updates it |
+|---|---|
+| nixpkgs and CopyParty in `flake.lock` | One pull request each week with the newest commit of both branches. All packages of NixOS come with it. |
+| Go compiler in `go/toolchain.nix`, together with `go.mod` | At each release |
+| Go modules, npm packages, container images, GitHub Actions | At each release |
+| Our fork of Hangar in `packages/hangar` | At each tag of the fork |
+
+Renovate cannot compute the hashes that belong to a version. The workflow
+`nix-hashes.yml` runs `scripts/refresh-nix-hashes.py` on its branches, adds a commit
+and starts the checks again. A new branch of NixOS, such as `nixos-27.05`, is a pull
+request of its own; read the release notes of NixOS before you merge it.
+
 **Hangar is our fork.** `packages/hangar` builds a tag of
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), because Hangar assumes a
 writable `/etc/systemd/system` and installs its own tools
-([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. For a new version
+([ADR-0007](adr-0007-hangar.md)). Its tests run in the build, and `packages/hangar/contract.sh` checks what the NAS relies on. For a new version
 rebase the branch `nix-nas`, tag it as `v<upstream version>-nas.<number>`, compare the unit text of `js/core/schedule.js` and the state file
 of `libexec/hangar-run` with `config/backup.nix` and `internal/backupstatus`, and
 look at each new network request, program and secret file. Drop a commit that upstream
@@ -245,6 +260,6 @@ form-action origins are configured explicitly.
 
 ## KeePass Go module
 
-The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
+The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Run `scripts/refresh-nix-hashes.py` after you change `go.mod`, `go.sum` or the version of the compiler. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
 
 The unprivileged `nas-secrets` console path uses GNU Coreutils `mv -T --no-copy --update=none-fail` under sudo. Both options are required so a swap refuses an occupied destination or a move that would copy between filesystems.

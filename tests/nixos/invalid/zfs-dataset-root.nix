@@ -1,2 +1,0 @@
-{ ... }:
-{ nas.zfsDataset = "other/nas"; }

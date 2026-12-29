@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, FormGroup, Checkbox, Label, HelperText, HelperTextItem } from '@patternfly/react-core';
-import { plannedDevice } from '../disks.js';
+import { LAYOUTS, plannedDevice } from '../disks.js';
 import StoragePlanForm from './StoragePlanForm.jsx';
 
 const StorageStep = ({
@@ -58,7 +58,7 @@ const StorageStep = ({
     <div className="nas-wizard-step">
       <p className="nas-wizard-intro">
         Review the storage plan published by the appliance. Pools are created exactly as reviewed;
-        disk partitioning and advanced ZFS changes are done in Cockpit before you continue.
+        partition disks in Cockpit before you continue.
       </p>
       <div className="nas-storage-actions">
         <h2>Need to change the disk layout?</h2>
@@ -97,9 +97,16 @@ const StorageStep = ({
       <FormGroup label="Dataset" fieldId="wizard-plan-dataset">
         <div id="wizard-plan-dataset" className="nas-readonly-value">{storage.dataset || 'Not specified'}</div>
       </FormGroup>
+      {storage.createPool && (
+        <FormGroup label="Layout" fieldId="wizard-plan-layout">
+          <div id="wizard-plan-layout" className="nas-readonly-value">
+            {LAYOUTS.find((layout) => layout.value === storage.topology)?.label || storage.topology}
+          </div>
+        </FormGroup>
+      )}
       <Checkbox
         id="wizard-encrypt-storage"
-        label="Encrypt the ZFS data partition using the key stored in KeePassXC"
+        label="Encrypt the data with a key that is stored in KeePassXC"
         isChecked={encryptStorage}
         isDisabled={fixedEncryption !== null}
         onChange={(_event, checked) => onEncryptStorage(checked)}
@@ -107,8 +114,8 @@ const StorageStep = ({
       <HelperText>
         <HelperTextItem>
           {fixedEncryption === null
-            ? 'Recommended. KeePassXC stays on the system partition so it can provide the key before the ZFS data partition is unlocked.'
-            : 'This choice is fixed by the existing storage, the interrupted setup, or the appliance configuration.'}
+            ? 'Recommended. KeePassXC stays on the system disk, so it can provide the key before the data is unlocked.'
+            : 'This choice is fixed by the existing storage or the interrupted setup.'}
         </HelperTextItem>
       </HelperText>
       <FormGroup label="Devices" fieldId="wizard-plan-devices">

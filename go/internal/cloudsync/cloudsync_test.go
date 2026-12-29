@@ -43,10 +43,11 @@ func newFixture(t *testing.T, direction string) *fixture {
 		t.Fatal(err)
 	}
 	f.write("policy.json", `{"schemaVersion":1,"shareRoot":"`+f.shares+`","recordDirectory":"`+root+`/records","tasks":{"photos":{
-		"direction":"`+direction+`","folder":"family/photos","dataset":"tank/nas","remote":"cloud:bucket/photos",
+		"direction":"`+direction+`","folder":"family/photos","dataset":"","remote":"cloud:bucket/photos",
 		"maxDelete":10,"maxDeletePercent":50,"maxAgeDays":8}}}`)
 	f.write("rclone-config", base64.StdEncoding.EncodeToString([]byte("[cloud]\ntype = s3\n")))
 	f.write("mountinfo", "40 22 0:40 /shares "+f.shares+" rw - zfs tank/nas rw\n")
+	t.Setenv("NAS_ZFS_DATASET", "tank/nas")
 	policy, err := LoadPolicy(f.policy)
 	if err != nil {
 		t.Fatal(err)

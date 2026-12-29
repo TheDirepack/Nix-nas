@@ -1,7 +1,7 @@
 # Use an existing ZFS pool
 
 Setup can take over a pool that TrueNAS or another system made. Your data stays
-where it is. The NAS adds one dataset for itself (`nas.zfsDataset`) and shows
+where it is. The NAS adds one dataset for itself (by default `nas`) and shows
 the datasets you list in the share tree. It never runs `zpool upgrade`, so the
 old system can still read the pool afterwards.
 
@@ -19,31 +19,28 @@ A pool is not a backup. Have a copy on other disks before you move it.
 If the old system is gone, the pool was not exported. Setup shows this and
 imports the pool only after you confirm that no other system uses the disks.
 
-## 2. Tell the NAS the name of the pool
+## 2. Import it in the setup wizard
 
-The NAS uses the pool `tank` and the dataset `tank/nas`. For another pool, set
-both in `/etc/nixos/machine/local.nix` before setup and run `sudo nas-rebuild switch`:
+The storage step lists every pool on the disks. **Show what the pool holds** imports
+it read-only, lists its datasets and exports it again. It names any feature that
+this ZFS version can only read; such a pool cannot be used.
 
-```nix
-nas.zfsPool = "main";
-nas.zfsDataset = "main/nas";
+The NAS makes one dataset for its own data, by default `nas` in that pool. Choose
+another name if the pool already has it. **Import the pool** then imports it for
+use. No dataset of the old system is mounted, and none is changed.
+
+On the console, the same is:
+
+```console
+sudo nas-setup inspect-pool --pool main
+sudo nas-setup import-pool --pool main --dataset main/nas
 ```
 
-Choose a name for the dataset that the pool does not have yet. A pool with a
-space in its name needs a new one first; `sudo zpool import -N "Old Pool" main`
-imports it as `main`.
+Add `--used-elsewhere` for a pool that the old system never exported. A pool with a
+space in its name needs a new one first: `sudo zpool import -N "Old Pool" main`
+imports it as `main`. Then run the second command, and the wizard uses the pool.
 
-## 3. Import it in the setup wizard
-
-The storage step finds the pool. **Show what the pool holds** imports it
-read-only, lists its datasets and exports it again. It names any feature that
-this ZFS version can only read; such a pool cannot be used. **Import the pool**
-then imports it for use, and setup creates its own dataset in it. No dataset of
-the old system is mounted, and none is changed.
-
-On the console, `sudo nas-setup inspect-pool` and `sudo nas-setup import-pool` do the same.
-
-## 4. Show your datasets in the share tree
+## 3. Show your datasets in the share tree
 
 List each dataset in `/etc/nixos/machine/local.nix` with the name of its folder, then run `sudo nas-rebuild switch`:
 
@@ -62,10 +59,10 @@ nas.existingDatasets = {
 CopyParty at `/shares/media`. A dataset that is not listed stays unmounted.
 Until a listed dataset is mounted, its folder is empty and read-only.
 
-- **Snapshots** follow the schedule of `nas.zfsDataset` unless `snapshots` is
+- **Snapshots** follow the schedule of the NAS unless `snapshots` is
   false. Snapshots of the old system stay until you delete them.
 - **Backups:** add the folders to a job in [Hangar](backups.md). Syncoid
-  replicates only `nas.zfsDataset`.
+  replicates only the dataset of the NAS.
 - **Cloud sync:** set `dataset` of the [task](cloud-sync.md) to the dataset that
   holds the folder.
 
