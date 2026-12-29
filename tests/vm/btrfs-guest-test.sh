@@ -245,6 +245,7 @@ phase_setup() {
   }
   verify_doctor_btrfs
   pass "encrypted LUKS2 Btrfs RAID1 setup, header backups, and recovery record succeeded"
+  verify_ciphertext
 
   log "Verify Btrfs snapshots, freshness check, and old-versions discovery"
   install -d -m 2770 -o copyparty -g copyparty /tank/shares/docs
@@ -292,6 +293,24 @@ phase_setup() {
   nas-storage mount-check
   [[ "$(cat /tank/shares/docs/sentinel.txt)" == "version-two" ]] || fail "sentinel data lost across lock/unlock"
   pass "encrypted Btrfs lock and unlock succeeded"
+}
+
+# Look for a new file on every raw disk of the pool and on the system disk. The
+# opened LUKS2 devices are the control: there the file has to be readable.
+verify_ciphertext() {
+  local scan=/var/lib/nas-test/repo/tests/vm/ciphertext.py
+  local -a raw opened
+  mapfile -t raw < <(lsblk --nodeps --noheadings --paths --output NAME,TYPE | awk '$2 == "disk" && $1 !~ "/(zram|ram|loop)" { print $1 }')
+  mapfile -t opened < <(find /dev/mapper -maxdepth 1 -name 'nas-tank-*')
+  ((${#raw[@]} >= 3 && ${#opened[@]} >= 1)) || fail "the scan does not see the disks: ${raw[*]} ${opened[*]}"
+  python3 "$scan" plant /tank/shares /run/nas-vm-ciphertext
+  sync --file-system /tank
+  echo 3 >/proc/sys/vm/drop_caches
+  python3 "$scan" scan present /run/nas-vm-ciphertext "${opened[@]}" || fail "the scan misses readable data, so it proves nothing"
+  python3 "$scan" scan absent /run/nas-vm-ciphertext --key /run/nas-secrets/storage/key "${raw[@]}" ||
+    fail "a disk holds data, a file name or the key of the encrypted storage in the clear"
+  rm -f -- /tank/shares/nas-ciphertext-* /run/nas-vm-ciphertext
+  pass "the disks hold the user's data, its file name and the storage key only encrypted"
 }
 
 phase_post_reboot() {
@@ -357,6 +376,7 @@ phase_degraded_replace() {
   verify_luks_headers tank 2
   verify_doctor_btrfs
   pass "encrypted LUKS2 Btrfs disk replacement, header backup, and single-chunk rebalance succeeded"
+  verify_ciphertext
 }
 
 case "$PHASE" in
