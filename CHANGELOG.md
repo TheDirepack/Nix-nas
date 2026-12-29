@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A link to a preset, and each redirect behind it, must lead to a server on the internet. Only the address in `nas.presets.catalogue` may be in the LAN. Downloads of presets no longer use an HTTP proxy.
 - Hangar is updated to 1.0.12. The sign-in that its form saves for S3, B2, Azure and Google Cloud now reaches Restic in every run, so backups to these services work.
 - The NAS records how its pool is built, with the model and serial number of each disk, in `/var/lib/nas-storage`, in the backup and in the KeePassXC database. The record is only for a recovery; `nas-doctor` warns when it differs from the pool.
 - The setup wizard proposes pools for the empty disks, with their space and the number of disks that may fail. Under **Advanced** you change the disks, the layout, the name of the pool, its dataset and the cipher, and any pool on the disks can be imported.
