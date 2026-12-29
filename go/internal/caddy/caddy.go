@@ -42,6 +42,10 @@ type State struct {
 	Derived  struct {
 		Routes   []appmodel.Route
 		Networks map[string]firewallrule.Network
+		SignIns  map[string]struct {
+			Scim  *appmodel.SignInScim
+			Basic *appmodel.SignInBasic
+		}
 	}
 }
 
@@ -56,6 +60,8 @@ type routePlacement struct {
 	// doors are the ports of Caddy on which the route answers, or nil when the
 	// LAN is the only network.
 	doors []int
+	// basic is true when the route uses Authentik proxy-basic forward-auth.
+	basic bool
 }
 
 const lanDoor = 443
@@ -198,15 +204,24 @@ func (policy Policy) stripIdentity(out *strings.Builder) {
 }
 
 func (policy Policy) forwardAuth(out *strings.Builder) {
+	policy.writeForwardAuth(out, policy.Upstream, "X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid")
+}
+
+func (policy Policy) forwardAuthBasic(out *strings.Builder) {
+	upstream := "127.0.0.1:" + strconv.Itoa(appmodel.ProxyBasicDoor)
+	policy.writeForwardAuth(out, upstream, "X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid Authorization")
+}
+
+func (policy Policy) writeForwardAuth(out *strings.Builder, upstream, copyHeaders string) {
 	fmt.Fprintf(out, `      forward_auth %s {
         uri "/outpost.goauthentik.io/auth/caddy"
         header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
         header_up X-Forwarded-Proto {scheme}
         header_up X-Forwarded-Host {http.request.hostport}
         header_up X-Forwarded-Uri {uri}
-        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
+        copy_headers %s
       }
-`, policy.Upstream)
+`, upstream, copyHeaders)
 }
 
 func routeFaultError(route appmodel.Route, fault routerule.Fault, static, trusted []string, at int) error {
@@ -225,6 +240,8 @@ func routeFaultError(route appmodel.Route, fault routerule.Fault, static, truste
 		return fmt.Errorf("unsupported trusted identity header %q", trusted[at])
 	case routerule.FaultOnDemandUpstream:
 		return fmt.Errorf("on-demand service %q uses upstream-native authentication; authorization must happen before native socket activation", route.Service)
+	case routerule.FaultStaticAuthorization:
+		return fmt.Errorf("static request header %s may not overwrite proxy-basic Authorization header", static[at])
 	}
 	return nil
 }
@@ -247,13 +264,18 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 		}
 	}
 	required, static := slices.Sorted(maps.Keys(proxy.RequireHeaders)), slices.Sorted(maps.Keys(proxy.RequestHeaders))
-	shape, fault, at := routerule.Admit(route.AuthMode, route.OnDemandWake, static, proxy.TrustedIdentityHeaders,
+	authMode, requiredCapability := route.AuthMode, route.RequiredCapability
+	if placement.basic {
+		authMode = "proxy-basic"
+		requiredCapability = "application." + route.Service + ".access"
+	}
+	shape, fault, at := routerule.Admit(authMode, route.OnDemandWake, static, proxy.TrustedIdentityHeaders,
 		policy.IdentityHeaders, len(required), len(proxy.RemoveRequestHeaders), proxy.StripPrefix != "" || proxy.AddPrefix != "")
 	if fault != routerule.FaultNone {
 		return routeFaultError(route, fault, static, proxy.TrustedIdentityHeaders, at)
 	}
-	if shape.Auth == routerule.Identity {
-		if _, ok := routerule.OwnCapability(route.RequiredCapability, route.Service); !ok {
+	if shape.Auth == routerule.Identity || shape.Auth == routerule.ProxyBasic {
+		if _, ok := routerule.OwnCapability(requiredCapability, route.Service); !ok {
 			return errors.New("identity route is missing its compiled required capability")
 		}
 	}
@@ -297,17 +319,24 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 		switch step.Kind {
 		case routerule.StripIdentity:
 			policy.stripIdentity(out)
+			if shape.Auth == routerule.ProxyBasic {
+				out.WriteString("      request_header -Authorization\n")
+			}
 		case routerule.RequireHeader:
 			gate := placement.matcher("missing_required_" + strconv.Itoa(step.Index))
 			fmt.Fprintf(out, "      @%s {\n        not header %s %s\n      }\n      respond @%s 403\n",
 				gate, required[step.Index], tokens.quote(proxy.RequireHeaders[required[step.Index]]), gate)
 		case routerule.ForwardAuth:
-			policy.forwardAuth(out)
+			if shape.Auth == routerule.ProxyBasic {
+				policy.forwardAuthBasic(out)
+			} else {
+				policy.forwardAuth(out)
+			}
 		case routerule.DenyWithoutIdentity:
 			fmt.Fprintf(out, "      @%s not header X-Authentik-Username *\n      respond @%s 403\n", missingIdentity, missingIdentity)
 		case routerule.DenyWithoutCapability:
 			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %s\n      }\n      respond @%s \"Your account does not have access to this application. Ask a NAS administrator for access.\" 403\n",
-				missingCapability, tokens.quote(caddyGroupsPattern(route.RequiredCapability, nascommon.AdminGroup)), missingCapability)
+				missingCapability, tokens.quote(caddyGroupsPattern(requiredCapability, nascommon.AdminGroup)), missingCapability)
 		case routerule.SetRemoteHeaders:
 			out.WriteString(`      request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
@@ -315,6 +344,11 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
 `)
+		case routerule.DenyWithoutBasicAuth:
+			missingBasic := placement.matcher("missing_basic")
+			fmt.Fprintf(out, "      @%s not header_regexp Authorization %s\n      respond @%s 403\n",
+				missingBasic, tokens.quote("^Basic[[:space:]]+[A-Za-z0-9+/]+=*$"), missingBasic)
+			policy.stripIdentity(out)
 		case routerule.StripSession:
 			out.WriteString("      import " + sessionSnippet + "\n")
 		case routerule.RemoveHeader:
@@ -336,7 +370,7 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 			for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {
 				fmt.Fprintf(out, "        header_down %s %s\n", name, tokens.quote(proxy.ResponseHeaders[name]))
 			}
-			if route.AuthMode == "identity" {
+			if route.AuthMode == "identity" || placement.basic {
 				fmt.Fprintf(out, "        stream_timeout %s\n", identityStreamLimit)
 			}
 			if route.Target.Type == "https" {
@@ -364,6 +398,17 @@ func (policy Policy) writeHostnameSite(out *strings.Builder, placements []routeP
 		addresses = []string{site}
 	}
 	fmt.Fprintf(out, "\n%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n  import %s\n", strings.Join(addresses, ", "), siteSnippet)
+	if slices.ContainsFunc(placements, func(p routePlacement) bool { return p.basic }) {
+		fmt.Fprintf(out, `  @authentikOutpost path /outpost.goauthentik.io/*
+  handle @authentikOutpost {
+    reverse_proxy 127.0.0.1:%d {
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
+  }
+`, appmodel.ProxyBasicDoor)
+	}
 	for i, placement := range placements {
 		if err := policy.writeRoute(out, placement, "hostpath_"+strconv.Itoa(start+i)); err != nil {
 			return err
@@ -398,9 +443,14 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 				locations = append(locations, routePlacement{route: route, path: path, doors: doors})
 			}
 		case "hostname":
-			// The sign-in outpost answers only on the appliance site.
+			// The embedded sign-in outpost answers only on the appliance site.
 			if route.AuthMode == "identity" {
 				return nil, errors.New("a hostname route cannot use identity authentication")
+			}
+			basic := state.Derived.SignIns[route.Service].Basic
+			isBasic := basic != nil && basic.Route == route.Route
+			if isBasic && (route.AuthMode != "upstream" || len(route.Exposure.Hostnames) != 1 || !strings.EqualFold(route.Exposure.Hostnames[0], basic.Host)) {
+				return nil, fmt.Errorf("proxy-basic route %q of %q does not match its compiled hostname", route.Route, route.Service)
 			}
 			for _, hostname := range route.Exposure.Hostnames {
 				if !inputrule.Hostname(hostname) {
@@ -409,7 +459,7 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 				if strings.EqualFold(lanHost, hostname) {
 					return nil, fmt.Errorf("route hostname %q collides with the appliance site", hostname)
 				}
-				locations = append(locations, routePlacement{route: route, hostname: hostname, path: route.Exposure.Path, doors: doors})
+				locations = append(locations, routePlacement{route: route, hostname: hostname, path: route.Exposure.Path, doors: doors, basic: isBasic})
 			}
 		default:
 			return nil, fmt.Errorf("unsupported route exposure type %q", route.Exposure.Type)
@@ -444,5 +494,55 @@ func (policy Policy) Render(state State, lanHost string) (string, error) {
 		}
 		i = j
 	}
+	if err := policy.writeScimSite(&out, state); err != nil {
+		return "", err
+	}
 	return out.String(), nil
+}
+
+// writeScimSite leads the requests that Authentik sends to the accounts of an
+// application to the target of a route of that application. It answers on the
+// loopback address only, and the loopback guard admits no one but Authentik, so
+// the interface of SCIM is not an address of the LAN. The application checks the
+// token itself.
+func (policy Policy) writeScimSite(out *strings.Builder, state State) error {
+	var services []string
+	for _, service := range slices.Sorted(maps.Keys(state.Derived.SignIns)) {
+		if state.Derived.SignIns[service].Scim != nil && state.Services[service].Enabled {
+			services = append(services, service)
+		}
+	}
+	if len(services) == 0 {
+		return nil
+	}
+	fmt.Fprintf(out, "\nhttp://127.0.0.1:%d {\n  bind 127.0.0.1\n  import %s\n  request_header -Remote-*\n  request_header -X-Authentik-*\n", appmodel.ScimDoor, siteSnippet)
+	var tokens quoteTokens
+	for _, service := range services {
+		scim := state.Derived.SignIns[service].Scim
+		index := slices.IndexFunc(state.Derived.Routes, func(route appmodel.Route) bool {
+			return route.Service == service && route.Route == scim.Route
+		})
+		if !routerule.ValidID(service) || index < 0 {
+			return fmt.Errorf("the SCIM route of %q is missing", service)
+		}
+		route := state.Derived.Routes[index]
+		upstream, err := caddyRouteUpstream(route)
+		if err != nil {
+			return err
+		}
+		if _, err := syspath.NewAbs(scim.Path); err != nil || scim.Path == "/" || strings.HasSuffix(scim.Path, "/") ||
+			!nativerule.SafeCaddyWord(scim.Path) || strings.ContainsAny(scim.Path, "{}*?%$") {
+			return fmt.Errorf("the SCIM path of %q is unsafe", service)
+		}
+		// Caddy matches the cleaned path, but the application gets the original
+		// one, so a dot segment could lead out of the SCIM path.
+		fmt.Fprintf(out, "  handle /%s/* {\n    route {\n      @dots vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//\n      respond @dots 404\n      uri strip_prefix /%s\n      rewrite * %s\n      reverse_proxy %s",
+			service, service, tokens.quote(scim.Path+"{uri}"), upstream)
+		if route.Target.Type == "https" {
+			out.WriteString(" {\n        transport http {\n          tls\n        }\n      }")
+		}
+		out.WriteString("\n    }\n  }\n")
+	}
+	out.WriteString("  handle {\n    respond 404\n  }\n}\n")
+	return tokens.err
 }

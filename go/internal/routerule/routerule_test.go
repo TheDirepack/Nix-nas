@@ -11,7 +11,7 @@ var registry = []string{"Remote-User", "Remote-Groups", "Remote-Name", "Remote-E
 	"X-Authentik-Username", "X-Authentik-Groups", "X-Authentik-Name", "X-Authentik-Email", "X-Authentik-Uid", "X-Authentik-Jwt"}
 
 func TestParseAuthIsTotalAndClosed(t *testing.T) {
-	for mode, want := range map[string]Auth{"identity": Identity, "public": Public, "upstream": Upstream} {
+	for mode, want := range map[string]Auth{"identity": Identity, "public": Public, "upstream": Upstream, "proxy-basic": ProxyBasic} {
 		if got, ok := ParseAuth(mode); !ok || got != want {
 			t.Errorf("ParseAuth(%q) = %v, %v", mode, got, ok)
 		}
@@ -24,7 +24,7 @@ func TestParseAuthIsTotalAndClosed(t *testing.T) {
 }
 
 func TestPlanOrdersEveryRoute(t *testing.T) {
-	for _, auth := range []Auth{Identity, Public, Upstream} {
+	for _, auth := range []Auth{Identity, Public, Upstream, ProxyBasic} {
 		for require := range 3 {
 			for remove := range 3 {
 				for static := range 3 {
@@ -45,19 +45,28 @@ func TestPlanOrdersEveryRoute(t *testing.T) {
 							len(position[RemoveHeader]) != remove || len(position[StaticHeader]) != static {
 							t.Fatalf("%+v: counts %v", shape, position)
 						}
+						gated := auth == Identity || auth == ProxyBasic
 						if session := position[StripSession]; len(session) != 1 || session[0] >= position[Proxy][0] ||
-							auth == Identity && session[0] <= position[ForwardAuth][0] {
+							gated && session[0] <= position[ForwardAuth][0] {
 							t.Fatalf("%+v: the session is dropped at %v in %v", shape, session, plan)
 						}
-						if auth != Identity {
-							for _, kind := range []Kind{ForwardAuth, DenyWithoutIdentity, DenyWithoutCapability, SetRemoteHeaders} {
+						if !gated {
+							for _, kind := range []Kind{ForwardAuth, DenyWithoutIdentity, DenyWithoutCapability, SetRemoteHeaders, DenyWithoutBasicAuth} {
 								if len(position[kind]) != 0 || !slices.Equal(position[StripIdentity], []int{0}) {
-									t.Fatalf("%+v: identity step %d outside an identity route: %v", shape, kind, plan)
+									t.Fatalf("%+v: identity step %d outside a gated route: %v", shape, kind, plan)
 								}
 							}
 							continue
 						}
-						order := []Kind{ForwardAuth, DenyWithoutIdentity, DenyWithoutCapability, SetRemoteHeaders}
+						lastGate := SetRemoteHeaders
+						absentGate := DenyWithoutBasicAuth
+						if auth == ProxyBasic {
+							lastGate, absentGate = DenyWithoutBasicAuth, SetRemoteHeaders
+						}
+						if len(position[absentGate]) != 0 {
+							t.Fatalf("%+v: unexpected step %d in %v", shape, absentGate, plan)
+						}
+						order := []Kind{ForwardAuth, DenyWithoutIdentity, DenyWithoutCapability, lastGate}
 						previous := position[StripIdentity][1]
 						if len(position[StripIdentity]) != 2 || position[StripIdentity][0] != 0 {
 							t.Fatalf("%+v: strips %v", shape, position[StripIdentity])
@@ -108,6 +117,9 @@ func TestAdmit(t *testing.T) {
 		{"on-demand upstream", "upstream", true, nil, nil, FaultOnDemandUpstream, -1},
 		{"on-demand public", "public", true, nil, nil, FaultNone, -1},
 		{"on-demand identity", "identity", true, nil, nil, FaultNone, -1},
+		{"on-demand proxy-basic", "proxy-basic", true, nil, nil, FaultNone, -1},
+		{"proxy-basic static authorization", "proxy-basic", false, []string{"X-Env", "authorization"}, nil, FaultStaticAuthorization, 1},
+		{"proxy-basic trusted headers", "proxy-basic", false, nil, []string{"Remote-User"}, FaultTrustedAuth, -1},
 	} {
 		if fault, at := admit(tc.mode, tc.onDemand, tc.static, tc.trusted); fault != tc.fault || at != tc.at {
 			t.Errorf("%s: fault %d at %d, want %d at %d", tc.name, fault, at, tc.fault, tc.at)

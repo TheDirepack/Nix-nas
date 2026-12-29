@@ -107,29 +107,37 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 }
 
 func TestTheProjectedWayToAuthentikIsAdmitted(t *testing.T) {
-	var effective appmodel.Network
-	if err := json.Unmarshal([]byte(`{"derived":{"signIns":{"demo":{"isolated":true,"host":"nas.test:8443"}}}}`), &effective); err != nil {
-		t.Fatal(err)
-	}
-	projection := New()
-	if err := errors.Join(projection.AddAppliance("nas-lan"), projection.AddApplications(effective, "nas-lan")); err != nil {
-		t.Fatal(err)
-	}
-	var objects []nativeObject
-	projected := false
-	for name, value := range projection.objects {
-		projected = projected || strings.Contains(name, signInPolicy)
-		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		object, err := parseFirewallObject(raw)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		objects = append(objects, object)
-	}
-	if err := admitFirewall(objects, "nas-lan", nil); err != nil || !projected {
-		t.Fatalf("projected %v: %v", projected, err)
+	for name, raw := range map[string]string{
+		"oidc":      `{"derived":{"signIns":{"demo":{"sso":"oidc","isolated":true,"host":"nas.test:8443"}}}}`,
+		"ldap":      `{"derived":{"signIns":{"demo":{"sso":"ldap","isolated":true}}}}`,
+		"oidc+ldap": `{"derived":{"signIns":{"a":{"sso":"oidc","isolated":true,"host":"nas.test:8443"},"b":{"sso":"ldap","isolated":true}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var effective appmodel.Network
+			if err := json.Unmarshal([]byte(raw), &effective); err != nil {
+				t.Fatal(err)
+			}
+			projection := New()
+			if err := errors.Join(projection.AddAppliance("nas-lan"), projection.AddApplications(effective, "nas-lan")); err != nil {
+				t.Fatal(err)
+			}
+			var objects []nativeObject
+			projected := false
+			for key, value := range projection.objects {
+				projected = projected || strings.Contains(key, signInPolicy)
+				data, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				object, err := parseFirewallObject(data)
+				if err != nil {
+					t.Fatalf("%s: %v", key, err)
+				}
+				objects = append(objects, object)
+			}
+			if err := admitFirewall(objects, "nas-lan", nil); err != nil || !projected {
+				t.Fatalf("projected %v: %v", projected, err)
+			}
+		})
 	}
 }

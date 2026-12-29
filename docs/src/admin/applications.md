@@ -114,11 +114,69 @@ There are two ways:
 
 `callbackPaths` are the addresses to which Authentik sends the user back, and `environment` names the variables in which the application expects the three values. Both are in the documentation of the application. The NAS creates the entry in Authentik and the client secret, and passes the values on. Only members of `application.<id>.access` and `nas_admin` can sign in.
 
-A Compose application also needs `target`, the name of the service that gets the variables. A virtual machine, a session and an application in a VLAN cannot use the block.
+A Compose application also needs `target`, the name of the service that gets the variables. A virtual machine and a session cannot use the block, and an application in a VLAN cannot use `sso: oidc`.
 
 A container needs no network setting for this, also with `outboundDefault: deny`. The name of the NAS then leads to Authentik only: the application cannot open other pages of the NAS under it. In a container, the certificate of the NAS is trusted through the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`. If the log of the application complains about the certificate, it reads none of them. Give it the file `/etc/nas-ca-bundle.crt` in the way that its documentation describes.
 
 The NAS creates the entry in Authentik before it starts the application. If Authentik does not answer, the application starts without it, and the entry follows later.
+
+### Let Authentik create the accounts
+
+An application that supports SCIM can get its accounts from Authentik before anyone signs in, and lose them again. Add `provisioning: scim` to the block `identity`, alone or together with `sso: oidc`:
+
+```yaml
+identity:
+  provisioning: scim
+  scimRoute: web
+  scimPath: /scim/v2
+  environment:
+    scimToken: SCIM_TOKEN
+```
+
+`scimRoute` is the ID of a route of the application, and `scimPath` the path below which the application serves SCIM at the target of that route. The route needs no other setting for this: it may be a route without a public address, and it may require the sign-in of the NAS. `scimToken` names the variable that receives the token. The application must accept SCIM requests only with `Authorization: Bearer <token>`. The NAS derives the token from the key `application-sign-in-key` for this application alone, passes it on only in a file under `/run`, and gives it to Authentik without a file.
+
+Authentik lists `/Users` and `/Groups` before each full synchronisation, although it sends no group. An application that answers `/Groups` with an error gets no accounts from the synchronisation; an empty list is enough.
+
+Authentik reaches the application through Caddy on `127.0.0.1:1017`. Only Authentik, `root` and Caddy can open that port, and the LAN cannot reach it. Caddy sends `/<id>/...` to `scimPath` at the target of the route, and answers everything else with 404.
+
+Authentik creates an account for each member of `application.<id>.access` and `nas_admin`. It sends the user name, the display name, the address and whether the account is active, and no group. Authentik compares the accounts every four hours, and when you start the sync in Authentik under **Applications > Providers**. Then it removes the account of a person who left both groups with `DELETE /Users/<id>`. When an administrator disables an account in Authentik, the change reaches the application at once as `active: false`. Make the application keep the account of a deleted user disabled, so that a person who comes back finds their data.
+
+The accounts follow the application entry `sso-<id>` in Authentik, and its bindings: the access group and `nas_admin`. Do not edit the entry. A virtual machine and a session cannot use the block.
+
+### Let an application sign users in with LDAP
+
+An application that supports LDAP authentication without OpenID Connect can bind through Authentik's LDAP outpost:
+
+```yaml
+identity:
+  sso: ldap
+  environment:
+    ldapUrl: LDAP_URL
+    ldapBaseDn: LDAP_BASE_DN
+```
+
+The NAS creates the LDAP provider `ldap.<id>` with base DN `dc=<id>,dc=nas`, binds it only to `application.<id>.access` and `nas_admin`, and starts the local Authentik LDAP outpost on port 1018 (`127.0.0.1:1018` for host services, `192.0.2.1:1018` over the internal sign-in network for isolated containers). LDAP never listens on the LAN. Users bind directly as `cn=<username>,ou=users,dc=<id>,dc=nas` with their Authentik password (or `<password>;<TOTP>` when MFA is set). Every bind is checked live against Authentik, so disabling an account or removing a user from the group stops the next bind immediately. When no enabled application uses `sso: ldap`, the outpost stops and is removed from Authentik.
+
+### Let the proxy send HTTP Basic credentials
+
+For an application that only understands HTTP Basic authentication, give it a route with a single hostname (`auth: {mode: upstream}`) and add `sso: proxy-basic`:
+
+```yaml
+identity:
+  sso: proxy-basic
+  basicRoute: web
+```
+
+The NAS creates the proxy provider `proxy.<id>` bound only to `application.<id>.access` and `nas_admin`, starts the local proxy outpost on `127.0.0.1:1019` (reachable only by Caddy and `root`), and configures Caddy to require an Authentik sign-in before forwarding `Authorization: Basic ...` to the application.
+
+Set each user's application credentials in Authentik under **Directory > Users > \<user\> > Attributes**:
+
+```yaml
+nas.basic.<id>.username: app-username
+nas.basic.<id>.password: app-password
+```
+
+If `nas.basic.<id>.password` is absent or empty, Caddy refuses the request with `403`. `nas.basic.<id>.username` defaults to the user's Authentik email address when omitted. Caddy strips any client-supplied `Authorization` header before authentication, removes Authentik headers and cookies before forwarding to the application, and stops the outpost when no enabled application uses `sso: proxy-basic`.
 
 ## Let an application create other applications
 

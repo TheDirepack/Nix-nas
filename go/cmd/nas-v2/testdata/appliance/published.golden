@@ -349,6 +349,14 @@ https://console.nas.test:443, https://console.nas.test:1002 {
     ?X-Content-Type-Options "nosniff"
   }
   import nas_site_policy
+  @authentikOutpost path /outpost.goauthentik.io/*
+  handle @authentikOutpost {
+    reverse_proxy 127.0.0.1:1019 {
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
+  }
   @v2_console_main_hostpath_0 {
     path "/*"
     vars {http.request.local.port} 443 1002
@@ -384,8 +392,73 @@ https://console.nas.test:443, https://console.nas.test:1002 {
       request_header -X-Authentik-Meta-Version
       request_header -Remote_*
       request_header -X_Authentik_*
+      request_header -Authorization
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
+      request_header -Authorization
+      forward_auth 127.0.0.1:1019 {
+        uri "/outpost.goauthentik.io/auth/caddy"
+        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {http.request.hostport}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid Authorization
+      }
+      @v2_console_main_missing_identity not header X-Authentik-Username *
+      respond @v2_console_main_missing_identity 403
+      @v2_console_main_missing_capability {
+        not header_regexp X-Authentik-Groups "(^|[|])(application[.]console[.]access|nas_admin)([|]|$)"
+      }
+      respond @v2_console_main_missing_capability "Your account does not have access to this application. Ask a NAS administrator for access." 403
+      @v2_console_main_missing_basic not header_regexp Authorization "^Basic[[:space:]]+[A-Za-z0-9+/]+=*$"
+      respond @v2_console_main_missing_basic 403
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       import nas_strip_session
       reverse_proxy 127.0.0.1:9090 {
+        stream_timeout 8h
       }
     }
   }
@@ -437,6 +510,25 @@ https://share.nas.test:443 {
       reverse_proxy 127.174.117.245:1000 {
       }
     }
+  }
+}
+
+http://127.0.0.1:1017 {
+  bind 127.0.0.1
+  import nas_site_policy
+  request_header -Remote-*
+  request_header -X-Authentik-*
+  handle /photos/* {
+    route {
+      @dots vars_regexp {http.request.uri.path} (^|/)[.][.]?(/|$)|//
+      respond @dots 404
+      uri strip_prefix /photos
+      rewrite * "/scim/v2{uri}"
+      reverse_proxy 127.174.117.245:1000
+    }
+  }
+  handle {
+    respond 404
   }
 }
 -- @ROOT@/runtime/portal.json 0644 --
@@ -789,6 +881,7 @@ After=nas-v2-media-cache.service
 Requires=nas-v2-media-migrate.service
 After=nas-v2-media-migrate.service
 AssertFileNotEmpty=/run/nas-secrets/api-key
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/media.353509e37aba.env
 
 [Container]
 Image="example.invalid/media:1"
@@ -801,9 +894,11 @@ StopTimeout=90
 Network=nas-v2-net-media.network:alias=server
 Network=nas-v2-ifc-media.network:host_interface_name=nv2p48cea96af95,alias=api.media.internal
 Network=nas-v2-ifc-database.network:host_interface_name=nv2p1eac8f49e55
+Network=nas-v2--sign-in.network
 PublishPort=9200:9200/tcp
 Volume=/srv/photos:/media:ro,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/media.353509e37aba.env"
 PodmanArgs=--cpus=0.5
 Memory=3000000b
 DropCapability=all
@@ -1003,7 +1098,7 @@ After=caddy.service nas-caddy-ca-export.service
 AssertFileNotEmpty=/run/nas-caddy-ca/ca-bundle.crt
 AssertFileNotEmpty=/run/nas-secrets/api-key
 AssertFileNotEmpty=/run/nas-secrets/photos.env
-AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.bb6069345f74.env
+AssertFileNotEmpty=/run/nas-secret-runtime/live/sign-in/photos.4fde2403b5fa.env
 
 [Container]
 Image="example.invalid/photos:1"
@@ -1023,7 +1118,7 @@ Volume=/srv/the catalogue 100%%:/catalogue:ro,idmap
 Volume=/srv/thumbs:/thumbs:rw,idmap
 Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro,idmap
 EnvironmentFile="/run/nas-secrets/photos.env"
-EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.bb6069345f74.env"
+EnvironmentFile="/run/nas-secret-runtime/live/sign-in/photos.4fde2403b5fa.env"
 PodmanArgs=--cpus=1.5
 PodmanArgs=--memory-reservation=1000000b
 Memory=2000000b
@@ -1813,7 +1908,12 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z98c4c4e68b62",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "1018",
+          "tcp"
+        ]
+      ],
       "forwardPorts": [
         [
           "8443",
@@ -3019,6 +3119,100 @@ entries:
       scope_name: email
       expression: |
         return {"email": request.user.email, "email_verified": True}
+  - model: authentik_providers_scim.scimmapping
+    state: present
+    identifiers:
+      name: NAS SCIM without groups
+    attrs:
+      expression: |
+        raise SkipObject
+  - model: authentik_providers_proxy.proxyprovider
+    state: present
+    identifiers:
+      name: "proxy.console"
+    attrs:
+      mode: forward_single
+      external_host: "https://console.nas.test"
+      authentication_flow: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      basic_auth_enabled: true
+      basic_auth_user_attribute: "nas.basic.console.username"
+      basic_auth_password_attribute: "nas.basic.console.password"
+      intercept_header_auth: false
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: "sso-console"
+    attrs:
+      name: "Console"
+      meta_launch_url: "https://console.nas.test/"
+      provider: !Find [authentik_providers_proxy.proxyprovider, [name, "proxy.console"]]
+      backchannel_providers: []
+      policy_engine_mode: any
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-console"]]
+      order: 0
+    attrs:
+      group: !Find [authentik_core.group, [name, "application.console.access"]]
+      enabled: true
+      negate: false
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-console"]]
+      order: 1
+    attrs:
+      group: !Find [authentik_core.group, [name, "nas_admin"]]
+      enabled: true
+      negate: false
+  - model: authentik_providers_ldap.ldapprovider
+    state: present
+    identifiers:
+      name: "ldap.media"
+    attrs:
+      base_dn: "dc=media,dc=nas"
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      bind_mode: direct
+      search_mode: direct
+      mfa_support: true
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: "sso-media"
+    attrs:
+      name: "media sign-in"
+      meta_launch_url: "blank://blank"
+      provider: !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.media"]]
+      backchannel_providers: []
+      policy_engine_mode: any
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-media"]]
+      order: 0
+    attrs:
+      group: !Find [authentik_core.group, [name, "application.media.access"]]
+      enabled: true
+      negate: false
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !Find [authentik_core.application, [slug, "sso-media"]]
+      order: 1
+    attrs:
+      group: !Find [authentik_core.group, [name, "nas_admin"]]
+      enabled: true
+      negate: false
   - model: authentik_providers_oauth2.scopemapping
     state: present
     identifiers:
@@ -3059,6 +3253,21 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-offline_access]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, NAS verified email]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "sso-photos"]]
+  - model: authentik_providers_scim.scimprovider
+    state: present
+    identifiers:
+      name: "scim.photos"
+    attrs:
+      url: "http://127.0.0.1:1017/photos"
+      token: !Env NAS_SCIM_PHOTOS
+      auth_mode: token
+      verify_certificates: true
+      exclude_users_service_account: true
+      compatibility_mode: default
+      property_mappings:
+        - !Find [authentik_providers_scim.scimmapping, [managed, goauthentik.io/providers/scim/user]]
+      property_mappings_group:
+        - !Find [authentik_providers_scim.scimmapping, [name, NAS SCIM without groups]]
   - model: authentik_core.application
     state: present
     identifiers:
@@ -3067,6 +3276,8 @@ entries:
       name: "photos sign-in"
       meta_launch_url: "blank://blank"
       provider: !Find [authentik_providers_oauth2.oauth2provider, [client_id, "sso-photos"]]
+      backchannel_providers:
+        - !Find [authentik_providers_scim.scimprovider, [name, "scim.photos"]]
       policy_engine_mode: any
   - model: authentik_policies.policybinding
     state: present
@@ -3138,3 +3349,45 @@ entries:
       group: !Find [authentik_core.group, [name, "nas_admin"]]
       enabled: true
       negate: false
+  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      name: "nas-ldap"
+    attrs:
+      type: ldap
+      service_connection: null
+      config:
+        authentik_host: ""
+        log_level: info
+      providers:
+        - !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.media"]]
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: "nas-outpost-ldap"
+    attrs:
+      user: !Find [authentik_core.user, [name, "Outpost nas-ldap Service-Account"]]
+      intent: api
+      expiring: false
+      key: !Env NAS_OUTPOST_LDAP
+  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      name: "nas-proxy-basic"
+    attrs:
+      type: proxy
+      service_connection: null
+      config:
+        authentik_host: ""
+        log_level: info
+      providers:
+        - !Find [authentik_providers_proxy.proxyprovider, [name, "proxy.console"]]
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: "nas-outpost-proxy-basic"
+    attrs:
+      user: !Find [authentik_core.user, [name, "Outpost nas-proxy-basic Service-Account"]]
+      intent: api
+      expiring: false
+      key: !Env NAS_OUTPOST_PROXY_BASIC

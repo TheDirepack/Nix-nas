@@ -33,30 +33,42 @@ const signInKey = ":sign-in"
 
 var signInPolicy, signInZone = objectName("h", signInKey), objectName("z", signInKey)
 
-// addSignIn leads the public port of the NAS to the door of the sign-in for the
-// containers on the sign-in network, and closes everything else to them. The
-// network has no route to another one, so no other connection can take this way.
+// addSignIn opens the sign-in network to the doors that isolated containers
+// need (Caddy's OIDC door and/or the Authentik LDAP outpost port) and closes
+// everything else to them. The network has no route to another one, so no other
+// connection can take this way.
 func (projection *Projection) addSignIn(effective appmodel.Network) error {
 	const owner = "_sign-in"
-	port := ""
+	oidcPort := ""
+	needLDAP := false
 	for id, signIn := range effective.Derived.SignIns {
 		if !signIn.Isolated || !appmodel.Enabled(effective.Services[id].Enabled) {
 			continue
 		}
-		_, public, err := signIn.Address()
-		if err != nil {
-			return fmt.Errorf("the sign-in of %q: %w", id, err)
+		switch signIn.SSO {
+		case "oidc":
+			_, public, err := signIn.Address()
+			if err != nil {
+				return fmt.Errorf("the sign-in of %q: %w", id, err)
+			}
+			oidcPort = public
+		case "ldap":
+			needLDAP = true
 		}
-		port = public
 	}
-	if port == "" {
+	if oidcPort == "" && !needLDAP {
 		return nil
 	}
 	if err := projection.addZone(owner, signInZone, appmodel.SignInBridge); err != nil {
 		return err
 	}
 	host := projectedPolicy(signInPolicy, "DROP", -50, signInZone, firewallrule.HostZone)
-	host.ForwardPorts = [][3]string{{port, "tcp", strconv.Itoa(firewallrule.SignInDoor())}}
+	if needLDAP {
+		host.Ports = [][2]string{{strconv.Itoa(firewallrule.LDAPDoor()), "tcp"}}
+	}
+	if oidcPort != "" {
+		host.ForwardPorts = [][3]string{{oidcPort, "tcp", strconv.Itoa(firewallrule.SignInDoor())}}
+	}
 	if err := projection.addPolicy(owner, host); err != nil {
 		return err
 	}

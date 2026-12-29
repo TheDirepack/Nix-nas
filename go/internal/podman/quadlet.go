@@ -192,12 +192,18 @@ func quadletCredentialLines(state QuadletInput, service appmodel.Service) ([]str
 	return lines, nil
 }
 
-// signInLines connect a container to Authentik under the public name of the NAS,
-// with the certificate authority that signs it.
+// signInLines connect a container to Authentik over the sign-in network, with
+// the certificate authority and host mapping when it uses OIDC.
 func signInLines(network appmodel.Network, id, container string) ([]string, error) {
 	signIn, needed := network.ContainerSignIn(id, container)
 	if !needed {
 		return nil, nil
+	}
+	if signIn.SSO == "ldap" {
+		if !signIn.Isolated {
+			return nil, nil
+		}
+		return []string{"Network=" + appmodel.SignInUnit}, nil
 	}
 	lines := []string{"Volume=" + appmodel.CABundle + ":" + appmodel.ContainerCABundle + ":ro"}
 	if !signIn.Isolated {
@@ -215,7 +221,7 @@ func signInLines(network appmodel.Network, id, container string) ([]string, erro
 // starting without its credentials or the certificate authority of the NAS.
 func startRequirements(state QuadletInput, network appmodel.Network, id, container string, service appmodel.Service) ([]string, error) {
 	var lines []string
-	if _, needed := network.ContainerSignIn(id, container); needed {
+	if signIn, needed := network.ContainerSignIn(id, container); needed && signIn.SSO != "ldap" {
 		lines = append(lines, "Wants="+appmodel.CABundleUnit, "After=caddy.service "+appmodel.CABundleUnit, "AssertFileNotEmpty="+appmodel.CABundle)
 	}
 	if network.Services[id].Grants.Any() {

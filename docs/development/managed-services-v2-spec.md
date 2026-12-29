@@ -684,8 +684,8 @@ The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
 network, where remapping becomes a firewalld forward to a host port. The ports
-1000 to 1016 are reserved for publications (section 13), for the networks
-beside the LAN (section 12.1) and for the sign-in of containers (section 13.1). In an
+1000 to 1019 are reserved for publications (section 13), for the networks
+beside the LAN (section 12.1) and for the sign-in of containers and outposts (section 13.1). In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
 The configuration of the appliance names the ports of its other services. An
@@ -805,6 +805,55 @@ Every container that signs users in gets `/run/nas-caddy-ca/ca-bundle.crt` as
 The compiler gets the public name from the platform inventory (`publicHost`).
 
 The first visible route with another mode than `identity` supplies the title, the icon and the address of the entry in Authentik.
+
+### 13.2 Accounts through SCIM
+
+```yaml
+identity:
+  provisioning: scim
+  scimRoute: web
+  scimPath: /scim/v2
+  environment:
+    scimToken: SCIM_TOKEN
+```
+
+`provisioning: scim` stands alone or beside `sso: oidc`. Each mode takes its own fields (`sign-in-field`): a field of a mode that the block does not use is refused. `scimRoute` must name a route of the service (`sign-in-scim-route`), and `scimPath` is a path without escapes, empty segments and slash at its end (`route-path`). V2 derives:
+
+- the SCIM provider `scim.<service>` as a backchannel provider of the application `sso-<service>`. Authentik provisions the users who pass the bindings of that application, which are `application.<service>.access` and `nas_admin`. The mapping `NAS SCIM without groups` skips every group, so the application learns no group of the NAS;
+- the token, HMAC-SHA-256 of `application-sign-in-key` over `scim-token`, a zero byte and the name of the provider, which differs from the client secret of the same provider. The importer of Authentik gets it as `NAS_SCIM_<SERVICE>`, the application as the variable that `environment.scimToken` names;
+- the address `http://127.0.0.1:1017/<service>`. Caddy answers there on the loopback address only, strips the identity headers and sends `/<service>/<rest>` to `<scimPath>/<rest>` at the target of the route, whatever the authentication of that route is. The nftables table `nas-loopback-guard` admits only `root`, Caddy and the user of Authentik to port 1017 (`appmodel.ScimDoor`).
+
+A SCIM provider that the document no longer asks for is removed with the next import. Authentik removes the accounts of people who left the bindings at its next full comparison (every four hours), and deactivates those of disabled accounts at once.
+
+### 13.3 Sign-in through LDAP
+
+```yaml
+identity:
+  sso: ldap
+  environment:
+    ldapUrl: LDAP_URL
+    ldapBaseDn: LDAP_BASE_DN
+```
+
+`sso: ldap` stands alone or beside `provisioning: scim`. It requires the network of the NAS or an isolated container network without a VLAN (`sign-in-network`). V2 derives:
+
+- the LDAP provider `ldap.<service>` with unique base DN `dc=<service>,dc=nas` (`routerule.LDAPBaseDN`), `bind_mode: direct`, `search_mode: direct`, and `mfa_support: true`, attached to `sso-<service>` (bound only to `application.<service>.access` and `nas_admin`);
+- the shared Authentik LDAP outpost `nas-ldap` (`authentik_outposts.outpost`, `type: ldap`) and its API token `nas-outpost-ldap`, derived by HMAC-SHA-256 of `application-sign-in-key` over `outpost-token`, a zero byte and `nas-ldap`, written to `/run/nas-secret-runtime/live/sign-in/outpost-ldap.env`;
+- the outpost URL `ldap://127.0.0.1:1018` for host services and `ldap://192.0.2.1:1018` for isolated containers (`appmodel.LDAPDoor`, `firewallrule.LDAPDoor`, GOBRA-FW-09). `nas-authentik-ldap-outpost.service` binds only `127.0.0.1:1018`, and `nas-authentik-ldap-signin.socket` forwards `192.0.2.1:1018` to it over the internal sign-in bridge. LDAP never listens on the LAN. When no enabled application uses `sso: ldap`, the outpost unit stops and the blueprint retires the token and outpost.
+
+### 13.4 Sign-in through HTTP Basic (`proxy-basic`)
+
+```yaml
+identity:
+  sso: proxy-basic
+  basicRoute: web
+```
+
+`sso: proxy-basic` stands alone or beside `provisioning: scim`. `basicRoute` must name a route of the service with `exposure.type: hostname`, exactly one hostname, `auth.mode: upstream`, and no static `Authorization` header (`sign-in-basic-route`). Because `proxy-basic` delivers no environment file of its own, it requires no Compose `target` and works for virtual machines as well unless combined with `provisioning: scim`. V2 derives:
+
+- the proxy provider `proxy.<service>` (`mode: forward_single`, `external_host: https://<host>`, `basic_auth_enabled: true`, `intercept_header_auth: false`, `basic_auth_user_attribute: nas.basic.<service>.username`, `basic_auth_password_attribute: nas.basic.<service>.password`, and all five Authentik OAuth2/proxy scope mappings), attached to `sso-<service>` (bound only to `application.<service>.access` and `nas_admin`);
+- the shared Authentik proxy outpost `nas-proxy-basic` (`authentik_outposts.outpost`, `type: proxy`) and its API token `nas-outpost-proxy-basic`, derived by HMAC-SHA-256 of `application-sign-in-key` over `outpost-token`, a zero byte and `nas-proxy-basic`, written to `/run/nas-secret-runtime/live/sign-in/outpost-proxy-basic.env`. `nas-authentik-proxy-basic-outpost.service` binds only `127.0.0.1:1019` (`appmodel.ProxyBasicDoor`), and `nas-loopback-guard` admits only `root` and `caddy`;
+- Caddy `/outpost.goauthentik.io/*` handling on the hostname site and `forward_auth` to `127.0.0.1:1019` with `Authorization` copied only after stripping client `Authorization` and identity headers, enforcing `X-Authentik-Username`, `X-Authentik-Groups` (`application.<service>.access` or `nas_admin`), and `Authorization` matching `^Basic[[:space:]]+[A-Za-z0-9+/]+=*$` (`routerule.DenyWithoutBasicAuth`), stripping `X-Authentik-*` / `Remote-*` and `authentik_*` cookies, and bounding streams to `8h`. When no enabled application uses `sso: proxy-basic`, the outpost unit stops and the blueprint retires the token and outpost.
 
 ## 14. Editor
 
