@@ -22,7 +22,7 @@ let
   buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
-    vendorHash = "sha256-LVmYBfdQnjM+ifMVS3PPwgtVEShH2FTJe+k5BoI8j38=";
+    vendorHash = "sha256-tDuEBUAyiW/zkrQn+iJqMsqssN783NV9DNKsW5NdueQ=";
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
     # The compile-fail probes resolve the module via the local Go module cache.
