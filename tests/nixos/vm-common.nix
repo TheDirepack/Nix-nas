@@ -266,7 +266,7 @@ in
     };
     mcp.enable = true;
     # tests/vm/presets.sh installs from this commit.
-    presets.catalogue = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/91a17c57273a452bbad3f22ef5e0cbacfc5778da";
+    presets.catalogue = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/a08e0149f294059f81b11d2d11cda40631a230ab";
     networking.overlays.netbird.management = [ "ssh" "console" ];
     # The encrypted guest test makes this dataset as another system would.
     existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };
