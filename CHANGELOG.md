@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
+- In a browser, the addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
 - Cockpit keeps its connection while an application is installed, changed or removed, so it shows the result.
 - An unlock no longer reports that `caddy.service` failed. CopyParty and ntfy start again after a crash.
 - `nas-doctor` rates a pool that is 90% full as critical and warns from 80%.

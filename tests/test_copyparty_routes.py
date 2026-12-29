@@ -105,6 +105,25 @@ class CopypartyRouteTests(CaddyTestCase):
                     if reached:
                         self.assertEqual(reached[1]["Remote-User"], "test-user")
 
+    def test_only_a_browser_gets_the_missing_slash(self) -> None:
+        page = ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        response, asked, reached = self.request("/shares/dav", page, groups="application.copyparty.webdav")
+        self.assertEqual((response.status, response.getheader("Location")), (308, "/shares/dav/"))
+        self.assertFalse(asked or reached)
+        for path, headers, method in (
+            ("/shares/dav", (), "GET"),
+            ("/shares/dav", (("Accept", "*/*"),), "GET"),
+            ("/shares/dav", (page,), "PROPFIND"),
+            ("/shares/dav?ls", (page,), "GET"),
+            ("/shares/dav/", (page,), "GET"),
+        ):
+            with self.subTest(path=path, headers=headers, method=method):
+                response, _asked, reached = self.request(
+                    path, *headers, method=method, groups="application.copyparty.webdav"
+                )
+                self.assertNotEqual(response.status, 308)
+                self.assertTrue(reached or method == "PROPFIND")
+
     def test_no_spelling_reaches_a_volume_without_its_check(self) -> None:
         inside = [
             *spellings("shares", "admin", "x"),
