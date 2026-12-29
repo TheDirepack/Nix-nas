@@ -18,10 +18,11 @@
 | `/var/lib/syncthing` | Syncthing identity and configuration | Backup |
 | `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Backup |
 | `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each backup of the NAS |
-| `/etc/hangar`, except `repos` | Jobs, schedules and settings of Hangar; its page writes them | Backup |
-| `/etc/hangar/repos`, `/root/.config/rclone` | Repositories, passwords and cloud sign-ins; shown while the NAS is unlocked, on no disk | In `NAS-backup.kdbx` |
+| `/etc/hangar`, except `repos` and `buddy` | Jobs, schedules and settings of Hangar; its page writes them | Backup |
+| `/etc/hangar/repos`, `/etc/hangar/buddy`, `/root/.config/rclone` | Repositories, passwords, buddies and cloud sign-ins; shown while the NAS is unlocked, on no disk | In `NAS-backup.kdbx` |
 | `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx` | KeePass database with these secrets | Backup, and your notes outside the NAS |
 | `/var/lib/hangar/state` | Results of the last backups | Not needed |
+| `/var/lib/hangar/buddy` | What the NAS knows about the copies of its buddies: size, last copy, warnings | Not needed |
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
 | `<storageRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |

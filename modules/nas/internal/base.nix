@@ -33,6 +33,8 @@ let
   # The Authentik LDAP outpost answers host services on 127.0.0.1 and isolated
   # containers on 192.0.2.1 (appmodel.LDAPDoor / firewallrule.LDAPDoor).
   ldapDoor = 1018;
+  # hangar-buddy listens here for the backups of others, on the VPNs only.
+  buddyDoor = 28420;
   # The Authentik proxy outpost for sso: proxy-basic answers Caddy on 127.0.0.1
   # (appmodel.ProxyBasicDoor).
   proxyBasicDoor = 1019;
@@ -209,6 +211,7 @@ let
   # Caddy also listens there for HTTP/3.
   ++ lib.optional cfg.observability.ntfy.enable
     { service = "ntfy"; protocol = "udp"; port = cfg.observability.ntfy.publicPort; }
+  ++ lib.optional cfg.backup.enable { service = "Buddy Backup"; protocol = "tcp"; port = buddyDoor; }
   ++ map (port: { service = "SSH"; protocol = "tcp"; inherit port; }) config.services.openssh.ports;
 
   # nas-lan-management keeps the file "closed" here while the administration is
@@ -223,7 +226,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses signInDoor vaultwardenOIDCPort scimDoor ldapDoor proxyBasicDoor authentikUid optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor vaultwardenOIDCPort scimDoor ldapDoor proxyBasicDoor buddyDoor authentikUid optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

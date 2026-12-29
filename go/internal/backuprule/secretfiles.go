@@ -1,17 +1,20 @@
 package backuprule
 
-// The secret files of the backup system are shown in two directories and kept
+// The secret files of the backup system are shown in three directories and kept
 // in a KeePass database. This file decides which names exist there and what may
 // happen to them; nas-backup-secrets performs it.
 
-// SecretDir is one of the two directories.
+// SecretDir is one of the directories.
 type SecretDir int
 
 const (
-	// Repositories holds <id>.json and <id>.key of each repository.
+	// Repositories holds <id>.json and <id>.key of each repository, and <id>.pem
+	// for one with a certificate of its own.
 	Repositories SecretDir = iota
 	// Remotes holds rclone.conf.
 	Remotes
+	// Buddies holds _host.json and <id>.json of each partner of Buddy Backup.
+	Buddies
 )
 
 // SecretName is the class of a file name.
@@ -29,26 +32,40 @@ const (
 const (
 	// MaxSecretFile bounds one file in bytes.
 	MaxSecretFile = 256 * 1024
-	// MaxPermanent and MaxTemporary bound the number of files of both directories.
+	// MaxPermanent and MaxTemporary bound the number of files of all directories.
 	MaxPermanent = 128
 	MaxTemporary = 32
 )
 
-const rcloneConfig = "rclone.conf"
+const (
+	rcloneConfig = "rclone.conf"
+	buddyHost    = "_host.json"
+)
 
 /*@
 ghost
 decreases
 pure func idByteSpec(c byte) bool { return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' }
 
-// repositoryFileSpec is <id>.json or <id>.key with an id of 1 to 63 lowercase
-// letters, digits and dashes that starts with a letter or digit.
+// idSpec is an id of 1 to 63 lowercase letters, digits and dashes that starts
+// with a letter or digit, and something behind it.
+ghost
+decreases
+pure func idSpec(s string, id int) bool {
+	return 1 <= id && id <= 63 && id < len(s) && s[0] != '-' &&
+		(forall i int :: { s[i] } 0 <= i && i < id ==> idByteSpec(s[i]))
+}
+
 ghost
 decreases
 pure func repositoryFileSpec(s string, id int) bool {
-	return 1 <= id && id <= 63 && id < len(s) && s[0] != '-' &&
-		(forall i int :: { s[i] } 0 <= i && i < id ==> idByteSpec(s[i])) &&
-		(s[id:] == ".json" || s[id:] == ".key")
+	return idSpec(s, id) && (s[id:] == ".json" || s[id:] == ".key" || s[id:] == ".pem")
+}
+
+ghost
+decreases
+pure func buddyFileSpec(s string, id int) bool {
+	return idSpec(s, id) && s[id:] == ".json"
 }
 @*/
 
@@ -59,10 +76,12 @@ func idByte(c byte) (res bool) {
 	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-'
 }
 
-// @ ensures res ==> repositoryFileSpec(s, id)
+// leadingID finds the id at the start of a file name.
+//
+// @ ensures res ==> idSpec(s, id)
 // @ ensures 0 <= id && id <= len(s)
 // @ decreases
-func repositoryFile(s string) (res bool, id int) {
+func leadingID(s string) (res bool, id int) {
 	// @ invariant 0 <= id && id <= len(s) && id <= 64
 	// @ invariant forall i int :: { s[i] } 0 <= i && i < id ==> idByteSpec(s[i])
 	// @ decreases len(s) - id
@@ -72,7 +91,7 @@ func repositoryFile(s string) (res bool, id int) {
 	if id < 1 || id > 63 || id == len(s) || s[0] == '-' {
 		return false, id
 	}
-	return s[id:] == ".json" || s[id:] == ".key", id
+	return true, id
 }
 
 // suffixByte is a byte that mkstemp and os.CreateTemp put in a name.
@@ -104,23 +123,49 @@ func suffix(s string, from int) (res bool) {
 // PermanentName reports whether the directory keeps a file of this name.
 //
 // @ ensures res && d == Remotes ==> s == rcloneConfig
-// @ ensures res && d != Remotes ==> d == Repositories && exists id int :: { repositoryFileSpec(s, id) } repositoryFileSpec(s, id)
+// @ ensures res && d == Repositories ==> exists id int :: { repositoryFileSpec(s, id) } repositoryFileSpec(s, id)
+// @ ensures res && d == Buddies ==> s == buddyHost || exists id int :: { buddyFileSpec(s, id) } buddyFileSpec(s, id)
+// @ ensures res ==> d == Remotes || d == Repositories || d == Buddies
 // @ decreases
 func PermanentName(d SecretDir, s string) (res bool) {
 	if d == Remotes {
 		return s == rcloneConfig
 	}
-	ok, _ := repositoryFile(s)
-	return d == Repositories && ok
+	if d == Buddies && s == buddyHost {
+		return true
+	}
+	ok, id := leadingID(s)
+	if !ok {
+		return false
+	}
+	extension := s[id:]
+	switch d {
+	case Repositories:
+		if extension == ".json" || extension == ".key" || extension == ".pem" {
+			// @ assert repositoryFileSpec(s, id)
+			return true
+		}
+	case Buddies:
+		if extension == ".json" {
+			// @ assert buddyFileSpec(s, id)
+			return true
+		}
+	case Remotes:
+	}
+	return false
 }
 
-// temporaryName admits the names that Cockpit (.<name>-XXXXXXXX) and rclone
-// (rclone.conf<digits>, rclone.conf.old<digits>) give to the versions of a file.
+// temporaryName admits the names that Cockpit (.<name>-XXXXXXXX), hangar-buddy
+// (.tmp-XXXXXXXX) and rclone (rclone.conf<digits>, rclone.conf.old<digits>) give
+// to the versions of a file.
 //
 // @ decreases
 func temporaryName(d SecretDir, s string) (res bool) {
 	if len(s) > 96 {
 		return false
+	}
+	if d != Remotes && len(s) > 5 && s[:5] == ".tmp-" {
+		return suffix(s, 5)
 	}
 	if len(s) > 10 && s[0] == '.' && s[len(s)-9] == '-' && suffix(s, len(s)-8) {
 		return PermanentName(d, s[1:len(s)-9])
@@ -136,7 +181,10 @@ func temporaryName(d SecretDir, s string) (res bool) {
 
 // ClassifySecret names the class of a file name.
 //
-// @ ensures res == Permanent ==> d == Remotes && s == rcloneConfig || d == Repositories && exists id int :: { repositoryFileSpec(s, id) } repositoryFileSpec(s, id)
+// @ ensures res == Permanent && d == Remotes ==> s == rcloneConfig
+// @ ensures res == Permanent && d == Repositories ==> exists id int :: { repositoryFileSpec(s, id) } repositoryFileSpec(s, id)
+// @ ensures res == Permanent && d == Buddies ==> s == buddyHost || exists id int :: { buddyFileSpec(s, id) } buddyFileSpec(s, id)
+// @ ensures res == Permanent ==> d == Remotes || d == Repositories || d == Buddies
 // @ ensures res == Foreign || res == Permanent || res == Temporary
 // @ decreases
 func ClassifySecret(d SecretDir, s string) (res SecretName) {

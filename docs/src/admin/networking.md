@@ -128,6 +128,7 @@ services:
   for the administration.
 - An application that names a network that the NAS does not have is refused with
   `network-unknown`.
+- [Buddy Backup](backups.md#buddy-backup) listens on TCP port 28420 of these networks, never on the LAN, and only while it has a buddy.
 - `nas.networking.overlays` needs the firewall of the NAS.
 
 A port that you publish with `podman run -p` is open on the LAN, and on no other

@@ -46,7 +46,7 @@ The backup contains all of these, but you need them to open it. The health overv
 
 ### Where the passwords are
 
-Hangar and rclone see their secret files in `/etc/hangar/repos` and `/root/.config/rclone`. These files are on no disk. A small service keeps them in a KeePass database of its own, `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx`, and shows them only to `root` and only while the NAS is unlocked. While it is locked, both directories are empty and cannot be written.
+Hangar and rclone see their secret files in `/etc/hangar/repos`, `/etc/hangar/buddy` and `/root/.config/rclone`. These files are on no disk. A small service keeps them in a KeePass database of its own, `/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx`, and shows them only to `root` and only while the NAS is unlocked. While it is locked, these directories are empty and cannot be written.
 
 The key of that database is the entry `backup-secrets-key` in the KeePassXC database of the NAS. To look into it on another computer, copy the file, and give KeePassXC the value of this entry as the password. The history of an entry keeps up to ten old versions, so a password that you replaced stays readable there.
 
@@ -135,6 +135,28 @@ An alert is sent when a backup, a restore verification or a replication fails, w
 All these timers and checks run only while the NAS is unlocked. A NAS that stays locked makes no backups and sends no alert about it; the missed run starts after the unlock.
 
 *Not recorded* on a restore verification or a replication means that a run started and has no result: it still runs, or its result could not be written. Look at the status and the journal of its unit, then run it again.
+
+## Buddy Backup
+
+Two people who each have a NAS can keep an encrypted copy for each other. The other machine needs Hangar with Buddy Backup, and does not have to be a Nix-nas. Each direction is set up on its own, so you can also only store for someone, or only send.
+
+You need a VPN that both machines are in, such as [NetBird or Tailscale](remote-access.md). The NAS accepts buddies on TCP port 28420 of its VPNs only, and only while it is unlocked and has a buddy or an open pairing code. The LAN and the internet never reach that port.
+
+1. On the machine that stores the copies, open **Buddy Backup** in Hangar. Choose a folder on the pool, the space for all buddies, and the VPN address of the NAS. Then add your buddy and send them the code. It works once and for ten minutes.
+2. On the machine that sends, enter the code. Both pages show the same digits. Compare them, for example on the phone, before you accept.
+3. The buddy is now a repository in Hangar. Choose its password, keep it outside the NAS, and select the repository in a job. The job NAS stores the NAS itself. Your own files need [a job of their own](#add-a-job-for-your-files).
+
+What the other machine can and cannot do:
+
+- The data is encrypted before it leaves. Your buddy sees sizes and times, and no names or content.
+- Files that a sender removes are held for 30 days, so a sender that was taken over cannot destroy the older copies at once. A break-in that nobody notices for longer can.
+- Your buddy can lose or delete the copy. Keep another backup that you control.
+
+Warnings, such as an unusual removal, a buddy who sends nothing any more, or a full space, arrive like the other [alerts](observability.md). The first copy can take days over the internet; make it while both machines are in one place.
+
+If your machine is lost, your buddy opens **Pair again** and gives you a new code. You then need only the password of the repository.
+
+To switch Buddy Backup off, clear the setting in Hangar. Nothing listens or sends then, and the stored copies stay.
 
 ## State, cache and scratch data of an application
 
