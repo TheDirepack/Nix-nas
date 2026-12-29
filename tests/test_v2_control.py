@@ -163,7 +163,7 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             revision = json.loads(control_call(desired, effective, "document").stdout)["revision"]
             changed = desired.read_text().replace("Demo", "Renamed")
             replace = ("replace-document", "-", revision)
-            calls = [((*replace,), changed + f"# {index}\n") for index in range(5)]
+            calls = [((*replace,), changed + f"\n# {index}\n") for index in range(5)]
             calls += [(("document",), None)] * 5
             results = list(
                 pool.map(
