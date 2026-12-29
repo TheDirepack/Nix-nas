@@ -649,7 +649,7 @@ func createBtrfsSubvolumes(target host, firstTarget, subvol string) error {
 	_, subErr := target.run(nil, "btrfs", "subvolume", "create", subvolDir)
 	if subErr == nil {
 		// The storage worker's private umask must not restrict traversal of the NAS root.
-		_, subErr = target.run(nil, "chmod", "0755", "--", subvolDir)
+		_, subErr = target.run(nil, "install", "-d", "-m", "0755", "--", subvolDir)
 	}
 	if subErr == nil {
 		_, subErr = target.run(nil, "btrfs", "subvolume", "create", subvolDir+"/.snapshots")

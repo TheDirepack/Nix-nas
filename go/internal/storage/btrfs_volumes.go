@@ -15,8 +15,8 @@ import (
 
 // VolumePresent reports whether the Btrfs subvolume exists in its pool.
 func (b btrfs) VolumePresent(volume string) (bool, error) {
-	pool, rel := splitVolume(volume)
-	if pool == "" || rel == "" {
+	pool, subvolume := splitVolume(volume)
+	if pool == "" || subvolume == "" {
 		return false, nil
 	}
 	_, m, err := b.mountForPool(pool)
@@ -28,14 +28,14 @@ func (b btrfs) VolumePresent(volume string) (bool, error) {
 		}
 		return false, nil
 	}
-	if mountSubvol(m.Options) == rel {
+	if mountSubvol(m.Options) == subvolume {
 		return true, nil
 	}
 	subvols, err := b.listSubvolumes(m.Target)
 	if err != nil {
 		return false, err
 	}
-	return slices.Contains(subvols, rel), nil
+	return slices.Contains(subvols, subvolume), nil
 }
 
 // VolumeEncryption reports the LUKS2 cipher backing the Btrfs pool, or "" for plain Btrfs.
@@ -70,13 +70,13 @@ func (b btrfs) VolumeEncryption(volume string) (string, error) {
 
 // VolumeState reports whether the Btrfs volume is mounted or locked behind closed LUKS2 devices.
 func (b btrfs) VolumeState(volume string) (VolumeState, error) {
-	pool, rel := splitVolume(volume)
+	pool, subvolume := splitVolume(volume)
 	mounts, err := b.mounts()
 	if err != nil {
 		return VolumeState{}, err
 	}
 	for _, m := range mounts {
-		if mountSubvol(m.Options) == rel {
+		if mountSubvol(m.Options) == subvolume {
 			return VolumeState{Mounted: true}, nil
 		}
 	}
@@ -137,7 +137,7 @@ func (b btrfs) listSubvolumes(mountpoint string) ([]string, error) {
 
 // Children lists subvolumes below volume, excluding .snapshots.
 func (b btrfs) Children(volume string) ([]string, error) {
-	pool, rel := splitVolume(volume)
+	pool, subvolume := splitVolume(volume)
 	_, m, err := b.mountForPool(pool)
 	if err != nil {
 		return nil, err
@@ -146,7 +146,7 @@ func (b btrfs) Children(volume string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	prefix := rel + "/"
+	prefix := subvolume + "/"
 	var children []string
 	for _, sv := range subvols {
 		if !strings.HasPrefix(sv, prefix) {
@@ -174,13 +174,13 @@ func (b btrfs) Space(volume string) (Space, error) {
 
 // Mountpoint returns the mountpoint of the Btrfs volume.
 func (b btrfs) Mountpoint(volume string) (string, error) {
-	pool, rel := splitVolume(volume)
+	pool, subvolume := splitVolume(volume)
 	mounts, err := b.mounts()
 	if err != nil {
 		return "", err
 	}
 	for _, m := range mounts {
-		if mountSubvol(m.Options) == rel {
+		if mountSubvol(m.Options) == subvolume {
 			return m.Target, nil
 		}
 	}
@@ -188,17 +188,17 @@ func (b btrfs) Mountpoint(volume string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mountSubvol(m.Options) == rel {
+	if mountSubvol(m.Options) == subvolume {
 		return m.Target, nil
 	}
-	return filepath.Join(m.Target, strings.TrimPrefix(rel, mountSubvol(m.Options)+"/")), nil
+	return filepath.Join(m.Target, strings.TrimPrefix(subvolume, mountSubvol(m.Options)+"/")), nil
 }
 
 // CheckMount verifies that volume is mounted as btrfs at want.Mountpoint with
 // the expected subvolume and encryption state.
 func (b btrfs) CheckMount(volume string, want Mounted) error {
-	pool, rel := splitVolume(volume)
-	if pool == "" || rel == "" {
+	pool, subvolume := splitVolume(volume)
+	if pool == "" || subvolume == "" {
 		return fmt.Errorf("invalid Btrfs volume %q", volume)
 	}
 	res, err := b.run(b.findmntBin(), "-n", "-r", "-o", "FSTYPE,SOURCE,OPTIONS", "--mountpoint", want.Mountpoint)
@@ -216,8 +216,8 @@ func (b btrfs) CheckMount(volume string, want Mounted) error {
 	if fstype != "btrfs" {
 		return fmt.Errorf("%s is mounted as %s, expected btrfs", want.Mountpoint, fstype)
 	}
-	if got := mountSubvol(options); got != rel {
-		return fmt.Errorf("%s mounts Btrfs subvolume %q, expected %q", want.Mountpoint, got, rel)
+	if got := mountSubvol(options); got != subvolume {
+		return fmt.Errorf("%s mounts Btrfs subvolume %q, expected %q", want.Mountpoint, got, subvolume)
 	}
 	fsList, err := b.showFilesystems(pool)
 	if err != nil {

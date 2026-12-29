@@ -150,6 +150,7 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
           topology: "single",
           wipeDevices: true,
         },
+        backend: "zfs",
         pool: "box",
         dataset: "box/nas",
         algorithm: "aes-128-gcm",

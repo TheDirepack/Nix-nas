@@ -105,8 +105,18 @@ func (f *firstStartFixture) refreshSecrets(t *testing.T) {
 
 func TestFirstStartRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	f := newFirstStartFixture(t)
+	run := f.runner.handler
+	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if argv[0] == "nas-storage" && argv[1] == "mount-check" {
+			return exit(1, "worker still sees the underlying mount"), nil
+		}
+		return run(argv, opts, input)
+	}
 	report, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
+	if !f.s.verificationReady() {
+		t.Fatal("verification must check the mount outside the worker namespace")
+	}
 	if report.Status != "complete" || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
 		t.Fatalf("%+v", report)
 	}

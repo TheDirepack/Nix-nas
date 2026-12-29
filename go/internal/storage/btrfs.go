@@ -771,24 +771,18 @@ func (b btrfs) Importable() ([]Importable, error) {
 			byLabel[entry.Label] = &Importable{Name: entry.Label, State: "ONLINE", Notice: notice}
 		}
 	}
+	labels := make([]string, 0, len(byLabel))
+	for label := range byLabel {
+		labels = append(labels, label)
+	}
+	slices.Sort(labels)
 	var out []Importable
-	for _, label := range slices.Sorted(mapKeys(byLabel)) {
+	for _, label := range labels {
 		out = append(out, *byLabel[label])
 	}
 	return out, nil
 }
 
-func mapKeys[K cmp.Ordered, V any](m map[K]V) func(func(K) bool) {
-	return func(yield func(K) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
-}
-
-// InspectPool reads what an unmounted Btrfs pool holds without writing to it.
 func (b btrfs) InspectPool(pool string) (Inspection, error) {
 	list, err := b.showFilesystems(pool)
 	if err != nil {
