@@ -49,7 +49,7 @@ another one needs is not ours to list. The direct ones are:
 
 | Library | Used for |
 |---|---|
-| `go.yaml.in/yaml/v3` | desired-state files, with their positions and comments |
+| `go.yaml.in/yaml/v4` | desired-state files, with their positions and comments |
 | `santhosh-tekuri/jsonschema` | the check of those files against the schema |
 | `golang.org/x/crypto` | Argon2, bcrypt and scrypt |
 | `golang.org/x/sys` | system calls that `syscall` does not have |

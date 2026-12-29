@@ -496,7 +496,7 @@ Docs: `pkg.go.dev/<path>`, or man pages at `man7.org`. "Decl" means declaration 
 | `cmp`, `maps` | `stubs-fs` | String `Compare` and `Or`, object-map `Keys` and `Clone`, string-to-string map `Equal` and `Copy` | decl |
 | `encoding/xml` | `stubs-fs` | XML decoder, token types, element copy and escaping | decl |
 | `net/netip` | `stubs-unlock` | Address and prefix parsing, IPv6 detection, masking and formatting | decl |
-| `go.yaml.in/yaml/v3`, `github.com/santhosh-tekuri/jsonschema/v6` | `stubs-fs` | YAML nodes (including `Node.Encode`), encoder and decoder; JSON schema loading, compilation and validation | decl |
+| `go.yaml.in/yaml/v4`, `github.com/santhosh-tekuri/jsonschema/v6` | `stubs-fs` | YAML nodes (including `Node.Encode`), encoder and decoder; JSON schema loading, compilation and validation | decl |
 | `os/user` | `stubs-fs` | `Lookup`, `LookupGroup`, `LookupGroupId`, `Current`, `User`, `Group` | `err == nil ==> res != nil` |
 | `io`, `io/fs` | `stubs-fs` | `Reader`, `Writer`, `ByteReader`, `EOF`, `ErrUnexpectedEOF`, `ReadFull`, `ReadAll`, `Copy`, `CopyN`, `Discard`, `WriteString`, `LimitReader`, `LimitedReader`, `SeekStart`; `FileMode` (`Perm`, `IsDir`, `IsRegular`), `FileInfo`, `DirEntry`, `ReadDir`, `ValidPath`, `WalkDir`, `WalkDirFunc`, `ErrExist`, `ErrNotExist`, `ModeSymlink`, `ModePerm` | `ReadFull`: `n == len(buf)` iff `err == nil`; `ReadAll`: on success the result is a fresh, caller-owned slice (full permission); `Perm` is `pure` (`m & ModePerm`); `ValidPath(n) ==> n != "" && n[0] != '/'` |
 | `path/filepath` | `stubs-fs` | `Separator`, `WalkDir`, `Abs`, `Ext`, `IsAbs`, `IsLocal`, `Clean`, `Dir`, `Base`, `Join`, `Rel`, `EvalSymlinks`, `ToSlash` | `IsLocal(p) ==> p != "" && p[0] != '/'`; `ToSlash` decl |

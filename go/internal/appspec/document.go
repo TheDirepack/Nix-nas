@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const maxYAMLBytes = 16 << 20
