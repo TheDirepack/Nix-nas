@@ -763,7 +763,7 @@ func (b btrfs) Importable() ([]Importable, error) {
 		if (entry.Type != "btrfs" && entry.Type != "crypto_LUKS") || entry.Label == "" || mountedLabels[entry.Label] {
 			continue
 		}
-		if _, exists := byLabel[entry.Label]; !exists {
+		if _, seen := byLabel[entry.Label]; !seen {
 			notice := ""
 			if entry.Type == "crypto_LUKS" {
 				notice = "Encrypted with LUKS2"

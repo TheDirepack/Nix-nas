@@ -55,7 +55,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
-`storage` asks the storage backend about pools, datasets and snapshots, and the kernel about the zones of a disk. `nas-setup`, `nas-doctor`, `nas-update` and the backup of `nas-v2` use it instead of ZFS commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-storage` change storage and are the ZFS backend themselves. `disks` replaces, adds and tests disks for the page of Cockpit; `diskcheck` reads a disk again directly before it is erased.
+`storage` asks the storage backend (ZFS or Btrfs with optional per-disk LUKS2 encryption) about pools, datasets/subvolumes, snapshots, and LUKS2 header backups, and asks the kernel about disk zone models. `nas-setup`, `nas-doctor`, `nas-update`, `oldversions`, `preset`, and the backup of `nas-v2` use it instead of direct backend commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-storage` execute storage creation and lifecycle operations for both ZFS and Btrfs. `disks` replaces, adds, grows, and tests disks for the Cockpit Disks page; `diskcheck` reads a disk again directly before it is erased.
 
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret` and `lineio` (secret input), `hardening` (no memory dumps; the user at the other end of a socket), `outcome` (a change that is in effect although a later step failed).
 

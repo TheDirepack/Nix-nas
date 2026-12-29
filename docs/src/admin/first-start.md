@@ -112,10 +112,12 @@ encryption key and every service secret, and the database is part of
 each backup. The wizard and setup backend therefore require at least 16 characters
 and at least 6 different characters, and reject a password equal to the
 administrator password. A passphrase of several unrelated words works well.
-The Storage step includes an explicit ZFS encryption toggle, enabled by
+The Storage step includes an explicit storage encryption toggle, enabled by
 default. When enabled, setup creates the KeePassXC database first and uses its
-new dataset key to create the encrypted ZFS partition. Turning the toggle off
-is an explicit choice for that installation and is recorded in setup state.
+new storage key to create either an encrypted ZFS dataset or per-disk LUKS2
+encryption beneath Btrfs (with compressed LUKS2 header backups saved in
+`/var/lib/nas-storage/luks-headers/`). Turning the toggle off is an explicit
+choice for that installation and is recorded in setup state.
 
 The browser wizard keeps this boundary out of the setup form: Authentik is the
 temporary access gate, not a separate configuration step. The wizard focuses
@@ -123,9 +125,12 @@ on the administrator account, storage plan, and final confirmation. Host locale
 remains declarative NixOS configuration rather than a second mutable setup
 authority.
 
-On a fresh appliance, select data disks and a pool layout in the wizard and
-choose **Review storage plan**. The CLI validates device use and creates the
-missing root-owned plan without formatting disks. Until setup has started,
+On a fresh appliance, choose from the proposed ZFS or Btrfs pool presets (including
+mixed-size Btrfs RAID1 presets when empty disks differ in size) or expand
+**Advanced** to choose the backend (`zfs` or `btrfs`), data disks, layout, pool
+name, dataset, and cipher, then choose **Review storage plan**. Btrfs refuses
+RAID5, RAID6, and host-managed SMR disks. The CLI validates device use and creates
+the missing root-owned plan without formatting disks. Until setup has started,
 **Change storage plan** replaces the storage part of the plan and keeps its
 accounts. The destructive confirmation remains a separate step.
 

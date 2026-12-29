@@ -2,15 +2,15 @@
 
 The appliance uses separate tools for separate recovery jobs. Do not treat a same-pool snapshot or backup as protection from loss of that pool.
 
-- **ZFS snapshots** are for "I deleted a file by accident". They are on the same pool.
+- **Storage snapshots** (ZFS or Btrfs) are for "I deleted a file by accident". They are on the same pool.
 - **Backups** go to another place. You set them up in **Hangar**, a page of Cockpit that uses Restic.
-- **Replication** copies the whole dataset to another ZFS system.
+- **Replication** copies the whole dataset to another ZFS or Btrfs target.
 
 **The ready backup job does not contain your files.** It stores the system and the state of the applications. Add a job of your own for the shares and personal folders, or use replication. Without one of them, losing the pool loses the photos. [Cloud sync](cloud-sync.md) copies a folder to a cloud, but it also copies every mistake and is no backup.
 
-## ZFS snapshots and replication
+## Storage snapshots and replication
 
-Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions). Optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target.
+On ZFS, Sanoid owns snapshot retention of the snapshots it makes and optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target. On Btrfs, `nas-storage snapshot-due` maintains read-only snapshots under `.snapshots/` using the same retention schedule (`hourly`, `daily`, `weekly`, `monthly`, `yearly`), `nas-storage check snapshots` monitors their freshness, and `nas-storage replicate` streams incremental `btrfs send | btrfs receive` copies (locally to another filesystem or over SSH). A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions).
 
 ```nix
 nas.zfsReplication = {

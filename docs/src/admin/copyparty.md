@@ -39,7 +39,7 @@ CopyParty serves uploaded HTML as plain text on the appliance's shared managemen
 
 ## Previous versions
 
-Users find older versions of their files at `/versions/`, taken from the ZFS snapshots of the share tree. The page needs `application.copyparty.files` and is read-only. Before it shows a folder of a snapshot, it asks CopyParty whether this user may read the folder at the same address now:
+Users find older versions of their files at `/versions/`, taken from the ZFS (`.zfs/snapshot`) or Btrfs (`.snapshots`) snapshots of the share tree. The page needs `application.copyparty.files` and is read-only. Before it shows a folder of a snapshot, it asks CopyParty whether this user may read the folder at the same address now:
 
 - A user who lost access to a folder also lost its old versions. A user who got access to a folder sees its old versions, including files deleted before that. Delete the snapshots if they must not.
 - Files that exist but that CopyParty does not list for the user, such as names with a leading dot, stay hidden.

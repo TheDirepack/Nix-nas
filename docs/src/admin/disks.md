@@ -14,21 +14,23 @@ A disk without a serial number, one that is mounted or part of a pool, and a hos
 4. Select **Replace** beside the old disk, choose the new one and confirm.
 5. Wait until the page shows no more copying. The pool works meanwhile. If the old disk still works, leave it connected until then, because the pool reads from it too.
 
+On an encrypted Btrfs pool, replacing a disk automatically formats the new disk with LUKS2 using the pool's staged key from KeePassXC, saves a compressed LUKS2 header backup in `/var/lib/nas-storage/luks-headers/`, and balances any `single` chunks created during degraded operation back to the pool's redundant profile. If a two-disk Btrfs RAID1 pool lost a disk, it stays mounted read-only until you replace the missing disk.
+
 A pool of single disks can move to a new disk only while the old one still works. If that disk is lost, restore the pool from its replica as described in the [Recovery runbook](../reference/project-RECOVERY.md).
 
 ## Get more space
 
 | Way | Result |
 |---|---|
-| **Add a disk for more space** in a RAIDZ group | The space of one more disk. The number of disks that may fail stays the same. Existing files keep their old share of parity until they are written again. |
-| Replace every disk of a group with a larger one, then **Use the whole size of the disks** | The space of the larger disks |
-| **Add a group of disks** | The space of the new group. The pool then needs both groups. |
+| **Add a disk for more space** in a ZFS RAIDZ group or a redundant Btrfs pool (`raid1`, `raid1c3`, `raid1c4`, `raid10`) | The space of one more disk (Btrfs also allows disks of different sizes). On an encrypted Btrfs pool, the new disk is LUKS2-formatted with the pool key and its header is backed up automatically. On ZFS RAIDZ, existing files keep their old share of parity until they are written again. |
+| Replace every disk of a group with a larger one, then **Use the whole size of the disks** | The space of the larger disks (resizing LUKS2 mappings first on encrypted Btrfs) |
+| **Add a group of disks** (ZFS only) | The space of the new group. The pool then needs both groups. |
 
-None of these can be undone. A new group must survive at least as many failed disks as the pool does now, so a mirror cannot get a single disk beside it.
+None of these can be undone. On ZFS, a new group must survive at least as many failed disks as the pool does now, so a mirror cannot get a single disk beside it.
 
-**Add a mirrored disk** gives no space. It makes a mirror of a single disk, or adds one more copy.
+**Add a mirrored disk** gives no space. On a single disk (ZFS or Btrfs), it makes a two-disk mirror/RAID1; on a ZFS mirror, it adds one more copy.
 
-The NAS cannot change a dRAID pool, or a pool of another backend. Use `zpool` for the first.
+The NAS cannot change a ZFS dRAID pool. Use `zpool` for that.
 
 ## Test a new disk
 
