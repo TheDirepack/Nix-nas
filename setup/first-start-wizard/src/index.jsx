@@ -10,6 +10,7 @@ import ConfirmStep from './steps/ConfirmStep.jsx';
 import SetupNotice from './SetupNotice.jsx';
 import { fetchJson } from './http.js';
 import { useSetupJob } from './use-setup-job.js';
+import { submissionProblem } from './setup-machine.js';
 import { accountErrors, firstError } from './validation.js';
 
 // @patternfly/react-core 6.1.0 builds wizard steps exclusively from
@@ -45,8 +46,7 @@ const App = () => {
   const setup = useSetupJob();
   const { planAnswered } = setup;
   const { phase, job } = setup.state;
-  // The other steps stay closed while setup runs or may run.
-  const locked = phase === 'running' || phase === 'uncertain';
+  const locked = ['running', 'uncertain', 'complete', 'restarting'].includes(phase);
 
   React.useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -95,6 +95,7 @@ const App = () => {
 
   const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm);
   const accountProblem = firstError(errors);
+  const storageProblem = submissionProblem({ plan, allowDestructive });
   // The appliance reports the choice when an earlier run, the build, or an
   // existing dataset has already made it.
   const fixedEncryption = plan?.storage?.encryption ?? null;
@@ -149,7 +150,13 @@ const App = () => {
               onKeePassPasswordConfirm={setKeePassPasswordConfirm}
             />
           </WizardStep>
-          <WizardStep id="wizard-storage" step={2} name="Storage" isDisabled={locked}>
+          <WizardStep
+            id="wizard-storage"
+            step={2}
+            name="Storage"
+            isDisabled={locked}
+            footer={{ isCancelHidden: true, isNextDisabled: Boolean(storageProblem) }}
+          >
             <StorageStep
               plan={plan}
               planError={planError}
@@ -165,7 +172,13 @@ const App = () => {
               onRefresh={refreshPlan}
             />
           </WizardStep>
-          <WizardStep id="wizard-confirm" step={3} name="Confirm and Reboot" footer={<></>}>
+          <WizardStep
+            id="wizard-confirm"
+            step={3}
+            name="Confirm and Reboot"
+            isDisabled={!job && Boolean(accountProblem || storageProblem)}
+            footer={<></>}
+          >
             <ConfirmStep
               administrator={administrator}
               accountProblem={accountProblem}

@@ -92,7 +92,7 @@ export default function App() {
       </PageSection>
       <PageSection>
         <Nav variant="horizontal-subnav" aria-label="NAS sections">
-          <NavList>
+          <NavList className="nas-section-links">
             {PAGES.map(([id, label]) => (
               <NavItem
                 key={id}

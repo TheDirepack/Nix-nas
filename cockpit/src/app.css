@@ -3,6 +3,11 @@
   overflow-wrap: anywhere;
 }
 
+.pf-v6-c-nav__list.nas-section-links {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
 .nas-muted {
   color: var(--pf-t--global--text--color--subtle);
 }

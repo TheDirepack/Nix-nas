@@ -314,6 +314,13 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection was skipped after secret activation"
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
+issuer="https://nas-test.local:8443/identity/application/o/sso-vaultwarden/"
+curl --silent --show-error --insecure --fail --max-time 20 --resolve nas-test.local:8443:127.0.0.1 \
+  "${issuer}.well-known/openid-configuration" |
+  jq -e --arg issuer "$issuer" '.issuer == $issuer' >/dev/null ||
+  fail "Vaultwarden cannot discover its canonical OIDC issuer on the forwarded port"
+pass "the forwarded Vaultwarden authority answers locally with the same issuer"
+
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"

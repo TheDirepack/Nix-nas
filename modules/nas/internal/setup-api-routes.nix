@@ -4,13 +4,20 @@ let
   # Neither route takes a body. Caddy has no smaller limit than one byte:
   # zero means none.
   capabilityProxy = ''
-    request_body {
-      max_size 1
-    }
-    reverse_proxy unix//run/nas-setup-api/capability.sock {
-      transport http {
-        dial_timeout 5s
-        response_header_timeout 60s
+    route {
+      request_body {
+        max_size 1
+      }
+      @retiredSetupJob not file {
+        root /run/nas-setup-api
+        try_files /capability.sock
+      }
+      respond @retiredSetupJob "There is no setup job available." 404
+      reverse_proxy unix//run/nas-setup-api/capability.sock {
+        transport http {
+          dial_timeout 5s
+          response_header_timeout 60s
+        }
       }
     }
   '';

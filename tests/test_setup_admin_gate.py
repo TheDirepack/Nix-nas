@@ -24,6 +24,8 @@ class SetupAdministratorGateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = pathlib.Path(temporary.name)
+        self.capability_socket = root / "capability.sock"
+        self.capability_socket.touch()
         reservations = self.enterContext(contextlib.ExitStack())
         ports = []
         for _ in range(3):
@@ -191,6 +193,11 @@ class SetupAdministratorGateTests(unittest.TestCase):
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path, method=method, **{"X-Test-Anonymous": "yes"}), 200)
+
+    def test_completed_setup_endpoints_are_unavailable_when_the_api_has_stopped(self) -> None:
+        self.capability_socket.unlink()
+        self.assertEqual(self.request("/setup/api/first-start/job"), 404)
+        self.assertEqual(self.request("/setup/api/reboot", method="POST"), 404)
 
     def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
         administrator = {"groups": "nas_admin", "method": "POST"}
