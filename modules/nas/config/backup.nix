@@ -360,9 +360,14 @@ let
         RESTIC_REPOSITORY=$(value -r)
         RESTIC_PASSWORD_FILE=$(value --password-file)
         export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR=${resticCache}
-        while IFS= read -r -d "" entry; do
+        exec {repository_env}< <(${hangar}/libexec/repository-environment "${repositories}/$(jq -er .repo "${runtime.hangarConfiguration}/jobs/$1.json").json")
+        repository_loader=$!
+        mapfile -d "" -t repository_variables <&"$repository_env"
+        exec {repository_env}<&-
+        wait "$repository_loader"
+        for entry in "''${repository_variables[@]}"; do
           export "''${entry?}"
-        done < <(${hangar}/libexec/repository-environment "${repositories}/$(jq -er .repo "${runtime.hangarConfiguration}/jobs/$1.json").json")
+        done
         available=$(df --output=avail -B1 "$verify_root" | tail -n 1 | tr -d "[:space:]")
         needed=$(restic --retry-lock 6h stats latest --host "$host" --path "$tree" --mode restore-size --json | jq -er .total_size)
         if ! [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \
