@@ -230,6 +230,10 @@ func parseBtrfsShow(output string) []btrfsFS {
 				}
 			}
 			if dev.Devid != "" {
+				if strings.HasSuffix(line, "path <missing disk> MISSING") {
+					dev.Path = "MISSING"
+					cur.Missing = true
+				}
 				cur.Devices = append(cur.Devices, dev)
 			}
 		}

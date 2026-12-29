@@ -756,3 +756,27 @@ func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
 		t.Fatal("expected invalid UUID failure")
 	}
 }
+
+func TestBtrfsCheckMountAcceptsEncryptedPoolWithMissingMember(t *testing.T) {
+	const mapper = "/dev/mapper/nas-tank-1111"
+	backend := Open(storageplanrule.Btrfs, func(argv ...string) (Result, error) {
+		switch strings.Join(argv[:2], " ") {
+		case "findmnt -n":
+			return Result{Stdout: "btrfs " + mapper + " ro,degraded,subvol=/nas\n"}, nil
+		case "btrfs filesystem":
+			return Result{Stdout: "Label: 'tank'  uuid: aaaa\n\tTotal devices 2 FS bytes used 100\n" +
+				"\tdevid 1 size 100 used 10 path " + mapper + "\n" +
+				"\tdevid 2 size 0 used 0 path <missing disk> MISSING\n"}, nil
+		case "cryptsetup status":
+			if argv[2] != mapper {
+				return Result{Code: 1}, nil
+			}
+			return Result{Stdout: "type: LUKS2\ncipher: aes-xts-plain64\n"}, nil
+		}
+		return Result{Code: 1}, nil
+	})
+	encrypted := true
+	if err := backend.CheckMount("tank/nas", Mounted{Mountpoint: "/tank", Encrypted: &encrypted}); err != nil {
+		t.Fatal(err)
+	}
+}

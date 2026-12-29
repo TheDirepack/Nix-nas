@@ -226,14 +226,21 @@ func (b btrfs) CheckMount(volume string, want Mounted) error {
 	if len(fsList) == 0 {
 		return fmt.Errorf("btrfs pool %s is not present", pool)
 	}
-	encryptedCount := 0
+	var present, encryptedCount int
 	for _, dev := range fsList[0].Devices {
+		if dev.Path == "" || dev.Path == "MISSING" {
+			continue
+		}
+		present++
 		if _, ok := b.luksCipher(dev.Path); ok {
 			encryptedCount++
 		}
 	}
+	if present == 0 {
+		return fmt.Errorf("btrfs pool %s has no present devices", pool)
+	}
 	isEncrypted := encryptedCount > 0
-	if isEncrypted && encryptedCount != len(fsList[0].Devices) {
+	if isEncrypted && encryptedCount != present {
 		return fmt.Errorf("btrfs pool %s mixes encrypted and unencrypted devices", pool)
 	}
 	if want.Encrypted != nil && isEncrypted != *want.Encrypted {
