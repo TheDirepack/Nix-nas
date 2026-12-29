@@ -654,6 +654,9 @@ func createBtrfsSubvolumes(target host, firstTarget, subvol string) error {
 	if subErr == nil {
 		_, subErr = target.run(nil, "btrfs", "subvolume", "create", subvolDir+"/.snapshots")
 	}
+	if subErr == nil {
+		_, subErr = target.run(nil, "install", "-d", "-m", "0755", "--", subvolDir+"/.snapshots")
+	}
 	_, umountErr := target.run(nil, "umount", "--", tmpDir)
 	_, _ = target.run(nil, "rmdir", "--", tmpDir)
 	if subErr != nil {

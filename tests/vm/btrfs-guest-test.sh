@@ -259,6 +259,7 @@ phase_setup() {
   snap_count="$(find /tank/.snapshots -mindepth 1 -maxdepth 1 -type d | wc -l)"
   (( snap_count >= 6 )) || fail "expected manual + 5 scheduled snapshots, found $snap_count"
   wait_active nas-old-versions.service
+  runuser -u copyparty -- test -r /tank/.snapshots || fail "nas-old-versions cannot list the snapshots directory"
   local versions_html
   versions_html="$(curl --fail-with-body --silent --show-error --max-time 30 \
     --unix-socket /run/nas-old-versions/http.sock --get \

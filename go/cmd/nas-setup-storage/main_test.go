@@ -315,6 +315,7 @@ func TestBtrfsPlainAndEncryptedCreation(t *testing.T) {
 			"btrfs subvolume create /run/nas-btrfs-setup.abc/nas",
 			"install -d -m 0755 -- /run/nas-btrfs-setup.abc/nas",
 			"btrfs subvolume create /run/nas-btrfs-setup.abc/nas/.snapshots",
+			"install -d -m 0755 -- /run/nas-btrfs-setup.abc/nas/.snapshots",
 			"mount -t btrfs -o rw,noatime,compress=zstd,space_cache=v2,subvol=nas -- /dev/vdb /tank",
 			"nas-storage mount-check",
 		} {
