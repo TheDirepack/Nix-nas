@@ -594,6 +594,20 @@ for (const [name, output] of [
   });
 }
 
+test("shows a maintenance confirmation without displaying the command response", async ({
+  page,
+}) => {
+  await openApp(page, {actionOutput: JSON.stringify({job: "maintenance-command-result"})});
+  await openOperationsSection(page);
+  const action = firstMaintenanceAction(page);
+  const label = await action.innerText();
+  await action.click();
+  await page.getByRole("button", {name: "Confirm", exact: true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(`Started: ${label}. A failure appears on the Overview page.`)).toBeVisible();
+  await expect(page.getByText("maintenance-command-result", {exact: false})).toHaveCount(0);
+});
+
 test("privileged action failure stays recoverable and never becomes an uncaught page error", async ({
   page,
 }) => {

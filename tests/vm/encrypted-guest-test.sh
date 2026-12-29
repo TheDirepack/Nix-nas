@@ -497,6 +497,18 @@ wait_inactive nas-zfs-unlock.service
 [[ "$(zfs get -H -o value keystatus vault/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
 [[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the lock left a dataset mounted"
 
+log "Check health when the locked pool is not imported"
+zpool export vault
+doctor_status=0
+nas-doctor --json > /tmp/nas-locked-doctor.json || doctor_status=$?
+((doctor_status <= 2)) || fail "nas-doctor did not produce a report"
+jq -e '
+  [.checks[] | select(.id | IN("storage.pools", "storage.dataset", "storage.encryption"))]
+  | length == 3 and all(.status == "info")
+' /tmp/nas-locked-doctor.json || fail "the doctor flags the locked storage as unhealthy"
+zpool import -N vault
+pass "health reports the unimported pool as waiting for unlock"
+
 # The lock stops Caddy and Authentik with the protected services. The browser can
 # unlock the NAS only if they come back, and then they may serve nothing else.
 for unit in caddy.service authentik.service nas-authentik-proxy-outpost.service nas-unlock-api.service; do

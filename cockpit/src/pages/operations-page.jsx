@@ -1,9 +1,7 @@
-import React, {useState} from "react";
+import React from "react";
 import {Button, Card, CardBody, CardHeader, CardTitle, Title} from "@patternfly/react-core";
 import {api} from "../api.js";
-import {OutputBlock} from "../components/output-block.jsx";
 import {useConfirm} from "../hooks/use-confirm.jsx";
-import {pretty} from "../lib/format.js";
 import {activeOperations, visibleOperations} from "../view-model.js";
 
 async function download(action) {
@@ -20,16 +18,11 @@ export function OperationsPage({data, mutate, busy}) {
   const operations = visibleOperations(data || {});
   const active = activeOperations(data || {});
   const {ask, dialog} = useConfirm(busy);
-  const [lastResult, setLastResult] = useState(null);
-  const run = async (id, label) => {
-    const restart = id === "protected-restart";
-    setLastResult(
-      await mutate(
-        () => api(["action", id]),
-        restart ? {} : {notice: `Started: ${label}. A failure appears on the Overview page.`},
-      ),
+  const run = (id, label) =>
+    mutate(
+      () => api(["action", id]),
+      id === "protected-restart" ? {} : {notice: `Started: ${label}. A failure appears on the Overview page.`},
     );
-  };
   return (
     <>
       <Title headingLevel="h2">Operations</Title>
@@ -110,13 +103,6 @@ export function OperationsPage({data, mutate, busy}) {
           <p>{active.length ? `Running: ${active.join(", ")}` : "No privileged operation runs."}</p>
         </CardBody>
       </Card>
-      {lastResult ? (
-        <Card>
-          <CardBody>
-            <OutputBlock>{pretty(lastResult)}</OutputBlock>
-          </CardBody>
-        </Card>
-      ) : null}
     </>
   );
 }

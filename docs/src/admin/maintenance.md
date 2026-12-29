@@ -47,8 +47,10 @@ Generated applications stop with the protected-service target when secrets are
 locked. This covers OCI, Python, VM and Compose applications.
 `nas-secrets stop` removes runtime secrets only after every protected unit has
 finished stopping. It then starts Authentik and Caddy again with the locked
-routes, so the NAS can be unlocked in the browser as after a reboot. A generated application owner cannot start without the
-runtime secret-ready marker. When the target starts again after secret
+routes, so the NAS can be unlocked in the browser as after a reboot. To also
+unmount the ZFS datasets and unload their encryption keys, run
+`nas-zfs-lock`. A generated application owner can only start when the runtime
+secret-ready marker is present. When the target starts again after secret
 activation, a failed activation's rollback, or a protected restart, Managed
 Services queues every enabled application that is stopped. Applications set to
 `off`, completed jobs and idle on-demand applications stay stopped. An

@@ -124,7 +124,7 @@ type view struct {
 	Error      string
 	Parents    []crumb
 	Times      []crumb
-	Taken      time.Time
+	Taken      string
 	Rows       []row
 	OtherTimes string
 	Zip        string // empty for a folder that cannot be downloaded as a whole
@@ -183,7 +183,7 @@ func (s *server) browse(w http.ResponseWriter, r *http.Request, t target) error 
 	if t.snapshot == "" {
 		v.Kind = "times"
 		for _, snapshot := range past.snapshots {
-			v.Times = append(v.Times, crumb{date(snapshot.Created), link("", target{path: t.path, snapshot: snapshot.Name})})
+			v.Times = append(v.Times, crumb{snapshotLabel(snapshot), link("", target{path: t.path, snapshot: snapshot.Name})})
 		}
 		s.show(w, http.StatusOK, v)
 		return nil
@@ -203,7 +203,7 @@ func (s *server) browse(w http.ResponseWriter, r *http.Request, t target) error 
 	if err != nil {
 		return err
 	}
-	v.Kind, v.Taken, v.Rows, v.OtherTimes = "folder", snapshot.Created, rows, link("", target{path: t.path})
+	v.Kind, v.Taken, v.Rows, v.OtherTimes = "folder", snapshotLabel(snapshot), rows, link("", target{path: t.path})
 	if t.path != "" && !now.listedOnly {
 		v.Zip = link("zip", t)
 	}
@@ -271,7 +271,7 @@ func (s *server) fileHistory(w http.ResponseWriter, r *http.Request, t target) e
 	v := view{Kind: "file", Title: name, Parents: parents(target{path: parent(t.path)})}
 	for _, version := range past.versions() {
 		line := row{
-			Name: date(version.snapshot.Created),
+			Name: snapshotLabel(version.snapshot),
 			Link: link("download", target{path: t.path, snapshot: version.snapshot.Name}),
 			Size: version.size, Modified: version.modified,
 		}
@@ -421,6 +421,10 @@ func link(page string, t target) string {
 	}
 	address := url.URL{Path: base + page, RawQuery: query.Encode()}
 	return address.String()
+}
+
+func snapshotLabel(snapshot storage.Snapshot) string {
+	return date(snapshot.Created) + " · " + snapshot.Name
 }
 
 func date(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }

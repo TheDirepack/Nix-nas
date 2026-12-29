@@ -91,7 +91,7 @@ export default function App() {
         </Flex>
       </PageSection>
       <PageSection>
-        <Nav variant="tertiary" aria-label="NAS sections">
+        <Nav variant="horizontal-subnav" aria-label="NAS sections">
           <NavList>
             {PAGES.map(([id, label]) => (
               <NavItem
