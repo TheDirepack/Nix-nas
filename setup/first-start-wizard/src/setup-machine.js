@@ -133,7 +133,7 @@ export const setupActions = ({ phase, request, capability, recovery }) => {
   const recovering = recovery.step === 'required' || recovery.step === 'checking';
   const look = phase === 'absent' || phase === 'uncertain' || !capability ? LOOK_LABELS[phase] : undefined;
   return {
-    back: !request && ['searching', 'absent', 'failed', 'complete'].includes(phase),
+    back: !request && ['searching', 'absent', 'failed'].includes(phase),
     submit:
       phase === 'searching' || phase === 'absent'
         ? ['Run setup', 'Starting setup']

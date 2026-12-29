@@ -126,6 +126,9 @@ class FirstStartSiteTests(CaddyTestCase):
         site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
         site = site.split("cat <<'EOCF'\n", 1)[1].split("\nEOCF", 1)[0]
         self.start_caddy(appliance_site(site, port=port, auth_port=stub, backend_port=stub, root=root), [port])
+        response, _body = self.fetch("/")
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.getheader("Location"), "/setup/")
         response, _body = self.fetch("/cockpit/")
         self.assertEqual(response.status, 200)
         (root / "closed").touch()

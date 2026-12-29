@@ -306,7 +306,7 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 		case routerule.DenyWithoutIdentity:
 			fmt.Fprintf(out, "      @%s not header X-Authentik-Username *\n      respond @%s 403\n", missingIdentity, missingIdentity)
 		case routerule.DenyWithoutCapability:
-			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %s\n      }\n      respond @%s 403\n",
+			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %s\n      }\n      respond @%s \"Your account does not have access to this application. Ask a NAS administrator for access.\" 403\n",
 				missingCapability, tokens.quote(caddyGroupsPattern(route.RequiredCapability, nascommon.AdminGroup)), missingCapability)
 		case routerule.SetRemoteHeaders:
 			out.WriteString(`      request_header Remote-User {http.request.header.X-Authentik-Username}

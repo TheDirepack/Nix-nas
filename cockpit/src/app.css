@@ -3,6 +3,21 @@
   overflow-wrap: anywhere;
 }
 
+.pf-v6-c-nav__list.nas-section-links {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+/* With large text on a narrow screen one label is wider than the row. */
+.nas-section-links > .pf-v6-c-nav__item {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.nas-section-links .pf-v6-c-nav__link {
+  white-space: normal;
+}
+
 .nas-muted {
   color: var(--pf-t--global--text--color--subtle);
 }

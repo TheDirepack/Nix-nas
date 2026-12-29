@@ -11,6 +11,8 @@ let
   # UI is a path under it. A port names an external forward to Caddy's 443.
   siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
   publicPort = lib.removePrefix ":" (lib.removePrefix siteHost cfg.identity.publicHost);
+  vaultwardenOIDCPort = if cfg.vaultwarden.enable && publicPort != "" && lib.toInt publicPort != 443
+    then lib.toInt publicPort else null;
   # The networks beside the LAN. An ID selects the mark that the zone of a
   # network sets, and the port of Caddy for it (firewallrule.Door).
   overlayNetworks = lib.optionalAttrs (cfg.networking.enable && cfg.networking.firewall.enable)
@@ -186,8 +188,13 @@ let
   # missing here.
   appliancePorts = optionalLanPorts
   ++ map (port: { service = "another service"; protocol = "tcp"; inherit port; }) loopbackServicePorts
-  # The way of isolated containers to Authentik goes through this port.
-  ++ lib.optional (publicPort != "") { service = "the public address"; protocol = "tcp"; port = lib.toInt publicPort; }
+  # Isolated containers reach Authentik on the public port through their firewall.
+  # Native Vaultwarden listens on this port on loopback when HTTPS is forwarded.
+  ++ lib.optional (publicPort != "") {
+    service = if vaultwardenOIDCPort == null then "the public address" else "Vaultwarden OIDC";
+    protocol = "tcp";
+    port = lib.toInt publicPort;
+  }
   # Caddy also listens there for HTTP/3.
   ++ lib.optional cfg.observability.ntfy.enable
     { service = "ntfy"; protocol = "udp"; port = cfg.observability.ntfy.publicPort; }
@@ -205,7 +212,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteAddresses signInDoor optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteAddresses signInDoor vaultwardenOIDCPort optionalLanPorts appliancePorts overlayNetworks siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
