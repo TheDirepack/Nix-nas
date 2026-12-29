@@ -260,16 +260,26 @@ phase_setup() {
   (( snap_count >= 6 )) || fail "expected manual + 5 scheduled snapshots, found $snap_count"
   wait_active nas-old-versions.service
   runuser -u copyparty -- test -r /tank/.snapshots || fail "nas-old-versions cannot list the snapshots directory"
-  local versions_html
-  versions_html="$(curl --fail-with-body --silent --show-error --max-time 30 \
-    --unix-socket /run/nas-old-versions/http.sock --get \
-    -H 'Remote-User: nasadmin' -H 'Remote-Groups: application.copyparty.files' -H 'X-Forwarded-For: 192.0.2.33' \
+  local versions_html download_link restored
+  local -a versions_request=(
+    --fail-with-body --silent --show-error --max-time 30
+    --unix-socket /run/nas-old-versions/http.sock
+    -H 'Remote-User: nasadmin' -H 'Remote-Groups: application.copyparty.files' -H 'X-Forwarded-For: 192.0.2.33'
+  )
+  versions_html="$(curl "${versions_request[@]}" --get \
     --data-urlencode 'path=docs/sentinel.txt' 'http://localhost/versions/file')" || {
     printf '%s\n' "$versions_html" >&2
     fail "nas-old-versions did not open the history of sentinel.txt"
   }
-  grep -F 'autosnap_' <<<"$versions_html" >/dev/null || \
-    fail "nas-old-versions did not list Btrfs snapshots for sentinel.txt"
+  download_link="$(sed -n 's|.*href="\(/versions/download?[^"]*\)".*|\1|p' <<<"$versions_html" |
+    sed -n '1s/\&amp;/\&/gp')"
+  [[ -n "$download_link" ]] || {
+    printf '%s\n' "$versions_html" >&2
+    fail "nas-old-versions did not list a downloadable version of sentinel.txt"
+  }
+  restored="$(curl "${versions_request[@]}" "http://localhost$download_link")" || \
+    fail "nas-old-versions could not download the earlier version of sentinel.txt"
+  [[ "$restored" == "version-one" ]] || fail "nas-old-versions returned unexpected sentinel contents"
   pass "Btrfs snapshots, freshness check, and /versions/ discovery succeeded"
 
   log "Verify lock closes LUKS2 devices and unlock restores access"
