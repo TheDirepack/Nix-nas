@@ -18,7 +18,7 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.0.12 from the branch `nix-nas` of our fork,
+ship version 1.1.0 from the branch `nix-nas-1.1.0` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
 upstream; [#5](https://github.com/ismetozalp/hangar/pull/5) and
@@ -42,11 +42,10 @@ ZFS snapshots and replication stay separate. They answer other failures.
 
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
-directory, and the fork changes one constant of Hangar. Making the system directory
-writable was the alternative. It would let any program replace a unit of Nix, and
-each system switch would compare and stop units that it does not know. With the
-directory of its own, a switch leaves the jobs alone, and a unit there is started
-only after the unlock, because it is wanted by the protected target.
+directory, and the fork changes one constant of Hangar. The fork keeps this scheduling patch. The package uses the upstream `hostManaged` and
+`rescueImages` settings to disable update and rescue controls. System switches
+leave the separately stored units alone, and the units start with the protected
+target after unlock.
 
 **The job reads one prepared tree.** `/run/nas-backup/tree` shows the dumps, the
 snapshots and the state files read-only at their usual paths. The list of Hangar's
