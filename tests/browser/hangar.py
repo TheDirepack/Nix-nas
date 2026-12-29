@@ -47,9 +47,14 @@ class Page:
         WebDriverWait(self.driver, 90, ignored_exceptions=[Exception]).until(attempt, f"click {selector} {text!r}")
 
     def fill(self, selector: str, value: str) -> None:
-        element = self.visible(selector)
-        element.clear()
-        element.send_keys(value)
+        # A dialog that is still opening takes the focus, and the keys are lost.
+        def attempt(_driver: webdriver.Chrome) -> bool:
+            element = self.visible(selector)
+            element.clear()
+            element.send_keys(value)
+            return element.get_attribute("value") == value
+
+        self.wait.until(attempt, f"{selector} does not take its text")
 
     def gone(self, selector: str) -> None:
         self.wait.until(

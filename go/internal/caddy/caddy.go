@@ -312,6 +312,15 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 	held := placement.matcher("held")
 	fmt.Fprintf(out, "      @%s file {\n        root %s\n        try_files /%s\n      }\n", held, HeldDirectory, route.Service)
 	fmt.Fprintf(out, "      header @%s Retry-After 30\n      respond @%s \"This application is being updated. Try again in a few minutes.\" 503\n", held, held)
+	if bare := strings.TrimRight(placement.path, "/"); bare != "" && (bare != placement.path || strings.TrimRight(proxy.StripPrefix, "/") == bare) {
+		// Without the slash the browser looks for the files of the page one folder
+		// too high. Only here can the application not lead back to the short address.
+		// Programs such as WebDAV clients do not ask for HTML, and some of them
+		// follow no redirect.
+		slash := placement.matcher("slash")
+		fmt.Fprintf(out, "      @%s {\n        method GET\n        header Accept *text/html*\n        path %s\n        vars {http.request.uri.query} \"\"\n      }\n      redir @%s %s 308\n",
+			slash, tokens.quote(bare), slash, tokens.quote(bare+"/"))
+	}
 	missingIdentity := placement.matcher("missing_identity")
 	missingCapability := placement.matcher("missing_capability")
 	for k := 0; k < routerule.Len(shape); k++ {

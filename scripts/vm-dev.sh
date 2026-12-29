@@ -57,7 +57,7 @@ for _ in $(seq 1 30); do
     --noproxy '*' \
     --resolve "nas-test.local:${HTTPS_PORT}:127.0.0.1" \
     "https://nas-test.local:${HTTPS_PORT}/cockpit/")" || curl_status=$?
-  if (( curl_status == 0 )) && [[ "$code" == 302 || "$code" == 200 ]]; then
+  if (( curl_status == 0 )) && [[ "$code" == 302 || "$code" == 303 || "$code" == 200 ]]; then
     ready=1
     break
   fi

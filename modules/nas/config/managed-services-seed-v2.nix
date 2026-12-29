@@ -102,7 +102,7 @@ let
         admin = (pathRoute [ "/vault/admin" ] (httpTarget vaultwardenPort) (identity "admin")) // { portal.visible = false; };
         # Vaultwarden signs its users in with Authentik itself. A sign-in in front
         # of it would stop the Bitwarden apps and extensions.
-        web = (pathRoute [ "/vault" ] (httpTarget vaultwardenPort) { mode = "upstream"; }) // {
+        web = (pathRoute [ "/vault/" ] (httpTarget vaultwardenPort) { mode = "upstream"; }) // {
           portal = portal "Vaultwarden" "Home" "lock" 30;
         };
       };

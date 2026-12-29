@@ -94,7 +94,7 @@ let
         }
       }
       handle /settings* {
-        redir * ${cfg.identity.authentikPath}if/user/
+        redir * "${cfg.identity.authentikPath}if/user/#/settings"
       }
 
       # Authentik owns the appliance home page and application launcher.

@@ -166,8 +166,10 @@
             libarchive
             nodejs_26
             openssh
+            procps
             python3
             qemu
+            util-linux
           ];
           shellHook = ''
             echo "NixOS NAS QEMU tools are available." >&2

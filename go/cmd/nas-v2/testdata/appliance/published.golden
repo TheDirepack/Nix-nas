@@ -14,6 +14,13 @@
       }
       header @v2_photos_admin_held Retry-After 30
       respond @v2_photos_admin_held "This application is being updated. Try again in a few minutes." 503
+      @v2_photos_admin_slash {
+        method GET
+        header Accept *text/html*
+        path "/photos-admin"
+        vars {http.request.uri.query} ""
+      }
+      redir @v2_photos_admin_slash "/photos-admin/" 308
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -266,6 +273,13 @@
       }
       header @v2_photos_main_held Retry-After 30
       respond @v2_photos_main_held "This application is being updated. Try again in a few minutes." 503
+      @v2_photos_main_slash {
+        method GET
+        header Accept *text/html*
+        path "/photos"
+        vars {http.request.uri.query} ""
+      }
+      redir @v2_photos_main_slash "/photos/" 308
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name

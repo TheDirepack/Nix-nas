@@ -298,8 +298,11 @@ def serves_fixture(line: str) -> bool:
 def verify_route(baseline: dict, stage: str) -> None:
     expected = expected_route(baseline)
     actual = CADDY.read_text().splitlines()
-    # The line before the paths opens the matcher.
-    matches = [index - 1 for index, line in enumerate(actual) if serves_fixture(line)]
+    # The line before the paths opens the matcher of the route. The redirect to the
+    # address with a slash names the path too, inside the route.
+    matches = [
+        index - 1 for index, line in enumerate(actual) if serves_fixture(line) and actual[index - 1].startswith("  @")
+    ]
     require(len(matches) == 1, f"OCI route missing or duplicated after {stage}")
     backend = publication(baseline)
     backend_routes = [

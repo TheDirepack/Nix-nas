@@ -342,6 +342,20 @@ in
     ""
     "${caddyPackage}/bin/caddy reload ${runOptions} --force"
   ];
+  # Caddy waits for open requests before it stops, and the request that unlocks
+  # the NAS is always one. End it after four seconds as a normal stop, or each
+  # unlock reports a failure. A grace_period would cut uploads at every reload.
+  systemd.services.caddy.serviceConfig.ExecStop = pkgs.writeShellScript "caddy-stop" ''
+    kill -TERM "$MAINPID" || exit 0
+    for _ in {1..40}; do
+      kill -0 "$MAINPID" 2>/dev/null || exit 0
+      ${pkgs.coreutils}/bin/sleep 0.1
+    done
+    kill -KILL "$MAINPID" 2>/dev/null || true
+  '';
+  systemd.services.caddy.serviceConfig.SuccessExitStatus = [ "SIGKILL" ];
+  # SIGKILL counts as success now, so on-failure would not restart after one.
+  systemd.services.caddy.serviceConfig.Restart = lib.mkForce "always";
   # Caddy's admin API can replace every route, including the root Cockpit
   # bridge. Keep it off TCP loopback, where any local process could reach it.
   systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";
