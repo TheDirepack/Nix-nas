@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/diskcheck"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -168,6 +169,10 @@ func (t tools) Devices(root string) ([]Device, error) {
 		}
 	}
 	for i := range rows {
+		if diskcheck.UnsupportedMedia(rows[i].Identity) {
+			rows[i].Refusal = "floppy and optical drives cannot be used for a pool"
+			continue
+		}
 		rows[i].Available = !unsafe[rows[i].Identity]
 		// A disk whose zone model cannot be read is refused as unknown.
 		zones, _ := ReadZones(root, rows[i].Identity)

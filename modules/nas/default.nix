@@ -2,6 +2,7 @@
 
 {
   imports = [
+    (lib.mkRenamedOptionModule [ "nas" "zfsRoot" ] [ "nas" "storageRoot" ])
     ./options/core.nix
     ./options/hardware.nix
     ./options/storage.nix

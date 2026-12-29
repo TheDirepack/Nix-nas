@@ -210,6 +210,7 @@ func TestValidateRefusesUnsafeDevices(t *testing.T) {
 	for name, change := range map[string]func(*device){
 		"mapping":      func(d *device) { d.SysPath = "/sys/devices/virtual/block/dm-0" },
 		"optical":      func(d *device) { d.MajorMinor = "11:0" },
+		"floppy":       func(d *device) { d.MajorMinor = "2:0" },
 		"outside dev":  func(d *device) { d.Path = "/tmp/a" },
 		"parent path":  func(d *device) { d.Path = "/dev/../tmp/a" },
 		"unclean path": func(d *device) { d.Path = "/dev//a" },

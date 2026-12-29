@@ -18,7 +18,7 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.0.12 from the branch `nix-nas` of our fork,
+ship version 1.1.0 from the branch `nix-nas-1.1.0` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
 upstream; [#5](https://github.com/ismetozalp/hangar/pull/5) and
@@ -40,13 +40,30 @@ integration tests of upstream and of the fork. This is an exception to the rule 
 
 ZFS snapshots and replication stay separate. They answer other failures.
 
+### Buddy Backup
+
+Upstream Hangar owns the Buddy Backup workflow, including adding and managing
+peers, configuring what each peer backs up, and browsing and restoring backups.
+Build it on Hangar's existing Restic repositories, jobs, schedules, retention,
+run history, and restore UI. Submit shared behavior upstream. Keep any
+Hangar changes for the Nix-nas KeePass integration in our Hangar fork, with
+the vault service and its deployment configuration in Nix-nas.
+
+On Nix-nas, store all persistent Buddy Backup settings and secrets in the
+existing Hangar KeePass database, `NAS-backup.kdbx`. This includes peer
+identities, connection settings, credentials, and Buddy-specific policy.
+Use the existing `nas-backup-secrets` file interface so Hangar uses its normal
+configuration and the vault governs persistence and access while locked.
+Restic repositories hold the backup data, and Hangar keeps its usual run records.
+
+Nix-nas supplies the prepared backup tree and verifies appliance restores.
+
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
-directory, and the fork changes one constant of Hangar. Making the system directory
-writable was the alternative. It would let any program replace a unit of Nix, and
-each system switch would compare and stop units that it does not know. With the
-directory of its own, a switch leaves the jobs alone, and a unit there is started
-only after the unlock, because it is wanted by the protected target.
+directory, and the fork changes one constant of Hangar. The fork keeps this scheduling patch. The package uses the upstream `hostManaged` and
+`rescueImages` settings to disable update and rescue controls. System switches
+leave the separately stored units alone, and the units start with the protected
+target after unlock.
 
 **The job reads one prepared tree.** `/run/nas-backup/tree` shows the dumps, the
 snapshots and the state files read-only at their usual paths. The list of Hangar's

@@ -15,16 +15,17 @@
 let
   # The release of upstream that the fork starts from.
   base = final: lib.head (lib.splitString "-" final.version);
+  revision = "153a334a89a667414133b277ea4210035a6637f8";
 in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
-  version = "1.0.12-nas.1";
+  version = "1.1.0-nas.1";
 
   src = fetchFromGitHub {
     owner = "TheDirepack";
     repo = "hangar";
-    tag = "v${final.version}";
-    hash = "sha256-umyhROI2Y6sPzReMNSgza2hbXC7vYVy5shVfwU+lnsU=";
+    rev = revision;
+    hash = "sha256-75Lnx//wTgHKo+nllKzAzaiMYWdvKELQOpCi0k9bE74=";
   };
 
   # The runner has the shebang of the store.
@@ -54,6 +55,12 @@ stdenvNoCC.mkDerivation (final: {
     runHook preInstall
     install -d $out/share/cockpit/hangar $out/share/doc/hangar
     cp -r manifest.json index.html VERSION css js html $out/share/cockpit/hangar/
+    # Set deployment flags on reads and saves, including existing settings files.
+    substituteInPlace "$out/share/cockpit/hangar/js/core/config.js" \
+      --replace-fail 'rescueImages: true,' 'rescueImages: false,' \
+      --replace-fail 'hostManaged: false,' 'hostManaged: true,' \
+      --replace-fail 'if (stored[k] !== undefined && stored[k] !== null)' \
+        'if (k !== "hostManaged" && k !== "rescueImages" && stored[k] !== undefined && stored[k] !== null)'
     # The host installs and updates the tools, so nothing loads these files.
     rm $out/share/cockpit/hangar/html/modals/{provision,update}.html \
       $out/share/cockpit/hangar/js/features/provision-ui.js
@@ -61,7 +68,7 @@ stdenvNoCC.mkDerivation (final: {
     install -m 0444 LICENSE README.md $out/share/doc/hangar/
     cat > $out/share/doc/hangar/MODIFICATIONS <<EOF
     This is a modified version of Hangar ${base final}, https://github.com/ismetozalp/hangar
-    The changes: https://github.com/TheDirepack/hangar/compare/v${base final}...v${final.version}
+    The changes: https://github.com/TheDirepack/hangar/compare/v${base final}...${revision}
     EOF
     runHook postInstall
   '';

@@ -233,6 +233,37 @@ services:
 	requireCode(t, err, "ambiguous-network-mode")
 }
 
+// The document of an installation from before the storage backends, and one in
+// an old backup, name the consistency after ZFS.
+func TestNormalizationKeepsTheFormerSnapshotName(t *testing.T) {
+	input, err := os.Open("../../../schemas/managed-services-v3.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	schema, err := LoadSchema(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = `schemaVersion: 3
+storageResources:
+  state: {path: /tank/app, dataset: tank/app, stateClass: authoritative, backup: {enabled: true, consistency: zfs-snapshot}}
+services: {}
+`
+	document, err := Parse([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := schema.Normalize(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := normalized["storageResources"].(object)["state"].(object)
+	if got := resource["backup"].(object)["consistency"]; got != "snapshot" {
+		t.Fatalf("consistency = %v, want snapshot", got)
+	}
+}
+
 func TestSchemaRejectsExternalReferencesAndInvalidSyntax(t *testing.T) {
 	for _, raw := range []string{`true`, `{"$ref":"file:///etc/passwd"}`, `{"type":23}`} {
 		_, err := LoadSchema(strings.NewReader(raw))

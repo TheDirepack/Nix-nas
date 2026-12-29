@@ -397,6 +397,23 @@ func TestInventoryRejectsDescendantsOfInUseDevices(t *testing.T) {
 	}
 }
 
+func TestSetupRejectsFloppyDisk(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	number := deviceNumber(2, 0)
+	s.Stat = blockStat(number)
+	runner.handler = storageHost(false, map[string]any{"blockdevices": []any{
+		map[string]any{"path": "/dev/fd0", "maj:min": "2:0", "type": "disk", "mountpoints": []any{nil}, "size": 4096},
+	}}, "")
+	devices, err := s.storageDeviceInventory()
+	mustOK(t, err)
+	if len(devices) != 1 || devices[0].Available {
+		t.Fatalf("expected an unavailable floppy disk, got %+v", devices)
+	}
+	if err := s.validateUnusedDevices(map[uint64]string{number: "/dev/fd0"}, []uint64{number}); err == nil {
+		t.Fatal("expected setup to refuse the floppy disk")
+	}
+}
+
 func TestInventoryRejectsMalformedLsblkOutput(t *testing.T) {
 	good := map[string]any{"path": "/dev/vda", "maj:min": "8:0", "type": "disk", "mountpoints": []any{nil}}
 	cases := map[string]map[string]any{

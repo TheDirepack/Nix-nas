@@ -70,6 +70,7 @@ valid_cases=(
   tests/nixos/valid/existing-datasets.nix
   tests/nixos/valid/overlays.nix
   tests/nixos/valid/remote-access.nix
+  tests/nixos/valid/renamed-storage-root.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

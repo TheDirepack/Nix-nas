@@ -3,9 +3,9 @@
 # so a new version that changes it fails here and not in a backup.
 set -euo pipefail
 
-printf '%s' '{"kind": "s3", "accessKeyId": "key", "secretAccessKey": "secret", "endpoint": "host", "bucket": "b"}' > repository.json
+printf '%s' '{"kind": "s3", "accessKeyId": "key", "secretAccessKey": "secret", "endpoint": "host", "bucket": "b", "credentials": {"AWS_SESSION_TOKEN": "session", "B2_ACCOUNT_KEY": "other-backend", "HANGAR_TEST_SETTING": "unrelated"}}' > repository.json
 python3 libexec/repository-environment repository.json | tr '\0' '\n' | sort > environment
-printf 'AWS_ACCESS_KEY_ID=key\nAWS_SECRET_ACCESS_KEY=secret\n' | cmp - environment
+printf 'AWS_ACCESS_KEY_ID=key\nAWS_SECRET_ACCESS_KEY=secret\nAWS_SESSION_TOKEN=session\n' | cmp - environment
 
 # TestIdentityIsTheOneOfHangar of go/internal/backupstatus has the same value.
 python3 - <<'PYTHON'
