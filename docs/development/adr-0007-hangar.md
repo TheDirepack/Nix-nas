@@ -45,8 +45,9 @@ ZFS snapshots and replication stay separate. They answer other failures.
 Upstream Hangar owns the Buddy Backup workflow, including adding and managing
 peers, configuring what each peer backs up, and browsing and restoring backups.
 Build it on Hangar's existing Restic repositories, jobs, schedules, retention,
-run history, and restore UI. Submit shared behavior upstream and keep
-appliance-specific adaptations in Nix-nas.
+run history, and restore UI. Submit shared behavior upstream. Keep any
+Hangar changes for the Nix-nas KeePass integration in our Hangar fork, with
+the vault service and its deployment configuration in Nix-nas.
 
 On Nix-nas, store all persistent Buddy Backup settings and secrets in the
 existing Hangar KeePass database, `NAS-backup.kdbx`. This includes peer
