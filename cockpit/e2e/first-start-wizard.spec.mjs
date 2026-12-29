@@ -167,7 +167,7 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
   await expect(
     page.getByRole("heading", {name: "Success alert: Setup completed", exact: true}),
   ).toBeVisible();
-  await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Back"})).toHaveCount(0);
   expect(submissions).toHaveLength(1);
   expect(submissions[0].planDigest).toBe(current.planDigest);
   expect(submissions[0].devices).toEqual(current.storage.devices);
@@ -469,15 +469,21 @@ test("a running job outlives the page and the authorization, and locks the other
       if (request.headers()["x-nas-setup-capability"] === capabilities[0]) {
         return {statusCode: 401, body: {error: "Setup capability is missing, invalid, or expired"}};
       }
-      return {jobId, status: finished ? "complete" : "running"};
+      return {
+        jobId,
+        status: finished ? "complete" : "running",
+        startedAt: Math.floor(Date.now() / 1000) - 65,
+      };
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
   await page.goto("/setup/");
-  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByText("Setup is in progress")).toBeVisible();
   await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
   await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
   await expect.poll(() => resumed, {timeout: 6_000}).toBe(2);
+  await expect(page.getByText(/Elapsed time: 1m/)).toBeVisible();
+  await expect(page.getByText("Administrator:", {exact: false})).toHaveCount(0);
   finished = true;
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 6_000});
 });
@@ -516,7 +522,7 @@ test("a lost answer to the submission is followed up instead of submitted again"
   await expect(page.getByText("Worker state is indeterminate")).toBeVisible();
   await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
   await page.getByRole("button", {name: "Check for running setup"}).click();
-  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByText("Setup is in progress")).toBeVisible();
   await expect(page.getByText("Reconnecting to setup progress")).toBeVisible({timeout: 6_000});
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 10_000});
   expect(submissions).toBe(1);
