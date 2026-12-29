@@ -40,6 +40,17 @@ integration tests of upstream and of the fork. This is an exception to the rule 
 
 ZFS snapshots and replication stay separate. They answer other failures.
 
+### Buddy Backup
+
+Buddy Backup belongs in upstream Hangar. Use Hangar's existing Restic
+repositories and credentials, jobs and schedules, retention controls, run
+history, and browse and restore flows. Add peer enrollment or connection
+management to Hangar where the existing repository setup needs it.
+
+Nix-nas supplies its prepared backup tree, manages credentials through its
+existing KeePass integration, and verifies appliance restores. Submit shared
+Buddy Backup changes to upstream Hangar and keep appliance wiring in Nix-nas.
+
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second
 directory, and the fork changes one constant of Hangar. The fork keeps this scheduling patch. The package uses the upstream `hostManaged` and
