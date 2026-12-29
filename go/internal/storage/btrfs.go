@@ -943,16 +943,16 @@ func (b btrfs) prepareDiskForEncryptedPool(pool, cipher, rawDev string) (string,
 		return "", fmt.Errorf("read staged storage key for LUKS2 format: %w", err)
 	}
 	defer key.Secret().Destroy()
-	payload := secret.Exact(key)
-	defer payload.Destroy()
+	formatPayload := secret.Exact(key)
 
-	fmtRes, err := b.runWithStdin(&payload, b.cryptsetupBin(),
+	fmtRes, err := b.runWithStdin(&formatPayload, b.cryptsetupBin(),
 		"luksFormat", "--batch-mode", "--type", "luks2",
 		"--cipher", cipher, "--key-size", "512",
 		"--hash", "sha256", "--pbkdf", "argon2id",
 		"--label", pool, "--subsystem", "nas-btrfs",
 		"--key-file", "-", "--keyfile-size", "64", "--", rawDev,
 	)
+	formatPayload.Destroy()
 	if err != nil {
 		return "", fmt.Errorf("luksFormat %s: %w", rawDev, err)
 	}
@@ -967,9 +967,11 @@ func (b btrfs) prepareDiskForEncryptedPool(pool, cipher, rawDev string) (string,
 		return "", fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, rawDev)
 	}
 	mapper := MapperName(pool, uuid)
-	openRes, err := b.runWithStdin(&payload, b.cryptsetupBin(),
+	openPayload := secret.Exact(key)
+	openRes, err := b.runWithStdin(&openPayload, b.cryptsetupBin(),
 		"open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", rawDev, mapper,
 	)
+	openPayload.Destroy()
 	if err != nil {
 		return "", fmt.Errorf("open LUKS2 mapper %s: %w", mapper, err)
 	}
@@ -1012,11 +1014,6 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 			break
 		}
 	}
-	if hasMountOption(m.Options, "ro") {
-		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
-			return fmt.Errorf("remount %s read-write for disk replace: %w", m.Target, err)
-		}
-	}
 	if err := b.Erase(disk); err != nil {
 		return err
 	}
@@ -1027,7 +1024,18 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 			return err
 		}
 	}
+	wasReadOnly := hasMountOption(m.Options, "ro")
+	if wasReadOnly {
+		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
+			return fmt.Errorf("remount %s read-write for disk replace: %w", m.Target, err)
+		}
+	}
 	if _, err := b.answer(b.btrfsBin(), "replace", "start", "-B", "-f", member, target, m.Target); err != nil {
+		if wasReadOnly {
+			if _, remountErr := b.answer(b.mountBin(), "-o", "remount,ro", m.Target); remountErr != nil {
+				return errors.Join(err, fmt.Errorf("restore read-only mount of %s: %w", m.Target, remountErr))
+			}
+		}
 		return err
 	}
 	if member != "" && member != "missing" {

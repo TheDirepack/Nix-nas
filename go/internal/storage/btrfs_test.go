@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -440,10 +441,14 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 
 	var calls []string
 	var stdinCalls []string
+	replaceFailure := errors.New("native replace failed")
+	failReplace := false
 	run := func(argv ...string) (Result, error) {
 		line := strings.Join(argv, " ")
 		calls = append(calls, line)
 		switch {
+		case failReplace && strings.HasPrefix(line, "btrfs replace start"):
+			return Result{}, replaceFailure
 		case strings.HasPrefix(line, "btrfs filesystem show"):
 			return Result{Stdout: showOut}, nil
 		case strings.HasPrefix(line, "findmnt"):
@@ -469,6 +474,19 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 		line := strings.Join(argv, " ")
 		if strings.Contains(line, strings.Repeat("a", 16)) {
 			t.Fatalf("secret leaked into argv: %s", line)
+		}
+		defer stdin.Destroy()
+		pipe, reader, err := secret.NewStdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		if err := stdin.Feed(pipe); err != nil {
+			t.Fatal(err)
+		}
+		key, err := io.ReadAll(reader)
+		if err != nil || string(key) != strings.Repeat("a", 64) {
+			t.Fatalf("%s did not receive the full fixture key", argv[1])
 		}
 		stdinCalls = append(stdinCalls, line)
 		return Result{}, nil
@@ -507,6 +525,19 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 	if err := VerifyLUKSHeaderBackup(LUKSHeaderBackupPath(headerDir, "tank", newUUID)); err != nil {
 		t.Fatalf("replacement header backup invalid: %v", err)
 	}
+
+	if strings.Index(joined, "cryptsetup luksHeaderBackup") >= strings.Index(joined, "mount -o remount,rw /tank") {
+		t.Fatal("replacement made the pool writable before preparing the spare")
+	}
+	calls, stdinCalls = nil, nil
+	failReplace = true
+	if err := b.Replace("tank", "1", approved); !errors.Is(err, replaceFailure) {
+		t.Fatalf("expected native replace failure, got %v", err)
+	}
+	if got := calls[len(calls)-1]; got != "mount -o remount,ro /tank" {
+		t.Fatalf("failed replacement did not restore the read-only mount: %s", got)
+	}
+	failReplace = false
 
 	calls, stdinCalls = nil, nil
 	if err := b.Widen("tank", Group{Name: "tank", Layout: "single"}, approved); err != nil {
