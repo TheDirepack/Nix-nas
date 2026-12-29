@@ -89,7 +89,7 @@ USAGE
 
 ensure_host_tools() {
   local cmd
-  for cmd in curl sha256sum realpath readlink qemu-system-x86_64 qemu-img expect bsdtar ssh ssh-keygen timeout python3 tar jq; do
+  for cmd in curl sha256sum realpath readlink qemu-system-x86_64 qemu-img expect bsdtar ssh ssh-keygen timeout python3 tar jq flock; do
     need "$cmd"
   done
 }
