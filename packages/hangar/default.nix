@@ -55,7 +55,7 @@ stdenvNoCC.mkDerivation (final: {
     runHook preCheck
     export HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1
     node tests/smoke.mjs
-    patchShebangs libexec
+    patchShebangs libexec tests/integration/fake-systemctl.py
     # The build has no /usr/bin/env, which the restic stub of this test names.
     substituteInPlace tests/integration/hangar-run-sizeguard.test.js \
       --replace-fail "#!/usr/bin/env python3" "#!$(command -v python3)"
