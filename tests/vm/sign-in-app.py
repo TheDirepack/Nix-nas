@@ -114,8 +114,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0][len(SCIM_PREFIX) :]
         if path == "/ServiceProviderConfig" and self.command == "GET":
             return self.reply(200, SERVICE_CONFIG)
-        if path == "/Users" and self.command == "GET":
-            resources = [{**u, "id": uid} for uid, u in self.users.items()]
+        # A full sync of Authentik lists both before it writes an account, and
+        # stops at a 404. This application has no groups; a write stays unknown.
+        if path in ("/Users", "/Groups") and self.command == "GET":
+            resources = [{**u, "id": uid} for uid, u in self.users.items()] if path == "/Users" else []
             return self.reply(
                 200,
                 {

@@ -135,6 +135,8 @@ identity:
 
 `scimRoute` is the ID of a route of the application, and `scimPath` the path below which the application serves SCIM at the target of that route. The route needs no other setting for this: it may be a route without a public address, and it may require the sign-in of the NAS. `scimToken` names the variable that receives the token. The application must accept SCIM requests only with `Authorization: Bearer <token>`. The NAS derives the token from the key `application-sign-in-key` for this application alone, passes it on only in a file under `/run`, and gives it to Authentik without a file.
 
+Authentik lists `/Users` and `/Groups` before each full synchronisation, although it sends no group. An application that answers `/Groups` with an error gets no accounts from the synchronisation; an empty list is enough.
+
 Authentik reaches the application through Caddy on `127.0.0.1:1017`. Only Authentik, `root` and Caddy can open that port, and the LAN cannot reach it. Caddy sends `/<id>/...` to `scimPath` at the target of the route, and answers everything else with 404.
 
 Authentik creates an account for each member of `application.<id>.access` and `nas_admin`. It sends the user name, the display name, the address and whether the account is active, and no group. Authentik compares the accounts every four hours, and when you start the sync in Authentik under **Applications > Providers**. Then it removes the account of a person who left both groups with `DELETE /Users/<id>`. When an administrator disables an account in Authentik, the change reaches the application at once as `active: false`. Make the application keep the account of a deleted user disabled, so that a person who comes back finds their data.
