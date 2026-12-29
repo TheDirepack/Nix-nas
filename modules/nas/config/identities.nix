@@ -13,6 +13,7 @@ in
     users.groups.nas-operations = { };
     users.users.authentik = {
       isSystemUser = true;
+      uid = nasInternal.authentikUid;
       group = "authentik";
       home = authentikDataDir;
       createHome = true;

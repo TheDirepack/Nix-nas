@@ -2385,6 +2385,357 @@ link_document /tmp/nas-v2-link-before.json || fail "the application with a sign-
 wait_inactive nas-v2--sign-in-network.service
 pass "a container without other networks reaches its provider in Authentik, and nothing else"
 
+# Authentik creates the accounts of an application with SCIM, and removes them
+# again when their users leave the group.
+podman load --input /etc/nas-test/oci-vm-sign-in.tar >/tmp/nas-v2-sign-in-load.log
+jq '.services["vm-scim"] = {"name": "VM SCIM", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-scim"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"provisioning": "scim", "scimRoute": "web", "scimPath": "/scim/v2", "environment": {"scimToken": "SCIM_TOKEN"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-scim.json
+link_document /tmp/nas-v2-scim.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with SCIM was refused"; }
+wait_active nas-v2-vm-scim.service
+wait_identity_import
+scim_container=systemd-nas-v2-vm-scim
+scim_token="$(podman exec "$scim_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["SCIM_TOKEN"])')"
+[[ "${#scim_token}" == 64 ]] || fail "the application gets no token for SCIM"
+scim_door=http://127.0.0.1:1017/vm-scim
+scim_status() { curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$@"; }
+[[ "$(scim_status "$scim_door/ServiceProviderConfig")" == 401 ]] || fail "the application takes SCIM requests without its token"
+[[ "$(scim_status -H "Authorization: Bearer $scim_token" "$scim_door/ServiceProviderConfig")" == 200 ]] ||
+  fail "the application does not answer SCIM at the door of Caddy"
+[[ "$(scim_status --path-as-is -H "Authorization: Bearer $scim_token" "$scim_door/../ServiceProviderConfig")" == 404 ]] ||
+  fail "a dot segment leads out of the SCIM path"
+[[ "$(runuser -u authentik -- curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$scim_door/ServiceProviderConfig")" == 401 ]] ||
+  fail "Authentik does not reach the door of SCIM"
+! runuser -u nobody -- curl --silent --max-time 5 --output /dev/null "$scim_door/ServiceProviderConfig" ||
+  fail "a local user reached the door of SCIM"
+scim_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+[[ -z "$scim_lan_address" ]] || ! curl --silent --max-time 5 --output /dev/null "http://$scim_lan_address:1017/vm-scim/ServiceProviderConfig" ||
+  fail "the door of SCIM answers on the LAN"
+scim_events() { podman logs "$scim_container" 2>&1 | jq -R -c 'fromjson? | select(.event != null)'; }
+wait_scim_event() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  while ((SECONDS < deadline)); do
+    scim_events | jq -e --arg event "$1" --arg user "$2" --argjson active "${3:-null}" \
+      'select(.event == $event and .userName == $user and ($active == null or .active == $active))' >/dev/null && return 0
+    sleep 2
+  done
+  scim_events >&2
+  fail "the application did not see $1 of $2"
+}
+scim_sync() {
+  local schedule
+  schedule="$(authentik_api GET "tasks/schedules/?rel_obj_id=$scim_provider_pk&page_size=50" |
+    jq -er '[.results[] | select(.rel_obj_model == "scimprovider")][0].id')"
+  authentik_api POST "tasks/schedules/$schedule/send/" '{}' >/dev/null
+}
+authentik_test_admin_token() {
+  local ak_bin admin_user
+  ak_bin="$(systemctl show -p ExecStart --value authentik.service | sed -n 's/.*path=\([^ ;]*\).*/\1/p')"
+  admin_user="$(setup_administrator)"
+  (
+    set -a
+    # shellcheck source=/dev/null
+    . /run/nas-authentik/environment
+    if [[ -r /run/nas-secrets/authentik/environment ]]; then
+      # shellcheck source=/dev/null
+      . /run/nas-secrets/authentik/environment
+    fi
+    set +a
+    runuser --user authentik --preserve-environment -- env \
+      HOME=/var/lib/authentik AUTHENTIK_ENV=production \
+      "$ak_bin" shell --command "
+import secrets
+from authentik.core.models import Token, TokenIntents, User
+user = User.objects.get(username='${admin_user}')
+token, _ = Token.objects.update_or_create(
+    identifier='vm-sign-in-test-admin',
+    defaults={'user': user, 'intent': TokenIntents.INTENT_API, 'expiring': False, 'key': secrets.token_hex(32)},
+)
+print(token.key)
+"
+  ) | tail -n 1
+}
+sign_in_admin_token="$(authentik_test_admin_token)"
+[[ "${#sign_in_admin_token}" == 64 ]] || fail "could not issue temporary Authentik admin token for sign-in drills"
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
+scim_group="$(authentik_api GET 'core/groups/?name=application.vm-scim.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-scim.access") | .pk')"
+scim_provider_pk="$(authentik_api GET 'providers/scim/?page_size=100' | jq -er '.results[] | select(.name == "scim.vm-scim") | .pk')"
+scim_member="$(authentik_api POST core/users/ '{"username": "vm-scim-member", "name": "VM SCIM member"}' | jq -er .pk)"
+scim_outsider="$(authentik_api POST core/users/ '{"username": "vm-scim-outsider", "name": "VM SCIM outsider"}' | jq -er .pk)"
+authentik_api POST "core/groups/$scim_group/add_user/" "{\"pk\": $scim_member}" >/dev/null
+scim_sync
+wait_scim_event created vm-scim-member true
+wait_scim_event created "$(setup_administrator)" true
+! scim_events | jq -e 'select(.userName == "vm-scim-outsider")' >/dev/null ||
+  fail "Authentik created the account of a person without access"
+[[ "$(scim_events | jq -s '[.[] | select(.event == "refused")] | length')" == 2 ]] ||
+  fail "Authentik sent a SCIM request that the application refused"
+! scim_events | jq -e 'select(.event == "unknown")' >/dev/null ||
+  fail "Authentik sent a request that the application does not know, such as one for groups"
+pass "Authentik creates the accounts of the members of the group and of the administrators, and no others"
+
+authentik_api PATCH "core/users/$scim_member/" '{"is_active": false}' >/dev/null
+wait_scim_event updated vm-scim-member false
+authentik_api PATCH "core/users/$scim_member/" '{"is_active": true}' >/dev/null
+authentik_api POST "core/groups/$scim_group/remove_user/" "{\"pk\": $scim_member}" >/dev/null
+scim_sync
+wait_scim_event deleted vm-scim-member
+pass "a disabled account is deactivated in the application and one that left the group is removed"
+
+authentik_api DELETE "core/users/$scim_member/" >/dev/null
+authentik_api DELETE "core/users/$scim_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with SCIM could not be removed"
+wait_inactive nas-v2-vm-scim.service
+wait_identity_import
+authentik_api GET 'providers/scim/?page_size=100' | jq -e '[.results[] | select(.name == "scim.vm-scim")] | length == 0' >/dev/null ||
+  fail "the SCIM provider of a removed application stays in Authentik"
+pass "SCIM gives an application its accounts through the door of Caddy and nothing else"
+
+# An application with sso: ldap binds through the Authentik LDAP outpost over
+# the internal sign-in network. Only members of application.<id>.access and
+# nas_admin can bind, and LDAP never listens on the LAN.
+jq '.services["vm-ldap"] = {"name": "VM LDAP", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "path", "paths": ["/vm-ldap"]}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "ldap", "environment": {"ldapUrl": "LDAP_URL", "ldapBaseDn": "LDAP_BASE_DN"}}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-ldap.json
+link_document /tmp/nas-v2-ldap.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with LDAP sign-in was refused"; }
+wait_active nas-v2-vm-ldap.service
+wait_active nas-authentik-ldap-outpost.service
+wait_identity_import
+ldap_container=systemd-nas-v2-vm-ldap
+ldap_backend="$(oci_publication vm-ldap)"
+[[ "$(podman exec "$ldap_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["LDAP_URL"])')" == "ldap://192.0.2.1:1018" ]] ||
+  fail "the LDAP container did not receive the internal sign-in LDAP URL"
+[[ "$(podman exec "$ldap_container" /bin/python3 -c 'import os, sys; sys.stdout.write(os.environ["LDAP_BASE_DN"])')" == "dc=vm-ldap,dc=nas" ]] ||
+  fail "the LDAP container did not receive its derived base DN"
+ldap_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+for ldap_port in 1018 3389 6636; do
+  [[ -z "$ldap_lan_address" ]] || ! timeout 3 bash -c "</dev/tcp/$ldap_lan_address/$ldap_port" 2>/dev/null ||
+    fail "LDAP listens on the LAN port $ldap_port"
+done
+ldap_net() { nsenter --net --target "$(podman inspect --format '{{.State.Pid}}' "$ldap_container")" "$@"; }
+for blocked_port in 22 1017 1021; do
+  ! ldap_net timeout 3 bash -c "</dev/tcp/192.0.2.1/$blocked_port" 2>/dev/null ||
+    fail "an LDAP container reached host port $blocked_port over the sign-in network"
+done
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
+ldap_group="$(authentik_api GET 'core/groups/?name=application.vm-ldap.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-ldap.access") | .pk')"
+ldap_member="$(authentik_api POST core/users/ '{"username": "vm-ldap-member", "name": "VM LDAP member"}' | jq -er .pk)"
+ldap_outsider="$(authentik_api POST core/users/ '{"username": "vm-ldap-outsider", "name": "VM LDAP outsider"}' | jq -er .pk)"
+authentik_api POST "core/users/$ldap_member/set_password/" '{"password": "vm-ldap-member-password"}' >/dev/null
+authentik_api POST "core/users/$ldap_outsider/set_password/" '{"password": "vm-ldap-outsider-password"}' >/dev/null
+authentik_api POST "core/groups/$ldap_group/add_user/" "{\"pk\": $ldap_member}" >/dev/null
+ldap_login_code() {
+  jq -cn --arg u "$1" --arg p "$2" '{username: $u, password: $p}' |
+    curl --silent --max-time 15 --output /dev/null --write-out '%{http_code}' \
+      -H 'Content-Type: application/json' --data-binary @- "http://$ldap_backend/ldap/login"
+}
+ldap_deadline=$((SECONDS + TEST_TIMEOUT))
+until [[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 200 ]]; do
+  ((SECONDS < ldap_deadline)) || { journalctl -b -n 60 --no-pager -u nas-authentik-ldap-outpost.service >&2 || true; fail "a member of application.vm-ldap.access could not bind via LDAP"; }
+  sleep 2
+done
+[[ "$(ldap_login_code "$(setup_administrator)" nasadmin-vm-password)" == 200 ]] ||
+  fail "a nas_admin member could not bind via LDAP"
+[[ "$(ldap_login_code vm-ldap-outsider vm-ldap-outsider-password)" == 403 ]] ||
+  fail "a user outside application.vm-ldap.access bound via LDAP"
+[[ "$(ldap_login_code vm-ldap-member wrong-password)" == 401 ]] ||
+  fail "LDAP bind accepted a wrong password"
+authentik_api PATCH "core/users/$ldap_member/" '{"is_active": false}' >/dev/null
+[[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 401 ]] ||
+  fail "a disabled user could still bind via LDAP"
+authentik_api PATCH "core/users/$ldap_member/" '{"is_active": true}' >/dev/null
+authentik_api POST "core/groups/$ldap_group/remove_user/" "{\"pk\": $ldap_member}" >/dev/null
+[[ "$(ldap_login_code vm-ldap-member vm-ldap-member-password)" == 403 ]] ||
+  fail "a user removed from application.vm-ldap.access could still bind via LDAP"
+authentik_api DELETE "core/users/$ldap_member/" >/dev/null
+authentik_api DELETE "core/users/$ldap_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with LDAP could not be removed"
+wait_inactive nas-v2-vm-ldap.service
+wait_inactive nas-authentik-ldap-outpost.service
+wait_identity_import
+authentik_api GET 'providers/ldap/?page_size=100' | jq -e '[.results[] | select(.name == "ldap.vm-ldap")] | length == 0' >/dev/null ||
+  fail "the LDAP provider of a removed application stays in Authentik"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | select(.name == "nas-ldap")] | length == 0' >/dev/null ||
+  fail "the LDAP outpost stays in Authentik after the last LDAP application is removed"
+pass "LDAP binds only members of application.<id>.access and nas_admin over the internal network, never on the LAN"
+
+# An application with sso: proxy-basic authenticates users through the dedicated
+# Authentik proxy-basic outpost on 127.0.0.1:1019, sends HTTP Basic credentials
+# from per-service user attributes, fails closed when the password attribute is
+# missing or the user is not in application.<id>.access / nas_admin, and never
+# leaks Authentik headers or cookies to the backend.
+basic_host="vm-basic.nas.test"
+jq --arg host "$basic_host" '.services["vm-basic"] = {"name": "VM Basic", "workload": {"kind": "daemon"}, "network": {"outboundDefault": "deny"},
+    "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-sign-in:v1", "pull": "never"},
+    "routes": {"web": {"target": {"type": "http", "port": 8080}, "exposure": {"type": "hostname", "hostnames": [$host], "path": "/"}, "auth": {"mode": "upstream"}}},
+    "identity": {"sso": "proxy-basic", "basicRoute": "web"}}' \
+  /tmp/nas-v2-link-before.json >/tmp/nas-v2-basic.json
+link_document /tmp/nas-v2-basic.json || { cat /tmp/nas-v2-link-result.log >&2; fail "an application with proxy-basic sign-in was refused"; }
+wait_active nas-v2-vm-basic.service
+wait_active nas-authentik-proxy-basic-outpost.service
+wait_identity_import
+basic_lan_address="$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')"
+[[ -z "$basic_lan_address" ]] || ! timeout 3 bash -c "</dev/tcp/$basic_lan_address/1019" 2>/dev/null ||
+  fail "the proxy-basic outpost listens on the LAN"
+! runuser -u nobody -- curl --silent --max-time 5 --output /dev/null http://127.0.0.1:1019/outpost.goauthentik.io/ping ||
+  fail "another local user reached the proxy-basic outpost on loopback"
+wait_http "http://127.0.0.1:1019/outpost.goauthentik.io/ping" -H "Host: $basic_host"
+AUTHENTIK_BOOTSTRAP_TOKEN="$sign_in_admin_token"
+authentik_api GET 'providers/proxy/?page_size=100' | jq -e --arg host "https://$basic_host" '
+  .results[] | select(.name == "proxy.vm-basic") |
+  .mode == "forward_single" and
+  .external_host == $host and
+  .basic_auth_enabled == true and
+  .basic_auth_user_attribute == "nas.basic.vm-basic.username" and
+  .basic_auth_password_attribute == "nas.basic.vm-basic.password" and
+  .intercept_header_auth == false and
+  (.property_mappings | length) == 5
+' >/dev/null || fail "proxy.vm-basic provider does not match the expected basic-auth and scope configuration"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '
+  .results[] | select(.name == "nas-proxy-basic") | .type == "proxy" and (.providers | length) >= 1
+' >/dev/null || fail "nas-proxy-basic outpost was not attached to proxy.vm-basic"
+basic_deadline=$((SECONDS + TEST_TIMEOUT))
+basic_unauth=""
+while true; do
+  basic_unauth="$(curl --silent --show-error --insecure --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+    --resolve "$basic_host:443:127.0.0.1" \
+    -H 'Authorization: Basic Zm9yZ2VkOnBhc3M=' \
+    -H 'Remote-User: akadmin' \
+    -H 'X-Authentik-Username: akadmin' \
+    -H 'X-Authentik-Groups: nas_admin' \
+    "https://$basic_host/basic/whoami")"
+  case "$basic_unauth" in
+    # The outpost starts the sign-in itself and wants the answer at the host of the application.
+    "302 https://$AUTHENTIK_PUBLIC_HOST/identity/application/o/authorize/?"*"redirect_uri=https%3A%2F%2F$basic_host%2Foutpost.goauthentik.io%2Fcallback"*) break ;;
+    200*) fail "unauthenticated proxy-basic request with forged headers reached the backend: $basic_unauth" ;;
+  esac
+  ((SECONDS < basic_deadline)) || {
+    journalctl -b -n 60 --no-pager -u nas-authentik-proxy-basic-outpost.service >&2 || true
+    fail "unauthenticated proxy-basic request with forged headers was not redirected to outpost sign-in: $basic_unauth"
+  }
+  sleep 2
+done
+basic_group="$(authentik_api GET 'core/groups/?name=application.vm-basic.access&page_size=100' |
+  jq -er '.results[] | select(.name == "application.vm-basic.access") | .pk')"
+basic_member="$(authentik_api POST core/users/ '{"username": "vm-basic-member", "name": "VM Basic member"}' | jq -er .pk)"
+basic_outsider="$(authentik_api POST core/users/ '{"username": "vm-basic-outsider", "name": "VM Basic outsider", "attributes": {"nas.basic.vm-basic.username": "outsider-basic", "nas.basic.vm-basic.password": "outsider-secret"}}' | jq -er .pk)"
+authentik_api POST "core/users/$basic_member/set_password/" '{"password": "vm-basic-member-password"}' >/dev/null
+authentik_api POST "core/users/$basic_outsider/set_password/" '{"password": "vm-basic-outsider-password"}' >/dev/null
+authentik_api POST "core/groups/$basic_group/add_user/" "{\"pk\": $basic_member}" >/dev/null
+basic_sign_in_get() {
+  python3 - "$CONFIG_DIR/tests/vm" "https://$AUTHENTIK_PUBLIC_HOST" "https://$basic_host/basic/whoami" "$1" "$2" <<'PY'
+import json
+import sys
+import urllib.parse
+
+sys.path.insert(0, sys.argv[1])
+from agents import Client
+
+origin, url, user, password = sys.argv[2:6]
+client = Client(origin)
+current = url
+for _ in range(16):
+    status, headers, body = client.request(current)
+    if status in (301, 302, 303, 307, 308) and headers.get("Location"):
+        nxt = urllib.parse.urljoin(current, headers["Location"])
+        if "/if/flow/" in nxt or "/flows/" in nxt:
+            parsed = urllib.parse.urlsplit(nxt)
+            parts = [p for p in parsed.path.split("/") if p]
+            idx = parts.index("flow") if "flow" in parts else parts.index("flows")
+            slug = parts[idx + 1]
+            executor = f"/identity/api/v3/flows/executor/{slug}/?" + urllib.parse.urlencode({"query": parsed.query})
+            challenge = client.document(executor)
+            if challenge.get("component") == "ak-stage-access-denied":
+                print(json.dumps({"status": 403, "denied": True}))
+                sys.exit(0)
+            while True:
+                comp = challenge["component"]
+                if comp == "xak-flow-redirect":
+                    current = urllib.parse.urljoin(origin, challenge["to"])
+                    break
+                if comp == "ak-stage-access-denied":
+                    print(json.dumps({"status": 403, "denied": True}))
+                    sys.exit(0)
+                answers = {
+                    "ak-stage-identification": {"uid_field": user, "password": password},
+                    "ak-stage-password": {"password": password},
+                    "ak-stage-user-login": {"remember_me": False},
+                    "ak-stage-consent": {"token": challenge.get("token", "")},
+                }
+                if comp not in answers or challenge.get("response_errors"):
+                    raise RuntimeError(f"unexpected flow stage: {challenge}")
+                csrf = next((c.value for c in client.jar if c.name == "authentik_csrf"), "")
+                st, hdrs, raw = client.request(
+                    executor,
+                    json.dumps(answers[comp] | {"component": comp}).encode(),
+                    {"Content-Type": "application/json", "X-authentik-CSRF": csrf, "Referer": origin + "/"},
+                )
+                if st not in (200, 302):
+                    raise RuntimeError(f"flow post {comp}: {st} {raw[:200]!r}")
+                challenge = client.document(hdrs["Location"] if st == 302 else executor)
+            continue
+        current = nxt
+        continue
+    address = urllib.parse.urlsplit(current)
+    if address.netloc != urllib.parse.urlsplit(url).netloc:
+        # Authentik shows its page "Access denied" with status 200 and gives out no code.
+        if status == 200 and address.path == "/identity/application/o/authorize/":
+            print(json.dumps({"status": 403, "denied": True}))
+            sys.exit(0)
+        raise RuntimeError(f"the sign-in ends at {address.netloc}{address.path}: {status} {body[:200]!r}")
+    parsed_body = None
+    try:
+        parsed_body = json.loads(body.decode("utf-8"))
+    except Exception:
+        parsed_body = body.decode("utf-8", "replace")[:200]
+    print(json.dumps({"status": status, "body": parsed_body}))
+    sys.exit(0)
+raise RuntimeError("too many redirects during proxy-basic sign-in")
+PY
+}
+# Member without Basic password attribute must fail closed with 403.
+basic_deadline=$((SECONDS + TEST_TIMEOUT))
+basic_no_attr=""
+until basic_no_attr="$(basic_sign_in_get vm-basic-member vm-basic-member-password 2>/dev/null)" &&
+  jq -e '.status == 403' <<<"$basic_no_attr" >/dev/null; do
+  ((SECONDS < basic_deadline)) || {
+    journalctl -b -n 60 --no-pager -u nas-authentik-proxy-basic-outpost.service >&2 || true
+    fail "proxy-basic member without password attribute did not fail closed with 403: $basic_no_attr"
+  }
+  sleep 2
+done
+# Set per-service Basic attributes; member now reaches the backend with Basic auth and zero leaked Authentik state.
+basic_app_secret="vm-basic-app-secret-value"
+basic_app_digest="$(printf '%s' "$basic_app_secret" | sha256sum | awk '{ print $1 }')"
+authentik_api PATCH "core/users/$basic_member/" \
+  "{\"attributes\": {\"nas.basic.vm-basic.username\": \"app-basic-user\", \"nas.basic.vm-basic.password\": \"$basic_app_secret\"}}" >/dev/null
+basic_ok="$(basic_sign_in_get vm-basic-member vm-basic-member-password)"
+jq -e --arg user "app-basic-user" --arg digest "$basic_app_digest" \
+  '.status == 200 and .body.user == $user and .body.passwordSha256 == $digest' <<<"$basic_ok" >/dev/null ||
+  fail "proxy-basic member did not receive expected Basic credentials: $basic_ok"
+# Outsider is refused even when Basic attributes are populated.
+basic_denied="$(basic_sign_in_get vm-basic-outsider vm-basic-outsider-password)"
+jq -e '.status == 403' <<<"$basic_denied" >/dev/null ||
+  fail "proxy-basic outsider with attributes was not refused: $basic_denied"
+authentik_api DELETE "core/users/$basic_member/" >/dev/null
+authentik_api DELETE "core/users/$basic_outsider/" >/dev/null
+link_document /tmp/nas-v2-link-before.json || fail "the application with proxy-basic could not be removed"
+wait_inactive nas-v2-vm-basic.service
+wait_inactive nas-authentik-proxy-basic-outpost.service
+wait_identity_import
+authentik_api GET 'providers/proxy/?page_size=100' | jq -e '[.results[] | select(.name == "proxy.vm-basic")] | length == 0' >/dev/null ||
+  fail "the proxy-basic provider of a removed application stays in Authentik"
+authentik_api GET 'outposts/instances/?page_size=100' | jq -e '[.results[] | select(.name == "nas-proxy-basic")] | length == 0' >/dev/null ||
+  fail "the proxy-basic outpost stays in Authentik after the last proxy-basic application is removed"
+authentik_api DELETE 'core/tokens/vm-sign-in-test-admin/' >/dev/null
+pass "proxy-basic sends per-service HTTP Basic credentials from user attributes, fails closed when missing or unauthorized, and never leaks Authentik headers"
+
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
 jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
 change_applications replace-json-document - "$oci_revision" \
