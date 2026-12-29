@@ -343,6 +343,13 @@ func proxyBasicProviders(signIns map[string]appmodel.SignIn) []string {
 	return names
 }
 
+// outpostConfig is required by the importer. The proxy outpost stops when
+// authentik_host is missing; the units set the addresses in the environment.
+const outpostConfig = `      config:
+        authentik_host: ""
+        log_level: info
+`
+
 func renderProxyBasicOutpost(output io.Writer, providers []string) {
 	var list strings.Builder
 	for _, name := range providers {
@@ -355,7 +362,7 @@ func renderProxyBasicOutpost(output io.Writer, providers []string) {
     attrs:
       type: proxy
       service_connection: null
-      providers:
+%[5]s      providers:
 %[2]s  - model: authentik_core.token
     state: present
     identifiers:
@@ -365,7 +372,7 @@ func renderProxyBasicOutpost(output io.Writer, providers []string) {
       intent: api
       expiring: false
       key: !Env %[4]s
-`, proxyBasicOutpostName, list.String(), proxyBasicOutpostToken, proxyBasicOutpostEnv)
+`, proxyBasicOutpostName, list.String(), proxyBasicOutpostToken, proxyBasicOutpostEnv, outpostConfig)
 }
 
 func retireProxyBasicOutpost(output io.Writer) {
@@ -426,7 +433,7 @@ func renderLDAPOutpost(output io.Writer, providers []string) {
     attrs:
       type: ldap
       service_connection: null
-      providers:
+%[5]s      providers:
 %[2]s  - model: authentik_core.token
     state: present
     identifiers:
@@ -436,7 +443,7 @@ func renderLDAPOutpost(output io.Writer, providers []string) {
       intent: api
       expiring: false
       key: !Env %[4]s
-`, ldapOutpostName, list.String(), ldapOutpostToken, ldapOutpostEnv)
+`, ldapOutpostName, list.String(), ldapOutpostToken, ldapOutpostEnv, outpostConfig)
 }
 
 func retireLDAPOutpost(output io.Writer) {
