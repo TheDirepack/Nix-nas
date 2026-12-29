@@ -21,7 +21,7 @@
 let
   # The release of upstream that the fork starts from.
   base = final: lib.head (lib.splitString "-" final.version);
-  revision = "5f4600b51692486bab05166190b89c123b118bfc";
+  revision = "e5c78bd73138bc7dc772dbf2d504571f72aa6a41";
 in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
@@ -31,7 +31,7 @@ stdenvNoCC.mkDerivation (final: {
     owner = "TheDirepack";
     repo = "hangar";
     rev = revision;
-    hash = "sha256-2v4SgGo48uQ9WL+wr+4kVf2L7Qp9fDEPmHvv6Fnt6NU=";
+    hash = "sha256-jky/xFowSVElK+jVV9MdS3sJkQztzDcqIwtl2X5z3H0=";
   };
 
   # The runner has the shebang of the store.
