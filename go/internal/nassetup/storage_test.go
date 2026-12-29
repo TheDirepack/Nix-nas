@@ -397,6 +397,23 @@ func TestInventoryRejectsDescendantsOfInUseDevices(t *testing.T) {
 	}
 }
 
+func TestSetupRejectsFloppyDisk(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	number := deviceNumber(2, 0)
+	s.Stat = blockStat(number)
+	runner.handler = storageHost(false, map[string]any{"blockdevices": []any{
+		map[string]any{"path": "/dev/fd0", "maj:min": "2:0", "type": "disk", "mountpoints": []any{nil}, "size": 4096},
+	}}, "")
+	devices, err := s.storageDeviceInventory()
+	mustOK(t, err)
+	if len(devices) != 1 || devices[0].Available {
+		t.Fatalf("expected an unavailable floppy disk, got %+v", devices)
+	}
+	if err := s.validateUnusedDevices(map[uint64]string{number: "/dev/fd0"}, []uint64{number}); err == nil {
+		t.Fatal("expected setup to refuse the floppy disk")
+	}
+}
+
 func TestInventoryRejectsMalformedLsblkOutput(t *testing.T) {
 	good := map[string]any{"path": "/dev/vda", "maj:min": "8:0", "type": "disk", "mountpoints": []any{nil}}
 	cases := map[string]map[string]any{
@@ -425,4 +442,46 @@ func TestInventoryRejectsMalformedLsblkOutput(t *testing.T) {
 	}
 	_, err := s.storageDeviceInventory()
 	mustErr(t, err, "swap header")
+}
+
+func TestTheRecordOfThePoolIsWrittenOnlyWhenItChanged(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	guid := "1"
+	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
+		switch argv[0] {
+		case "zpool":
+			return Completed{Stdout: `{"pools":{"tank":{"vdevs":{"tank":{"vdevs":{"a":{"vdev_type":"disk","guid":` + guid + `,"path":"/dev/a"}}}}}}}`}, nil
+		case "zfs":
+			return Completed{Stdout: "off\n"}, nil
+		case "lsblk":
+			return Completed{Stdout: `{"blockdevices":[{"path":"/dev/a","maj:min":"8:0","type":"disk","mountpoints":[],"serial":"S1"}]}`}, nil
+		}
+		return Completed{Stdout: "Filename\n"}, nil
+	}
+	record := func() (string, os.FileInfo) {
+		t.Helper()
+		if code, _, stderr := runCLI(t, s, "", "record-storage"); code != 0 {
+			t.Fatal(stderr)
+		}
+		raw, err := os.ReadFile(s.Cfg.StorageRecordPath)
+		mustOK(t, err)
+		info, err := os.Stat(s.Cfg.StorageRecordPath)
+		mustOK(t, err)
+		return string(raw), info
+	}
+	first, written := record()
+	if !strings.Contains(first, `"serial":"S1"`) || written.Mode().Perm() != 0o644 {
+		t.Fatalf("%s %v", first, written.Mode())
+	}
+	if again, same := record(); again != first || !os.SameFile(written, same) {
+		t.Fatal("the same record was written again")
+	}
+	guid = "2"
+	if changed, _ := record(); changed == first {
+		t.Fatal("the new disk was not recorded")
+	}
+	mustOK(t, os.WriteFile(s.Cfg.StorageRecordPath, []byte("{"), 0o600))
+	if repaired, _ := record(); !strings.Contains(repaired, `"id":"2"`) {
+		t.Fatal(repaired)
+	}
 }

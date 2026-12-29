@@ -22,7 +22,7 @@ let
   buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
-    vendorHash = "sha256-LVmYBfdQnjM+ifMVS3PPwgtVEShH2FTJe+k5BoI8j38=";
+    vendorHash = "sha256-tDuEBUAyiW/zkrQn+iJqMsqssN783NV9DNKsW5NdueQ=";
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
     # The compile-fail probes resolve the module via the local Go module cache.
@@ -115,6 +115,7 @@ let
     runtimeRoot = "/run/nas-secret-runtime";
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
+    storageRecord = "/var/lib/nas-storage/layout.json";
     protectedTarget = "nas-protected-services.target";
     authentikCredentialDir = authentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;

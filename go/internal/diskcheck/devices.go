@@ -273,13 +273,20 @@ func linkedNode(dir syspath.Abs, target string) (res syspath.Abs, err error) {
 	return dir.Join(name), nil
 }
 
-// VirtualDisk reports a device whose contents live on another device, or an
-// optical drive. Pools belong on the device below. Loop devices back tests.
+// UnsupportedMedia identifies Linux block majors for floppy and optical drives.
+// @ pure
+// @ decreases
+func UnsupportedMedia(majorMinor string) bool {
+	return strings.HasPrefix(majorMinor, "2:") || strings.HasPrefix(majorMinor, "11:")
+}
+
+// VirtualDisk reports unsupported media and devices backed by other devices.
+// Loop devices back tests.
 //
 // @ pure
 // @ decreases
 func VirtualDisk(disk device) bool {
-	return strings.HasPrefix(disk.MajorMinor, "11:") ||
+	return UnsupportedMedia(disk.MajorMinor) ||
 		strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/") &&
 			!strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/loop")
 }

@@ -338,6 +338,21 @@ nas-setup status | jq -e '
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
 
+log "Compare the record of the pool with the pool"
+record=/var/lib/nas-storage/layout.json
+jq -e '.pool == "vault" and .volume == "vault/box" and .encryption == "aes-128-gcm" and all(.groups[].disks[]; .id != "" and .size > 0)' \
+  "$record" >/dev/null || fail "setup did not record the pool: $(cat "$record")"
+cp "$record" /tmp/nas-storage-record
+rm "$record"
+systemctl start nas-storage-record.service
+cmp "$record" /tmp/nas-storage-record || fail "the unit records the pool in another way than setup"
+pass "the pool is recorded for a recovery"
+# The activation runs as root and stores the record in the database.
+vault=/var/lib/nas-control-plane/nas-secrets
+[[ "$(stat -c %U "$vault/NAS.kdbx")" == "$(stat -c %U "$vault")" && "$(stat -c %U "$vault")" != root ]] || \
+  fail "the administrator cannot open the KeePassXC database: $(ls -la "$vault")"
+pass "the KeePassXC database still belongs to the administrator"
+
 log "Show the datasets of the other system in the share tree"
 # What is mounted in the share tree, or nothing.
 share_source() { findmnt --noheadings --raw --types zfs --output SOURCE --mountpoint "/tank/shares/vm-media$1" || true; }

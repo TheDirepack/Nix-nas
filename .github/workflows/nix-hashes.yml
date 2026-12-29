@@ -1,0 +1,53 @@
+# Renovate changes versions but not the hashes of the Nix build that belong to
+# them. This adds the hashes to its branches. Only the Renovate app and people who
+# may write to this repository can push such a branch.
+name: Update Nix hashes
+
+on:
+  push:
+    branches: ["renovate/**"]
+    paths:
+      - go/go.mod
+      - go/go.sum
+      - go/toolchain.nix
+      - packages/**
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hashes:
+    name: Update Nix hashes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - run: python3 scripts/refresh-nix-hashes.py
+      # GitHub starts no checks for a push with this token, so this starts them. The
+      # checks of the commit without the hashes can only fail.
+      - name: Push the hashes and check the new commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if git diff --quiet; then
+            echo "The hashes are right."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Update the Nix hashes"
+          git push origin "HEAD:$BRANCH"
+          gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json databaseId --jq '.[].databaseId' |
+            while read -r run; do gh run cancel "$run" || true; done
+          gh workflow run ci.yml --ref "$BRANCH" -f test-tier=installer

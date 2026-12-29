@@ -1,12 +1,17 @@
 package nassetup
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -60,12 +65,43 @@ func (s *Setup) chooseStorage(choice storageChoice) error {
 // Shells and systemd read the file, so it only gets values that passed the rules
 // above: none of them holds a space, a quote or a dollar sign.
 func (s *Setup) saveStorageChoice() error {
-	directory := filepath.Dir(s.Cfg.StorageChoicePath)
-	// #nosec G301 -- every command of the NAS reads the choice, which is no secret.
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	return writeStorageFile(s.Cfg.StorageChoicePath, fmt.Appendf(nil,
+		"NAS_STORAGE_BACKEND=%s\nNAS_ZFS_POOL=%s\nNAS_ZFS_DATASET=%s\nNAS_ZFS_ALGORITHM=%s\n",
+		s.Cfg.StorageBackend, s.Cfg.ZFSPool, s.Cfg.ZFSDataset, s.Cfg.Algorithm))
+}
+
+// recordStorage keeps how the pool is built, for a recovery. host is for a caller
+// that does not see the disks itself.
+func (s *Setup) recordStorage(host bool) error {
+	raw, err := os.ReadFile(s.Cfg.StorageRecordPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return statefile.Write(s.Cfg.StorageChoicePath, fmt.Appendf(nil,
-		"NAS_STORAGE_BACKEND=%s\nNAS_ZFS_POOL=%s\nNAS_ZFS_DATASET=%s\nNAS_ZFS_ALGORITHM=%s\n",
-		s.Cfg.StorageBackend, s.Cfg.ZFSPool, s.Cfg.ZFSDataset, s.Cfg.Algorithm), 0o644)
+	var earlier storage.Record
+	if json.Unmarshal(raw, &earlier) != nil {
+		earlier = storage.Record{} // a damaged record is replaced
+	}
+	record, err := s.storage(host, defaultProbe).Record(s.Cfg.ZFSPool.String(), s.Cfg.ZFSDataset.String(), s.Cfg.SysBlockRoot, earlier)
+	if err != nil {
+		return err
+	}
+	// The entry of the KeePassXC database holds one line.
+	current, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if current = append(current, '\n'); bytes.Equal(raw, current) {
+		return nil
+	}
+	return writeStorageFile(s.Cfg.StorageRecordPath, current)
+}
+
+// writeStorageFile writes one of the files that every command of the NAS reads.
+// They hold no secret.
+func writeStorageFile(path string, raw []byte) error {
+	// #nosec G301 -- see above
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return statefile.Write(path, raw, 0o644)
 }

@@ -28,6 +28,13 @@ questions.
 `nas-doctor --json` joins them in `pool`. The setup state and the plan do not repeat
 them: a copy would be wrong after the first replaced disk.
 
+**Copies exist only for a recovery.** `nas-setup record-storage` writes the choice,
+the groups and the model, serial number and size of each disk to
+`/var/lib/nas-storage/layout.json`. Setup runs it, and `nas-storage-record.service`
+every hour. The backup holds the file, and every unlock copies it to the entry
+`storage-layout` of the KeePassXC database. No command reads a copy to use a pool.
+When a copy differs, the pool is right, and `storage.record` of the doctor says so.
+
 **The pool is no Nix setting.** The operator chooses it in the wizard, and a rebuild
 must not be able to point the NAS at another pool. `nas-setup` checks the choice with
 the proved name rules and writes the file; the shell snippet `storageChoice` in

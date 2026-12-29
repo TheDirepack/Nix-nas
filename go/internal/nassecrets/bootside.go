@@ -4,6 +4,7 @@ package nassecrets
 
 import (
 	"context"
+	"os"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -144,6 +145,30 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 		return a.removeFile(ctx, boot.Join(syspath.MustName("environment")))
 	}
 	return nil
+}
+
+// storeLayout copies the record of the pool to the database, for a recovery
+// without the system disk. The unlock succeeds without it.
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && s != nil
+// @ preserves acc(s.Mem(), 1/2)
+func (a *App) storeLayout(ctx context.Context, s *keepass.Session) error {
+	// @ unfold acc(a.Inv(), _)
+	raw, err := os.ReadFile(a.S.StorageRecord.String())
+	if err != nil {
+		return err
+	}
+	layout := secret.TrimTrailingNewlines(secret.FromBytes(raw))
+	defer layout.Destroy()
+	if layout.HasControl() {
+		return fail(ExitFailure, "The record of the pool must be one line.")
+	}
+	stored, _, err := s.GetOptional(ctx, keepass.StorageLayout)
+	defer stored.Destroy()
+	if err != nil || stored.Equal(layout) {
+		return err
+	}
+	return s.Store(ctx, keepass.StorageLayout, layout)
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _) && from.IsClean() && to.IsClean()

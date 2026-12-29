@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const maxYAMLBytes = 16 << 20
@@ -174,7 +174,7 @@ func (t *traversal) expand(node *yaml.Node, location string, depth int) (any, er
 			return node.Value, nil
 		}
 		return scalar(node, location)
-	case yaml.DocumentNode:
+	case yaml.DocumentNode, yaml.StreamNode:
 		return nil, documentError("yaml-type", location, errors.New("unexpected nested YAML document"))
 	}
 	return nil, documentError("yaml-type", location, errors.New("YAML value is not JSON-compatible"))
