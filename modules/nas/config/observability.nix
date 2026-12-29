@@ -568,6 +568,8 @@ in
           upstream-base-url = obs.ntfy.upstreamBaseUrl;
         };
       };
+      # A crash would otherwise end every alert.
+      systemd.services.ntfy-sh.serviceConfig = { Restart = "on-failure"; RestartSec = "5s"; };
     })
 
     (lib.mkIf obs.enable {

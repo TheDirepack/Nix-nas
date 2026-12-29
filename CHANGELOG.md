@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
+- Cockpit keeps its connection while an application is installed, changed or removed, so it shows the result.
+- An unlock no longer reports that `caddy.service` failed. CopyParty and ntfy start again after a crash.
+- `nas-doctor` rates a pool that is 90% full as critical and warns from 80%.
+- Files shuts out an address for ten minutes after 60 refused folders in two minutes, and no longer for a day after ten.
 - With encryption, protected services do not start while a ZFS dataset below the one of the NAS is not encrypted. The message names the dataset. Setup is proved never to create unencrypted storage after you chose encryption, and the VM tests look for files and the key on the raw disks.
 - A disk that fails or disappears from a ZFS pool sends an alert at once. Until now only the hourly check of the pool noticed it.
 - **Breaking:** the units, commands, settings and API of the storage no longer name ZFS. `nas-zfs` and its entry points are the one command `nas-storage` (`lock`, `unlock`, `mount-check`, `create-volume`, `export-recovery-key`, and the new `snapshot`, `snapshot-due`, `scrub`, `replicate` and `check`); `nas-zfs-*` units are `nas-storage-*`, `sanoid.service` is `nas-storage-snapshots.service` and `nas-syncoid` is `nas-storage-replication`; `nas.zfsRoot` is `nas.storageRoot`; the staged key `zfs/dataset-key` is `storage/key`; Managed Services V2 backup consistency `zfs-snapshot` is `snapshot`; `--zfs` and `NAS_V2_ZFS` are `--storage-tools` and `NAS_V2_STORAGE_TOOLS`. Every storage-using unit loads `/var/lib/nas-storage/choice.env`, the health, capacity and snapshot checks, manual snapshot, scrub and replication run in Go through `storage.Backend`, and Cockpit offers only operations the chosen backend supports. **Upgrade:** `nas.zfsRoot` and `zfs-snapshot` still work under their old names, so an installed configuration and saved applications need no edit. Restart the NAS after the update and unlock it: an unlocked session holds the key at its old place.

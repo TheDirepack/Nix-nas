@@ -657,6 +657,9 @@ in
         # NixOS's Unix-socket proxy presents to CopyParty from its dedicated
         # loopback proxy namespace, not from 127.0.0.1 itself.
         "xff-src" = "127.8.0.0/16";
+        # Everyone here is signed in, and a family shares one address through a VPN
+        # or router. The default shuts out all of them for a day after ten folders.
+        "ban-403" = "60,2,10";
         dedup = true;
         # The default makes a link for a second copy. Cloud sync, SMB and other
         # readers that do not follow links would not see that file.
@@ -745,6 +748,8 @@ in
       environment.XDG_CONFIG_HOME = lib.mkForce copypartyDataDir;
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.WorkingDirectory = lib.mkForce copypartyDataDir;
+      serviceConfig.Restart = "on-failure";
+      serviceConfig.RestartSec = "5s";
     };
     # The indexing of CopyParty can crash while a new user arrives. The server
     # runs on, but knows no new user for deletions until it is restarted.

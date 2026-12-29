@@ -114,6 +114,9 @@ let
         reverse_proxy ${upstream} {
           # Must match identityStreamLimit in go/internal/caddy/caddy.go.
           stream_timeout 8h
+          # Each change of an application reloads Caddy. Without this the page that
+          # made the change loses its connection and never shows the result.
+          stream_close_delay 8h
           ${proxy}
         }
       }

@@ -15,10 +15,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 const (
-	poolFullPercent   = 90
 	systemDiskPercent = 10
 	// The longest schedule that the backup status accepts is a weekly one.
 	firstBackupDeadline = 8 * 24 * time.Hour
@@ -73,8 +73,12 @@ func (d *Doctor) poolCheck() Check {
 			status = worse(status, level)
 			problems = append(problems, pool.Name+" is "+pool.State)
 		}
-		if pool.UsedPercent >= poolFullPercent {
-			status = worse(status, Warning)
+		if level := storageplanrule.CapacityLevel(pool.UsedPercent); level != storageplanrule.CapacityFine {
+			full := Warning
+			if level == storageplanrule.CapacityCritical {
+				full = Critical
+			}
+			status = worse(status, full)
 			problems = append(problems, fmt.Sprintf("%s is %d%% full", pool.Name, pool.UsedPercent))
 		}
 	}
