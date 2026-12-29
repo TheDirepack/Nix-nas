@@ -41,7 +41,7 @@ export const accountErrors = (administrator, keePassPassword, keePassPasswordCon
   const { username, name, email, password, confirm } = administrator;
   return {
     username: usernameError(username),
-    name: name && singleLine(name) ? '' : 'Enter a full name.',
+    name: name.trim() && singleLine(name) ? '' : 'Enter a full name.',
     email: emailError(email),
     password: passwordError(password),
     confirm: password === confirm ? '' : 'The two administrator passwords differ.',

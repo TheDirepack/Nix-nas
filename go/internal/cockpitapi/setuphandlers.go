@@ -1,8 +1,12 @@
 package cockpitapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
@@ -55,6 +59,31 @@ func poolArguments(verb string, body []byte) ([]string, error) {
 	return arguments, nil
 }
 
+// Check the submitted names so the API can explain input errors without
+// returning the setup subprocess's output for a request sent on stdin.
+func validatePlanNames(input string) error {
+	var names struct {
+		Pool    string `json:"pool"`
+		Dataset string `json:"dataset"`
+	}
+	if err := json.Unmarshal([]byte(input), &names); err != nil {
+		return apiErrorf("Pool and dataset names must be text")
+	}
+	if names.Pool != "" && !setuprule.ValidPool(names.Pool) {
+		return apiErrorf("Enter a pool name that starts with a letter. Use letters, digits, dots, underscores, colons, or hyphens, and avoid reserved ZFS names such as mirror or raidz")
+	}
+	if names.Dataset != "" {
+		pool := names.Pool
+		if pool == "" {
+			pool, _, _ = strings.Cut(names.Dataset, "/")
+		}
+		if !setuprule.ValidPool(pool) || !setuprule.ValidDataset(names.Dataset, pool) {
+			return apiErrorf("Enter a dataset below the chosen pool, such as tank/nas")
+		}
+	}
+	return nil
+}
+
 const storageHostBusy = "A storage-host operation is still active; retry after it exits"
 
 func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, any, error) {
@@ -62,6 +91,9 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 	case routePlan:
 		input, err := objectBody(body)
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := validatePlanNames(input); err != nil {
 			return 0, nil, err
 		}
 		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstStartConfig}, false, seconds(60), &input)

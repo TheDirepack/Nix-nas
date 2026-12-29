@@ -78,7 +78,7 @@ let
           route {
             ${caddyForwardAuth}
             @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-            respond @missingSetupResumeAdmin 403
+            respond @missingSetupResumeAdmin "This page requires a NAS administrator account." 403
             ${setupApi.submissionProxy}
           }
         }
@@ -89,7 +89,7 @@ let
           @missingSyncthingSettingsAccess {
             not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
           }
-          respond @missingSyncthingSettingsAccess 403
+          respond @missingSyncthingSettingsAccess "Ask a NAS administrator for access to Syncthing settings." 403
           redir * ${cfg.identity.authentikPath}if/flow/nas-user-settings/
         }
       }

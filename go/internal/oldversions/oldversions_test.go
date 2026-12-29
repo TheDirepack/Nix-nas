@@ -81,7 +81,7 @@ func newNAS(t *testing.T) nas {
 		if argv[len(argv)-1] != "tank/nas" {
 			t.Errorf("asked %q", argv)
 		}
-		return storage.Result{Stdout: "1700000300\ttank/nas@nas-v2-restic-1700000300-1\n1700000200\ttank/nas@new\n1700000100\ttank/nas@old\n"}, nil
+		return storage.Result{Stdout: "1700000300\ttank/nas@nas-v2-restic-1700000300-1\n1700000200\ttank/nas@new\n1700000200\ttank/nas@old\n"}, nil
 	}
 	s := &server{
 		shares: filepath.Join(root, "shares"), copyparty: &http.Client{Transport: copyparty{filepath.Join(root, "shares")}},
@@ -164,7 +164,7 @@ func (n nas) contains(body string, wanted, unwanted []string) {
 func TestPagesShowOnlyWhatTheUserMayReadNow(t *testing.T) {
 	n := newNAS(t)
 	_, body := n.get("alice", "", "", "")
-	n.contains(body, []string{"at=new", "at=old"}, []string{"restic"})
+	n.contains(body, []string{"at=new", "at=old", " · new</a>", " · old</a>"}, []string{"restic"})
 	_, body = n.get("alice", "", "", "old")
 	n.contains(body, []string{">docs/<", ">deleted/<", ">users/<"}, []string{"admin", "ZIP"})
 	_, body = n.get("alice", "", "users", "old")
@@ -176,7 +176,7 @@ func TestPagesShowOnlyWhatTheUserMayReadNow(t *testing.T) {
 	_, body = n.get("alice", "", "deleted", "old")
 	n.contains(body, []string{">deep/<"}, []string{".dot"})
 	_, body = n.get("alice", "file", "docs/changed.txt", "")
-	n.contains(body, []string{"at=new", "at=old"}, nil)
+	n.contains(body, []string{"at=new", "at=old", " · new</a>", " · old</a>"}, nil)
 	_, body = n.get("alice", "file", "docs/same.txt", "")
 	n.contains(body, []string{"at=new", ">same<"}, []string{"at=old"})
 }

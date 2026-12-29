@@ -109,7 +109,7 @@ let
         ${refuseClosed name}
         ${caddyForwardAuth}
         @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
-        respond @page_${name}_denied 403
+        respond @page_${name}_denied "This page requires a NAS administrator account." 403
         ${directives}
         reverse_proxy ${upstream} {
           # Must match identityStreamLimit in go/internal/caddy/caddy.go.

@@ -97,6 +97,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${unlockPage}": str(root),
         "${lockedNotice}": str(root),
         "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
+        "root /run\n": f"root {root}\n",
         "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
         "unix//run/nas-setup-api/capability.sock": f"127.0.0.1:{backend_port}",
         "unix//run/nas-unlock/unlock.sock": f"127.0.0.1:{backend_port}",

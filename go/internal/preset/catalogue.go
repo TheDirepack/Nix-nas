@@ -39,7 +39,8 @@ const attempts = 4
 // NewCatalogue returns the catalogue at the address.
 func NewCatalogue(address string) Catalogue {
 	return Catalogue{Address: strings.TrimSuffix(address, "/"), pause: time.Second, client: &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:   30 * time.Second,
+		Transport: publicTransport(address),
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if request.URL.Scheme != "https" || len(via) >= 5 {
 				return errors.New("the link leads away from https")

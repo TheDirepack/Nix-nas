@@ -167,6 +167,7 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
   await expect(
     page.getByRole("heading", {name: "Success alert: Setup completed", exact: true}),
   ).toBeVisible();
+  await expect(page.getByRole("button", {name: "Back"})).toHaveCount(0);
   expect(submissions).toHaveLength(1);
   expect(submissions[0].planDigest).toBe(current.planDigest);
   expect(submissions[0].devices).toEqual(current.storage.devices);
@@ -212,8 +213,7 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await page.getByLabel("/dev/vdc", {exact: false}).check();
   await expect(page.getByLabel("Pool layout")).toHaveValue("mirror");
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeHidden();
-  await page.getByRole("button", {name: "Next"}).click();
-  await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
   expect(attempts).toBe(2);
 });
 
@@ -263,6 +263,10 @@ test("a pool of another system is imported under its own name", async ({page}) =
   await expect(main.getByText("The pool already has the dataset")).toBeHidden();
   await expect(main.getByRole("button", {name: "Import the pool"})).toBeDisabled();
   await main.getByLabel("The system that used this pool is off", {exact: false}).check();
+  await main.getByLabel("Dataset of the appliance").clear();
+  await expect(main.getByRole("button", {name: "Import the pool"})).toBeDisabled();
+  await expect(main.getByText("Enter a dataset below this pool.")).toBeVisible();
+  await main.getByLabel("Dataset of the appliance").fill("main/box");
   await main.getByRole("button", {name: "Import the pool"}).click();
   await expect(page.getByText("The pool main is ready.", {exact: false})).toBeVisible();
   await page.getByRole("button", {name: "Review storage plan"}).click();
@@ -370,6 +374,10 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
     "The two administrator passwords differ.",
   ])
     await expect(page.getByText(message)).toBeVisible();
+  await page.getByLabel("Full name").fill("   ");
+  await expect(page.getByText("Enter a full name.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
+  await page.getByLabel("Full name").fill("NAS Administrator");
   await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
   await fillAdministrator(page);
   await page.getByRole("button", {name: "Next"}).click();
@@ -440,9 +448,7 @@ test("refreshing an already approved destructive plan requires fresh consent", a
   await expect(page.getByText("/dev/disk/by-id/disk-three")).toBeVisible();
   await expect(consent).not.toBeChecked();
 
-  await page.getByRole("button", {name: "Next"}).click();
-  await expect(page.getByText("No running setup job")).toBeVisible();
-  await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
   expect(submissions).toHaveLength(0);
 });
 
@@ -463,15 +469,21 @@ test("a running job outlives the page and the authorization, and locks the other
       if (request.headers()["x-nas-setup-capability"] === capabilities[0]) {
         return {statusCode: 401, body: {error: "Setup capability is missing, invalid, or expired"}};
       }
-      return {jobId, status: finished ? "complete" : "running"};
+      return {
+        jobId,
+        status: finished ? "complete" : "running",
+        startedAt: Math.floor(Date.now() / 1000) - 65,
+      };
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
   await page.goto("/setup/");
-  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByText("Setup is in progress")).toBeVisible();
   await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
   await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
   await expect.poll(() => resumed, {timeout: 6_000}).toBe(2);
+  await expect(page.getByText(/Elapsed time: 1m/)).toBeVisible();
+  await expect(page.getByText("Administrator:", {exact: false})).toHaveCount(0);
   finished = true;
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 6_000});
 });
@@ -510,7 +522,7 @@ test("a lost answer to the submission is followed up instead of submitted again"
   await expect(page.getByText("Worker state is indeterminate")).toBeVisible();
   await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
   await page.getByRole("button", {name: "Check for running setup"}).click();
-  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByText("Setup is in progress")).toBeVisible();
   await expect(page.getByText("Reconnecting to setup progress")).toBeVisible({timeout: 6_000});
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 10_000});
   expect(submissions).toBe(1);

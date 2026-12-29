@@ -43,6 +43,7 @@ let
     vaultwardenBackupDir
     vaultwardenDataDir
     vaultwardenPort
+    vaultwardenOIDCPort
     vaultwardenSecretDir
     storageChoiceFile
   ;
@@ -171,6 +172,7 @@ let
         chmod_f: 660
         chmod_d: 770
   '';
+
 in
 {
   config = {
@@ -683,6 +685,24 @@ in
     # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
     # the public name.
     networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ siteHost ]; };
+    # Vaultwarden calls the canonical issuer on loopback, including the port
+    # that external clients use when HTTPS is forwarded.
+    systemd.sockets.nas-vaultwarden-oidc = lib.mkIf (vaultwardenOIDCPort != null) {
+      description = "Listen for the forwarded OIDC authority on loopback";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "127.0.0.1:${toString vaultwardenOIDCPort}" ];
+    };
+    systemd.services.nas-vaultwarden-oidc = lib.mkIf (vaultwardenOIDCPort != null) {
+      description = "Reach Authentik at Vaultwarden's public OIDC authority";
+      serviceConfig = {
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd --exit-idle-time=90s 127.0.0.1:${toString nasInternal.signInDoor}";
+        DynamicUser = true;
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+      };
+    };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.ReadWritePaths = [ vaultwardenDataDir ];
