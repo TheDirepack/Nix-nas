@@ -24,7 +24,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -63,7 +62,7 @@ type backupPreparation struct {
 }
 
 type Runtime struct {
-	Inventory, Paths, State, Staging, ZFS, Systemctl string
+	Inventory, Paths, State, Staging, StorageTools, Systemctl string
 }
 
 // Dumping a large database, copying attachments and freeing a snapshot take as
@@ -232,15 +231,43 @@ func (runtime Runtime) prepareDump(ctx context.Context, resource backupResource,
 	return nil
 }
 
-// storage is the backend of the consistency "zfs-snapshot". Its snapshots need
-// only the pinned zfs. A command that fails with a status is an answer.
+// storage is the backend of snapshot backups and updates. Each command the
+// backend runs is resolved in the pinned tool directories rather than PATH.
 func (runtime Runtime) storage(ctx context.Context) storage.Backend {
-	return openStorage(ctx, runtime.ZFS)
+	return openStorage(ctx, runtime.StorageTools)
 }
 
-func openStorage(ctx context.Context, zfs string) storage.Backend {
-	return storage.Open(storageplanrule.ZFS, func(argv ...string) (storage.Result, error) {
-		output, err := runBackupCommand(ctx, zfs, argv[1:]...)
+func resolveStorageTool(toolPath, name string) (string, error) {
+	if _, err := syspath.NewName(name); err != nil {
+		return "", fmt.Errorf("storage command name %q: %w", name, err)
+	}
+	if toolPath == "" {
+		return "", errors.New("native backup command must use pinned storage tool directories")
+	}
+	for dir := range strings.SplitSeq(toolPath, string(os.PathListSeparator)) {
+		base, err := syspath.NewAbs(dir)
+		if err != nil {
+			return "", fmt.Errorf("storage tool directory %q: %w", dir, err)
+		}
+		candidate := filepath.Join(base.String(), name)
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("storage tool %q is not in %q: %w", name, toolPath, os.ErrNotExist)
+}
+
+func openStorage(ctx context.Context, toolPath string) storage.Backend {
+	return storage.Open(storage.Selected(), func(argv ...string) (storage.Result, error) {
+		if len(argv) == 0 {
+			return storage.Result{}, errors.New("storage backend ran an empty command")
+		}
+		tool, err := resolveStorageTool(toolPath, argv[0])
+		if err != nil {
+			return storage.Result{}, err
+		}
+		output, err := runBackupCommand(ctx, tool, argv[1:]...)
 		var failure *backupCommandFailure
 		var status *exec.ExitError
 		if errors.As(err, &failure) && errors.As(err, &status) {
@@ -338,7 +365,7 @@ func (runtime Runtime) clean(ctx context.Context) (map[string][]string, error) {
 func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInventory, state runtimeState) (failures []string) {
 	datasets := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		if resource.Consistency == "zfs-snapshot" && resource.Dataset != nil && inputrule.Dataset(*resource.Dataset) {
+		if resource.Consistency == "snapshot" && resource.Dataset != nil && inputrule.Dataset(*resource.Dataset) {
 			datasets[*resource.Dataset] = true
 		}
 	}
@@ -363,7 +390,7 @@ func (runtime Runtime) sweepSnapshots(ctx context.Context, inventory backupInven
 
 func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource, state *runtimeState, snapshotPaths map[string]string) (string, error) {
 	if resource.Dataset == nil || !inputrule.Dataset(*resource.Dataset) {
-		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
+		return "", fmt.Errorf("backup resource %q requires a valid dataset for snapshot consistency", resource.ID)
 	}
 	dataset := *resource.Dataset
 	mountpoint, err := runtime.storage(ctx).Mountpoint(dataset)
@@ -382,10 +409,11 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 	if err := runtime.persist(*state); err != nil {
 		return "", err
 	}
-	if err := runtime.storage(ctx).CreateSnapshot(dataset, name); err != nil {
+	backend := runtime.storage(ctx)
+	if err := backend.CreateSnapshot(dataset, name); err != nil {
 		return "", err
 	}
-	path := storage.SnapshotPath(resource.Path, name)
+	path := backend.SnapshotPath(resource.Path, name)
 	snapshotPaths[dataset] = path
 	return path, nil
 }
@@ -405,7 +433,7 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 			return "", err
 		}
 		return resource.NativeDump.ArtifactPath, nil
-	case "zfs-snapshot":
+	case "snapshot":
 		return runtime.snapshotPath(ctx, resource, state, snapshotPaths)
 	default:
 		return "", fmt.Errorf("unsupported consistency %q", resource.Consistency)
@@ -459,7 +487,7 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 			continue
 		}
 		prepared := preparedPath{Source: path, Target: path}
-		if resource.Consistency == "zfs-snapshot" {
+		if resource.Consistency == "snapshot" {
 			prepared.Target = resource.Path
 			for _, point := range missedMounts(resource.Path, inventory, mounts) {
 				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: the file system at %s is not in its snapshot; declare it as storage of its own, or move it", resource.ID, point))

@@ -75,11 +75,11 @@ class V2BackupTests(unittest.TestCase):
 
     def test_zfs_snapshot_stays_in_inventory_for_runtime_preparation(self):
         effective = self.effective()
-        effective["storageResources"]["data"]["backup"]["consistency"] = "zfs-snapshot"
+        effective["storageResources"]["data"]["backup"]["consistency"] = "snapshot"
         inventory_bytes, restic_bytes = backup.compile_backup_projection(effective)
         entry = json.loads(inventory_bytes)["resources"][0]
 
-        self.assertEqual(entry["consistency"], "zfs-snapshot")
+        self.assertEqual(entry["consistency"], "snapshot")
         self.assertEqual(entry["dataset"], "tank/data")
         self.assertIsNone(entry["resticSource"])
         self.assertEqual(restic_bytes, b"")

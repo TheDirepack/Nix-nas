@@ -78,7 +78,7 @@ func LoadPolicy(path string) (*Policy, error) {
 	for name, task := range policy.Tasks {
 		if task.Dataset == "" {
 			// Setup chooses it, so the policy of the build does not know it.
-			task.Dataset = os.Getenv("NAS_ZFS_DATASET")
+			task.Dataset = os.Getenv("NAS_STORAGE_VOLUME")
 			policy.Tasks[name] = task
 		}
 		if err := task.validate(name, policy.ShareRoot); err != nil {

@@ -1,4 +1,4 @@
-package main
+package storagelife
 
 // @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
 
@@ -57,7 +57,7 @@ func commandError(err error, result cmdexec.Result) error {
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) getProperty(ctx context.Context, property string) (string, error) {
 	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{
-		"get", "-H", "-o", "value", property, a.cfg().Dataset,
+		"get", "-H", "-o", "value", property, a.cfg().Volume,
 	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err := commandError(err, result); err != nil {
 		return "", fmt.Errorf("read ZFS property %s: %w", property, err)
@@ -73,7 +73,7 @@ func (a *app) requireProperty(ctx context.Context, property, expected string) er
 		return err
 	}
 	if value != expected {
-		return fmt.Errorf("%s must have %s=%s", a.cfg().Dataset, property, expected)
+		return fmt.Errorf("%s must have %s=%s", a.cfg().Volume, property, expected)
 	}
 	return nil
 }
@@ -86,7 +86,7 @@ func (a *app) requireEncrypted(ctx context.Context) error {
 		return err
 	}
 	if encryption == "off" {
-		return fmt.Errorf("%s is not encrypted", a.cfg().Dataset)
+		return fmt.Errorf("%s is not encrypted", a.cfg().Volume)
 	}
 	return nil
 }
@@ -94,7 +94,7 @@ func (a *app) requireEncrypted(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) requireManagedRoot(ctx context.Context) error {
-	if err := a.requireProperty(ctx, "encryptionroot", a.cfg().Dataset); err != nil {
+	if err := a.requireProperty(ctx, "encryptionroot", a.cfg().Volume); err != nil {
 		return err
 	}
 	if err := a.requireProperty(ctx, "keyformat", "hex"); err != nil {
@@ -160,7 +160,7 @@ func (a *app) unlock(ctx context.Context) error {
 		if err := a.requireManagedRoot(ctx); err != nil {
 			return err
 		}
-		key, err := secret.ReadStagedZFSKey(a.cfg().KeyFile)
+		key, err := secret.ReadStagedKey(a.cfg().KeyFile)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (a *app) unlock(ctx context.Context) error {
 		}
 		fingerprint := key.Fingerprint()
 		if stored != fingerprint {
-			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.cfg().Dataset)
+			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.cfg().Volume)
 		}
 		status, err := a.getProperty(ctx, "keystatus")
 		if err != nil {
@@ -179,7 +179,7 @@ func (a *app) unlock(ctx context.Context) error {
 		}
 		if status != "available" {
 			// @ assert stored == fingerprint
-			if err := a.root(ctx, a.cfg().ZFS, "load-key", "-L", "file://"+a.cfg().KeyFile, a.cfg().Dataset); err != nil {
+			if err := a.root(ctx, a.cfg().ZFS, "load-key", "-L", "file://"+a.cfg().KeyFile, a.cfg().Volume); err != nil {
 				return err
 			}
 		}
@@ -189,7 +189,7 @@ func (a *app) unlock(ctx context.Context) error {
 		return err
 	}
 	if mounted != "yes" {
-		if err := a.root(ctx, a.cfg().ZFS, "mount", a.cfg().Dataset); err != nil {
+		if err := a.root(ctx, a.cfg().ZFS, "mount", a.cfg().Volume); err != nil {
 			return err
 		}
 	}
@@ -206,9 +206,9 @@ func (a *app) unlock(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) mountChildren(ctx context.Context) error {
-	listing, err := a.zfsOutput(ctx, "list", "-H", "-r", "-t", "filesystem", "-o", "canmount,mounted,keystatus,mountpoint,name", a.cfg().Dataset)
+	listing, err := a.zfsOutput(ctx, "list", "-H", "-r", "-t", "filesystem", "-o", "canmount,mounted,keystatus,mountpoint,name", a.cfg().Volume)
 	if err != nil {
-		return fmt.Errorf("list the datasets below %s: %w", a.cfg().Dataset, err)
+		return fmt.Errorf("list the datasets below %s: %w", a.cfg().Volume, err)
 	}
 	children := unmountedChildren(listing)
 	// @ invariant 0 <= i && i <= len(children) && acc(a.RunnerMem(), _)
@@ -280,7 +280,7 @@ func (a *app) evictKey(ctx context.Context) error {
 	}
 	switch mounted {
 	case "yes":
-		if err := a.retryZFS(ctx, "unmount", a.cfg().Dataset); err != nil {
+		if err := a.retryZFS(ctx, "unmount", a.cfg().Volume); err != nil {
 			return err
 		}
 		if err := a.requireProperty(ctx, "mounted", "no"); err != nil {
@@ -296,7 +296,7 @@ func (a *app) evictKey(ctx context.Context) error {
 	}
 	switch status {
 	case "available":
-		if err := a.retryZFS(ctx, "unload-key", "-r", a.cfg().Dataset); err != nil {
+		if err := a.retryZFS(ctx, "unload-key", "-r", a.cfg().Volume); err != nil {
 			return err
 		}
 		return a.requireProperty(ctx, "keystatus", "unavailable")
@@ -382,7 +382,7 @@ func (a *app) export(ctx context.Context, output string) error {
 	}
 	// @ assert fingerprint == stored
 	// @ unfold acc(a.RunnerMem(), _)
-	result, err := a.runner.PublishZFSRecoveryKey(context.WithoutCancel(ctx), cmdexec.Program(self), cmdexec.Word(output), key)
+	result, err := a.runner.PublishRecoveryKey(context.WithoutCancel(ctx), cmdexec.Program(self), cmdexec.Word(output), key)
 	// @ fold acc(a.RunnerMem(), _)
 	if err := commandError(err, result); err != nil {
 		return err
@@ -392,7 +392,7 @@ func (a *app) export(ctx context.Context, output string) error {
 }
 
 func publishRecoveryKey(path string, input io.Reader, uid, gid int) error {
-	key, err := secret.ReadHexZFSKey(input)
+	key, err := secret.ReadHexKey(input)
 	if err != nil {
 		return err
 	}

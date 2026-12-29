@@ -18,6 +18,7 @@ const maxSnapshots = 500
 
 // history is the snapshots that hold a file or folder, and its place in them.
 type history struct {
+	backend   storage.Backend
 	mount     string // of the volume with the file
 	place     string // below the mount point
 	snapshots []storage.Snapshot
@@ -29,7 +30,8 @@ type history struct {
 func (s *server) history(name string) (history, error) {
 	disk := filepath.Join(s.shares, name)
 	mount := backupstatus.ContainingMount(disk, s.mounts())
-	if mount == nil || mount.Filesystem != "zfs" {
+	expectedFS := s.backend.Filesystem()
+	if mount == nil || expectedFS == "" || mount.Filesystem != expectedFS {
 		return history{}, errors.New("the storage is not available")
 	}
 	place, err := filepath.Rel(mount.Point, disk)
@@ -40,7 +42,7 @@ func (s *server) history(name string) (history, error) {
 	if err != nil {
 		return history{}, err
 	}
-	found := history{mount: mount.Point, place: place}
+	found := history{backend: s.backend, mount: mount.Point, place: place}
 	for _, snapshot := range all {
 		// Those of a running backup go away with it. A visit would delay that.
 		if !backuprule.SnapshotName(snapshot.Name) && len(found.snapshots) < maxSnapshots {
@@ -63,7 +65,7 @@ func (h history) find(name string) (storage.Snapshot, error) {
 // symbolic link: a link could lead to a folder with other rules. Nothing in a
 // snapshot changes, so the path stays what it was during the check.
 func (h history) open(snapshot, below string) (string, fs.FileInfo, error) {
-	found := storage.SnapshotPath(h.mount, snapshot)
+	found := h.backend.SnapshotPath(h.mount, snapshot)
 	info, err := os.Lstat(found)
 	for part := range strings.SplitSeq(filepath.Join(h.place, below), "/") {
 		if err != nil {

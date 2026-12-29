@@ -42,12 +42,12 @@ func (s *Setup) chooseStorage(choice storageChoice) error {
 		s.Cfg.Algorithm = choice.Algorithm
 	}
 	if choice.Pool == "" {
-		choice.Pool = s.Cfg.ZFSPool.String()
-	} else if choice.Dataset == "" && choice.Pool != s.Cfg.ZFSPool.String() {
+		choice.Pool = s.Cfg.StoragePool.String()
+	} else if choice.Dataset == "" && choice.Pool != s.Cfg.StoragePool.String() {
 		choice.Dataset = choice.Pool + "/nas"
 	}
 	if choice.Dataset == "" {
-		choice.Dataset = s.Cfg.ZFSDataset.String()
+		choice.Dataset = s.Cfg.StorageVolume.String()
 	}
 	pool, err := NewPoolName(choice.Pool)
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *Setup) chooseStorage(choice storageChoice) error {
 	if err != nil {
 		return setupErrorf("%q cannot be the dataset of the NAS: it is a name below the pool, such as %s/nas", choice.Dataset, choice.Pool)
 	}
-	s.Cfg.ZFSPool, s.Cfg.ZFSDataset = pool, dataset
+	s.Cfg.StoragePool, s.Cfg.StorageVolume = pool, dataset
 	return nil
 }
 
@@ -66,8 +66,8 @@ func (s *Setup) chooseStorage(choice storageChoice) error {
 // above: none of them holds a space, a quote or a dollar sign.
 func (s *Setup) saveStorageChoice() error {
 	return writeStorageFile(s.Cfg.StorageChoicePath, fmt.Appendf(nil,
-		"NAS_STORAGE_BACKEND=%s\nNAS_ZFS_POOL=%s\nNAS_ZFS_DATASET=%s\nNAS_ZFS_ALGORITHM=%s\n",
-		s.Cfg.StorageBackend, s.Cfg.ZFSPool, s.Cfg.ZFSDataset, s.Cfg.Algorithm))
+		"NAS_STORAGE_BACKEND=%s\nNAS_STORAGE_POOL=%s\nNAS_STORAGE_VOLUME=%s\nNAS_STORAGE_CIPHER=%s\n",
+		s.Cfg.StorageBackend, s.Cfg.StoragePool, s.Cfg.StorageVolume, s.Cfg.Algorithm))
 }
 
 // recordStorage keeps how the pool is built, for a recovery. host is for a caller
@@ -81,7 +81,7 @@ func (s *Setup) recordStorage(host bool) error {
 	if json.Unmarshal(raw, &earlier) != nil {
 		earlier = storage.Record{} // a damaged record is replaced
 	}
-	record, err := s.storage(host, defaultProbe).Record(s.Cfg.ZFSPool.String(), s.Cfg.ZFSDataset.String(), s.Cfg.SysBlockRoot, earlier)
+	record, err := storage.Describe(s.storage(host, defaultProbe), s.Cfg.StoragePool.String(), s.Cfg.StorageVolume.String(), s.Cfg.SysBlockRoot, earlier)
 	if err != nil {
 		return err
 	}

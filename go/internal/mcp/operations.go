@@ -52,7 +52,7 @@ func (s *Server) parts(names ...string) (object, error) {
 }
 
 func overview(s *Server, _ agents.Agent, _ arguments) (object, error) {
-	return s.parts("host", "protectedReady", "health", "operations", "zfs")
+	return s.parts("host", "protectedReady", "health", "operations", "storage")
 }
 
 func backups(s *Server, _ agents.Agent, _ arguments) (object, error) { return s.parts("backup") }

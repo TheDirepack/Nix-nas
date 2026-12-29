@@ -37,7 +37,7 @@ sudo nas-preset install ./notes.yaml
 
 Before anything changes, the NAS shows what the preset asks for: its address, the access that it gets, the folders that it uses and the images that it downloads. It accepts storage only in the folder of the application and in the shares, and installs exactly the text that you saw. Nobody checked a preset from another place, so read this list as you would for a program that you install.
 
-The installation creates the storage below `nas.zfsRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+The installation creates the storage below `nas.storageRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
 
 The copy is yours. Change it like every other application; a newer preset never touches it. `sudo nas-preset diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
 
@@ -248,7 +248,7 @@ On the command line, `nas-managed-services-control check-updates` asks the regis
 
 ## Back up the data of an application
 
-A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: zfs-snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
 
 - a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.

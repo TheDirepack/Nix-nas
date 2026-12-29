@@ -63,7 +63,7 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 			return err
 		}
 	}
-	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("zfs")), 0o700, accRoot); err != nil {
+	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("storage")), 0o700, accRoot); err != nil {
 		return err
 	}
 	if f.Backup {

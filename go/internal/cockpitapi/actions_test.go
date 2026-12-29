@@ -11,6 +11,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 func action(t *testing.T, name string) ActionName {
@@ -36,7 +37,7 @@ func TestUnknownActionFailsBeforeAnySubprocessBeyondStatus(t *testing.T) {
 
 func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 	env := newTestEnv(t)
-	env.managed(jobRow("snapshot", "nas-zfs-manual-snapshot.service"))
+	env.managed(jobRow("snapshot", "nas-storage-manual-snapshot.service"))
 	env.host.on([]string{"systemctl", "start"}, ok("started"), nil)
 	if jobs := env.app.managedServicesStatus().Jobs(); len(jobs) != 1 || jobs[0].ID.String() != "snapshot" {
 		t.Fatalf("jobs %v", jobs)
@@ -46,7 +47,7 @@ func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 		t.Fatalf("%v %v", result, err)
 	}
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "--no-block", "nas-zfs-manual-snapshot.service"}) {
+	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "--no-block", "nas-storage-manual-snapshot.service"}) {
 		t.Fatalf("start %v", starts)
 	}
 	commands := result.Commands[0]
@@ -67,6 +68,23 @@ func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
 	}
 	if len(env.host.callsFor("nas-managed-services-control")) != 0 {
 		t.Fatal("a job of the appliance asked for the V2 state")
+	}
+}
+
+func TestStorageJobsRequireBackendCapabilities(t *testing.T) {
+	for _, job := range []string{"nas-storage-manual-snapshot", "nas-storage-manual-scrub", "nas-storage-replication"} {
+		env := newTestEnv(t)
+		env.app.Cfg.StorageBackend = storageplanrule.Backend("btrfs")
+		env.host.on([]string{"systemctl", "start"}, ok(""), nil)
+		_, err := env.app.RunAction(action(t, job))
+		wantError(t, err, "does not support")
+		if len(env.host.callsFor("systemctl")) != 0 {
+			t.Fatalf("%s started despite missing backend capability", job)
+		}
+		env.app.Cfg.StorageBackend = storageplanrule.ZFS
+		if _, err := env.app.RunAction(action(t, job)); err != nil {
+			t.Fatalf("%s with ZFS failed: %v", job, err)
+		}
 	}
 }
 

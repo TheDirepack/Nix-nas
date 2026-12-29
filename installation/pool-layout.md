@@ -3,7 +3,7 @@
 Fill this in before pool creation and update it after every topology change. Use only stable `/dev/disk/by-id/...` paths.
 
 - Pool name: `tank`
-- Dataset mounted at `nas.zfsRoot`: `tank/nas` → `/tank`
+- Dataset mounted at `nas.storageRoot`: `tank/nas` → `/tank`
 - Recorded `networking.hostId`:
 - Pool GUID:
 - Creation date and command:

@@ -11,65 +11,6 @@ let
     pkgs
     storageChoice
   ;
-  sanoidPolicy = {
-    autosnap = true;
-    autoprune = true;
-    frequently = 0;
-    hourly = 24;
-    daily = 14;
-    weekly = 8;
-    monthly = 12;
-    yearly = 3;
-    monitor = true;
-    frequently_warn = 0;
-    frequently_crit = 0;
-    hourly_warn = "90m";
-    hourly_crit = "4h";
-    daily_warn = "28h";
-    daily_crit = "36h";
-    weekly_warn = "9d";
-    weekly_crit = "12d";
-    monthly_warn = "35d";
-    monthly_crit = "45d";
-    yearly_warn = "400d";
-    yearly_crit = "500d";
-    capacity_warn = 80;
-    capacity_crit = 90;
-  };
-
-  sanoidTemplate = pkgs.writeText "sanoid-template.conf" (lib.generators.toINI { } {
-    template_production = sanoidPolicy;
-  });
-  existingSnapshots = lib.catAttrs "dataset"
-    (lib.filter (entry: entry.snapshots) (lib.attrValues cfg.existingDatasets));
-  # Sanoid with the datasets of this NAS.
-  nasSanoid = pkgs.writeShellApplication {
-    name = "nas-sanoid";
-    runtimeInputs = [ pkgs.coreutils pkgs.sanoid ];
-    text = ''
-      ${storageChoice}
-      # One recursive snapshot covers all children, so a check of the root shows
-      # how fresh they are. A new child has no monthly or yearly snapshot until
-      # the next one is due.
-      recursive=no
-      if [[ "''${1:-}" == --cron ]]; then recursive=zfs; fi
-      configuration="$(mktemp -d)"
-      trap 'rm -rf -- "$configuration"' EXIT
-      {
-        cat ${sanoidTemplate}
-        printf '[%s]\nuse_template=production\nrecursive=%s\n' "$NAS_ZFS_DATASET" "$recursive"
-        existing=(${lib.escapeShellArgs existingSnapshots})
-        for dataset in "''${existing[@]}"; do
-          depth="$recursive"
-          # The dataset of the NAS has its own snapshots.
-          if [[ "$NAS_ZFS_DATASET" == "$dataset"/* ]]; then depth=no; fi
-          printf '[%s]\nuse_template=production\nrecursive=%s\n' "$dataset" "$depth"
-        done
-      } > "$configuration/sanoid.conf"
-      sanoid "$@" --configdir "$configuration"
-    '';
-  };
-
   # Keep notification credentials out of process arguments.
   nasAlert = pkgs.writeShellApplication {
     name = "nas-alert";
@@ -249,7 +190,6 @@ CURL_CONFIG
 in
 {
   inherit
-    nasSanoid
     nasAlert
     nasRebuild
     nasUpdate

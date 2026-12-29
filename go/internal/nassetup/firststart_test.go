@@ -80,7 +80,7 @@ func newFirstStartFixture(t *testing.T) *firstStartFixture {
 	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("kdbx"), 0o600))
 	writeAuthentikAuthority(t, s, "AUTHENTIK_SECRET_KEY="+strings.Repeat("a", 128)+"\nAUTHENTIK_BOOTSTRAP_PASSWORD="+strings.Repeat("c", 48)+"\n", strings.Repeat("b", 64))
 	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.ControlPlaneRoot, "postgresql"), 0o755))
-	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.ZFSRoot, "nas-control"), 0o755))
+	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.StorageRoot, "nas-control"), 0o755))
 	mustOK(t, os.MkdirAll(filepath.Join(s.Cfg.LocalHomeRoot(), "nasadmin"), 0o755))
 	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.ManagedServicesDesired), 0o755))
 	mustOK(t, os.WriteFile(s.Cfg.ManagedServicesDesired, []byte("services: {}\n"), 0o600))

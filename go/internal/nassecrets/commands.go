@@ -32,8 +32,8 @@ const (
 	CmdRetireAuthentikBootstrapStdin
 	CmdCheckAuthentikToken
 	CmdShowNtfyPassword
-	CmdShowZFSKey
-	CmdShowZFSKeyStdin
+	CmdShowStorageKey
+	CmdShowStorageKeyStdin
 	CmdShowAuthentikBootstrap
 	CmdSetCloudSyncConfig
 	CmdSetTailscaleAuthKey
@@ -41,7 +41,7 @@ const (
 )
 
 // Usage is the historical usage line.
-const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap|set-cloud-sync-config|set-tailscale-auth-key|set-netbird-setup-key}"
+const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-storage-key|show-storage-key-stdin|show-authentik-bootstrap|set-cloud-sync-config|set-tailscale-auth-key|set-netbird-setup-key}"
 
 // ParseCommand maps argv[1].
 //
@@ -50,7 +50,7 @@ const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate
 // @ 	name == "activate-stdin" || name == "activate-stdin-report" || name == "activate-setup-stdin" || name == "status" ||
 // @ 	name == "stop" || name == "set-authentik-token" || name == "set-authentik-token-stdin" ||
 // @ 	name == "set-authentik-runtime-stdin" || name == "retire-authentik-bootstrap-stdin" || name == "check-authentik-token" ||
-// @ 	name == "show-ntfy-password" || name == "show-zfs-key" || name == "show-zfs-key-stdin" ||
+// @ 	name == "show-ntfy-password" || name == "show-storage-key" || name == "show-storage-key-stdin" ||
 // @ 	name == "show-authentik-bootstrap" || name == "set-cloud-sync-config" ||
 // @ 	name == "set-tailscale-auth-key" || name == "set-netbird-setup-key"
 // @ ensures !ok ==> c == 0
@@ -85,10 +85,10 @@ func ParseCommand(name string) (c Command, ok bool) {
 		return CmdCheckAuthentikToken, true
 	case "show-ntfy-password":
 		return CmdShowNtfyPassword, true
-	case "show-zfs-key":
-		return CmdShowZFSKey, true
-	case "show-zfs-key-stdin":
-		return CmdShowZFSKeyStdin, true
+	case "show-storage-key":
+		return CmdShowStorageKey, true
+	case "show-storage-key-stdin":
+		return CmdShowStorageKeyStdin, true
 	case "show-authentik-bootstrap":
 		return CmdShowAuthentikBootstrap, true
 	case "set-cloud-sync-config":
@@ -105,7 +105,7 @@ func ParseCommand(name string) (c Command, ok bool) {
 // must run under the operation coordinator.
 //
 // @ ensures !res == (c == CmdStatus || c == CmdCheckAuthentikToken || c == CmdShowNtfyPassword ||
-// @ 	c == CmdShowZFSKey || c == CmdShowZFSKeyStdin || c == CmdShowAuthentikBootstrap)
+// @ 	c == CmdShowStorageKey || c == CmdShowStorageKeyStdin || c == CmdShowAuthentikBootstrap)
 // @ decreases
 func (c Command) Coordinated() (res bool) {
 	switch c {
@@ -113,7 +113,7 @@ func (c Command) Coordinated() (res bool) {
 		CmdSetAuthentikToken, CmdSetAuthentikTokenStdin, CmdSetAuthentikRuntimeStdin, CmdRetireAuthentikBootstrapStdin,
 		CmdSetCloudSyncConfig, CmdSetTailscaleAuthKey, CmdSetNetbirdSetupKey:
 		return true
-	case CmdStatus, CmdCheckAuthentikToken, CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:
+	case CmdStatus, CmdCheckAuthentikToken, CmdShowNtfyPassword, CmdShowStorageKey, CmdShowStorageKeyStdin, CmdShowAuthentikBootstrap:
 		return false
 	}
 	return true
@@ -158,12 +158,12 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 		err = a.cmdCheckToken(ctx)
 	case CmdShowNtfyPassword:
 		err = a.cmdShow(ctx, FromTerminal, keepass.NtfyAdminPassword, secret.Lit(""), secret.Lit("\n"))
-	case CmdShowZFSKey:
-		err = a.cmdShow(ctx, FromTerminal, keepass.ZFSDatasetKey, secret.Lit(""), secret.Lit(""))
+	case CmdShowStorageKey:
+		err = a.cmdShow(ctx, FromTerminal, keepass.StorageKey, secret.Lit(""), secret.Lit(""))
 		// @ unfold acc(a.Inv(), _)
 		_, _ = a.Err.Write([]byte("\n"))
-	case CmdShowZFSKeyStdin:
-		err = a.cmdShowZFSStdin(ctx)
+	case CmdShowStorageKeyStdin:
+		err = a.cmdShowStorageStdin(ctx)
 	case CmdShowAuthentikBootstrap:
 		err = a.cmdShow(ctx, FromTerminal, keepass.AuthentikBootstrapPassword, secret.Lit("Username: akadmin\nPassword: "), secret.Lit("\n"))
 	}
@@ -273,7 +273,7 @@ func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24); err != nil {
 		return err
 	}
-	return a.storeRandomIfMissing(ctx, s, keepass.ZFSDatasetKey, "ZFS native encryption key", 32)
+	return a.storeRandomIfMissing(ctx, s, keepass.StorageKey, "storage encryption key", 32)
 }
 
 // createApplicationSecrets makes the missing secrets of the enabled
@@ -316,7 +316,7 @@ func (a *App) cmdInit(ctx context.Context) error {
 	// @ unfold acc(a.Inv(), _)
 	if a.rootTest(ctx, "-e", a.S.SetupState) {
 		// Setup retired the bootstrap account, and a new key opens no dataset.
-		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the ZFS key is missing.")
+		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the storage key is missing.")
 	} else if err := a.initAuthority(ctx, s); err != nil {
 		return err
 	}
@@ -657,30 +657,30 @@ func (a *App) cmdShow(ctx context.Context, src PasswordSource, e keepass.Entry, 
 
 // @ requires ctx != nil && acc(a.Inv(), _)
 // @ preserves a.StdinMem()
-func (a *App) cmdShowZFSStdin(ctx context.Context) error {
-	v, err := a.readZFSKey(ctx, FromStdin)
+func (a *App) cmdShowStorageStdin(ctx context.Context) error {
+	v, err := a.readStorageKey(ctx, FromStdin)
 	if err != nil {
 		return err
 	}
 	defer v.Destroy()
-	o, err := secret.NewOpaque(v, "zfs-dataset-key")
+	o, err := secret.NewOpaque(v, "storage-key")
 	if err != nil {
 		return formatFail(err)
 	}
 	return secret.DiscloseToStdout(secret.Lit(""), o, secret.Lit(""))
 }
 
-// ReadZFSKey returns the managed key for consumers that do not disclose it.
+// ReadStorageKey returns the managed key for consumers that do not disclose it.
 //
 // @ requires ctx != nil && acc(a.Inv(), _) && (src == FromTerminal || src == FromStdin)
 // @ preserves a.StdinMem()
 // @ ensures err == nil ==> res.Inner().Mem()
-func (a *App) ReadZFSKey(ctx context.Context, src PasswordSource) (res secret.HexKey, err error) {
-	v, err := a.readZFSKey(ctx, src)
+func (a *App) ReadStorageKey(ctx context.Context, src PasswordSource) (res secret.HexKey, err error) {
+	v, err := a.readStorageKey(ctx, src)
 	if err != nil {
 		return secret.HexKey{}, err
 	}
-	key, err := secret.NewHexKey(v, 64, "ZFS dataset key")
+	key, err := secret.NewHexKey(v, 64, "storage key")
 	if err != nil {
 		v.Destroy()
 		return secret.HexKey{}, formatFail(err)
@@ -691,18 +691,18 @@ func (a *App) ReadZFSKey(ctx context.Context, src PasswordSource) (res secret.He
 // @ requires ctx != nil && acc(a.Inv(), _) && (src == FromTerminal || src == FromStdin)
 // @ preserves a.StdinMem()
 // @ ensures err == nil ==> res.Mem()
-func (a *App) readZFSKey(ctx context.Context, src PasswordSource) (res secret.Secret, err error) {
+func (a *App) readStorageKey(ctx context.Context, src PasswordSource) (res secret.Secret, err error) {
 	s, err := a.unlock(ctx, src)
 	if err != nil {
 		return secret.Secret{}, err
 	}
 	defer s.Close()
 	if src == FromStdin {
-		if err := a.expectEOF("showing the ZFS dataset key"); err != nil {
+		if err := a.expectEOF("showing the storage key"); err != nil {
 			return secret.Secret{}, err
 		}
 	}
-	v, err := s.Get(ctx, keepass.ZFSDatasetKey)
+	v, err := s.Get(ctx, keepass.StorageKey)
 	if err != nil {
 		return secret.Secret{}, formatFail(err)
 	}

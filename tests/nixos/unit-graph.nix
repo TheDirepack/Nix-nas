@@ -72,7 +72,7 @@ let
     operator = item: map (name: { key = name; }) (requiredOf item.key);
   })));
 
-  storage = [ "nas-zfs-mount-guard.service" "nas-zfs-unlock.service" "zfs.target" ];
+  storage = [ "nas-storage-mount-guard.service" "nas-storage-unlock.service" "zfs.target" ];
   # Everything whose failure may stop the unit named on the left. An optional
   # application, monitoring or onboarding must never appear on the right.
   essential = {
@@ -107,8 +107,8 @@ let
   # setup, or behind the mount assertion of the guard.
   allowedConditions = {
     "nas-first-login.service" = [ "ConditionPathExists" ];
-    "nas-zfs-mount-guard.service" = [ "ConditionPathExists" ];
-    "nas-zfs-unlock.service" = [ "ConditionPathExists" ];
+    "nas-storage-mount-guard.service" = [ "ConditionPathExists" ];
+    "nas-storage-unlock.service" = [ "ConditionPathExists" ];
     "nas-managed-services-reconcile.service" = [ "ConditionPathExists" ];
     "nas-managed-services-seed.service" = [ "ConditionPathIsMountPoint" ];
     "nas-containers-storage-check.service" = [ "ConditionPathIsMountPoint" ];
@@ -147,11 +147,37 @@ let
       map (key: { inherit key; }) (lib.optionals (lib.hasSuffix ".service" item.key && systemd.services ? ${service})
         (stopsWith item.key systemd.services.${service}));
   });
-  protectedMarks = [ "/run/nas-secret-runtime" config.nas.zfsRoot ];
-  usesProtected = unit: lib.intersectLists unit.after [ "nas-zfs-mount-guard.service" "nas-protected-services.target" ] != [ ]
-    || (let text = builtins.unsafeDiscardStringContext (builtins.toJSON [
-      (unit.serviceConfig or { }) (unit.environment or { }) (unit.script or "") (unit.preStart or "") (unit.unitConfig or { })
-    ]); in lib.any (mark: lib.hasInfix mark text) protectedMarks);
+  protectedMarks = [ "/run/nas-secret-runtime" config.nas.storageRoot ];
+  unitText = unit: builtins.unsafeDiscardStringContext (builtins.toJSON [
+    (unit.serviceConfig or { }) (unit.environment or { }) (unit.script or "") (unit.preStart or "") (unit.unitConfig or { })
+  ]);
+  usesProtected = unit: lib.intersectLists unit.after [ "nas-storage-mount-guard.service" "nas-protected-services.target" ] != [ ]
+    || lib.any (mark: lib.hasInfix mark (unitText unit)) protectedMarks;
+  storageChoiceFile = "/var/lib/nas-storage/choice.env";
+  # Unwrapped commands and scripts that read NAS_STORAGE_* from the unit's
+  # environment rather than sourcing choice.env through a wrapper.
+  directStorageMarks = [
+    "/bin/nas-old-versions"
+    "/bin/nas-disk-test"
+    "/bin/nas-power off"
+    "/bin/nas-cloud-sync"
+    "/bin/nas-v2 application-api"
+    "/bin/nas-managed-services-control"
+    "nas-backup-tree-prepare"
+    "nas-backup-tree-remove"
+    "NAS_V2_STORAGE_TOOLS"
+  ];
+  usesDirectStorage = name: unit:
+    lib.any (mark: lib.hasInfix mark (unitText unit)) directStorageMarks
+    || (lib.hasPrefix "nas-" name && lib.any (p: lib.hasInfix "zfs" (builtins.unsafeDiscardStringContext (toString p))) (unit.path or [ ]));
+  hasStorageChoice = unit:
+    lib.elem "-${storageChoiceFile}" (lib.toList (unit.serviceConfig.EnvironmentFile or [ ]))
+    || lib.hasInfix storageChoiceFile (unit.script or "")
+    || lib.hasInfix storageChoiceFile (unit.preStart or "");
+  missingStorageChoice = lib.concatMap (name: lib.optional
+    (usesDirectStorage name systemd.services.${name} && !hasStorageChoice systemd.services.${name})
+    "${name}.service uses storage without loading ${storageChoiceFile}")
+    (lib.attrNames (lib.filterAttrs (_: unit: unit.enable) systemd.services));
   survivesLock = {
     # It unlocks the NAS.
     nas-unlock-api = true;
@@ -181,4 +207,4 @@ let
     (lib.filter (name: !lib.elem name [ "postgresql-setup.service" "postgresql.target" "nas-protected-services.target" ])
       (startersOf "postgresql.service"));
 in
-earlyClients ++ blindWatches ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts
+earlyClients ++ blindWatches ++ missingStorageChoice ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

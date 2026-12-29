@@ -64,11 +64,11 @@ func Installed() Control {
 		held:       caddy.HeldDirectory,
 		skopeo:     os.Getenv("NAS_V2_SKOPEO"),
 		restore: appbackup.Restore{
-			Applied:     filepath.Join(filepath.Dir(effective), generation.AppliedLink),
-			RecoverySet: cmp.Or(os.Getenv("NAS_V2_RECOVERY_SET"), "/var/lib/nas-backup/staging/recovery-set.json"),
-			Record:      cmp.Or(os.Getenv("NAS_V2_DATA_RESTORE"), "/var/lib/nas-backup/data-restore.json"),
-			Updates:     cmp.Or(os.Getenv("NAS_V2_UPDATES"), "/var/lib/nas-updates"),
-			ZFS:         os.Getenv("NAS_V2_ZFS"), Podman: os.Getenv("NAS_V2_PODMAN"), Copy: os.Getenv("NAS_V2_CP"),
+			Applied:      filepath.Join(filepath.Dir(effective), generation.AppliedLink),
+			RecoverySet:  cmp.Or(os.Getenv("NAS_V2_RECOVERY_SET"), "/var/lib/nas-backup/staging/recovery-set.json"),
+			Record:       cmp.Or(os.Getenv("NAS_V2_DATA_RESTORE"), "/var/lib/nas-backup/data-restore.json"),
+			Updates:      cmp.Or(os.Getenv("NAS_V2_UPDATES"), "/var/lib/nas-updates"),
+			StorageTools: os.Getenv("NAS_V2_STORAGE_TOOLS"), Podman: os.Getenv("NAS_V2_PODMAN"), Copy: os.Getenv("NAS_V2_CP"),
 		},
 	}
 }

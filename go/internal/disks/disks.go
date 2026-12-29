@@ -27,6 +27,7 @@ import (
 // Manager looks at the disks of this host and changes its pools.
 type Manager struct {
 	backend storage.Backend
+	name    storageplanrule.Backend
 	run     storage.Run
 	sysfs   string
 	records string // directory with the results of the tests
@@ -40,10 +41,12 @@ type Manager struct {
 
 // New returns a manager for this host.
 func New() *Manager {
+	name := storage.Selected()
 	return &Manager{
-		backend: storage.Open(storageplanrule.ZFS, run), run: run,
+		backend: storage.Open(name, run), name: name, run: run,
 		sysfs: storage.SysBlockRoot, records: Records, rest: power.StatusFile,
-		number: storage.DeviceNumber, free: free, verify: diskcheck.Verify,
+		number: storage.DeviceNumber, free: free,
+		verify: func(disks []setuprule.DeviceIdentity) error { return diskcheck.Verify(name, disks) },
 		lock: func(target string, fn func() error) error {
 			return oplock.WithOperation("disks", []string{"storage"}, oplock.Options{Target: target}, func(oplock.ActiveOperation) error { return fn() })
 		},
@@ -121,8 +124,10 @@ type Pool struct {
 
 // Overview is every disk that a pool uses or could use.
 type Overview struct {
-	Pools  []Pool `json:"pools"`
-	Unused []Disk `json:"unused"`
+	Backend      storageplanrule.Backend      `json:"backend"`
+	Capabilities storageplanrule.Capabilities `json:"capabilities"`
+	Pools        []Pool                       `json:"pools"`
+	Unused       []Disk                       `json:"unused"`
 }
 
 // host is one look at the pools and disks.
@@ -220,7 +225,8 @@ func (m *Manager) Overview() (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	overview := Overview{Pools: []Pool{}, Unused: []Disk{}}
+	capabilities, _ := storageplanrule.CapabilitiesOf(m.name)
+	overview := Overview{Backend: m.name, Capabilities: capabilities, Pools: []Pool{}, Unused: []Disk{}}
 	for _, pool := range now.pools {
 		view := Pool{pool.Name, pool.State, pool.Task, pool.Percent, pool.Notice, []Group{}}
 		for _, group := range pool.Groups {
@@ -352,12 +358,30 @@ func (m *Manager) prepare(request Request) (work, error) {
 	}
 	pool := now.pools[at]
 	if slices.ContainsFunc(pool.Groups, func(g storage.Group) bool { return g.Layout == "" }) {
-		return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the ZFS page of Cockpit or zpool", pool.Name)
+		if m.name == storageplanrule.ZFS {
+			return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the ZFS page of Cockpit or zpool", pool.Name)
+		}
+		return work{}, fmt.Errorf("the NAS cannot change the layout of the pool %s; use the tools of the %s storage backend", pool.Name, m.name)
 	}
+	can, _ := storageplanrule.CapabilitiesOf(m.name)
 	switch {
 	case request.Action == "add":
+		if !can.AddGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot add a group of disks", m.name)
+		}
 		return m.reviewGroup(plan, pool, request.Layout, disks)
-	case request.Action == "grow" && len(disks) == 0, len(disks) == 1 && (request.Action == "replace" || request.Action == "widen"):
+	case request.Action == "grow" && len(disks) == 0:
+		if !can.GrowGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot grow a group of disks", m.name)
+		}
+	case request.Action == "replace" && len(disks) == 1:
+		if !can.ReplaceDisk {
+			return work{}, fmt.Errorf("the %s storage backend cannot replace a disk in a pool", m.name)
+		}
+	case request.Action == "widen" && len(disks) == 1:
+		if !can.WidenGroup {
+			return work{}, fmt.Errorf("the %s storage backend cannot add a disk to a group", m.name)
+		}
 	default:
 		return work{}, errors.New("choose one disk")
 	}
@@ -365,7 +389,7 @@ func (m *Manager) prepare(request Request) (work, error) {
 }
 
 func (m *Manager) reviewGroup(plan work, pool storage.PoolDisks, layout string, disks []storageplanrule.Disk) (work, error) {
-	verdict, at := storageplanrule.AllowGroup(storageplanrule.ZFS, pool.Task != "", pool.Losses(), layout, disks)
+	verdict, at := storageplanrule.AllowGroup(m.name, pool.Task != "", pool.Losses(), layout, disks)
 	if verdict != storageplanrule.PoolAllowed {
 		if at < len(plan.Erases) && (verdict == storageplanrule.SizesDiffer || verdict == storageplanrule.DiskHostManaged || verdict == storageplanrule.DiskZonesUnknown) {
 			return work{}, fmt.Errorf("%s cannot be used: %s", plan.Erases[at].Path, storage.Explain(verdict))
@@ -379,7 +403,7 @@ func (m *Manager) reviewGroup(plan work, pool storage.PoolDisks, layout string, 
 	plan.Facts = append(plan.Facts,
 		fmt.Sprintf("The pool %s gets about %s more space.", pool.Name, bytes(storageplanrule.Usable(layout, len(disks), least))),
 		survives("The new group", storageplanrule.Losses(layout, len(disks))),
-		"The pool needs all of its groups. ZFS can remove the new one again only in some layouts, so treat this as permanent.")
+		"The pool needs all of its groups. Removing a group is not always possible, so treat this as permanent.")
 	plan.carryOut = func(approved setuprule.ApprovedDevices) error { return m.backend.AddGroup(pool.Name, layout, approved) }
 	return plan, nil
 }
@@ -414,7 +438,7 @@ func (m *Manager) reviewMember(plan work, pool storage.PoolDisks, request Reques
 		plan.Facts = append(plan.Facts, fmt.Sprintf("%s uses the whole size of its disks. This cannot be undone.", group.Name))
 		plan.carryOut = func(setuprule.ApprovedDevices) error { return m.backend.Grow(pool.Name, group) }
 	case "replace":
-		verdict = storageplanrule.AllowReplacement(storageplanrule.ZFS, pool.Task != "", rule, disks[0])
+		verdict = storageplanrule.AllowReplacement(m.name, pool.Task != "", rule, disks[0])
 		plan.Facts = append(plan.Facts, m.replacementFacts(group, request.Member)...)
 		if rule.Needed > 0 && disks[0].Sectors > rule.Needed+storageplanrule.SizeTolerance {
 			plan.Facts = append(plan.Facts, "The new disk is larger. The pool can use that once every disk of the group is.")
@@ -423,7 +447,7 @@ func (m *Manager) reviewMember(plan work, pool storage.PoolDisks, request Reques
 			return m.backend.Replace(pool.Name, request.Member, approved)
 		}
 	case "widen":
-		verdict = storageplanrule.AllowWider(storageplanrule.ZFS, pool.Task != "", rule, disks[0])
+		verdict = storageplanrule.AllowWider(m.name, pool.Task != "", rule, disks[0])
 		if verdict == storageplanrule.PoolAllowed {
 			layout := storageplanrule.Widened(rule)
 			if storageplanrule.LayoutRedundancy(layout) == storageplanrule.Mirror {

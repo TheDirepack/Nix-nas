@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -50,11 +51,12 @@ type host interface {
 	// run executes every command that cannot destroy a device's contents.
 	//
 	// @ preserves Mem()
-	// @ requires name == "zpool" || name == "zfs" || name == "nas-zfs-create-encrypted-dataset" || name == "nas-zfs-mount-check"
+	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage"
 	// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ requires name == "zpool" ==> len(args) > 0 && (args[0] == "list" || args[0] == "set")
 	// @ requires name == "zfs" ==> len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "create" || args[0] == "mount")
-	// @ requires stdin != nil ==> name == "nas-zfs-create-encrypted-dataset" && acc(stdin, _) && (*stdin).Inner().Mem()
+	// @ requires name == "nas-storage" ==> len(args) == 1 && (args[0] == "create-volume" || args[0] == "mount-check")
+	// @ requires stdin != nil ==> name == "nas-storage" && args[0] == "create-volume" && acc(stdin, _) && (*stdin).Inner().Mem()
 	// @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 	// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 	run(stdin *secret.Payload, name string, args ...string) (output []byte, err error)
@@ -112,7 +114,7 @@ func (h osHost) run(stdin *secret.Payload, name string, args ...string) (output 
 // @ ensures acc(diskcheck.Readable(disks), _)
 // @ ensures err == nil ==> h.Checked(disks)
 func (h osHost) verify(disks []device) (err error) {
-	err = diskcheck.Verify(disks)
+	err = diskcheck.Verify(storageplanrule.ZFS, disks)
 	// @ ghost if err == nil {
 	// @     fold h.Checked(disks)
 	// @ }
@@ -340,7 +342,7 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 		}
 	} else {
 		if encrypted {
-			_, err = target.run(password, "nas-zfs-create-encrypted-dataset")
+			_, err = target.run(password, "nas-storage", "create-volume")
 		} else {
 			// A pool of another system passes on its own encryption and rights.
 			_, err = target.run(nil, "zfs", "create", "-p", "-o", "encryption=off", "-o", "atime=off", "-o", "xattr=sa",
@@ -353,7 +355,7 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 	}
 	if !encrypted {
 		_, _ = target.run(nil, "zfs", "mount", cfg.Dataset)
-		if _, err := target.run(nil, "nas-zfs-mount-check"); err != nil {
+		if _, err := target.run(nil, "nas-storage", "mount-check"); err != nil {
 			return created, err
 		}
 	}

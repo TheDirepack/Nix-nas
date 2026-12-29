@@ -56,12 +56,12 @@ let
   controlPlaneSecretsDir = "${controlPlaneRoot}/nas-secrets";
   # Stable compatibility paths always resolve to the boot-side control plane.
   authentikDataDir = "/var/lib/authentik";
-  copypartyDataDir = "${cfg.zfsRoot}/copyparty";
+  copypartyDataDir = "${cfg.storageRoot}/copyparty";
   copypartyUserConfigDir = "${copypartyDataDir}/user.d";
   postgresqlDataDir = "/var/lib/postgresql";
   vaultwardenStateDirectory =
     if lib.versionOlder systemStateVersion "24.11" then "bitwarden_rs" else "vaultwarden";
-  vaultwardenDataDir = "${cfg.zfsRoot}/${vaultwardenStateDirectory}";
+  vaultwardenDataDir = "${cfg.storageRoot}/${vaultwardenStateDirectory}";
   vaultwardenBackupDir = "/run/nas-vaultwarden-backup";
 
   # Core appliance integration constants. Managed Services V2 owns the
@@ -81,25 +81,25 @@ let
   inherit (v2Ports) syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort;
 
   vaultwardenSecretDir = "${secretRoot}/vaultwarden";
-  zfsSecretDir = "${secretRoot}/zfs";
+  storageSecretDir = "${secretRoot}/storage";
   observabilitySecretDir = "${secretRoot}/observability";
   powerSecretDir = "${secretRoot}/power";
-  zfsKeyPath = "${zfsSecretDir}/dataset-key";
+  storageKeyPath = "${storageSecretDir}/key";
   zfsKeyFingerprintProperty = "org.nixos:keystore-sha256";
   caddyAdminAddress = "unix//run/caddy/admin.sock";
   caddyInternalCaPath = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt";
   caddyCaExportDir = "/run/nas-caddy-ca";
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
-  shareRoot = "${cfg.zfsRoot}/shares";
+  shareRoot = "${cfg.storageRoot}/shares";
   copypartyMountRoot = "${copypartyDataDir}/shares";
   tftpMountRoot = "${copypartyMountRoot}/tftp";
-  vmStoragePath = if cfg.virtualization.storagePath != "" then cfg.virtualization.storagePath else "${cfg.zfsRoot}/virtual-machines";
+  vmStoragePath = if cfg.virtualization.storagePath != "" then cfg.virtualization.storagePath else "${cfg.storageRoot}/virtual-machines";
   upsUsesLocalDriver = lib.elem cfg.power.ups.mode [ "standalone" "netserver" ];
   upsMonitorSystem =
     if cfg.power.ups.monitorSystem != "" then cfg.power.ups.monitorSystem
     else if upsUsesLocalDriver then "${cfg.power.ups.name}@localhost"
     else cfg.power.ups.name;
-  syncthingDataDir = "${cfg.zfsRoot}/syncthing";
+  syncthingDataDir = "${cfg.storageRoot}/syncthing";
   syncthingConfigDir = "${syncthingDataDir}/.config/syncthing";
   hostSystem = pkgs.stdenv.hostPlatform.system;
   isX86_64 = hostSystem == "x86_64-linux";
@@ -124,8 +124,8 @@ let
   # add V2-managed application services or V2 jobs here: Requires= on this
   # target would bypass their mutable desired lifecycle state.
   protectedServiceUnits = [
-    "nas-zfs-unlock.service"
-    "nas-zfs-mount-guard.service"
+    "nas-storage-unlock.service"
+    "nas-storage-mount-guard.service"
     "postgresql.service"
     "authentik-migrate.service"
     "authentik-worker.service"
@@ -159,12 +159,15 @@ let
   # What setup chose about the pool. The choice is no Nix setting, so that it
   # needs no rebuild; nas-setup checks and writes it (go/internal/nassetup/choice.go).
   storageChoiceFile = "/var/lib/nas-storage/choice.env";
+  # Binaries of the storage backends for commands that resolve pinned tools
+  # instead of using the ambient PATH.
+  storageToolPath = lib.makeBinPath [ pkgs.zfs ];
   # Before setup, these are what it proposes.
   storageDefaults = {
     NAS_STORAGE_BACKEND = "zfs";
-    NAS_ZFS_POOL = "tank";
-    NAS_ZFS_DATASET = "tank/nas";
-    NAS_ZFS_ALGORITHM = "aes-256-gcm";
+    NAS_STORAGE_POOL = "tank";
+    NAS_STORAGE_VOLUME = "tank/nas";
+    NAS_STORAGE_CIPHER = "aes-256-gcm";
   };
   storageChoice = ''
     ${lib.toShellVars storageDefaults}
@@ -218,13 +221,13 @@ in
     controlPlaneRoot controlPlaneAuthentikDir authentikCredentialDir controlPlanePostgresqlDir controlPlaneSecretsDir
     setupAdministrator
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
-    vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
-    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
+    vaultwardenSecretDir storageSecretDir observabilitySecretDir powerSecretDir
+    storageKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath
     shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     lanManagementRuntime oldVersionsSocket
-    storageChoice storageChoiceFile storageDefaults
+    storageChoice storageChoiceFile storageDefaults storageToolPath
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
     observabilityUidCollisions observabilityGidCollisions managementPorts

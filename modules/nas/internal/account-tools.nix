@@ -18,8 +18,7 @@ let
     nasSecrets
     nasUpdate
     nasV2
-    nasZfsCreateEncryptedDataset
-    nasZfsMountCheck
+    nasStorage
     pkgs
     shareRoot
     syncthingConfigDir
@@ -65,8 +64,8 @@ let
 
   nasSetupStorage = pkgs.writeShellScript "nas-setup-storage" ''
     ${storageChoice}
-    export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.util-linux nasZfsCreateEncryptedDataset nasZfsMountCheck ]}
-    exec ${nasKeepass}/bin/nas-setup-storage "$NAS_ZFS_POOL" "$NAS_ZFS_DATASET" ${lib.escapeShellArg cfg.zfsRoot}
+    export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.util-linux nasStorage ]}
+    exec ${nasKeepass}/bin/nas-setup-storage "$NAS_STORAGE_POOL" "$NAS_STORAGE_VOLUME" ${lib.escapeShellArg cfg.storageRoot}
   '';
 
   nasSetupScript = "${nasServiceCommands}/libexec/nas-setup";
@@ -82,8 +81,7 @@ let
       nasManagedServicesControl
       nasIdentitySync
       nasSecrets
-      nasZfsCreateEncryptedDataset
-      nasZfsMountCheck
+      nasStorage
     ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
@@ -91,7 +89,7 @@ let
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}
       ${storageChoice}
-      export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
+      export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.storageRoot}
       export NAS_SHARE_ROOT=${lib.escapeShellArg shareRoot}
       export NAS_SYNCTHING_ENABLE=${if cfg.syncthing.enable then "1" else "0"}
       export NAS_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
@@ -208,7 +206,7 @@ let
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
       export NAS_ALERTING=${if cfg.alerting.enable then "1" else "0"}
-      export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.zfsRoot}
+      export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.storageRoot}
       export NAS_PASSWORD_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       ${storageChoice}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
@@ -324,7 +322,7 @@ let
     ] ++ extraInputs;
     text = ''
       ${storageChoice}
-      export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
+      export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.storageRoot}
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_IDENTITY_URL=${lib.escapeShellArg cfg.identity.authentikPath}
       export NAS_FIRST_START_CONFIG=${lib.escapeShellArg cfg.firstStart.configFile}

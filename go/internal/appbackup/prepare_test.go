@@ -100,7 +100,7 @@ esac
 func TestBackupCleanupTouchesOnlyOwnedSnapshotsAndCheckpointsCompletedWork(t *testing.T) {
 	root := t.TempDir()
 	runtime := Runtime{State: filepath.Join(root, "state.json"), Paths: filepath.Join(root, "paths"),
-		ZFS: filepath.Join(root, "zfs"), Staging: filepath.Join(root, "staging")}
+		StorageTools: root, Staging: filepath.Join(root, "staging")}
 	t.Setenv("NAS_TEST_BACKUP_LOG", filepath.Join(root, "log"))
 	script := `#!/bin/sh
 set -eu
@@ -108,7 +108,7 @@ printf '%s\n' "$*" >> "$NAS_TEST_BACKUP_LOG"
 test "$1" = destroy
 test "$2" = tank/data@nas-v2-restic-1-1
 `
-	if err := os.WriteFile(runtime.ZFS, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "zfs"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	state := runtimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{
@@ -139,7 +139,7 @@ func backupFixture(t *testing.T) Runtime {
 	return Runtime{
 		Inventory: filepath.Join(root, "inventory.json"), State: filepath.Join(root, "state.json"),
 		Paths: filepath.Join(root, "paths"), Staging: filepath.Join(root, "staging"),
-		ZFS: v2TestExecutable(t, "false"), Systemctl: v2TestExecutable(t, "true"),
+		StorageTools: writeStorageTools(t, "zfs", "exit 1\n"), Systemctl: v2TestExecutable(t, "true"),
 	}
 }
 
@@ -172,6 +172,15 @@ func writeBackupTool(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func writeStorageTools(t *testing.T, name, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -eu\n"+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func backupPathsAbsent(t *testing.T, paths ...string) {
@@ -404,18 +413,21 @@ func TestBackupCleanupDistinguishesMissingProgramsAndAbsentSnapshots(t *testing.
 			directory := t.TempDir()
 			switch name {
 			case "missing executable":
-				runtime.ZFS = filepath.Join(directory, "missing-zfs")
+				runtime.StorageTools = directory
 			case "permission denied":
-				runtime.ZFS = filepath.Join(directory, "disabled-zfs")
-				if err := os.WriteFile(runtime.ZFS, []byte("fixture"), 0o600); err != nil {
+				runtime.StorageTools = directory
+				if err := os.WriteFile(filepath.Join(directory, "zfs"), []byte("fixture"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "snapshot absent":
-				runtime.ZFS = writeBackupTool(t, `if [ "$1" = list ]; then echo "dataset does not exist" >&2; fi; exit 1`)
+				runtime.StorageTools = writeStorageTools(t, "zfs", `if [ "$1" = list ]; then echo "dataset does not exist" >&2; fi; exit 1`)
 			case "snapshot still present":
-				runtime.ZFS = writeBackupTool(t, `test "$1" = list`)
+				runtime.StorageTools = writeStorageTools(t, "zfs", `test "$1" = list`)
 			}
-			_, err := runBackupCommand(t.Context(), runtime.ZFS, "destroy", "tank/data@nas-v2-restic-1-1")
+			tool, err := resolveStorageTool(runtime.StorageTools, "zfs")
+			if err == nil {
+				_, err = runBackupCommand(t.Context(), tool, "destroy", "tank/data@nas-v2-restic-1-1")
+			}
 			if name == "missing executable" && !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("missing executable error = %v", err)
 			}
@@ -463,7 +475,7 @@ func TestBackupPrepareFailureCheckpointsCompletedCleanup(t *testing.T) {
 			dump := backupResourceFixture(runtime, "export")
 			a, b, c := "tank/a", "tank/b", "tank/c"
 			idZFS := func(id string, name *string) backupResource {
-				return backupResource{ID: id, Dataset: name, Path: "/" + *name, Consistency: "zfs-snapshot"}
+				return backupResource{ID: id, Dataset: name, Path: "/" + *name, Consistency: "snapshot"}
 			}
 			setBackupInventory(t, runtime, dump, idZFS("a", &a), idZFS("b", &b), idZFS("c", &c))
 			log := filepath.Join(filepath.Dir(runtime.State), "zfs.log")
@@ -478,7 +490,7 @@ else
   test -f "$NAS_TEST_ARTIFACT/dump"
 fi
 `)
-			runtime.ZFS = writeBackupTool(t, `
+			runtime.StorageTools = writeStorageTools(t, "zfs", `
 case "$1" in
 get)
   if [ "$6" = tank/c ]; then
@@ -620,9 +632,9 @@ func TestBackupPrepareKeepsTheResourcesThatWork(t *testing.T) {
 	moved, good := "tank/moved", "tank/good"
 	setBackupInventory(t, runtime,
 		backupResource{ID: "files", Path: files, Consistency: "filesystem"},
-		backupResource{ID: "moved", Dataset: &moved, Path: "/tank/moved", Consistency: "zfs-snapshot"},
-		backupResource{ID: "good", Dataset: &good, Path: "/tank/good", Consistency: "zfs-snapshot"})
-	runtime.ZFS = writeBackupTool(t, `
+		backupResource{ID: "moved", Dataset: &moved, Path: "/tank/moved", Consistency: "snapshot"},
+		backupResource{ID: "good", Dataset: &good, Path: "/tank/good", Consistency: "snapshot"})
+	runtime.StorageTools = writeStorageTools(t, "zfs", `
 if [ "$1" = get ]; then
   if [ "$6" = tank/moved ]; then echo /elsewhere; else printf '/%s\n' "$6"; fi
 fi
@@ -659,8 +671,8 @@ func TestBackupPrepareSweepsOnlySnapshotsOfLostRuns(t *testing.T) {
 	runtime := backupFixture(t)
 	data, other := "tank/data", "tank/other"
 	setBackupInventory(t, runtime,
-		backupResource{ID: "data", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
-		backupResource{ID: "same", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
+		backupResource{ID: "data", Dataset: &data, Path: "/tank/data", Consistency: "snapshot"},
+		backupResource{ID: "same", Dataset: &data, Path: "/tank/data", Consistency: "snapshot"},
 		backupResource{ID: "live", Dataset: &other, Path: "/tank/other", Consistency: "filesystem"})
 	if err := runtime.persist(runtimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
 		Snapshots: []backupSnapshot{{Dataset: data, Name: "nas-v2-restic-7-7"}}}); err != nil {
@@ -668,7 +680,7 @@ func TestBackupPrepareSweepsOnlySnapshotsOfLostRuns(t *testing.T) {
 	}
 	log := filepath.Join(t.TempDir(), "log")
 	t.Setenv("NAS_TEST_BACKUP_LOG", log)
-	runtime.ZFS = writeBackupTool(t, `
+	runtime.StorageTools = writeStorageTools(t, "zfs", `
 case "$1" in
 get) printf '/%s\n' "$6" ;;
 list)
@@ -718,5 +730,28 @@ func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 	}, mounts)
 	if !slices.Equal(missed, []string{"/tank/immich/upload", "/tank/immich/db.copy-import"}) {
 		t.Fatalf("missed = %q", missed)
+	}
+}
+
+func TestResolveStorageToolPinsMultipleDirectoriesAndRefusesTraversal(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	tool := filepath.Join(second, "btrfs")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveStorageTool(first+string(os.PathListSeparator)+second, "btrfs")
+	if err != nil || got != tool {
+		t.Fatalf("got %q, %v; want %q", got, err, tool)
+	}
+	for name, call := range map[string][2]string{
+		"empty path":   {"", "zfs"},
+		"relative dir": {"relative/bin", "zfs"},
+		"traversal":    {second, "../btrfs"},
+		"path in name": {second, "sub/btrfs"},
+		"missing tool": {first, "btrfs"},
+	} {
+		if _, err := resolveStorageTool(call[0], call[1]); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }

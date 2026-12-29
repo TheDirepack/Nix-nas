@@ -2,7 +2,7 @@
 
 let
   cfg = config.nas;
-  zfsControlRoot = "${cfg.zfsRoot}/nas-control";
+  storageControlRoot = "${cfg.storageRoot}/nas-control";
   desiredPath = "/var/lib/nas-control/services";
   schemaPath = "/etc/nas-control/managed-services-v3.schema.json";
   platformBasePath = "/etc/nas-control/platform-capabilities.json";
@@ -55,13 +55,13 @@ let
 
   seedDesiredState = pkgs.writeShellScript "nas-managed-services-v2-seed" ''
     set -euo pipefail
-    ${pkgs.util-linux}/bin/mountpoint -q -- ${lib.escapeShellArg cfg.zfsRoot} || {
+    ${pkgs.util-linux}/bin/mountpoint -q -- ${lib.escapeShellArg cfg.storageRoot} || {
       echo "Refusing to seed Managed Services V2 outside the mounted ZFS data root" >&2
       exit 1
     }
 
-    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${zfsControlRoot}
-    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${zfsControlRoot}/apps
+    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${storageControlRoot}
+    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${storageControlRoot}/apps
   '';
 in
 {
@@ -74,9 +74,9 @@ in
     ];
 
     systemd.tmpfiles.rules = [
-      "L+ /var/lib/nas-control - - - - ${zfsControlRoot}"
-      "d ${zfsControlRoot} 0750 root nas-operations -"
-      "d ${zfsControlRoot}/apps 0750 root nas-operations -"
+      "L+ /var/lib/nas-control - - - - ${storageControlRoot}"
+      "d ${storageControlRoot} 0750 root nas-operations -"
+      "d ${storageControlRoot}/apps 0750 root nas-operations -"
       "d /run/nas-control 0755 root root -"
       "d /run/nas-control/generations 0755 root root -"
       # Caddy closes the routes of an application that has a file here.
@@ -113,9 +113,9 @@ in
       # unmounted ZFS root. First-start storage preparation explicitly restarts
       # this seed after mounting the new dataset; on normal boot it runs only
       # when the real data root is already mounted.
-      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
-      wants = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
+      unitConfig.ConditionPathIsMountPoint = cfg.storageRoot;
+      wants = [ "nas-storage-mount-guard.service" ];
+      after = [ "nas-storage-mount-guard.service" ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = seedDesiredState;
@@ -124,7 +124,7 @@ in
         PrivateTmp = true;
         ProtectHome = true;
         ProtectSystem = "strict";
-        ReadWritePaths = [ "-${zfsControlRoot}" "/var/lib/nas-control" ];
+        ReadWritePaths = [ "-${storageControlRoot}" "/var/lib/nas-control" ];
       };
     };
 
@@ -136,14 +136,14 @@ in
       partOf = [ "nas-protected-services.target" ];
       requires = [
         "nas-managed-services-seed.service"
-        "nas-zfs-mount-guard.service"
+        "nas-storage-mount-guard.service"
         "nas-containers-storage-check.service"
       ] ++ lib.optional firewalldEnabled "firewalld.service";
       after = [
         # An application can ask Authentik for its sign-in while it starts.
         "caddy.service"
         "nas-managed-services-seed.service"
-        "nas-zfs-mount-guard.service"
+        "nas-storage-mount-guard.service"
         "nas-containers-storage-check.service"
       ] ++ lib.optional firewalldEnabled "firewalld.service"
         ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
@@ -151,8 +151,8 @@ in
       wants = [ "caddy.service" ] ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
         "nvidia-container-toolkit-cdi-generator.service";
       unitConfig = {
-        RequiresMountsFor = [ cfg.zfsRoot ];
-        AssertPathIsMountPoint = cfg.zfsRoot;
+        RequiresMountsFor = [ cfg.storageRoot ];
+        AssertPathIsMountPoint = cfg.storageRoot;
         # A skipped mount guard does not block Caddy's Wants. Setup itself must
         # reconcile after activating secrets, before publishing state.json.
         ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
@@ -210,7 +210,7 @@ in
         ProtectHome = true;
         ProtectSystem = "strict";
         ReadWritePaths = [
-          "-${zfsControlRoot}"
+          "-${storageControlRoot}"
           "/var/lib/nas-control"
           "/var/lib/nas-audit"
           "/run/nas-control"
@@ -241,10 +241,13 @@ in
       description = "Answers requests of the application %i for other applications";
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
-      environment.NAS_V2_SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
-      environment.NAS_V2_JOURNALCTL = "${pkgs.systemd}/bin/journalctl";
-      environment.NAS_V2_ZFS = "${pkgs.zfs}/bin/zfs";
+      environment = nasInternal.storageDefaults // {
+        NAS_V2_SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
+        NAS_V2_JOURNALCTL = "${pkgs.systemd}/bin/journalctl";
+        NAS_V2_STORAGE_TOOLS = nasInternal.storageToolPath;
+      };
       serviceConfig = {
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
         ExecStart = "${nasInternal.nasV2}/bin/nas-v2 application-api %i";
         UMask = "0027";
         NoNewPrivileges = true;
@@ -267,8 +270,10 @@ in
         "${nasInternal.secretRoot}/ready"
         "/run/nas-control/applied/effective.json"
       ];
+      environment = nasInternal.storageDefaults;
       serviceConfig = {
         Type = "oneshot";
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
         ExecStart = "${nasInternal.nasManagedServicesControl}/bin/nas-managed-services-control check-updates --automatic";
         SuccessExitStatus = [ "SIGTERM" ];
         UMask = "0077";

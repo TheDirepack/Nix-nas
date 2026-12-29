@@ -83,7 +83,7 @@ password to sign in to Authentik.
 The setup workflow creates the administrator you choose, verifies that account
 as the first permanent Linux recovery administrator and as an enabled
 Authentik `nas_admin` member. Its Linux home is
-`<nas.zfsRoot>/homes/<username>`, never `/home/<username>`. Setup then removes
+`<nas.storageRoot>/homes/<username>`, never `/home/<username>`. Setup then removes
 the disposable local account and retires the bootstrap Authentik
 identity. Do not use either `akadmin` for normal administration.
 

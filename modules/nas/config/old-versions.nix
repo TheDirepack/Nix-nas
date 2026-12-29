@@ -3,7 +3,7 @@
 # The page /versions, on which users find older versions of their files in the
 # snapshots. The route to it belongs to the CopyParty application.
 let
-  inherit (nasInternal) cfg failureAlert nasControl oldVersionsSocket secretRoot shareRoot;
+  inherit (nasInternal) cfg failureAlert nasControl oldVersionsSocket secretRoot shareRoot storageChoiceFile storageDefaults;
   # The kernel mounts a snapshot when somebody looks into it, and unmounts it
   # after some minutes. Until then the dataset could not be locked. A command
   # with "+" still gets a mount namespace of its own, hence the nsenter below.
@@ -21,14 +21,16 @@ in
     onFailure = failureAlert;
     wantedBy = [ "nas-protected-services.target" ];
     partOf = [ "nas-protected-services.target" ];
-    requires = [ "nas-zfs-mount-guard.service" ];
-    after = [ "nas-zfs-mount-guard.service" "copyparty.service" ];
+    requires = [ "nas-storage-mount-guard.service" ];
+    after = [ "nas-storage-mount-guard.service" "copyparty.service" ];
     unitConfig = {
       AssertPathExists = "${secretRoot}/ready";
-      AssertPathIsMountPoint = cfg.zfsRoot;
+      AssertPathIsMountPoint = cfg.storageRoot;
     };
     path = [ config.boot.zfs.package ];
+    environment = storageDefaults;
     serviceConfig = {
+      EnvironmentFile = "-${storageChoiceFile}";
       ExecStart = "${nasControl}/bin/nas-old-versions --socket ${oldVersionsSocket} --copyparty /run/copyparty/http.sock --shares ${shareRoot}";
       ExecStopPost = "-+${pkgs.util-linux}/bin/nsenter --mount=/proc/1/ns/mnt -- ${releaseSnapshots}";
       Restart = "on-failure";

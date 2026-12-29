@@ -2,13 +2,13 @@
 
 let
   cfg = config.nas;
-  zfsControlRoot = "${cfg.zfsRoot}/nas-control";
+  storageControlRoot = "${cfg.storageRoot}/nas-control";
   desiredPath = "/var/lib/nas-control/services";
   effectivePath = "/run/nas-control/effective.json";
   planPath = "/run/nas-control/plan.json";
   reconcilePendingPath = "/run/nas-control/reconcile.pending";
   caddyActivePath = "/run/nas-control/caddy-active.conf";
-  historyRepoPath = "${zfsControlRoot}/config-history.git";
+  historyRepoPath = "${storageControlRoot}/config-history.git";
   systemdProjectionPath = "/run/nas-control/systemd";
   systemdManifestPath = "${systemdProjectionPath}/manifest.json";
   systemdStatePath = "/run/nas-control/systemd-reconciled.json";

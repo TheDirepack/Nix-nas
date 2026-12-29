@@ -802,7 +802,7 @@ func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value
 	return res, err
 }
 
-// PublishZFSRecoveryKey pipes the key to the root-only publisher in nas-zfs.
+// PublishRecoveryKey pipes the key to the root-only publisher in nas-storage.
 //
 // @ requires ctx != nil && acc(r.Mem(), _)
 // @ requires path != nil && path.ArgValid()
@@ -810,7 +810,7 @@ func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value
 // @ requires acc(key.Inner().Mem(), 1/16)
 // @ ensures acc(key.Inner().Mem(), 1/16)
 // @ ensures low(err != nil) && low(res.Code)
-func (r *OS) PublishZFSRecoveryKey(ctx context.Context, executable Program, path Arg, key secret.HexKey) (res Result, err error) {
+func (r *OS) PublishRecoveryKey(ctx context.Context, executable Program, path Arg, key secret.HexKey) (res Result, err error) {
 	// @ unfold acc(r.Mem(), _)
 	// @ declassify(r.Escalate)
 	argv := New(executable, Word("--publish-recovery-key"), path).Argv()

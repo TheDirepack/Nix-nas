@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -104,7 +105,7 @@ func configFrom(lookup Lookup) (config, error) {
 		configuration:  get("NAS_NIXOS_CONFIGURATION", "nas"),
 		stateRoot:      filepath.Dir(paths.Journal),
 		cacheDir:       get("NAS_UPDATE_CACHE_DIR", "/var/cache/nas-update"),
-		storageBackend: storageplanrule.Backend(get("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
+		storageBackend: storage.Selected(),
 		desiredState:   []string{"/var/lib/nas-control/services", "/var/lib/nas-control/services.yaml"},
 		allowedSigners: get("NAS_UPDATE_ALLOWED_SIGNERS_FILE", ""),
 		probe:          get("NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON", ""),

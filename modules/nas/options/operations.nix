@@ -95,7 +95,7 @@
             type = lib.types.addCheck (lib.types.strMatching "[^/\"\\[:cntrl:]]+(/[^/\"\\[:cntrl:]]+)*")
               (folder: !lib.any (part: part == "." || part == "..") (lib.splitString "/" folder));
             example = "family/photos";
-            description = "Folder below the share tree <nas.zfsRoot>/shares. No link may lead to it.";
+            description = "Folder below the share tree <nas.storageRoot>/shares. No link may lead to it.";
           };
           remote = lib.mkOption {
             type = lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_. +@-]*:[^[:cntrl:]]*";

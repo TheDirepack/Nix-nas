@@ -135,7 +135,13 @@ function overview() {
       ],
     },
     zpool: {ok: true, text: xss},
-    storage: {backend: "zfs", pool: `tank ${xss}`, healthy: true, stateLabel: "Healthy"},
+    storage: {
+      backend: "zfs",
+      capabilities: {snapshots: "zfs-snapshot", scrub: "zfs-scrub", replication: "zfs-send"},
+      pool: `tank ${xss}`,
+      healthy: true,
+      stateLabel: "Healthy",
+    },
     failedUnits: [xss, longToken],
     timers: [],
     operationState: {busyClasses: [], conflictsByAction: {}, featureConflicts: ["runtime"]},
@@ -607,7 +613,7 @@ for (const [name, output] of [
 
 test("shows a maintenance confirmation without displaying the command response", async ({page}) => {
   const data = overview();
-  data.services = {"nas-zfs-manual-snapshot.service": {loadState: "loaded"}};
+  data.services = {"nas-storage-manual-snapshot.service": {loadState: "loaded"}};
   await openApp(page, {
     payload: data,
     actionOutput: JSON.stringify({job: "maintenance-command-result"}),

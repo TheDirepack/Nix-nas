@@ -98,7 +98,7 @@ func TestPlainPoolAndDataset(t *testing.T) {
 		"zpool list -H -o name", "verify", "wipefs --all -- /dev/a", "verify",
 		"zpool create -o ashift=13 -O compression=zstd -O atime=off -O xattr=sa -O acltype=posixacl -O mountpoint=none -m none tank /dev/a",
 		"zpool set autotrim=on tank", "zfs list -H -o name -r tank", "zfs create -p -o encryption=off -o atime=off -o xattr=sa -o acltype=posixacl -o mountpoint=/tank tank/nas",
-		"zfs mount tank/nas", "nas-zfs-mount-check ",
+		"zfs mount tank/nas", "nas-storage mount-check",
 	}
 	if err != nil || !res.CreatedPool || !res.CreatedDataset || !slices.Equal(calls, want) {
 		t.Fatalf("unexpected apply result %+v, err=%v, calls=%v", res, err, calls)
@@ -249,8 +249,8 @@ func TestEncryptedDatasetDelegatesPasswordToLifecycleHelper(t *testing.T) {
 				t.Fatalf("unexpected ZFS command: %s %v", name, args)
 			}
 			return []byte("tank\n"), nil
-		case "nas-zfs-create-encrypted-dataset":
-			if stdin != &payload || len(args) != 0 {
+		case "nas-storage":
+			if stdin != &payload || len(args) != 1 || args[0] != "create-volume" {
 				t.Fatal("encrypted dataset helper requires the original stdin payload")
 			}
 			return nil, nil

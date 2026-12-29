@@ -61,6 +61,7 @@ type Config struct {
 	Pool             string
 	Dataset          string
 	StorageRecord    string
+	HeaderBackupDir  string
 	SetupJournal     string
 	FirstStart       string
 	ManagedSpec      string
@@ -104,10 +105,10 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		Update:           osupdate.DefaultPaths(),
 		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
-		StorageBackend:   storageplanrule.Backend(pick("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
+		StorageBackend:   storage.Selected(),
 		StorageRoot:      pick("NAS_STORAGE_ROOT", ""),
-		Pool:             pick("NAS_ZFS_POOL", ""),
-		Dataset:          pick("NAS_ZFS_DATASET", ""),
+		Pool:             pick("NAS_STORAGE_POOL", ""),
+		Dataset:          pick("NAS_STORAGE_VOLUME", ""),
 		StorageRecord:    pick("NAS_STORAGE_RECORD", storage.RecordPath),
 		CloudSync:        pick(cloudsync.PolicyEnv, cloudsync.DefaultPolicyPath),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),

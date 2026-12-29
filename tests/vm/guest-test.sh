@@ -420,8 +420,7 @@ verify_bootstrap_authentik_proxy() {
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
   nas-identity-sync nas-operation-run nas-secrets nas-setup nas-update nas-ups-init-password \
-  nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
-  nas-zfs-mount-check nas-zfs-unlock python3 readlink ss systemctl zfs zpool
+  nas-storage python3 readlink ss systemctl zfs zpool
 
 # The desired-state authority lives on the ZFS data root. Until first-start
 # storage preparation creates and mounts that pool, the seed unit is
@@ -862,7 +861,7 @@ zfs create -o mountpoint=/tank/qemu-rollback "$rollback_dataset"
 printf 'before\n' >/tank/qemu-rollback/value.txt
 zfs snapshot "$rollback_dataset@before"
 printf 'after\n' >/tank/qemu-rollback/value.txt
-"$rollback_wrapper" rollback -r "$rollback_dataset@before" >/tmp/nas-zfs-wrapper.log
+"$rollback_wrapper" rollback -r "$rollback_dataset@before" >/tmp/nas-storage-wrapper.log
 grep -qx 'before' /tank/qemu-rollback/value.txt
 marker="$(zfs list -H -t snapshot -o name -r "$rollback_dataset" | grep '@restored-before-' | head -n1)"
 [[ -n "$marker" ]] || fail "Cockpit ZFS wrapper did not create a post-restore marker"
@@ -874,13 +873,13 @@ pass "Cockpit ZFS rollback wrapper restores data and creates a source marker"
 bash "$CONFIG_DIR/tests/vm/disks.sh" || fail "the test of the disk changes failed"
 pass "a disk is tested, added to a pool, and replaced after it was pulled out"
 
-! nas-zfs-lock >/tmp/nas-zfs-lock-disabled.log 2>&1 || fail "nas-zfs-lock succeeded with encryption disabled"
-grep -q 'is not encrypted' /tmp/nas-zfs-lock-disabled.log
-nas-zfs-unlock
-! printf '%s\n' "$KEEPASS_PASSWORD" | run_as_nasadmin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-disabled.log 2>&1 || \
+! nas-storage lock >/tmp/nas-storage-lock-disabled.log 2>&1 || fail "nas-storage lock succeeded with encryption disabled"
+grep -q 'is not encrypted' /tmp/nas-storage-lock-disabled.log
+nas-storage unlock
+! printf '%s\n' "$KEEPASS_PASSWORD" | run_as_nasadmin nas-storage create-volume >/tmp/nas-storage-create-disabled.log 2>&1 || \
   fail "encrypted-dataset creation replaced an existing unencrypted dataset"
-grep -q 'already exists' /tmp/nas-zfs-create-disabled.log || {
-  cat /tmp/nas-zfs-create-disabled.log >&2
+grep -q 'already exists' /tmp/nas-storage-create-disabled.log || {
+  cat /tmp/nas-storage-create-disabled.log >&2
   fail "encrypted-dataset refusal did not report the existing dataset"
 }
 ! nas-ups-init-password >/tmp/nas-ups-disabled.log 2>&1 || fail "UPS password initialization succeeded while UPS support was disabled"
@@ -1360,8 +1359,8 @@ run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-secrets check-auth
   >/tmp/nas-token-status.log 2>&1 || fail "retired bootstrap token was not accepted"
 grep -Fx 'Authentik bootstrap token is retired; runtime API token is separate.' \
   /tmp/nas-token-status.log >/dev/null
-! run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/disabled-zfs-key \
-  >/tmp/nas-zfs-export-disabled.log 2>&1 || fail "ZFS recovery key unexpectedly existed while encryption was disabled"
+! run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-storage export-recovery-key /tmp/disabled-zfs-key \
+  >/tmp/nas-storage-export-disabled.log 2>&1 || fail "ZFS recovery key unexpectedly existed while encryption was disabled"
 [[ ! -e /tmp/disabled-zfs-key ]] || fail "disabled ZFS recovery-key test left an output file"
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
@@ -1640,7 +1639,7 @@ jq '.document
       "path": "/tank/vm-oci-state",
       "dataset": "tank/nas/vm-oci-state",
       "stateClass": "authoritative",
-      "backup": {"enabled": true, "consistency": "zfs-snapshot"}
+      "backup": {"enabled": true, "consistency": "snapshot"}
     }
   | .credentials["vm-oci-token"] = {"path": "/run/nas-secrets/vm-oci-probe/token", "required": true}
   | .services["vm-oci-probe"] = {
@@ -2636,7 +2635,7 @@ python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" create
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
 caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
-mount_guard_invocation="$(systemctl show nas-zfs-mount-guard.service --property=InvocationID --value)"
+mount_guard_invocation="$(systemctl show nas-storage-mount-guard.service --property=InvocationID --value)"
 hangar_test slow
 retry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
@@ -2647,7 +2646,7 @@ wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
 wait_invocation_stopped authentik.service "$authentik_invocation"
 # Dependencies can check the still-mounted unencrypted dataset while locked.
-wait_invocation_stopped nas-zfs-mount-guard.service "$mount_guard_invocation"
+wait_invocation_stopped nas-storage-mount-guard.service "$mount_guard_invocation"
 ! systemctl is-active --quiet nas-protected-services.target || fail "protected target remained active after secret stop"
 wait_active nas-cockpit-sso.service
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket started after setup"

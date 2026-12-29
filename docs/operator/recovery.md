@@ -10,7 +10,7 @@ Record and update these after every storage or identity change:
 - boot-disk and pool member `/dev/disk/by-id/...` paths;
 - exact pool topology, ashift, feature flags, dataset hierarchy, mountpoints, encryption roots, and key fingerprints;
 - a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. **Download a copy** on the Operations page of Cockpit gives you the file. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
-- the raw ZFS key as a second way in: `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
+- the raw ZFS key as a second way in: `sudo nas-storage export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
 - for each backup repository its address, its password, and how to sign in to the place where it is (access key, or name and password). They are in `NAS-backup.kdbx`, which you cannot get out of the backup without them;
 - latest successful backup snapshot IDs and repository access procedure;
 - Authentik hostname, bootstrap email, provider/application names, outpost assignment, and MFA recovery material;
@@ -92,7 +92,7 @@ the risk; it does not arm a timed connectivity rollback.
    sudo zpool status -v tank
    ```
 
-   Replace `tank` with the name of your pool, which is `NAS_ZFS_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. The entry `storage-layout` of the KeePassXC database also names the pool, its dataset and the model and serial number of each disk, so you can check that no disk is missing. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
+   Replace `tank` with the name of your pool, which is `NAS_STORAGE_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. The entry `storage-layout` of the KeePassXC database also names the pool, its dataset and the model and serial number of each disk, so you can check that no disk is missing. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
 6. Mount the target root and boot filesystems.
 7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete, and `/var/lib/nas-storage`, which names its pool. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.
@@ -156,7 +156,7 @@ The page **Disks** in Cockpit does steps 1 to 5 after a review ([Replace, add, a
    ```
 
 5. Follow the resilver with `zpool status`. The pool stays usable and has less redundancy until it ends. Do not restart or replace another disk meanwhile.
-6. Afterwards the pool must be `ONLINE` without errors. Then run `sudo systemctl start nas-zfs-manual-scrub.service` and update the offline records.
+6. Afterwards the pool must be `ONLINE` without errors. Then run `sudo systemctl start nas-storage-manual-scrub.service` and update the offline records.
 
 If the drive only lost its connection, reconnect it and run `sudo zpool online tank MEMBER`, then `sudo zpool clear tank`. A single-disk or striped pool cannot be repaired this way: restore it from the replica.
 
@@ -191,14 +191,14 @@ sudo zfs mount -a
 sudo zfs list -o name,mountpoint,canmount,mounted -r tank
 ```
 
-The expected appliance dataset is `NAS_ZFS_DATASET` of `/var/lib/nas-storage/choice.env`, mounted exactly at `nas.zfsRoot`. Do not create a replacement dataset over an unmounted recovery target.
+The expected appliance dataset is `NAS_STORAGE_VOLUME` of `/var/lib/nas-storage/choice.env`, mounted exactly at `nas.storageRoot`. Do not create a replacement dataset over an unmounted recovery target.
 
 ## Encrypted-pool or dataset recovery
 
 Restore the KDBX first. On a trusted local console:
 
 ```bash
-sudo nas-secrets show-zfs-key
+sudo nas-secrets show-storage-key
 ```
 
 Compare the key fingerprint to the offline record and the dataset property used by this project. Then load the key without echoing it into shell history. After activation:
@@ -206,7 +206,7 @@ Compare the key fingerprint to the offline record and the dataset property used 
 ```bash
 sudo nas-secrets activate
 sudo zfs get encryptionroot,keystatus,org.nixos:keystore-sha256 -r tank
-sudo systemctl status nas-zfs-unlock.service nas-zfs-mount-guard.service
+sudo systemctl status nas-storage-unlock.service nas-storage-mount-guard.service
 ```
 
 Test restored keys against a clone or read-only recovery environment whenever possible.
@@ -366,7 +366,7 @@ When the repository is on the same ZFS pool, import, unlock and mount the pool b
 
 Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy.
 
-When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `NAS_ZFS_POOL` and `NAS_ZFS_DATASET` of `/var/lib/nas-storage/choice.env`, and with `nas.zfsRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
+When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `NAS_STORAGE_POOL` and `NAS_STORAGE_VOLUME` of `/var/lib/nas-storage/choice.env`, and with `nas.storageRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
 
 1. Create the pool on the new disks, with the layout you want:
 
@@ -390,7 +390,7 @@ When the pool of the NAS is lost, restore the replica into a new pool. A raw rep
    sudo zfs list -H -r -o name,encryptionroot tank/nas \
      | awk '$1 != "tank/nas" && $1 == $2 {print $1}' \
      | xargs -r -n 1 sudo zfs change-key -i
-   sudo zfs set keylocation=file:///run/nas-secret-runtime/live/zfs/dataset-key tank/nas
+   sudo zfs set keylocation=file:///run/nas-secret-runtime/live/storage/key tank/nas
    sudo zfs set org.nixos:keystore-sha256="$(sudo cat /root/zfs-recovery-key | tr -d '\n' | sha256sum | cut -d ' ' -f 1)" tank/nas
    ```
 

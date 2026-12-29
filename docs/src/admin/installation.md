@@ -110,7 +110,7 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 
 2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
 
-3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Select **Download a copy** on the **Operations** page of Cockpit and keep the file on another computer or a USB stick. `nas-doctor` and the overview warn while there is no copy, and after every change of a secret until you download it again. Also export the raw key as a second way in with `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there.
+3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Select **Download a copy** on the **Operations** page of Cockpit and keep the file on another computer or a USB stick. `nas-doctor` and the overview warn while there is no copy, and after every change of a secret until you download it again. Also export the raw key as a second way in with `sudo nas-storage export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there.
 
 4. **Get alerts on your phone**, so that you hear about a failed disk or backup. See [Get alerts on your phone](observability.md#get-alerts-on-your-phone).
 
@@ -245,7 +245,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    };
    ```
 
-5. **Optional name.** `networking.hostName` (default `nas`) decides the browser address `https://<hostName>.local/`. You choose the pool, its name and its encryption in the setup wizard. It is always mounted at `nas.zfsRoot`, by default `/tank`.
+5. **Optional name.** `networking.hostName` (default `nas`) decides the browser address `https://<hostName>.local/`. You choose the pool, its name and its encryption in the setup wizard. It is always mounted at `nas.storageRoot`, by default `/tank`.
 
 Other options (`nas.autoUpdate`, backups, UPS, virtualization and so on) can wait until after setup; see [Administrator configuration](configuration.md).
 

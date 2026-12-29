@@ -1,4 +1,4 @@
-package main
+package storagelife
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -144,7 +145,7 @@ func (a *app) zfsOutput(ctx context.Context, args ...string) (string, error) {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) mountExisting(ctx context.Context) error {
-	entries, failures := loadExisting(a.cfg().Pool, a.cfg().Dataset)
+	entries, failures := loadExisting(a.cfg().Pool, a.cfg().Volume)
 	// @ invariant 0 <= i && i <= len(entries) && acc(a.RunnerMem(), _)
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
 	// @ decreases len(entries) - i
@@ -155,7 +156,7 @@ func (a *app) mountExisting(ctx context.Context) error {
 			failures = errors.Join(failures, fmt.Errorf("list %s: %w", entry.Dataset, err))
 			continue
 		}
-		failures = errors.Join(failures, showAll(placements(listing, entry.Dataset, entry.Target, a.cfg().Dataset)))
+		failures = errors.Join(failures, showAll(placements(listing, entry.Dataset, entry.Target, a.cfg().Volume)))
 	}
 	return failures
 }
@@ -189,7 +190,7 @@ func show(p placement) error {
 	if !p.Mount {
 		return nil
 	}
-	return hostfs.MountZFS(p.Dataset, target)
+	return hostfs.Mount(p.Dataset, storageplanrule.ZFS, target)
 }
 
 // evictExisting unmounts the existing datasets and forgets their keys, which the
@@ -198,7 +199,7 @@ func show(p placement) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) evictExisting(ctx context.Context) error {
-	entries, err := loadExisting(a.cfg().Pool, a.cfg().Dataset)
+	entries, err := loadExisting(a.cfg().Pool, a.cfg().Volume)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 	}
@@ -216,7 +217,7 @@ func (a *app) evictExisting(ctx context.Context) error {
 		all += listing
 	}
 	// A key can belong to a parent of several entries, so all of them go first.
-	mounts, keys := evictions(all, a.cfg().Dataset)
+	mounts, keys := evictions(all, a.cfg().Volume)
 	// @ invariant 0 <= m && m <= len(mounts) && acc(a.RunnerMem(), _)
 	// @ invariant forall j int :: { &mounts[j] } 0 <= j && j < len(mounts) ==> acc(&mounts[j])
 	// @ decreases m

@@ -54,9 +54,9 @@ type Config struct {
 	KeepassDatabase        string
 	KeepassKeyFile         string
 	StorageBackend         storageplanrule.Backend
-	ZFSPool                PoolName
-	ZFSDataset             DatasetName
-	ZFSRoot                string
+	StoragePool            PoolName
+	StorageVolume          DatasetName
+	StorageRoot            string
 	Algorithm              string
 	StorageChoicePath      string
 	StorageRecordPath      string
@@ -103,19 +103,19 @@ func envInt(name string, fallback, minimum, maximum int64) (int64, error) {
 
 // ConfigFromEnv reads the environment exported by the nas-setup wrapper.
 func ConfigFromEnv() (Config, error) {
-	backend := storageplanrule.Backend(envString("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS)))
+	backend := storage.Selected()
 	if _, known := storageplanrule.CapabilitiesOf(backend); !known {
 		return Config{}, fmt.Errorf("NAS_STORAGE_BACKEND: unknown storage backend %q", backend)
 	}
-	pool, err := NewPoolName(envString("NAS_ZFS_POOL", "tank"))
+	pool, err := NewPoolName(envString("NAS_STORAGE_POOL", "tank"))
 	if err != nil {
-		return Config{}, fmt.Errorf("NAS_ZFS_POOL: %w", err)
+		return Config{}, fmt.Errorf("NAS_STORAGE_POOL: %w", err)
 	}
-	dataset, err := NewDatasetName(envString("NAS_ZFS_DATASET", "tank/nas"), pool)
+	dataset, err := NewDatasetName(envString("NAS_STORAGE_VOLUME", "tank/nas"), pool)
 	if err != nil {
-		return Config{}, fmt.Errorf("NAS_ZFS_DATASET: %w", err)
+		return Config{}, fmt.Errorf("NAS_STORAGE_VOLUME: %w", err)
 	}
-	zfsRoot := envString("NAS_ZFS_ROOT", "/tank")
+	storageRoot := envString("NAS_STORAGE_ROOT", "/tank")
 	timeout, timeoutErr := envInt("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", 900, 1, setuprule.MaxTimeoutSeconds)
 	maxOutput, outputErr := envInt("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", 256*1024, 4096, 64*1024*1024)
 	retainCount, countErr := envInt("NAS_FIRST_START_JOB_RETAIN_COUNT", 20, 1, 1000)
@@ -129,13 +129,13 @@ func ConfigFromEnv() (Config, error) {
 		KeepassDatabase:        envString("NAS_KEEPASS_DATABASE", "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx"),
 		KeepassKeyFile:         envString("NAS_KEEPASS_KEY_FILE", ""),
 		StorageBackend:         backend,
-		ZFSPool:                pool,
-		ZFSDataset:             dataset,
-		ZFSRoot:                zfsRoot,
-		Algorithm:              envString("NAS_ZFS_ALGORITHM", algorithms[0]),
+		StoragePool:            pool,
+		StorageVolume:          dataset,
+		StorageRoot:            storageRoot,
+		Algorithm:              envString("NAS_STORAGE_CIPHER", algorithms[0]),
 		StorageChoicePath:      envString("NAS_STORAGE_CHOICE", "/var/lib/nas-storage/choice.env"),
 		StorageRecordPath:      envString("NAS_STORAGE_RECORD", storage.RecordPath),
-		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(zfsRoot, "shares")),
+		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(storageRoot, "shares")),
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
 		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
@@ -156,7 +156,7 @@ func ConfigFromEnv() (Config, error) {
 }
 
 // LocalHomeRoot is the ZFS-backed home directory root of the permanent administrator.
-func (c Config) LocalHomeRoot() string { return filepath.Join(c.ZFSRoot, "homes") }
+func (c Config) LocalHomeRoot() string { return filepath.Join(c.StorageRoot, "homes") }
 
 // AuthentikCredentials is the root-only boot-side credential directory.
 func (c Config) AuthentikCredentials() string {

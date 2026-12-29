@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   choiceComplete,
   confirmed,
+  diskCapabilities,
   diskLabel,
   groupSafety,
   groupTitle,
@@ -57,5 +58,15 @@ test("a disk says whether it rests only when the NAS lets disks sleep", () => {
   assert.equal(
     restText({sleep: {asleep: true, wakes: 1}}),
     "Sleeps, woke up once since the last start",
+  );
+});
+
+test("disk operations follow the capabilities of the backend", () => {
+  assert.deepEqual(diskCapabilities({}), {replace: false, widen: false, add: false, grow: false});
+  assert.deepEqual(
+    diskCapabilities({
+      capabilities: {replaceDisk: true, widenGroup: false, addGroup: true, growGroup: false},
+    }),
+    {replace: true, widen: false, add: true, grow: false},
   );
 });

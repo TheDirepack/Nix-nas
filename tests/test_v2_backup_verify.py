@@ -233,7 +233,7 @@ if read -r input; then exit 1; fi
                         "id": "projects",
                         "path": "/tank/projects",
                         "dataset": "tank/projects",
-                        "consistency": "zfs-snapshot",
+                        "consistency": "snapshot",
                     }
                 ],
             )

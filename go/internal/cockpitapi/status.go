@@ -263,11 +263,12 @@ func readOptionalText(path string) *string {
 
 // StorageReport is how the pool of the NAS is, in words that fit every backend.
 type StorageReport struct {
-	Backend    storageplanrule.Backend `json:"backend"`
-	Healthy    *bool                   `json:"healthy"`
-	StateLabel string                  `json:"stateLabel"`
-	CheckedAt  string                  `json:"checkedAt"`
-	Pool       string                  `json:"pool"`
+	Backend      storageplanrule.Backend      `json:"backend"`
+	Capabilities storageplanrule.Capabilities `json:"capabilities"`
+	Healthy      *bool                        `json:"healthy"`
+	StateLabel   string                       `json:"stateLabel"`
+	CheckedAt    string                       `json:"checkedAt"`
+	Pool         string                       `json:"pool"`
 	// Notice is what the backend says about a pool with a problem.
 	Notice string `json:"notice,omitempty"`
 	// Used and Free are absent while the space cannot be read.
@@ -288,9 +289,9 @@ func (a *App) storageHealth() (storage.PoolDisks, error) {
 	if err != nil {
 		return storage.PoolDisks{}, err
 	}
-	at := slices.IndexFunc(pools, func(pool storage.PoolDisks) bool { return pool.Name == a.Cfg.ZFSPool })
+	at := slices.IndexFunc(pools, func(pool storage.PoolDisks) bool { return pool.Name == a.Cfg.StoragePool })
 	if at < 0 {
-		return storage.PoolDisks{}, fmt.Errorf("the pool %s is not there", a.Cfg.ZFSPool)
+		return storage.PoolDisks{}, fmt.Errorf("the pool %s is not there", a.Cfg.StoragePool)
 	}
 	return pools[at], nil
 }
@@ -361,7 +362,7 @@ func (a *App) overview() (Overview, error) {
 		syspath.MustUnit("authentik-worker.service"),
 		syspath.MustUnit("cockpit.socket"),
 		syspath.MustUnit("caddy.service"),
-		syspath.MustUnit("sanoid.service"),
+		syspath.MustUnit("nas-storage-snapshots.service"),
 		syspath.MustUnit("grafana.service"),
 		syspath.MustUnit("victoriametrics.service"),
 		syspath.MustUnit("alertmanager.service"),
@@ -383,7 +384,7 @@ func (a *App) overview() (Overview, error) {
 		{"managed", func() (any, error) { return a.managedServicesStatus(), nil }},
 		{"services", func() (any, error) { return a.serviceStates(units) }},
 		{"storage", func() (any, error) { return a.storageHealth() }},
-		{"space", func() (any, error) { return a.storage().Space(a.Cfg.ZFSDataset) }},
+		{"space", func() (any, error) { return a.storage().Space(a.Cfg.StorageVolume) }},
 		{"failed", command("systemctl", "--failed", "--no-legend", "--plain")},
 	}
 	type result struct {
@@ -428,7 +429,8 @@ func (a *App) overview() (Overview, error) {
 		}
 	}
 	checkedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
-	report := StorageReport{Backend: a.Cfg.StorageBackend, Pool: a.Cfg.ZFSPool, StateLabel: "Status unavailable", CheckedAt: checkedAt}
+	capabilities, _ := storageplanrule.CapabilitiesOf(a.Cfg.StorageBackend)
+	report := StorageReport{Backend: a.Cfg.StorageBackend, Capabilities: capabilities, Pool: a.Cfg.StoragePool, StateLabel: "Status unavailable", CheckedAt: checkedAt}
 	if pool, ok := results["storage"].value.(storage.PoolDisks); ok && results["storage"].err == nil {
 		healthy := pool.Healthy()
 		report.Healthy, report.StateLabel = &healthy, "Healthy"

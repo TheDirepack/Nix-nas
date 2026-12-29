@@ -36,8 +36,8 @@ Never put the token in an argument, a file or a log: every local user can read t
 
 | Code | Why it does not take the operation lock |
 |---|---|
-| `nas-zfs-unlock` | Activation holds the lock and waits for this unit. The unit runs in the start-up sequence of `nas-secrets activate`; do not start it by hand. |
-| `nas-zfs-create-encrypted-dataset`, as root with `NAS_SETUP_ALLOW_ROOT=1` | The first-start worker holds the lock and runs it in a transient unit, which cannot inherit the token. |
+| `nas-storage-unlock` | Activation holds the lock and waits for this unit. The unit runs in the start-up sequence of `nas-secrets activate`; do not start it by hand. |
+| `nas-storage create-volume`, as root with `NAS_SETUP_ALLOW_ROOT=1` | The first-start worker holds the lock and runs it in a transient unit, which cannot inherit the token. |
 | `nas-managed-services-reconcile.service` and its rollback | The command that changed the desired state holds the lock and waits for them. They also start by themselves after an edit of a file. The lock of the desired state serializes them. |
 | Backup, replication, scrub and snapshot jobs | They can run for hours and only read or add. A backup holds the backup lock instead. The `zfs rollback` wrapper refuses while a replication runs. |
 | Cloud sync tasks | They can run for hours, and change only a remote or add files to one folder. The `zfs rollback` wrapper refuses while one runs. |

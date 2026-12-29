@@ -60,7 +60,7 @@ func (s *Setup) requireNoManagedPool() error {
 		}
 	}
 	if present {
-		return setupErrorf("The first start created the ZFS pool %s. Finish the first start, or destroy the pool yourself if it holds nothing you need, then repeat this command", s.Cfg.ZFSPool)
+		return setupErrorf("The first start created the ZFS pool %s. Finish the first start, or destroy the pool yourself if it holds nothing you need, then repeat this command", s.Cfg.StoragePool)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -26,11 +27,26 @@ type ActionResult struct {
 // Cockpit page offers those whose unit is installed. The prefix keeps the names
 // apart from the jobs of V2 applications.
 var hostJobs = map[string]syspath.Unit{
-	"nas-alert-test":            syspath.MustUnit("nas-alert-test.service"),
-	"nas-backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
-	"nas-zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
-	"nas-zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
-	"nas-zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
+	"nas-alert-test":              syspath.MustUnit("nas-alert-test.service"),
+	"nas-backup-restore-verify":   syspath.MustUnit("nas-backup-restore-verify.service"),
+	"nas-storage-manual-snapshot": syspath.MustUnit("nas-storage-manual-snapshot.service"),
+	"nas-storage-manual-scrub":    syspath.MustUnit("nas-storage-manual-scrub.service"),
+	"nas-storage-replication":     syspath.MustUnit("nas-storage-replication.service"),
+}
+
+// storageJobCapability returns the feature name and whether the backend
+// supports the storage job, or true for jobs that do not depend on a backend.
+func storageJobCapability(name string, can storageplanrule.Capabilities) (string, bool) {
+	switch name {
+	case "nas-storage-manual-snapshot":
+		return "snapshots", can.Snapshots != ""
+	case "nas-storage-manual-scrub":
+		return "scrub", can.Scrub != ""
+	case "nas-storage-replication":
+		return "replication", can.Replication != ""
+	default:
+		return "", true
+	}
 }
 
 // RunAction restarts the protected services, or starts a job of the appliance
@@ -47,6 +63,10 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		}
 		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 1200
 	} else if unit, found := hostJobs[name.s]; found {
+		can, _ := storageplanrule.CapabilitiesOf(a.Cfg.StorageBackend)
+		if feature, ok := storageJobCapability(name.s, can); !ok {
+			return ActionResult{}, apiErrorf("The %s storage backend does not support %s", a.Cfg.StorageBackend, feature)
+		}
 		command, timeout = []string{"systemctl", "start", "--no-block", unit.String()}, 60
 	} else {
 		var owner *syspath.Unit

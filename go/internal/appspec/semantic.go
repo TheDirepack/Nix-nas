@@ -156,7 +156,7 @@ func validateResources(resources, credentials object) error {
 		case workloadrule.ResourceBackupClass:
 			return policyError("backup-state-class", location+".backup.enabled", "cache or ephemeral storage cannot be backed up")
 		case workloadrule.ResourceBackupConsistency:
-			return policyError("backup-consistency", location+".dataset", "zfs-snapshot consistency requires a dataset")
+			return policyError("backup-consistency", location+".dataset", "snapshot consistency requires a dataset")
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(credentials)) {

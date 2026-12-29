@@ -134,7 +134,7 @@ func TestPrivilegedRunnerBranches(t *testing.T) {
 func TestBoundedPrivilegedCommandsBoundTheSudoRefresh(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	s.Euid = func() int { return 1000 }
-	_, err := s.runRoot([]string{"nas-zfs-mount-check"}, RunOpts{NoCheck: true, Timeout: 12 * time.Second})
+	_, err := s.runRoot([]string{"nas-storage", "mount-check"}, RunOpts{NoCheck: true, Timeout: 12 * time.Second})
 	mustOK(t, err)
 	_, err = s.runRoot([]string{"systemctl", "start", "unit"}, RunOpts{})
 	mustOK(t, err)
@@ -276,7 +276,7 @@ func TestPoolAndDatasetExistenceAreCommandStatus(t *testing.T) {
 }
 
 func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {
-	for _, name := range []string{"NAS_CONTROL_PLANE_ROOT", "NAS_KEEPASS_DATABASE", "NAS_ZFS_ROOT", "NAS_SHARE_ROOT", "NAS_ADMIN_STATE"} {
+	for _, name := range []string{"NAS_CONTROL_PLANE_ROOT", "NAS_KEEPASS_DATABASE", "NAS_STORAGE_ROOT", "NAS_SHARE_ROOT", "NAS_ADMIN_STATE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}

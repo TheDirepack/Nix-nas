@@ -46,7 +46,7 @@ decreases
 pure func ResourceSpec(scope, template, stateClass string, enabled bool, consistency string, hasDataset bool) ResourceFault {
 	return !TemplateSpec(scope, template) ? ResourceTemplate :
 		backedUpSpec(stateClass, enabled) ? ResourceBackupClass :
-		(consistency == "zfs-snapshot" && !hasDataset) ? ResourceBackupConsistency :
+		(consistency == "snapshot" && !hasDataset) ? ResourceBackupConsistency :
 		ResourceOK
 }
 
@@ -106,11 +106,11 @@ func hasInstance(s string) (res bool) {
 
 // Resource checks a storage resource: a scoped resource names its scope
 // variable in the path template, and cache or ephemeral state is never backed
-// up. ZFS snapshot consistency needs a dataset.
+// up. Snapshot consistency needs a dataset.
 //
 // @ ensures res == ResourceSpec(scope, template, stateClass, backupEnabled, consistency, hasDataset)
 // @ ensures res == ResourceOK ==> TemplateSpec(scope, template) && !backedUpSpec(stateClass, backupEnabled)
-// @ ensures res == ResourceOK ==> consistency != "zfs-snapshot" || hasDataset
+// @ ensures res == ResourceOK ==> consistency != "snapshot" || hasDataset
 // @ decreases
 func Resource(scope, template, stateClass string, backupEnabled bool, consistency string, hasDataset bool) (res ResourceFault) {
 	templated := true
@@ -126,7 +126,7 @@ func Resource(scope, template, stateClass string, backupEnabled bool, consistenc
 	if (stateClass == "cache" || stateClass == "ephemeral") && backupEnabled {
 		return ResourceBackupClass
 	}
-	if consistency == "zfs-snapshot" && !hasDataset {
+	if consistency == "snapshot" && !hasDataset {
 		return ResourceBackupConsistency
 	}
 	return ResourceOK

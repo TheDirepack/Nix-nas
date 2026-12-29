@@ -14,7 +14,7 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	root := filepath.Dir(runtime.State)
 	dataset := "tank/data"
 	setBackupInventory(t, runtime,
-		backupResource{ID: "data", Dataset: &dataset, Path: "/tank/data", Consistency: "zfs-snapshot"},
+		backupResource{ID: "data", Dataset: &dataset, Path: "/tank/data", Consistency: "snapshot"},
 		backupResourceFixture(runtime, "export"))
 	if err := runtime.persist(runtimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
 		Snapshots: []backupSnapshot{{Dataset: dataset, Name: "nas-v2-restic-1-1"}}}); err != nil {

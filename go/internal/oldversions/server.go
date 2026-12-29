@@ -28,7 +28,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 const base = "/versions/"
@@ -68,7 +67,7 @@ func Main(arguments []string, stderr io.Writer) int {
 	s := &server{
 		shares:    *shares,
 		copyparty: copypartyClient(*copyparty),
-		backend:   storage.Open(storageplanrule.ZFS, runTool),
+		backend:   storage.Open(storage.Selected(), runTool),
 		mounts:    func() []backupstatus.Mount { return backupstatus.ReadMountinfo(backupstatus.DefaultMountinfoPath) },
 		log:       log.New(stderr, "nas-old-versions: ", 0),
 	}

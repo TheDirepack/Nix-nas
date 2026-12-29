@@ -98,7 +98,7 @@ sudo systemctl restart nas-existing-datasets.service
 ```
 
 For a TrueNAS key file, add `-L prompt` and paste the 64 digits. You can keep the
-passphrase or the key in KeePassXC yourself. `nas-zfs-lock` unmounts these datasets and
+passphrase or the key in KeePassXC yourself. `nas-storage lock` unmounts these datasets and
 forgets their keys too.
 
 ## What does not come along
@@ -115,7 +115,7 @@ forgets their keys too.
 
 ## Going back
 
-Set `nas.existingDatasets` back, then run `nas-zfs-lock` and
+Set `nas.existingDatasets` back, then run `nas-storage lock` and
 `sudo zpool export tank`. The old system can import the pool. The dataset of the
 NAS stays in it until you destroy it. A dataset that you changed with `chown`
 needs its old owners again.

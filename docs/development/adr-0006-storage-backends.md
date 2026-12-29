@@ -66,14 +66,18 @@ systemd starts and Gobra proves:
 
 | Task | Command or unit |
 |---|---|
-| Create the pool and the dataset | `nas-setup-storage`, `nas-zfs-create-encrypted-dataset` |
-| Unlock and lock | `nas-zfs-unlock`, `nas-zfs-lock`, `nas-zfs-unlock.service` |
+| Create the pool and the dataset | `nas-setup-storage`, `nas-storage create-volume` |
+| Unlock and lock | `nas-storage unlock`, `nas-storage lock`, `nas-storage-unlock.service` |
 | Replace, add and test disks | `nas-cockpit-api disks-change` with the package `disks`, `nas-disk-test@.service` |
-| Guard the mount | `nas-zfs-mount-check`, `nas-zfs-mount-guard.service` |
+| Guard the mount | `nas-storage mount-check`, `nas-storage-mount-guard.service` |
+| Snapshots, scrub, replication | `nas-storage snapshot`, `snapshot-due`, `scrub`, `replicate`; `nas-storage-snapshots.service`, `nas-storage-replication.service` |
+| Checks of health, capacity and snapshots | `nas-storage check pool\|capacity\|snapshots`, `nas-storage-*-health.service` |
 
-They keep their names. `storage.Backend` is a struct, not an interface: with one
-backend an interface would have one implementation. The second backend turns it into
-an interface with the methods that exist then.
+Every unit and command is named for the task, not for the backend, and asks at run time
+which backend the operator chose. The units run no tool of a backend: `nas-storage` calls
+Sanoid and Syncoid from the ZFS implementation of `storage.Backend`, and the units do not
+name them. `storage.Backend` is an interface; ZFS is its first
+implementation.
 
 ## Consequences
 
@@ -82,5 +86,5 @@ an interface with the methods that exist then.
 - Cockpit gets the health, the notice and the space of the pool from `storage` and
   shows no output of a command. Sanoid and Syncoid are configured as ZFS tools; a
   backend with other tools brings its own modules.
-- The consistency `zfs-snapshot` of a V2 resource names the mechanism of the backend
-  and belongs to the application schema. A second mechanism is a second word there.
+- The consistency `snapshot` of a V2 resource uses the chosen backend's snapshot
+  mechanism (`storage.Backend`) and stays independent of ZFS.

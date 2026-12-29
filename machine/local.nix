@@ -38,7 +38,7 @@
       };
     };
 
-    zfsRoot = "/tank";
+    storageRoot = "/tank";
     zfsTrimEnable = false;
 
     identity = {

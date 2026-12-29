@@ -216,9 +216,9 @@ func Project(state State) (Projection, error) {
 			}
 			paths = append(paths, resource.Path)
 			seenResticSources[path] = true
-		case "zfs-snapshot":
+		case "snapshot":
 			if resource.Dataset == nil || *resource.Dataset == "" {
-				return projection, fmt.Errorf("backup resource %q requires dataset for zfs-snapshot consistency", id)
+				return projection, fmt.Errorf("backup resource %q requires dataset for snapshot consistency", id)
 			}
 			if seenDatasets[*resource.Dataset] {
 				return projection, fmt.Errorf("multiple backup resources share the same dataset %q", *resource.Dataset)

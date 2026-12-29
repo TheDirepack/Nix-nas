@@ -20,10 +20,10 @@ let
   with_v2 = mergeChecked "core and V2 tools" core v2_tools;
   secret_tools = import ./secret-tools.nix (common // with_v2);
   with_secrets = mergeChecked "V2 and secret tools" with_v2 secret_tools;
-  zfs_tools = import ./zfs-tools.nix (common // with_secrets);
-  with_zfs = mergeChecked "secret and ZFS tools" with_secrets zfs_tools;
-  power_tools = import ./power-tools.nix (common // with_zfs);
-  with_power = mergeChecked "ZFS and power tools" with_zfs power_tools;
+  storage_tools = import ./storage-tools.nix (common // with_secrets);
+  with_storage = mergeChecked "secret and storage tools" with_secrets storage_tools;
+  power_tools = import ./power-tools.nix (common // with_storage);
+  with_power = mergeChecked "storage and power tools" with_storage power_tools;
   maintenance_tools = import ./maintenance-tools.nix (common // with_power);
   with_maintenance = mergeChecked "power and maintenance tools" with_power maintenance_tools;
   account_tools = import ./account-tools.nix (common // with_maintenance // { inherit nasInstallationReadyTestFixture; });

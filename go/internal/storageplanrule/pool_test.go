@@ -3,12 +3,19 @@ package storageplanrule
 import "testing"
 
 func TestCapabilitiesOfZFS(t *testing.T) {
-	want := Capabilities{Checksums: "zfs", Encryption: "zfs-native", Snapshots: "zfs-snapshot", Replication: "zfs-send"}
+	want := Capabilities{
+		Checksums: "zfs", Encryption: "zfs-native", Snapshots: "zfs-snapshot",
+		Scrub: "zfs-scrub", Replication: "zfs-send",
+		ReplaceDisk: true, WidenGroup: true, AddGroup: true, GrowGroup: true,
+	}
 	if got, known := CapabilitiesOf(ZFS); !known || got != want {
 		t.Fatalf("%+v, %v", got, known)
 	}
 	if !AllowEncryption(ZFS, true) || AllowEncryption("btrfs", true) || !AllowEncryption("btrfs", false) {
 		t.Fatal("encryption does not follow the backend")
+	}
+	if MountFilesystem(ZFS) != "zfs" || MountFilesystem("btrfs") != "" {
+		t.Fatal("mount filesystem does not follow the backend")
 	}
 }
 

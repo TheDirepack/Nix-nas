@@ -31,11 +31,11 @@ func TestDeviceCheckRefusesOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{ordinary, "/dev/null", "/dev/fd/0", "/dev/missing", "relative", "/"} {
-		if err := Verify([]device{{Path: path}}); err == nil {
+		if err := Verify(storageplanrule.ZFS, []device{{Path: path}}); err == nil {
 			t.Errorf("accepted %s", path)
 		}
 	}
-	if err := Verify(nil); err != nil {
+	if err := Verify(storageplanrule.ZFS, nil); err != nil {
 		t.Fatal(err)
 	}
 }

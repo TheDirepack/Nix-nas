@@ -33,8 +33,8 @@ func unitArea(unit string) string {
 		return "identity"
 	}
 	for _, prefix := range []struct{ prefix, area string }{
-		{"authentik", "identity"}, {"nas-zfs-", "storage"}, {"nas-managed-services-", "configuration"},
-		{"hangar-", "backup"}, {"nas-backup-", "backup"}, {"nas-syncoid", "backup"},
+		{"authentik", "identity"}, {"nas-storage-replication", "backup"}, {"nas-storage-", "storage"}, {"nas-managed-services-", "configuration"},
+		{"hangar-", "backup"}, {"nas-backup-", "backup"},
 	} {
 		if strings.HasPrefix(unit, prefix.prefix) {
 			return prefix.area

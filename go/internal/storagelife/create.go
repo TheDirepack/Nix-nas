@@ -1,4 +1,4 @@
-package main
+package storagelife
 
 // @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
 
@@ -53,12 +53,12 @@ func (a *app) create(ctx context.Context) (err error) {
 	if err := a.root(ctx, a.cfg().Zpool, "list", "-H", a.cfg().Pool); err != nil {
 		return err
 	}
-	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{"list", "-H", a.cfg().Dataset})...))
+	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{"list", "-H", a.cfg().Volume})...))
 	if err != nil {
 		return err
 	}
 	if result.OK() {
-		return fmt.Errorf("%s already exists; refusing to modify or recreate it", a.cfg().Dataset)
+		return fmt.Errorf("%s already exists; refusing to modify or recreate it", a.cfg().Volume)
 	}
 	key, err := a.readKey(ctx)
 	if err != nil {
@@ -69,7 +69,7 @@ func (a *app) create(ctx context.Context) (err error) {
 	// Observe mktemp and create to completion before deciding what we own.
 	rollback := context.WithoutCancel(ctx)
 	result, err = a.runRoot(rollback, cmdexec.Root(a.cfg().Mktemp,
-		cmdexec.Word("/run/nas-zfs-create.XXXXXX")).WithTerminationGroup().Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+		cmdexec.Word("/run/nas-storage-create.XXXXXX")).WithTerminationGroup().Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err := commandError(err, result); err != nil {
 		return err
 	}
@@ -96,10 +96,10 @@ func (a *app) createFrom(ctx, rollback context.Context, tmp string, key secret.H
 		return false, err
 	}
 	if err := a.creationCommand(rollback, a.cfg().ZFS, "create", "-p",
-		"-o", "encryption="+a.cfg().Algorithm, "-o", "keyformat=hex",
+		"-o", "encryption="+a.cfg().Cipher, "-o", "keyformat=hex",
 		"-o", "keylocation=file://"+tmp, "-o", "canmount=off",
 		"-o", "atime=off", "-o", "xattr=sa", "-o", "acltype=posixacl",
-		"-o", "mountpoint="+a.cfg().Mountpoint, a.cfg().Dataset); err != nil {
+		"-o", "mountpoint="+a.cfg().Mountpoint, a.cfg().Volume); err != nil {
 		return false, err
 	}
 	return true, a.finishCreate(ctx, key.Fingerprint())
@@ -116,8 +116,8 @@ func (a *app) cleanupCreate(cause error, rollback context.Context, tmp string, c
 	var cleanup error
 	if cause != nil && created {
 		// A concurrent upstream ZFS writer may own descendants of this dataset.
-		if destroyErr := a.creationCommand(rollback, a.cfg().ZFS, "destroy", a.cfg().Dataset); destroyErr != nil {
-			cleanup = fmt.Errorf("could not destroy %s after its encrypted creation failed. Recover or destroy it before retrying setup: %w", a.cfg().Dataset, destroyErr)
+		if destroyErr := a.creationCommand(rollback, a.cfg().ZFS, "destroy", a.cfg().Volume); destroyErr != nil {
+			cleanup = fmt.Errorf("could not destroy %s after its encrypted creation failed. Recover or destroy it before retrying setup: %w", a.cfg().Volume, destroyErr)
 		}
 	}
 	if rmErr := a.creationCommand(rollback, a.cfg().Remove, "-f", "--", tmp); rmErr != nil {
@@ -149,14 +149,14 @@ func (a *app) finishCreate(ctx context.Context, fingerprint string) error {
 		return err
 	}
 	if mounted == "yes" {
-		if err := a.root(ctx, a.cfg().ZFS, "unmount", a.cfg().Dataset); err != nil {
+		if err := a.root(ctx, a.cfg().ZFS, "unmount", a.cfg().Volume); err != nil {
 			return err
 		}
 	}
 	if err := creationFault("unmount"); err != nil {
 		return err
 	}
-	if err := a.root(ctx, a.cfg().ZFS, "unload-key", a.cfg().Dataset); err != nil {
+	if err := a.root(ctx, a.cfg().ZFS, "unload-key", a.cfg().Volume); err != nil {
 		return err
 	}
 	return creationFault("unload-key")
@@ -167,7 +167,7 @@ func (a *app) finishCreate(ctx context.Context, fingerprint string) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) setProperty(ctx context.Context, property, value, label string) error {
-	if err := a.root(ctx, a.cfg().ZFS, "set", property+"="+value, a.cfg().Dataset); err != nil {
+	if err := a.root(ctx, a.cfg().ZFS, "set", property+"="+value, a.cfg().Volume); err != nil {
 		return err
 	}
 	return creationFault(label)

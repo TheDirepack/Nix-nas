@@ -11,6 +11,13 @@ const disk = (name, more = {}) => ({
 });
 
 const OVERVIEW = {
+  backend: "zfs",
+  capabilities: {
+    replaceDisk: true,
+    widenGroup: true,
+    addGroup: true,
+    growGroup: true,
+  },
   pools: [
     {
       name: "tank",

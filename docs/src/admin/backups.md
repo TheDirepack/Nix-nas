@@ -88,7 +88,7 @@ Nix installs the tools and updates them with the NAS, so Hangar does not install
 
 ### Leftovers of an interrupted run
 
-An application with `consistency: zfs-snapshot` is copied from a temporary snapshot named `nas-v2-restic-<time>-<process>`. The run writes the name to `/var/lib/nas-backup/runtime-state.json` before it takes the snapshot, so the next run removes it even after a power cut. If that file was lost, the next run finds such snapshots by their name on the datasets that an application lists for snapshot backups, and removes them. It never touches a snapshot with another name, another dataset or a replica.
+An application with `consistency: snapshot` is copied from a temporary snapshot named `nas-v2-restic-<time>-<process>`. The run writes the name to `/var/lib/nas-backup/runtime-state.json` before it takes the snapshot, so the next run removes it even after a power cut. If that file was lost, the next run finds such snapshots by their name on the datasets that an application lists for snapshot backups, and removes them. It never touches a snapshot with another name, another dataset or a replica.
 
 A snapshot with a hold or a clone is not removed. The backup is still made, but the run fails and names the snapshot. Look at `zfs holds SNAPSHOT` and `zfs get clones SNAPSHOT`, then release the hold or remove the clone, or rename the snapshot to keep it. If the message says that the runtime state itself cannot be read, move `runtime-state.json` away and run the backup again: the search by name then does the cleaning.
 
@@ -155,7 +155,7 @@ storageResources:
     path: /tank/apps/example/state
     dataset: tank/nas/apps/example/state
     stateClass: authoritative
-    backup: {enabled: true, consistency: zfs-snapshot}
+    backup: {enabled: true, consistency: snapshot}
   app-cache:
     path: /tank/apps/example/cache
     stateClass: cache
@@ -186,7 +186,7 @@ This is a pattern, not a recommendation of an image. Create the dataset and set 
 
 | Value | The backup holds | Use it for |
 | --- | --- | --- |
-| `zfs-snapshot` | All files of the dataset at one instant, as after a crash of the application | A database that recovers from a crash, such as SQLite with its write-ahead log or PostgreSQL, with **all** its files on this one dataset |
+| `snapshot` | All files of the dataset at one instant, as after a crash of the application | A database that recovers from a crash, such as SQLite with its write-ahead log or PostgreSQL, with **all** its files on this one dataset |
 | `native-dump` | What the dump job of the application wrote | Any database; the only choice when its files are on more than one dataset |
 | `filesystem` | Each file as it was when Restic read it, not all at the same time | Files that do not change during the backup. **Not** a database that runs |
 
@@ -260,7 +260,7 @@ same-pool snapshot is not independent disaster recovery.
 ## Manual checks
 
 ```console
-sudo systemctl start nas-syncoid.service
+sudo systemctl start nas-storage-replication.service
 sudo systemctl start hangar-backup@nas.service
 ```
 

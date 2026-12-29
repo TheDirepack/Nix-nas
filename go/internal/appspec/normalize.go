@@ -23,6 +23,10 @@ func (s *Schema) Normalize(document map[string]any) (map[string]any, error) {
 		resource := value.(object)
 		setDefaults(resource, object{"scope": "system", "capabilities": []any{"read"}})
 		setDefaults(child(resource, "backup"), object{"enabled": false, "consistency": "filesystem"})
+		// Documents and backups from before the storage backends have this name.
+		if backup := child(resource, "backup"); backup["consistency"] == "zfs-snapshot" {
+			backup["consistency"] = "snapshot"
+		}
 		setDefaults(child(resource, "fileBrowser"), object{"visible": false})
 	}
 	for _, credential := range child(result, "credentials") {

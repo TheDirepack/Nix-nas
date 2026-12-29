@@ -104,12 +104,12 @@ func (verifier restoreVerifier) candidates(resource backupResource) ([]string, e
 		}
 		path, err := verifier.restoredPath(resource.NativeDump.ArtifactPath, fmt.Sprintf("native-dump resource %q artifactPath", resource.ID))
 		return []string{path}, err
-	case "filesystem", "none", "zfs-snapshot":
+	case "filesystem", "none", "snapshot":
 		path, err := verifier.restoredPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID))
 		if err != nil {
 			return nil, err
 		}
-		if resource.Consistency != "zfs-snapshot" {
+		if resource.Consistency != "snapshot" {
 			return []string{path}, nil
 		}
 		// The files of a snapshot are stored at the path of the resource. An empty

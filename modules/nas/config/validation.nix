@@ -40,8 +40,8 @@ in
   config = {
     assertions = backupPolicy.assertions ++ [
       {
-        assertion = lib.hasPrefix "/" cfg.zfsRoot && cfg.zfsRoot != "/";
-        message = "nas.zfsRoot must be an absolute non-root path.";
+        assertion = lib.hasPrefix "/" cfg.storageRoot && cfg.storageRoot != "/";
+        message = "nas.storageRoot must be an absolute non-root path.";
       }
       {
         assertion = lib.hasPrefix "/" cfg.configurationDir;
@@ -95,8 +95,8 @@ in
         message = "A dataset in nas.existingDatasets is listed twice or lies below another one, which already shows it.";
       }
       {
-        assertion = !cfg.virtualization.enable || lib.hasPrefix "${cfg.zfsRoot}/" vmStoragePath;
-        message = "The virtual-machine storage path must be a child of nas.zfsRoot so the ZFS mount guard and encryption lifecycle remain authoritative.";
+        assertion = !cfg.virtualization.enable || lib.hasPrefix "${cfg.storageRoot}/" vmStoragePath;
+        message = "The virtual-machine storage path must be a child of nas.storageRoot so the ZFS mount guard and encryption lifecycle remain authoritative.";
       }
       {
         assertion = !cfg.power.ups.enable || lib.hasPrefix "/" cfg.power.ups.passwordFile;

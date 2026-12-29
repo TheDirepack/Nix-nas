@@ -79,8 +79,8 @@ func isMajorMinor(value string) bool {
 }
 
 // swapDevices has the paths and numbers of the devices that hold swap space.
-func (b Backend) swapDevices() (map[string]bool, error) {
-	out, err := b.answer("cat", "/proc/swaps")
+func (t tools) swapDevices() (map[string]bool, error) {
+	out, err := t.answer("cat", "/proc/swaps")
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +107,8 @@ func (b Backend) swapDevices() (map[string]bool, error) {
 }
 
 // Devices lists the block devices with the zone models below root.
-func (b Backend) Devices(root string) ([]Device, error) {
-	out, err := b.answer("lsblk", "--json", "--bytes", "--paths", "--tree", "--output",
+func (t tools) Devices(root string) ([]Device, error) {
+	out, err := t.answer("lsblk", "--json", "--bytes", "--paths", "--tree", "--output",
 		"PATH,ID-LINK,MAJ:MIN,TYPE,MOUNTPOINTS,SIZE,MODEL,SERIAL,RO,FSTYPE,LABEL")
 	if err != nil {
 		return nil, err
@@ -122,7 +122,7 @@ func (b Backend) Devices(root string) ([]Device, error) {
 	if len(document.BlockDevices) == 0 {
 		return nil, errors.New("missing blockdevices")
 	}
-	swaps, err := b.swapDevices()
+	swaps, err := t.swapDevices()
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (b Backend) Devices(root string) ([]Device, error) {
 		rows[i].Available = !unsafe[rows[i].Identity]
 		// A disk whose zone model cannot be read is refused as unknown.
 		zones, _ := ReadZones(root, rows[i].Identity)
-		rows[i].Refusal = Explain(storageplanrule.AllowDisk(b.name, zones))
+		rows[i].Refusal = Explain(storageplanrule.AllowDisk(t.name, zones))
 	}
 	return rows, nil
 }

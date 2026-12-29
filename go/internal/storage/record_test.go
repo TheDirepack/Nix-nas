@@ -31,7 +31,7 @@ func recorded(state string) Backend {
 
 func TestARecordKeepsADiskThatIsGone(t *testing.T) {
 	root := t.TempDir()
-	whole, err := recorded("ONLINE").Record("tank", "tank/nas", root, Record{})
+	whole, err := Describe(recorded("ONLINE"), "tank", "tank/nas", root, Record{})
 	want := Record{Backend: "zfs", Pool: "tank", Volume: "tank/nas", Encryption: "aes-256-gcm", Groups: []RecordedGroup{{
 		Role: "normal", Layout: "mirror", Disks: []RecordedDisk{
 			{ID: "1", Path: "/dev/disk/by-id/one", Model: "M1", Serial: "S1", Size: 100},
@@ -42,11 +42,11 @@ func TestARecordKeepsADiskThatIsGone(t *testing.T) {
 		t.Fatalf("%+v, %v", whole, err)
 	}
 	// The path of the disk now belongs to another one.
-	broken, err := recorded("UNAVAIL").Record("tank", "tank/nas", root, whole)
+	broken, err := Describe(recorded("UNAVAIL"), "tank", "tank/nas", root, whole)
 	if err != nil || !reflect.DeepEqual(broken, want) {
 		t.Fatalf("%+v, %v", broken, err)
 	}
-	unknown, err := recorded("UNAVAIL").Record("tank", "tank/nas", root, Record{})
+	unknown, err := Describe(recorded("UNAVAIL"), "tank", "tank/nas", root, Record{})
 	if disk := unknown.Groups[0].Disks[1]; err != nil || disk.Serial != "" || disk.Path != "/dev/disk/by-id/two-part1" {
 		t.Fatalf("%+v, %v", disk, err)
 	}
@@ -70,7 +70,7 @@ func TestDifferencesIgnoreNamesOfDevices(t *testing.T) {
 	} {
 		stored := record()
 		change(&stored)
-		got, err := recorded("ONLINE").Differences("tank", "tank/nas", stored)
+		got, err := Differences(recorded("ONLINE"), "tank", "tank/nas", stored)
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("%q: %q, %v", want, got, err)
 		}

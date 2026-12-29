@@ -37,8 +37,8 @@ type Restore struct {
 	// Record names the last restore. It outlives a restart.
 	Record string
 	// Updates is the directory with a record for each updated application.
-	Updates           string
-	ZFS, Podman, Copy string
+	Updates                    string
+	StorageTools, Podman, Copy string
 }
 
 // Place is where a resource keeps its data.
@@ -387,7 +387,7 @@ func (restore Restore) remove(ctx context.Context, place Place) error {
 	if place.Dataset != "" {
 		// Only snapshots can be below a dataset that Prepare made, for example from
 		// a snapshot schedule.
-		backend := openStorage(ctx, restore.ZFS)
+		backend := openStorage(ctx, restore.StorageTools)
 		found, err := backend.VolumePresent(place.Dataset)
 		if err == nil && found {
 			err = backend.DestroyVolume(place.Dataset)
@@ -424,7 +424,7 @@ func (restore Restore) persist(record restoreRecord) error {
 func (restore Restore) reserve(ctx context.Context, resource string, previous Place, now time.Time) (place Place, settings []string, err error) {
 	suffix := copyMark + now.Format(copyTime)
 	place.Path = original(previous.Path) + suffix
-	backend := openStorage(ctx, restore.ZFS)
+	backend := openStorage(ctx, restore.StorageTools)
 	if previous.Dataset != "" {
 		place.Dataset = original(previous.Dataset) + suffix
 		mountpoint, err := backend.Mountpoint(previous.Dataset)
@@ -478,7 +478,7 @@ func (restore Restore) Prepare(ctx context.Context, comparison Comparison) (plac
 		}
 	}()
 	if place.Dataset != "" {
-		err = openStorage(ctx, restore.ZFS).CreateVolume(place.Dataset, place.Path, settings)
+		err = openStorage(ctx, restore.StorageTools).CreateVolume(place.Dataset, place.Path, settings)
 	} else {
 		err = os.Mkdir(place.Path, 0o700)
 	}

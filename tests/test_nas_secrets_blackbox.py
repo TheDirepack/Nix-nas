@@ -97,7 +97,7 @@ class RuntimeActivationTests(Base):
             str(self.app.secret_root / "authentik/environment"),
         )
         self.assertFalse((self.app.secret_root / "old-marker").exists())
-        for path in ("ready", "authentik/api-token", "zfs/dataset-key", "state/bundle-signing-key"):
+        for path in ("ready", "authentik/api-token", "storage/key", "state/bundle-signing-key"):
             self.assertEqual((self.app.secret_root / path).stat().st_mode & 0o777, 0o400, path)
         self.assertEqual(list((self.app.runtime / "transactions").iterdir()), [])
         self.assertEqual(list((self.app.runtime / f"staging/{os.getuid()}").iterdir()), [])
@@ -372,18 +372,18 @@ class RemoteAccessTests(Base):
 class PasswordInputTests(Base):
     def test_stdin_password_is_one_bounded_line(self) -> None:
         self.app.write_store(entries(), password="p" * 4096)
-        accepted = self.app.run("show-zfs-key-stdin", stdin="p" * 4096 + "\n")
+        accepted = self.app.run("show-storage-key-stdin", stdin="p" * 4096 + "\n")
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(accepted.stdout, "c" * 64)
-        rejected = self.app.run("show-zfs-key-stdin", stdin="p" * 5000 + "\n")
+        rejected = self.app.run("show-storage-key-stdin", stdin="p" * 5000 + "\n")
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("exceeds 4096", rejected.stderr)
         for stdin, message in (("\n", "cannot be empty"), ("", "Unable to read")):
-            result = self.app.run("show-zfs-key-stdin", stdin=stdin)
+            result = self.app.run("show-storage-key-stdin", stdin=stdin)
             self.assertEqual(result.returncode, 1)
             self.assertIn(message, result.stderr)
         self.app.write_store(entries())
-        extra = self.app.run("show-zfs-key-stdin", stdin=KEEPASS + "\nmore\n")
+        extra = self.app.run("show-storage-key-stdin", stdin=KEEPASS + "\nmore\n")
         self.assertEqual(extra.returncode, 1)
         self.assertIn("Unexpected extra input", extra.stderr)
         self.assertEqual(extra.stdout, "")
@@ -391,7 +391,7 @@ class PasswordInputTests(Base):
     def test_terminal_prompt_stays_on_stderr(self) -> None:
         primary, secondary = pty.openpty()
         process = subprocess.Popen(
-            [str(binary("nas-secrets")), "show-zfs-key"],
+            [str(binary("nas-secrets")), "show-storage-key"],
             stdin=secondary,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -473,14 +473,14 @@ class SecretStoreTests(Base):
         self.assert_no_secret_leak(result)
 
     def test_init_creates_only_missing_items(self) -> None:
-        self.app.write_store({"zfs-dataset-key": "keep-me"})
+        self.app.write_store({"storage-key": "keep-me"})
         result = self.app.run("init")
         self.assert_ok(result)
         values = self.app.entries()
-        self.assertEqual(values["zfs-dataset-key"], "keep-me")
+        self.assertEqual(values["storage-key"], "keep-me")
         self.assertEqual(values["authentik-api-token"], values["authentik-bootstrap-token"])
         self.assertRegex(values["authentik-secret-key"], r"^[0-9a-f]{128}$")
-        self.assertIn("KeePassXC item already exists: ZFS native encryption key", result.stdout)
+        self.assertIn("KeePassXC item already exists: storage encryption key", result.stdout)
 
     def test_init_after_setup_creates_no_new_authority(self) -> None:
         self.app.setup_state.write_text("{}", encoding="utf-8")
@@ -494,7 +494,7 @@ class SecretStoreTests(Base):
             "authentik-bootstrap-token",
             "authentik-bootstrap-password",
             "authentik-api-token",
-            "zfs-dataset-key",
+            "storage-key",
         ):
             self.assertNotIn(name, values)
 

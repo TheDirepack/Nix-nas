@@ -1,14 +1,14 @@
 { config, lib, pkgs, nasInternal, ... }:
 
 let
-  inherit (nasInternal) cfg cloudSyncUnit nasControl;
+  inherit (nasInternal) cfg cloudSyncUnit nasControl storageChoiceFile storageDefaults;
   inherit (cfg.power) spinDown night;
   # Work that takes long and holds no lock.
   longWork = [
     "nas-disk-test@*.service"
     "nas-update-*.service"
     "nas-auto-update.service"
-    "nas-syncoid.service"
+    "nas-storage-replication.service"
     "nas-backup-restore-verify.service"
     "nas-application-updates.service"
     "${cloudSyncUnit "*"}.service"
@@ -75,8 +75,10 @@ in
         restartIfChanged = false;
         onFailure = nasInternal.failureAlert;
         path = [ config.boot.zfs.package pkgs.util-linux config.systemd.package ];
+        environment = storageDefaults;
         serviceConfig = {
           Type = "exec";
+          EnvironmentFile = "-${storageChoiceFile}";
           ExecStart = "${nasControl}/bin/nas-power off --until ${night.on} ${lib.escapeShellArgs (map (lib.replaceStrings [ "%" ] [ "%%" ]) longWork)}";
         };
       };

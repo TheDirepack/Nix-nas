@@ -51,7 +51,7 @@ func newMachine(t *testing.T) *machine {
 		}
 	}
 	m.Manager = &Manager{
-		sysfs: sysfs, records: t.TempDir(), run: m.answer, backend: storage.Open(storageplanrule.ZFS, m.answer),
+		sysfs: sysfs, records: t.TempDir(), run: m.answer, backend: storage.Open(storageplanrule.ZFS, m.answer), name: storageplanrule.ZFS,
 		number: func(path string) (string, error) {
 			if number, found := numbers[path]; found {
 				return number, nil
@@ -351,5 +351,27 @@ func TestTheTestOfADisk(t *testing.T) {
 func TestBlockSizeStaysBelowTheLimitOfBadblocks(t *testing.T) {
 	if small, large := blockSize(1000), blockSize(24_000*gigabyte/512); small != 4096 || large != 8192 {
 		t.Error(small, large)
+	}
+}
+
+func TestOverviewReportsCapabilitiesAndRefusesUnsupportedOperations(t *testing.T) {
+	m := newMachine(t)
+	overview, err := m.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.Backend != storageplanrule.ZFS || !overview.Capabilities.ReplaceDisk || !overview.Capabilities.WidenGroup || !overview.Capabilities.AddGroup || !overview.Capabilities.GrowGroup {
+		t.Fatalf("unexpected overview capabilities: %+v", overview)
+	}
+	m.name = storageplanrule.Backend("xfs")
+	for _, req := range []Request{
+		{Action: "add", Pool: "tank", Layout: "mirror", Disks: []string{"/dev/disk/by-id/c", "/dev/disk/by-id/d"}},
+		{Action: "grow", Pool: "tank", Group: "mirror-0"},
+		{Action: "replace", Pool: "tank", Member: "/dev/disk/by-id/a", Disks: []string{"/dev/disk/by-id/c"}},
+		{Action: "widen", Pool: "tank", Group: "mirror-0", Disks: []string{"/dev/disk/by-id/c"}},
+	} {
+		if _, err := m.Review(req); err == nil || !strings.Contains(err.Error(), "cannot") {
+			t.Errorf("%s on unsupported backend: %v", req.Action, err)
+		}
 	}
 }

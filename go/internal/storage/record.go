@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -42,10 +41,10 @@ type RecordedDisk struct {
 	gone bool
 }
 
-// Record describes an imported pool. A disk that is gone keeps what the earlier
+// Describe makes the Record of an imported pool. A disk that is gone keeps what the earlier
 // record says about it, because that finds the broken disk in the case. root has
 // the zone models, as for Devices.
-func (b Backend) Record(pool, volume, root string, earlier Record) (Record, error) {
+func Describe(b Backend, pool, volume, root string, earlier Record) (Record, error) {
 	record, err := b.structure(pool, volume)
 	if err != nil {
 		return Record{}, err
@@ -76,32 +75,6 @@ func (b Backend) Record(pool, volume, root string, earlier Record) (Record, erro
 	return record, nil
 }
 
-// structure is a Record with the disks as the pool names them.
-func (b Backend) structure(pool, volume string) (Record, error) {
-	status, err := b.status(pool)
-	if err != nil {
-		return Record{}, err
-	}
-	cipher, err := b.VolumeEncryption(volume)
-	if err != nil {
-		return Record{}, err
-	}
-	record := Record{Backend: b.name, Pool: pool, Volume: volume, Encryption: cipher}
-	for _, group := range status[pool].groups() {
-		disks := []RecordedDisk{}
-		for _, member := range group.Members {
-			disks = append(disks, RecordedDisk{
-				ID: member.ID, Path: member.Path, gone: member.State == "UNAVAIL" || member.State == "REMOVED",
-			})
-		}
-		record.Groups = append(record.Groups, RecordedGroup{group.Role, group.Layout, disks})
-	}
-	if len(record.Groups) == 0 {
-		return Record{}, fmt.Errorf("%w: pool %s has no disks", ErrAnswer, pool)
-	}
-	return record, nil
-}
-
 // hostDisk finds the whole disk with the device at path, which may be a partition.
 func hostDisk(devices []Device, path string) (Device, bool) {
 	number, _ := DeviceNumber(path) // empty for a path that is no device
@@ -123,7 +96,7 @@ func hostDisk(devices []Device, path string) (Device, bool) {
 
 // Differences says in what the pool differs from its record. The names of the
 // devices do not count, because they can change with every start.
-func (b Backend) Differences(pool, volume string, recorded Record) ([]string, error) {
+func Differences(b Backend, pool, volume string, recorded Record) ([]string, error) {
 	current, err := b.structure(pool, volume)
 	if err != nil {
 		return nil, err

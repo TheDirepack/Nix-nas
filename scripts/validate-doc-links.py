@@ -8,7 +8,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# Programs and units such as nas-doctor or nas-syncoid.service.
+# Programs and units such as nas-doctor or nas-storage-replication.service.
 NAME_RE = re.compile(r"(?<![\w./-])nas-[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:service|timer|socket|path|target)\b)?")
 CODE = ("modules", "go", "scripts", "cockpit/src", "setup", "web", "tests", "flake.nix")
 EXAMPLES = {"nas-hostname"}

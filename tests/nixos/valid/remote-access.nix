@@ -19,7 +19,7 @@ in
     {
       assertion = lib.all (unit: unit.wantedBy == target && unit.partOf == target
         && unit.unitConfig.AssertPathExists == "/run/nas-secret-runtime/live/ready"
-        && lib.elem "nas-zfs-mount-guard.service" unit.requires) tunnels;
+        && lib.elem "nas-storage-mount-guard.service" unit.requires) tunnels;
       message = "remote-access: a tunnel must exist only while the NAS is unlocked.";
     }
     {

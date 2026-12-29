@@ -11,7 +11,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 const (
@@ -96,7 +95,7 @@ func (s *Switch) off(at time.Time) error {
 			return busyError{strings.Fields(running)[0] + " runs"}
 		}
 	}
-	work, err := storage.Open(storageplanrule.ZFS, s.run).Work()
+	work, err := storage.Open(storage.Selected(), s.run).Work()
 	if err != nil {
 		return err
 	}

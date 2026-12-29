@@ -27,10 +27,10 @@ func TestResource(t *testing.T) {
 		{"cache backed up", "system", "", "cache", true, "filesystem", false, ResourceBackupClass},
 		{"ephemeral backed up", "system", "", "ephemeral", true, "filesystem", false, ResourceBackupClass},
 		{"cache not backed up", "system", "", "cache", false, "filesystem", false, ResourceOK},
-		{"snapshot without dataset", "system", "", "authoritative", true, "zfs-snapshot", false, ResourceBackupConsistency},
-		{"snapshot with dataset", "system", "", "authoritative", true, "zfs-snapshot", true, ResourceOK},
-		{"template before backup", "user", "", "cache", true, "zfs-snapshot", false, ResourceTemplate},
-		{"class before consistency", "system", "", "cache", true, "zfs-snapshot", false, ResourceBackupClass},
+		{"snapshot without dataset", "system", "", "authoritative", true, "snapshot", false, ResourceBackupConsistency},
+		{"snapshot with dataset", "system", "", "authoritative", true, "snapshot", true, ResourceOK},
+		{"template before backup", "user", "", "cache", true, "snapshot", false, ResourceTemplate},
+		{"class before consistency", "system", "", "cache", true, "snapshot", false, ResourceBackupClass},
 	} {
 		if got := Resource(c.scope, c.template, c.stateClass, c.backup, c.consistency, c.dataset); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
@@ -332,7 +332,7 @@ func TestPythonIdentity(t *testing.T) {
 func TestUnit(t *testing.T) {
 	for unit, want := range map[string]bool{
 		"demo.service": true, "demo.timer": false, "tank.mount": false, "zfs.target": false, "nscd.service": false, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
-		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-zfs-mount-guard.service": false,
+		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-storage-mount-guard.service": false,
 		"podman-nut-webgui.service": true, "nas-metrics.service": false, "grafana.service": false,
 		"hangar-backup@nas.service": false, "NetworkManager.service": false,
 		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
@@ -346,7 +346,7 @@ func TestUnit(t *testing.T) {
 		"nas-caddy-bootstrap.service": false, "nas-firewall-baseline.service": false, "nas-management-network-guard.service": false,
 		"nas-installation-input-validation.service": false, "nas-containers-storage-check.service": false,
 		"nas-copyparty-share-root.service": false, "nas-alertmanager-ntfy-config.service": false, "nas-operation-probe.service": false,
-		"nas-identity-bootstrap.service": false, "nas-zfs-unlock.service": false, "nas-secrets-activate.service": false,
+		"nas-identity-bootstrap.service": false, "nas-storage-unlock.service": false, "nas-secrets-activate.service": false,
 		"nas-setup.service": false, "zfs-import.target": false, "user@1000.service": false, "init.scope": false,
 		"nas-v2-demo.service": false, "nas-v2-timer-demo-0.timer": false,
 	} {

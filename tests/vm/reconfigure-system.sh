@@ -22,10 +22,10 @@ rebuild() {
   # Snapshot monitoring may use cached inventory; retain both views on failure.
   timeout --kill-after=2s 15s systemctl --failed --no-pager >&2 || true
   timeout --kill-after=2s 15s journalctl --boot --no-pager --lines=100 \
-    --unit=sanoid.service --unit=nas-zfs-snapshot-health.service >&2 || true
+    --unit=nas-storage-snapshots.service --unit=nas-storage-snapshot-health.service >&2 || true
   timeout --kill-after=2s 15s zfs get -Hrpt snapshot creation >&2 || true
-  timeout --kill-after=2s 15s stat /var/cache/sanoid/snapshots.txt >&2 || true
-  timeout --kill-after=2s 15s cat /var/cache/sanoid/snapshots.txt >&2 || true
+  timeout --kill-after=2s 15s stat /var/cache/nas-storage-snapshots/snapshots.txt >&2 || true
+  timeout --kill-after=2s 15s cat /var/cache/nas-storage-snapshots/snapshots.txt >&2 || true
   return "$status"
 }
 check_doctor() {
@@ -45,8 +45,8 @@ source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
 nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 
 log "Check the snapshots of a fresh pool"
-if ! timeout --kill-after=5s 180s systemctl start nas-zfs-snapshot-health.service; then
-  journalctl -u sanoid.service -u nas-zfs-snapshot-health.service --no-pager -n 50 >&2 || true
+if ! timeout --kill-after=5s 180s systemctl start nas-storage-snapshot-health.service; then
+  journalctl -u nas-storage-snapshots.service -u nas-storage-snapshot-health.service --no-pager -n 50 >&2 || true
   fail "the snapshot check fails on a fresh pool"
 fi
 

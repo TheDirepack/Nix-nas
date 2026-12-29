@@ -85,7 +85,7 @@ def fixture_document() -> dict:
         "path": str(DATA.parent),
         "dataset": "tank/nas/vm-oci-persist",
         "stateClass": "authoritative",
-        "backup": {"enabled": True, "consistency": "zfs-snapshot"},
+        "backup": {"enabled": True, "consistency": "snapshot"},
     }
     desired["services"][SERVICE] = {
         "name": "VM OCI persistence probe",

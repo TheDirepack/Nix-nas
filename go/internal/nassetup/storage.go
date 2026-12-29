@@ -44,13 +44,13 @@ func (s *Setup) storage(host bool, timeout time.Duration) storage.Backend {
 }
 
 func (s *Setup) poolExists(timeout time.Duration) (bool, error) {
-	return s.storage(false, timeout).PoolPresent(s.Cfg.ZFSPool.String())
+	return s.storage(false, timeout).PoolPresent(s.Cfg.StoragePool.String())
 }
 
 // poolImportable reports whether disks hold the pool although it is not imported.
 func (s *Setup) poolImportable() (bool, error) {
 	pools, err := s.storage(true, s.Cfg.CommandTimeout).Importable()
-	return slices.ContainsFunc(pools, func(found storage.Importable) bool { return found.Name == s.Cfg.ZFSPool.String() }), err
+	return slices.ContainsFunc(pools, func(found storage.Importable) bool { return found.Name == s.Cfg.StoragePool.String() }), err
 }
 
 // poolPresentOrAbsent is poolExists for a caller that may use the disks for a
@@ -65,7 +65,7 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 		return false, err
 	}
 	if importable {
-		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it on the storage page of the setup wizard or with `nas-setup import-pool`. Setup does not erase it; destroy it yourself if it holds nothing you need", s.Cfg.ZFSPool)
+		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it on the storage page of the setup wizard or with `nas-setup import-pool`. Setup does not erase it; destroy it yourself if it holds nothing you need", s.Cfg.StoragePool)
 	}
 	return false, nil
 }
@@ -86,7 +86,7 @@ type storageOptions struct {
 }
 
 func (s *Setup) storageOptions() (storageOptions, error) {
-	options := storageOptions{Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Algorithm: s.Cfg.Algorithm, Algorithms: algorithms}
+	options := storageOptions{Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, Algorithm: s.Cfg.Algorithm, Algorithms: algorithms}
 	var err error
 	if options.Devices, err = s.storageDeviceInventory(); err != nil {
 		return storageOptions{}, err
@@ -108,7 +108,7 @@ func (s *Setup) inspectPool(choice storageChoice) (found storage.Inspection, err
 		if err := s.chooseStorage(choice); err != nil {
 			return err
 		}
-		pool := s.Cfg.ZFSPool.String()
+		pool := s.Cfg.StoragePool.String()
 		present, err := s.poolExists(defaultProbe)
 		if err != nil {
 			return err
@@ -131,7 +131,7 @@ func (s *Setup) importPool(choice storageChoice, usedElsewhere bool) error {
 		if err := s.chooseStorage(choice); err != nil {
 			return err
 		}
-		if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.ZFSPool.String(), usedElsewhere); err != nil {
+		if err := s.storage(true, s.Cfg.CommandTimeout).AdoptPool(s.Cfg.StoragePool.String(), usedElsewhere); err != nil {
 			return err
 		}
 		return s.saveStorageChoice()
@@ -151,7 +151,7 @@ func (s *Setup) requireUnstarted() error {
 }
 
 func (s *Setup) datasetExists(timeout time.Duration) (bool, error) {
-	return s.storage(false, timeout).VolumePresent(s.Cfg.ZFSDataset.String())
+	return s.storage(false, timeout).VolumePresent(s.Cfg.StorageVolume.String())
 }
 
 // runStorageHost runs argv in a transient root unit in the host device
@@ -210,7 +210,7 @@ func (s *Setup) validateStorageRequest(request setupconfig.Storage, confirmed []
 		return storageCheck{poolPresent: true}, nil
 	}
 	if !request.CreatePool {
-		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Select disks for a new pool, or import an existing one.", s.Cfg.ZFSPool.String())
+		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Select disks for a new pool, or import an existing one.", s.Cfg.StoragePool.String())
 	}
 	devices := append([]string(nil), request.Devices...)
 	sortedConfirmed := append([]string(nil), confirmed...)
@@ -339,7 +339,7 @@ func (s *Setup) managedDatasetEncrypted() bool {
 	if !exists {
 		return false
 	}
-	cipher, err := s.storage(true, 0).VolumeEncryption(s.Cfg.ZFSDataset.String())
+	cipher, err := s.storage(true, 0).VolumeEncryption(s.Cfg.StorageVolume.String())
 	return err != nil || cipher != ""
 }
 
@@ -366,7 +366,7 @@ func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePass
 		return storageResult{}, setupErrorf("The setup storage helper did not return its mutation result")
 	}
 	return storageResult{
-		Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, CreationRequest: request,
+		Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, Root: s.Cfg.StorageRoot, CreationRequest: request,
 		CreatedPool: *reply.CreatedPool, CreatedDataset: *reply.CreatedDataset, Encrypted: encrypt,
 	}, nil
 }
@@ -391,11 +391,11 @@ func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bo
 		if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 			return runtimePrepared{}, err
 		}
-		if _, err := s.runRoot([]string{"systemctl", "start", "nas-zfs-unlock.service"}, RunOpts{}); err != nil {
+		if _, err := s.runRoot([]string{"systemctl", "start", "nas-storage-unlock.service"}, RunOpts{}); err != nil {
 			return runtimePrepared{}, err
 		}
 	}
-	if _, err := s.runStorageHost([]string{"nas-zfs-mount-check"}, RunOpts{}, ""); err != nil {
+	if _, err := s.runStorageHost([]string{"nas-storage", "mount-check"}, RunOpts{}, ""); err != nil {
 		return runtimePrepared{}, err
 	}
 	if _, err := s.runStorageHost([]string{"systemd-tmpfiles", "--create", "--graceful"}, RunOpts{}, ""); err != nil {
@@ -420,7 +420,7 @@ func (s *Setup) storageReady() bool {
 	if err != nil || !dataset {
 		return false
 	}
-	check, err := s.runStorageHost([]string{"nas-zfs-mount-check"}, RunOpts{NoCheck: true}, "")
+	check, err := s.runStorageHost([]string{"nas-storage", "mount-check"}, RunOpts{NoCheck: true}, "")
 	return err == nil && check.ReturnCode == 0
 }
 
@@ -428,7 +428,7 @@ func (s *Setup) storageRuntimeReady() bool {
 	if !s.storageReady() {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(s.Cfg.ZFSRoot, "nas-control"))
+	info, err := os.Stat(filepath.Join(s.Cfg.StorageRoot, "nas-control"))
 	if err != nil || !info.IsDir() {
 		return false
 	}

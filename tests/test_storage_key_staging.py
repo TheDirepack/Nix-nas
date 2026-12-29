@@ -17,9 +17,9 @@ PROMPT = b"KeePass database password: "
 PASSWORD = b"fixture-password"
 
 
-class ZfsKeyStagingTests(unittest.TestCase):
+class StorageKeyStagingTests(unittest.TestCase):
     def appliance(self, key: str) -> Appliance:
-        app = Appliance(store=entries(**{"zfs-dataset-key": key}))
+        app = Appliance(store=entries(**{"storage-key": key}))
         self.addCleanup(app.close)
         app.write_store(app.entries(), password=PASSWORD.decode())
         return app
@@ -30,8 +30,8 @@ class ZfsKeyStagingTests(unittest.TestCase):
         app = self.appliance(key)
         work = app.root
         output = work / "recovery.key"
-        command = "nas-zfs-export-recovery-key" if export else "nas-zfs-create-encrypted-dataset"
-        argv = [str(binary("nas-zfs")), command]
+        command = "export-recovery-key" if export else "create-volume"
+        argv = [str(binary("nas-storage")), command]
         if export:
             argv.append(str(output))
             if fail_install:
@@ -67,7 +67,7 @@ case "$1:${5:-}" in
   get:encryption) echo aes-256-gcm ;;
   get:encryptionroot) echo tank/nas ;;
   get:keyformat) echo hex ;;
-  get:keylocation) echo file:///run/nas-secrets/zfs/key ;;
+  get:keylocation) echo file:///run/nas-secrets/storage/key ;;
   get:org.nixos:key) echo "$TEST_FINGERPRINT" ;;
   get:mounted) echo no ;;
   create:*)
@@ -85,13 +85,13 @@ esac
             path.chmod(0o700)
 
         env = app.env(
-            NAS_ZFS_CONFIG=json.dumps(
+            NAS_STORAGE_CONFIG=json.dumps(
                 {
-                    "Dataset": "tank/nas",
+                    "Volume": "tank/nas",
                     "Pool": "tank",
                     "Mountpoint": "/tank",
-                    "Algorithm": "aes-256-gcm",
-                    "KeyFile": "/run/nas-secrets/zfs/key",
+                    "Cipher": "aes-256-gcm",
+                    "KeyFile": "/run/nas-secrets/storage/key",
                     "FingerprintProperty": "org.nixos:key",
                     **{field: str(app.bin / field.lower()) for field in ("ZFS", "Zpool", "ID", "Mktemp", "Install")},
                     "Remove": shutil.which("rm"),
@@ -120,7 +120,7 @@ esac
                 self.assertTrue((output / "marker").is_file())
             else:
                 self.assertFalse(output.exists())
-            self.assertEqual(list(work.glob("publisher.*")) + list(work.glob(".nas-zfs-key-*")), [])
+            self.assertEqual(list(work.glob("publisher.*")) + list(work.glob(".nas-storage-key-*")), [])
         elif result.returncode == 0:
             self.assertIn(f"org.nixos:key={fingerprint}", (work / "zfs.log").read_text())
         self.assertNotIn(key, result.stdout + result.stderr)
@@ -223,7 +223,7 @@ esac
         key = "cd" * 32
         app = self.appliance(key)
         result, password_sent, captured = self._run_on_terminal(
-            [str(binary("nas-secrets")), "show-zfs-key"],
+            [str(binary("nas-secrets")), "show-storage-key"],
             app.root,
             app.env(),
             timeout=20,
@@ -242,7 +242,7 @@ esac
 
     def test_export_rejects_relative_paths_with_the_installed_diagnostic(self):
         result = subprocess.run(
-            [str(binary("nas-zfs")), "nas-zfs-export-recovery-key", "../escape"],
+            [str(binary("nas-storage")), "export-recovery-key", "../escape"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

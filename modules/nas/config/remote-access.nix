@@ -9,14 +9,14 @@ let
   keys = "${secretRoot}/remote-access";
   # On the pool, because whoever has the state of a client is the NAS for the
   # other devices.
-  stateRoot = "${cfg.zfsRoot}/remote-access";
+  stateRoot = "${cfg.storageRoot}/remote-access";
   target = [ "nas-protected-services.target" ];
 
   tunnel = state: {
     wantedBy = lib.mkForce target;
     partOf = target;
-    requires = [ "nas-zfs-mount-guard.service" ];
-    after = [ "nas-zfs-mount-guard.service" "firewalld.service" ];
+    requires = [ "nas-storage-mount-guard.service" ];
+    after = [ "nas-storage-mount-guard.service" "firewalld.service" ];
     unitConfig.AssertPathExists = "${secretRoot}/ready";
     serviceConfig = {
       InaccessiblePaths = [ "/run/nas-secret-runtime" ];

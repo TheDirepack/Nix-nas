@@ -1,4 +1,4 @@
-package main
+package storagelife
 
 import (
 	"context"
@@ -29,13 +29,13 @@ func TestInvalidConfigurationNeverInvokesZFS(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.dataset+":"+c.mount, func(t *testing.T) {
 			a, trace := fixture(t)
-			a.Pool, a.Dataset, a.Mountpoint = c.pool, c.dataset, c.mount
+			a.Pool, a.Volume, a.Mountpoint = c.pool, c.dataset, c.mount
 			raw, err := json.Marshal(a.settings)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("NAS_ZFS_CONFIG", string(raw))
-			if status := run([]string{"nas-zfs-lock"}); status != 1 {
+			t.Setenv("NAS_STORAGE_CONFIG", string(raw))
+			if status := run([]string{"lock"}); status != 1 {
 				t.Fatalf("invalid configuration: exit %d", status)
 			}
 			if _, err := os.Stat(trace); !os.IsNotExist(err) {
@@ -214,8 +214,8 @@ func fixture(t *testing.T) (app, string) {
 	trace := filepath.Join(dir, "trace")
 	t.Setenv("NAS_ZFS_TEST_TRACE", trace)
 	s := settings{
-		Pool: "tank", Dataset: "tank/nas", Mountpoint: "/tank",
-		Algorithm: "aes-256-gcm", KeyFile: filepath.Join(dir, "key"),
+		Pool: "tank", Volume: "tank/nas", Mountpoint: "/tank",
+		Cipher: "aes-256-gcm", KeyFile: filepath.Join(dir, "key"),
 		FingerprintProperty: "org.nixos:keystore-sha256",
 	}
 	for _, tool := range []struct {

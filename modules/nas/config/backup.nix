@@ -18,6 +18,8 @@ let
     recordBackupRun
     secretRoot
     storageChoiceFile
+    storageDefaults
+    storageToolPath
     syncthingConfigDir
     vaultwardenBackupDir
     vaultwardenDataDir
@@ -123,8 +125,8 @@ let
     runtime.runtimeState
     "--staging-root"
     backupStage
-    "--zfs"
-    "${pkgs.zfs}/bin/zfs"
+    "--storage-tools"
+    storageToolPath
     "--systemctl"
     "${pkgs.systemd}/bin/systemctl"
   ];
@@ -142,7 +144,7 @@ let
     "/var/lib/caddy"
     "/var/lib/authentik"
     copypartyUserConfigDir
-    "${cfg.zfsRoot}/nas-control"
+    "${cfg.storageRoot}/nas-control"
     "/var/lib/nas-identity-sync"
     "/var/lib/nas-setup"
     (dirOf storageChoiceFile)
@@ -163,7 +165,7 @@ let
     "/var/lib/ntfy-sh"
   ]
   # The identity of the NAS in a VPN: a used setup key cannot enrol it again.
-  ++ lib.optional (cfg.remoteAccess.netbird.enable || cfg.remoteAccess.tailscale.enable) "${cfg.zfsRoot}/remote-access"
+  ++ lib.optional (cfg.remoteAccess.netbird.enable || cfg.remoteAccess.tailscale.enable) "${cfg.storageRoot}/remote-access"
   ++ lib.optional cfg.syncthing.enable syncthingConfigDir
   ++ lib.optional (cfg.secrets.keepassKeyFile != null) cfg.secrets.keepassKeyFile
   # Hangar's own configuration. Its secrets are in the database.
@@ -214,7 +216,7 @@ let
       --paths ${lib.escapeShellArg preparedPaths} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
       --staging-root ${lib.escapeShellArg backupStage} \
-      --zfs ${pkgs.zfs}/bin/zfs \
+      --storage-tools ${lib.escapeShellArg storageToolPath} \
       --systemctl ${pkgs.systemd}/bin/systemctl \
       || echo "Application data; see the messages above" >> "$failures"
 
@@ -390,7 +392,7 @@ let
           --pg-restore ${config.services.postgresql.package}/bin/pg_restore
 
         # The compatibility link /var/lib/nas-control does not count.
-        [[ -d "$restore_root"${lib.escapeShellArg "${cfg.zfsRoot}/nas-control"} ]]
+        [[ -d "$restore_root"${lib.escapeShellArg "${cfg.storageRoot}/nas-control"} ]]
       )
 
       mapfile -t jobs < <(nas-backup-status jobs)
@@ -455,9 +457,9 @@ in
       # Runs as part of the backup instead of on the schedule of nixpkgs.
       systemd.services.backup-vaultwarden = lib.mkIf cfg.vaultwarden.enable {
         wantedBy = lib.mkOverride 90 [ ];
-        requires = [ "nas-zfs-mount-guard.service" ];
-        after = [ "nas-zfs-mount-guard.service" ];
-        unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
+        requires = [ "nas-storage-mount-guard.service" ];
+        after = [ "nas-storage-mount-guard.service" ];
+        unitConfig.RequiresMountsFor = [ cfg.storageRoot vaultwardenDataDir ];
         serviceConfig = {
           # Expose only this job's artifact to the unprivileged upstream worker.
           BindPaths = [ (lib.escapeShellArg "${vaultwardenArtifact}:${vaultwardenBackupDir}") ];
@@ -564,9 +566,11 @@ in
           StartLimitIntervalSec = 0;
         };
         path = [ pkgs.coreutils ];
+        environment = storageDefaults;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          EnvironmentFile = "-${storageChoiceFile}";
           ExecStart = prepareTree;
           ExecStopPost = removePrepared;
           UMask = "0077";

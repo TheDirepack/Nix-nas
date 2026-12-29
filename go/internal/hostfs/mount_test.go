@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -47,7 +48,10 @@ func TestAMountPointIsEmptyAndClosedToServices(t *testing.T) {
 	if err := reserve(); err == nil {
 		t.Fatal("a link became a mount point")
 	}
-	if err := MountZFS("tank/media", target); err == nil || errors.Is(err, unix.EPERM) {
+	if err := Mount("tank/media", storageplanrule.ZFS, target); err == nil || errors.Is(err, unix.EPERM) {
 		t.Fatalf("mounting on a link: %v", err)
+	}
+	if err := Mount("tank/media", storageplanrule.Backend("unknown"), target); err == nil {
+		t.Fatal("mounting an unknown backend succeeded")
 	}
 }
