@@ -68,5 +68,12 @@ in
       assertion = lib.elem "nas-identity-bootstrap.service" config.systemd.services.nas-managed-services-authentik-reconcile.after;
       message = "The Authentik capability projection must run after the first-boot identity bootstrap.";
     }
+    {
+      assertion =
+        let state = "/var/lib/nas-setup/state.json"; in
+        lib.elem state config.systemd.services.nas-managed-services-authentik-reconcile.unitConfig.ConditionPathExists
+        && config.systemd.paths.nas-managed-services-authentik-reconcile.pathConfig.PathChanged == state;
+      message = "The Authentik capability projection must wait for first start and run when setup publishes completion.";
+    }
   ];
 }

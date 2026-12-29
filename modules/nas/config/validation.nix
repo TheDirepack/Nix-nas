@@ -33,7 +33,7 @@ let
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
   appliancePorts = map (owned: owned.port) nasInternal.appliancePorts;
-  # A router can forward the public port to 443, so another service may listen on it.
+  # Externally forwarded ports only count when a local service binds them.
   listenerPorts = map (owned: owned.port) (lib.filter (owned: owned.protocol == "tcp" && owned.service != "the public address") nasInternal.appliancePorts);
 in
 {
@@ -175,6 +175,11 @@ in
       {
         assertion = builtins.stringLength cfg.networking.firewall.zone <= 17;
         message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
+      }
+      {
+        assertion = nasInternal.vaultwardenOIDCPort == null
+          || (nasInternal.vaultwardenOIDCPort > 0 && nasInternal.vaultwardenOIDCPort <= 65535 && nasInternal.vaultwardenOIDCPort != 80);
+        message = "nas.identity.publicHost must use a valid HTTPS port that is available for Vaultwarden OIDC on loopback.";
       }
       {
         assertion = listenerPorts == lib.unique listenerPorts;

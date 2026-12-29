@@ -57,6 +57,7 @@ type Config struct {
 	Ready            string
 	TokenWarning     string
 	StorageBackend   storageplanrule.Backend
+	StorageRoot      string
 	Pool             string
 	Dataset          string
 	StorageRecord    string
@@ -104,6 +105,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		Ready:            pick("NAS_SECRETS_READY", "/run/nas-secrets/ready"),
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
 		StorageBackend:   storageplanrule.Backend(pick("NAS_STORAGE_BACKEND", string(storageplanrule.ZFS))),
+		StorageRoot:      pick("NAS_STORAGE_ROOT", ""),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		StorageRecord:    pick("NAS_STORAGE_RECORD", storage.RecordPath),

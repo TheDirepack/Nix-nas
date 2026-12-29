@@ -208,6 +208,7 @@ let
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
       export NAS_ALERTING=${if cfg.alerting.enable then "1" else "0"}
+      export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.zfsRoot}
       export NAS_PASSWORD_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       ${storageChoice}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
