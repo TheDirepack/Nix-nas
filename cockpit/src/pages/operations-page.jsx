@@ -16,12 +16,16 @@ async function download(action) {
 
 export function OperationsPage({data, mutate, busy}) {
   const operations = visibleOperations(data || {});
+  const evidence = data?.backup?.evidence;
+  const backupUnavailable = evidence?.configured === "no" || evidence?.successful === "no";
   const active = activeOperations(data || {});
   const {ask, dialog} = useConfirm(busy);
   const run = (id, label) =>
     mutate(
       () => api(["action", id]),
-      id === "protected-restart" ? {} : {notice: `Started: ${label}. A failure appears on the Overview page.`},
+      id === "protected-restart"
+        ? {}
+        : {notice: `Started: ${label}. A failure appears on the Overview page.`},
     );
   return (
     <>
@@ -42,12 +46,15 @@ export function OperationsPage({data, mutate, busy}) {
                 action: () => run(id, label),
               })
             }
-            isDisabled={busy}
+            isDisabled={busy || (id === "nas-backup-restore-verify" && backupUnavailable)}
           >
             {label}
           </Button>
         ))}
       </div>
+      {backupUnavailable && operations.some(([id]) => id === "nas-backup-restore-verify") && (
+        <p>Choose a repository and run a successful backup in Hangar before verifying a restore.</p>
+      )}
       {dialog}
       <Card>
         <CardHeader>

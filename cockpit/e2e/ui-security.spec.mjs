@@ -594,18 +594,33 @@ for (const [name, output] of [
   });
 }
 
-test("shows a maintenance confirmation without displaying the command response", async ({
-  page,
-}) => {
+test("shows a maintenance confirmation without displaying the command response", async ({page}) => {
   const data = overview();
   data.services = {"nas-zfs-manual-snapshot.service": {loadState: "loaded"}};
-  await openApp(page, {payload: data, actionOutput: JSON.stringify({job: "maintenance-command-result"})});
+  await openApp(page, {
+    payload: data,
+    actionOutput: JSON.stringify({job: "maintenance-command-result"}),
+  });
   await openOperationsSection(page);
   await page.getByRole("button", {name: "Take a snapshot"}).click();
   await page.getByRole("button", {name: "Confirm", exact: true}).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Started: Take a snapshot. A failure appears on the Overview page.")).toBeVisible();
+  await expect(
+    page.getByText("Started: Take a snapshot. A failure appears on the Overview page."),
+  ).toBeVisible();
   await expect(page.getByText("maintenance-command-result", {exact: false})).toHaveCount(0);
+});
+
+test("explains why backup verification is disabled before a backup exists", async ({page}) => {
+  const data = overview();
+  data.services = {"nas-backup-restore-verify.service": {loadState: "loaded"}};
+  data.backup = {evidence: {configured: "no", successful: "no"}};
+  await openApp(page, {payload: data});
+  await openOperationsSection(page);
+  await expect(page.getByRole("button", {name: "Verify the latest backup"})).toBeDisabled();
+  await expect(
+    page.getByText("Choose a repository and run a successful backup in Hangar"),
+  ).toBeVisible();
 });
 
 test("privileged action failure stays recoverable and never becomes an uncaught page error", async ({
