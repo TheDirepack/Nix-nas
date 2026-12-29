@@ -81,7 +81,7 @@ func (d *Doctor) poolRecord() (*PoolRecord, []Check) {
 	switch {
 	case status != OK:
 		return record, []Check{check(id, status, "The pool contains an unsuitable disk").detail(strings.Join(problems, "; ")).
-			remediation("Replace the disk with one that ZFS supports")}
+			remediation("Replace the disk with one that the storage backend supports")}
 	case layout.Redundancy == storageplanrule.NoRedundancy:
 		return record, []Check{check(id, Info, "The pool has no redundancy: one failed disk loses the data that is not backed up")}
 	}
@@ -119,13 +119,47 @@ func (d *Doctor) recordChecks() []Check {
 			remediation("Restore /var/lib/nas-storage/choice.env from a backup")}
 	}
 	differences, err := storage.Differences(d.storage(), d.cfg.Pool, d.cfg.Dataset, recorded)
+	var checks []Check
 	switch {
 	case err != nil:
-		return []Check{check(id, Indeterminate, "The pool cannot be compared with its record").detail(err.Error())}
+		checks = append(checks, check(id, Indeterminate, "The pool cannot be compared with its record").detail(err.Error()))
 	case len(differences) != 0:
-		return []Check{check(id, Warning, "The record of the pool is out of date").detail("It differs in: " + strings.Join(differences, ", ")).remediation(renew)}
+		checks = append(checks, check(id, Warning, "The record of the pool is out of date").detail("It differs in: "+strings.Join(differences, ", ")).remediation(renew))
+	default:
+		checks = append(checks, check(id, OK, "The record of the pool is up to date"))
 	}
-	return []Check{check(id, OK, "The record of the pool is up to date")}
+	if d.cfg.StorageBackend == storageplanrule.Btrfs && recorded.Encryption != "" {
+		checks = append(checks, d.luksHeaderCheck(recorded))
+	}
+	return checks
+}
+
+func (d *Doctor) luksHeaderCheck(recorded storage.Record) Check {
+	const id = "storage.luks-headers"
+	const fix = "Run nas-storage backup-luks-headers"
+	var uuids []string
+	for _, g := range recorded.Groups {
+		for _, disk := range g.Disks {
+			if disk.LUKSUUID != "" {
+				uuids = append(uuids, disk.LUKSUUID)
+			}
+		}
+	}
+	if len(uuids) == 0 {
+		return check(id, Warning, "Encrypted Btrfs record lists no LUKS2 UUIDs").remediation("Run systemctl start nas-storage-record.service")
+	}
+	missing, invalid := storage.VerifyLUKSHeaderBackups(d.cfg.HeaderBackupDir, d.cfg.Pool, uuids)
+	if len(missing) == 0 && len(invalid) == 0 {
+		return check(id, OK, "LUKS2 header backups are present and valid")
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "missing: "+strings.Join(missing, ", "))
+	}
+	if len(invalid) > 0 {
+		parts = append(parts, "invalid: "+strings.Join(invalid, ", "))
+	}
+	return check(id, Warning, "LUKS2 header backups need attention").detail(strings.Join(parts, "; ")).remediation(fix)
 }
 
 func deviceZones(path string) (storageplanrule.Zones, error) {

@@ -74,7 +74,7 @@ func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
 func TestStorageJobsRequireBackendCapabilities(t *testing.T) {
 	for _, job := range []string{"nas-storage-manual-snapshot", "nas-storage-manual-scrub", "nas-storage-replication"} {
 		env := newTestEnv(t)
-		env.app.Cfg.StorageBackend = storageplanrule.Backend("btrfs")
+		env.app.Cfg.StorageBackend = storageplanrule.Backend("unknown")
 		env.host.on([]string{"systemctl", "start"}, ok(""), nil)
 		_, err := env.app.RunAction(action(t, job))
 		wantError(t, err, "does not support")

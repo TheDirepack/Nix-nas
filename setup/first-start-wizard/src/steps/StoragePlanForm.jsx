@@ -3,35 +3,59 @@ import {
   Alert, Button, Checkbox, ExpandableSection, FormGroup, HelperText, HelperTextItem, Radio, TextInput,
 } from '@patternfly/react-core';
 import {
-  LAYOUTS, diskLabel, diskUsable, layoutFits, matchingPreset, presetLabel, recommendedLayout,
+  BACKEND_NAMES, diskLabel, diskUsable, findLayout, layoutFits, layoutsFor, matchingPreset, presetLabel, recommendedLayout,
 } from '../disks.js';
 import { fetchJson } from '../http.js';
 import { freePoolName, importablePools } from '../pools.js';
 import ExistingPool from './ExistingPool.jsx';
 
+const algorithmsFor = (options, backend) =>
+  options?.algorithmsByBackend?.[backend] || options?.algorithms || [];
+
 // What the operator creates when nothing is changed: the recommended proposal.
 const initialSettings = (options) => {
   const pool = freePoolName(options);
   const [preset] = options.presets || [];
+  const backend = preset?.backend || options.backend || 'zfs';
+  const algos = algorithmsFor(options, backend);
+  const algorithm = algos.includes(options.algorithm) ? options.algorithm : (algos[0] || options.algorithm);
   return {
+    backend,
     devices: preset?.devices || [],
     topology: preset?.topology || 'single',
     pool,
     dataset: pool === options.pool ? options.dataset : `${pool}/nas`,
-    algorithm: options.algorithm,
+    algorithm,
   };
 };
 
 const AdvancedSettings = ({ options, settings, busy, onChange }) => {
-  const { devices, topology, pool, dataset, algorithm } = settings;
-  const layoutOk = layoutFits(LAYOUTS.find((layout) => layout.value === topology), devices.length);
+  const { backend, devices, topology, pool, dataset, algorithm } = settings;
+  const layouts = layoutsFor(backend);
+  const algos = algorithmsFor(options, backend);
+  const layoutOk = layoutFits(findLayout(topology, backend), devices.length);
   const select = (device, checked) => {
     const next = checked ? [...devices, device] : devices.filter((path) => path !== device);
-    onChange({ devices: next, topology: recommendedLayout(next.length) });
+    onChange({ devices: next, topology: recommendedLayout(next.length, backend) });
+  };
+  const changeBackend = (nextBackend) => {
+    const nextAlgos = algorithmsFor(options, nextBackend);
+    onChange({
+      backend: nextBackend,
+      topology: recommendedLayout(devices.length, nextBackend),
+      algorithm: nextAlgos.includes(algorithm) ? algorithm : (nextAlgos[0] || algorithm),
+    });
   };
   const rename = (value) =>
     onChange(dataset === `${pool}/nas` ? { pool: value, dataset: `${value}/nas` } : { pool: value });
   return <>
+    <FormGroup label="Storage backend" fieldId="wizard-pool-backend">
+      <select id="wizard-pool-backend" value={backend} disabled={busy}
+        onChange={(event) => changeBackend(event.target.value)}>
+        {(options.backends || ['zfs', 'btrfs']).map((name) =>
+          <option key={name} value={name}>{BACKEND_NAMES[name] || name}</option>)}
+      </select>
+    </FormGroup>
     <FormGroup label="Data disks" fieldId="wizard-data-disks">
       <div id="wizard-data-disks">
         {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
@@ -43,7 +67,7 @@ const AdvancedSettings = ({ options, settings, busy, onChange }) => {
     <FormGroup label="Pool layout" fieldId="wizard-pool-topology">
       <select id="wizard-pool-topology" value={topology} disabled={busy}
         onChange={(event) => onChange({ topology: event.target.value })}>
-        {LAYOUTS.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
+        {layouts.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
       </select>
       {devices.length > 0 && !layoutOk && <HelperText>
         <HelperTextItem variant="error">This layout does not fit {devices.length} selected disk{devices.length === 1 ? '' : 's'}.</HelperTextItem>
@@ -60,7 +84,7 @@ const AdvancedSettings = ({ options, settings, busy, onChange }) => {
     <FormGroup label="Cipher" fieldId="wizard-pool-cipher">
       <select id="wizard-pool-cipher" value={algorithm} disabled={busy}
         onChange={(event) => onChange({ algorithm: event.target.value })}>
-        {(options.algorithms || []).map((name) => <option key={name} value={name}>{name}</option>)}
+        {algos.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
       <HelperText>
         <HelperTextItem>Used when you keep the encryption on. You decide that when you review the plan.</HelperTextItem>
@@ -99,7 +123,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
   const presets = options?.presets || [];
   const pools = importablePools(options);
   const ready = options?.poolPresent || (creating && settings && settings.pool && settings.dataset &&
-    layoutFits(LAYOUTS.find((layout) => layout.value === settings.topology), settings.devices.length));
+    layoutFits(findLayout(settings.topology, settings.backend), settings.devices.length));
 
   const create = async () => {
     setBusy(true);
@@ -140,14 +164,23 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
       {presets.length > 0
         ? <FormGroup role="radiogroup" label="Proposed pools" fieldId="wizard-presets">
           <div id="wizard-presets">
-            {presets.map((preset, index) => <Radio key={preset.topology} id={`wizard-preset-${preset.topology}`}
+            {presets.map((preset, index) => <Radio key={`${preset.backend || 'zfs'}-${preset.topology}-${index}`} id={`wizard-preset-${preset.backend || 'zfs'}-${preset.topology}`}
               name="wizard-preset" isDisabled={busy}
               label={`${presetLabel(preset)}${index === 0 ? ' (recommended)' : ''}`}
               isChecked={matchingPreset(presets, settings) === index}
-              onChange={() => change({ devices: preset.devices, topology: preset.topology })} />)}
+              onChange={() => {
+                const nextBackend = preset.backend || options.backend || 'zfs';
+                const nextAlgos = algorithmsFor(options, nextBackend);
+                change({
+                  backend: nextBackend,
+                  devices: preset.devices,
+                  topology: preset.topology,
+                  algorithm: nextAlgos.includes(settings.algorithm) ? settings.algorithm : (nextAlgos[0] || settings.algorithm),
+                });
+              }} />)}
           </div>
           <HelperText>
-            <HelperTextItem>These use the empty disks of the same size. Under Advanced you can select other disks and change everything else.</HelperTextItem>
+            <HelperTextItem>These propose pools for the empty disks, including Btrfs when disks differ in size. Under Advanced you can choose backend, disks, layout, and everything else.</HelperTextItem>
           </HelperText>
         </FormGroup>
         : <p>There is no empty disk to propose a pool for. Select the disks yourself.</p>}

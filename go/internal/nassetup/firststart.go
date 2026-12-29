@@ -586,7 +586,7 @@ func (r *firstStart) verification(prev syncthingDone) (verified, error) {
 	r.s.progress("verifying storage and identity state")
 	identity, err := runStage(r.journal, firststartrule.StepVerification, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
 		func() (json.RawMessage, error) {
-			if _, err := r.s.runRoot([]string{"nas-storage", "mount-check"}, RunOpts{}); err != nil {
+			if _, err := r.s.runStorageHost([]string{"nas-storage", "mount-check"}, RunOpts{}, ""); err != nil {
 				return nil, err
 			}
 			completed, err := r.s.runRoot([]string{"nas-identity-sync", "status"}, RunOpts{})

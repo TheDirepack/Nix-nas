@@ -161,7 +161,7 @@ let
   storageChoiceFile = "/var/lib/nas-storage/choice.env";
   # Binaries of the storage backends for commands that resolve pinned tools
   # instead of using the ambient PATH.
-  storageToolPath = lib.makeBinPath [ pkgs.zfs ];
+  storageToolPath = lib.makeBinPath [ pkgs.zfs pkgs.btrfs-progs pkgs.cryptsetup pkgs.util-linux ];
   # Before setup, these are what it proposes.
   storageDefaults = {
     NAS_STORAGE_BACKEND = "zfs";

@@ -398,7 +398,7 @@ func (runtime Runtime) snapshotPath(ctx context.Context, resource backupResource
 		return "", err
 	}
 	if mountpoint != resource.Path {
-		return "", fmt.Errorf("backup resource %q path %q does not match ZFS dataset %q mountpoint %q", resource.ID, resource.Path, dataset, mountpoint)
+		return "", fmt.Errorf("backup resource %q path %q does not match dataset %q mountpoint %q", resource.ID, resource.Path, dataset, mountpoint)
 	}
 	if cached := snapshotPaths[dataset]; cached != "" {
 		return cached, nil
@@ -453,8 +453,10 @@ func missedMounts(path string, inventory backupInventory, mounts []backupstatus.
 	}
 	missed := []string{}
 	for _, mount := range mounts {
-		// ZFS mounts a snapshot below the dataset when somebody reads it.
-		if !rootedfs.Beneath(path, mount.Point) || rootedfs.Beneath(filepath.Join(path, ".zfs"), mount.Point) {
+		// ZFS and Btrfs expose snapshots below the mountpoint when read.
+		if !rootedfs.Beneath(path, mount.Point) ||
+			rootedfs.Beneath(filepath.Join(path, ".zfs"), mount.Point) ||
+			rootedfs.Beneath(filepath.Join(path, ".snapshots"), mount.Point) {
 			continue
 		}
 		above := mount.Point

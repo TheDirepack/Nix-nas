@@ -450,7 +450,13 @@ func (m *Manager) reviewMember(plan work, pool storage.PoolDisks, request Reques
 		verdict = storageplanrule.AllowWider(m.name, pool.Task != "", rule, disks[0])
 		if verdict == storageplanrule.PoolAllowed {
 			layout := storageplanrule.Widened(rule)
-			if storageplanrule.LayoutRedundancy(layout) == storageplanrule.Mirror {
+			if m.name == storageplanrule.Btrfs {
+				if group.Layout == "single" {
+					plan.Facts = append(plan.Facts, "The new disk gets a copy of all data of the pool (RAID1). The space stays the same.")
+				} else {
+					plan.Facts = append(plan.Facts, "The pool gets more space across all disks.")
+				}
+			} else if storageplanrule.LayoutRedundancy(layout) == storageplanrule.Mirror {
 				plan.Facts = append(plan.Facts, "The new disk gets a copy of all data of the group. The space stays the same.")
 			} else {
 				plan.Facts = append(plan.Facts,

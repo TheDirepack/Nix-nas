@@ -12,6 +12,7 @@ import {
   taskText,
   testState,
   usableDisks,
+  widenLabel,
 } from "../../cockpit/src/disks-model.js";
 
 test("disks and groups are named by what is printed on them", () => {
@@ -69,4 +70,16 @@ test("disk operations follow the capabilities of the backend", () => {
     }),
     {replace: true, widen: false, add: true, grow: false},
   );
+});
+
+test("btrfs layouts have clear group titles and widen labels", () => {
+  assert.equal(groupTitle({layout: "raid1", role: "normal"}), "RAID1");
+  assert.equal(groupTitle({layout: "raid1c3", role: "normal"}), "RAID1C3");
+  assert.equal(groupTitle({layout: "raid1c4", role: "normal"}), "RAID1C4");
+  assert.equal(groupTitle({layout: "raid10", role: "normal"}), "RAID10");
+  assert.equal(groupTitle({layout: "raid0", role: "normal"}), "RAID0");
+  assert.equal(widenLabel({layout: "raid1"}), "Add a disk for more space");
+  assert.equal(widenLabel({layout: "raidz1"}), "Add a disk for more space");
+  assert.equal(widenLabel({layout: "single"}), "Add a mirrored disk");
+  assert.equal(widenLabel({layout: "mirror"}), "Add a mirrored disk");
 });

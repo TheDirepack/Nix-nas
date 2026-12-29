@@ -91,6 +91,11 @@ let
     FingerprintProperty = zfsKeyFingerprintProperty;
     ZFS = "${pkgs.zfs}/bin/zfs";
     Zpool = "${pkgs.zfs}/bin/zpool";
+    Btrfs = "${pkgs.btrfs-progs}/bin/btrfs";
+    Cryptsetup = "${pkgs.cryptsetup}/bin/cryptsetup";
+    Mount = "${pkgs.util-linux}/bin/mount";
+    Umount = "${pkgs.util-linux}/bin/umount";
+    Blkid = "${pkgs.util-linux}/bin/blkid";
     MountpointTool = "${pkgs.util-linux}/bin/mountpoint";
     NasSecrets = "${nasSecrets}/bin/nas-secrets";
     ID = "${pkgs.coreutils}/bin/id";
@@ -153,6 +158,12 @@ let
       (lib.filter (entry: entry.snapshots) (lib.attrValues cfg.existingDatasets));
     Syncoid = "${pkgs.sanoid}/bin/syncoid";
     SyncoidArgs = syncoidArgs;
+    Btrfs = "${pkgs.btrfs-progs}/bin/btrfs";
+    Cryptsetup = "${pkgs.cryptsetup}/bin/cryptsetup";
+    Blkid = "${pkgs.util-linux}/bin/blkid";
+    Findmnt = "${pkgs.util-linux}/bin/findmnt";
+    Mount = "${pkgs.util-linux}/bin/mount";
+    HeaderBackupDir = "/var/lib/nas-storage/luks-headers";
   };
 
   # The operation classes that a subcommand holds while it runs. The others take
@@ -180,12 +191,12 @@ let
   # choice that setup made.
   nasStorage = pkgs.writeShellApplication {
     name = "nas-storage";
-    runtimeInputs = [ pkgs.keepassxc pkgs.util-linux pkgs.zfs ];
+    runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.keepassxc pkgs.openssh pkgs.util-linux pkgs.zfs ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       ${storageChoice}
       NAS_STORAGE_CONFIG="$(${pkgs.jq}/bin/jq --null-input --compact-output --argjson paths ${lib.escapeShellArg storageConfig} \
-        '$paths + {Pool: env.NAS_STORAGE_POOL, Volume: env.NAS_STORAGE_VOLUME, Cipher: env.NAS_STORAGE_CIPHER}')"
+        '$paths + {Backend: env.NAS_STORAGE_BACKEND, Pool: env.NAS_STORAGE_POOL, Volume: env.NAS_STORAGE_VOLUME, Cipher: env.NAS_STORAGE_CIPHER}')"
       export NAS_STORAGE_CONFIG
       export NAS_STORAGE_TOOLS=${lib.escapeShellArg storageTools}
       export NAS_ZFS_EXISTING=${lib.escapeShellArg existingDatasets}

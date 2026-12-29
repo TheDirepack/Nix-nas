@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/cloudsyncrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // Exit statuses of a run. systemd passes them to the recorder, so the unit
@@ -171,7 +172,14 @@ func (r *Runner) onDataset(path, dataset string) bool {
 	if mount == nil {
 		return false
 	}
-	return cloudsyncrule.OnDataset(true, storage.Selected(), mount.Filesystem, mount.Source, dataset)
+	backend := storage.Selected()
+	source := mount.Source
+	if backend == storageplanrule.Btrfs && mount.Filesystem == "btrfs" {
+		if pool := os.Getenv("NAS_STORAGE_POOL"); pool != "" && strings.HasPrefix(mount.Root, "/") {
+			source = pool + strings.TrimRight(mount.Root, "/")
+		}
+	}
+	return cloudsyncrule.OnDataset(true, backend, mount.Filesystem, source, dataset)
 }
 
 // count lists both sides. The number of deletions is an upper bound: rclone

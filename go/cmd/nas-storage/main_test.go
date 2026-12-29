@@ -243,7 +243,7 @@ func TestTheCommandNeedsItsConfiguration(t *testing.T) {
 	if code := run([]string{"scrub", "now"}, &stdout, &stderr); code != 2 {
 		t.Errorf("an argument: %d, %q", code, stderr.String())
 	}
-	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	t.Setenv("NAS_STORAGE_BACKEND", "unknown")
 	stderr.Reset()
 	if code := run([]string{"scrub"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "unknown storage backend") {
 		t.Errorf("another backend: %d, %q", code, stderr.String())

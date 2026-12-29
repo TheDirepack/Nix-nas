@@ -64,7 +64,7 @@ let
 
   nasSetupStorage = pkgs.writeShellScript "nas-setup-storage" ''
     ${storageChoice}
-    export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.util-linux nasStorage ]}
+    export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.btrfs-progs pkgs.cryptsetup pkgs.coreutils pkgs.util-linux nasStorage nasSecrets ]}
     exec ${nasKeepass}/bin/nas-setup-storage "$NAS_STORAGE_POOL" "$NAS_STORAGE_VOLUME" ${lib.escapeShellArg cfg.storageRoot}
   '';
 
@@ -72,7 +72,9 @@ let
   nasSetup = pkgs.writeShellApplication {
     name = "nas-setup";
     runtimeInputs = [
+      pkgs.btrfs-progs
       pkgs.coreutils
+      pkgs.cryptsetup
       pkgs.keepassxc
       pkgs.shadow
       pkgs.systemd
@@ -198,7 +200,7 @@ let
   nasDoctorScript = "${nasServiceCommands}/libexec/nas-doctor";
   nasDoctor = pkgs.writeShellApplication {
     name = "nas-doctor";
-    runtimeInputs = [ pkgs.coreutils pkgs.systemd config.boot.zfs.package ];
+    runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.systemd pkgs.util-linux config.boot.zfs.package ];
     text = ''
       export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
       export NAS_V2_SPEC=/var/lib/nas-control/services
@@ -317,7 +319,7 @@ let
   cockpitApiProgram = { name, program, extraInputs ? [ ] }: pkgs.writeShellApplication {
     inherit name;
     runtimeInputs = [
-      pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.smartmontools pkgs.systemd pkgs.util-linux pkgs.zfs
+      pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.git pkgs.hostname pkgs.sanoid pkgs.smartmontools pkgs.systemd pkgs.util-linux pkgs.zfs
       nasDoctor nasManagedServicesControl nasPreset nasIdentitySync nasSetup nasUpdate
     ] ++ extraInputs;
     text = ''

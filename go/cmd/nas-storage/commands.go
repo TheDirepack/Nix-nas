@@ -86,6 +86,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		handler = command.replicate
 	case "check":
 		handler = command.check
+	case "backup-luks-headers":
+		handler = command.backupLUKSHeaders
 	default:
 		return storagelife.Run(args)
 	}
@@ -94,6 +96,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "nas-storage:", err)
 		return 1
 	}
+	env.Programs.StorageRoot = env.Root
+	env.Programs.KeyFile = env.KeyFile
 	var sent string
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" {
 		sent = filepath.Join(dir, "sent")
@@ -196,6 +200,18 @@ func (c command) scrub(args []string) error {
 		return err
 	}
 	return c.backend.Scrub(c.pool)
+}
+
+func (c command) backupLUKSHeaders(args []string) error {
+	if err := noArguments("backup-luks-headers", args); err != nil {
+		return err
+	}
+	count, err := storage.BackupPoolLUKSHeaders(c.execute, c.env.Cryptsetup, c.env.Blkid, c.env.HeaderBackupDir, c.pool)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Backed up %d LUKS2 header(s) for pool %s.\n", count, c.pool)
+	return nil
 }
 
 func (c command) snapshotDue(args []string) error {

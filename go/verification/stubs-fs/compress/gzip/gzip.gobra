@@ -1,0 +1,26 @@
+// +gobra
+
+package gzip
+
+import "io"
+
+type Reader struct{}
+type Writer struct{}
+
+decreases _
+func NewReader(r io.Reader) (*Reader, error)
+
+decreases _
+func NewWriter(w io.Writer) *Writer
+
+decreases _
+func (r *Reader) Read(p []byte) (int, error)
+
+decreases _
+func (r *Reader) Close() error
+
+decreases _
+func (w *Writer) Write(p []byte) (int, error)
+
+decreases _
+func (w *Writer) Close() error

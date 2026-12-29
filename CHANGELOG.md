@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- Btrfs storage backend with optional per-disk LUKS2 encryption (#314): supports `single`, `raid1`, `raid1c3`, `raid1c4` (plus `raid10` and `raid0` under **Advanced**), mixed disk sizes, Gobra-proved layout/usable-space/degraded-mount rules (refusing `raid5`, `raid6`, and host-managed SMR disks, and mounting a 2-disk `raid1` missing a disk `degraded,ro` until replacement), KeePassXC-backed stdin-only LUKS2 key staging, compressed LUKS2 header backups with `nas-doctor` verification, scheduled read-only `.snapshots` with retention pruning and freshness checks, incremental `btrfs send/receive` replication, V2 `snapshot` backups, `/versions/` discovery, encrypted disk replacement/widening/grow with post-replace `single`-chunk rebalance, mixed-size setup wizard presets, and NixOS QEMU VM test coverage (`nas-vm-btrfs`).
+
 ### Changed
 
 - **Breaking:** the units, commands, settings and API of the storage no longer name ZFS. `nas-zfs` and its entry points are the one command `nas-storage` (`lock`, `unlock`, `mount-check`, `create-volume`, `export-recovery-key`, and the new `snapshot`, `snapshot-due`, `scrub`, `replicate` and `check`); `nas-zfs-*` units are `nas-storage-*`, `sanoid.service` is `nas-storage-snapshots.service` and `nas-syncoid` is `nas-storage-replication`; `nas.zfsRoot` is `nas.storageRoot`; the staged key `zfs/dataset-key` is `storage/key`; Managed Services V2 backup consistency `zfs-snapshot` is `snapshot`; `--zfs` and `NAS_V2_ZFS` are `--storage-tools` and `NAS_V2_STORAGE_TOOLS`. Every storage-using unit loads `/var/lib/nas-storage/choice.env`, the health, capacity and snapshot checks, manual snapshot, scrub and replication run in Go through `storage.Backend`, and Cockpit offers only operations the chosen backend supports. **Upgrade:** `nas.zfsRoot` and `zfs-snapshot` still work under their old names, so an installed configuration and saved applications need no edit. Restart the NAS after the update and unlock it: an unlocked session holds the key at its old place.

@@ -805,7 +805,7 @@ func TestParseMountinfoUnescapesFieldsAndSkipsMalformedRows(t *testing.T) {
 	if len(mounts) != 9 {
 		t.Fatalf("%d mounts", len(mounts))
 	}
-	if mounts[3] != (Mount{Point: "/mnt/usb disk", Filesystem: "ext4", Source: "/dev/sdb1"}) {
+	if mounts[3] != (Mount{Root: "/", Point: "/mnt/usb disk", Filesystem: "ext4", Source: "/dev/sdb1"}) {
 		t.Fatalf("%v", mounts[3])
 	}
 }
@@ -910,4 +910,23 @@ func TestAFailedRecordingIsNeverReadAsSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.evidence(map[string]string{"restoreVerified": "unknown"})
+}
+
+func TestBtrfsRepositoryClassification(t *testing.T) {
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	btrfsMounts := strings.Join([]string{
+		"22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/sda2 rw",
+		"40 22 0:40 /nas /tank rw shared:20 - btrfs /dev/mapper/nas-tank-1111 rw,subvol=/nas",
+		"41 22 0:40 /other /srv/same-pool rw shared:21 - btrfs /dev/mapper/nas-tank-2222 rw,subvol=/other",
+		"42 22 0:41 / /mnt/usb rw shared:22 - btrfs /dev/sdd1 rw",
+	}, "\n")
+	if got := classify("/tank/backups", ptr(btrfsMounts), nil); got != "same-pool" {
+		t.Fatalf("/tank/backups = %s, want same-pool", got)
+	}
+	if got := classify("/srv/same-pool/restic", ptr(btrfsMounts), nil); got != "same-pool" {
+		t.Fatalf("/srv/same-pool/restic = %s, want same-pool", got)
+	}
+	if got := classify("/mnt/usb/restic", ptr(btrfsMounts), nil); got != "off-pool" {
+		t.Fatalf("/mnt/usb/restic = %s, want off-pool", got)
+	}
 }

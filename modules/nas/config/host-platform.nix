@@ -86,7 +86,7 @@ in
       else
         [ { address = "127.0.0.1"; port = cfg.power.ups.web.upsdPort; } { address = "::1"; port = cfg.power.ups.web.upsdPort; } ];
     };
-    boot.supportedFilesystems = [ "zfs" ];
+    boot.supportedFilesystems = [ "zfs" "btrfs" ];
     boot.zfs = {
       forceImportRoot = false;
       forceImportAll = false;

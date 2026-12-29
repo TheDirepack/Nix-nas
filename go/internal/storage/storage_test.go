@@ -23,7 +23,7 @@ func answering(result Result, err error) (Backend, *[]string) {
 }
 
 func TestAnUnknownBackendAnswersNothing(t *testing.T) {
-	backend := Open("btrfs", func(...string) (Result, error) {
+	backend := Open("unknown", func(...string) (Result, error) {
 		t.Fatal("asked ZFS about another backend")
 		return Result{}, nil
 	})

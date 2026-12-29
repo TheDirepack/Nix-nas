@@ -75,16 +75,18 @@ systemd starts and Gobra proves:
 
 Every unit and command is named for the task, not for the backend, and asks at run time
 which backend the operator chose. The units run no tool of a backend: `nas-storage` calls
-Sanoid and Syncoid from the ZFS implementation of `storage.Backend`, and the units do not
-name them. `storage.Backend` is an interface; ZFS is its first
-implementation.
+Sanoid and Syncoid from the ZFS implementation of `storage.Backend`, and `btrfs`/`cryptsetup`
+from the Btrfs implementation (`#314`), and the units do not name them. `storage.Backend`
+is an interface implemented by both ZFS and Btrfs (with optional per-disk LUKS2 encryption).
 
 ## Consequences
 
-- A second backend adds a case in `CapabilitiesOf`, the answers in `storage`, and its own commands for the
-  tasks. The callers do not change.
+- Btrfs (`#314`) implements `storage.Backend`, `storagelife`, and `nas-setup-storage`
+  alongside ZFS, with optional per-disk LUKS2 encryption, compressed LUKS2 header backups,
+  Gobra-proved layouts/usable-space/degraded-mount rules in `storageplanrule`, native
+  scheduled snapshots/replication, and mixed-size wizard presets.
 - Cockpit gets the health, the notice and the space of the pool from `storage` and
-  shows no output of a command. Sanoid and Syncoid are configured as ZFS tools; a
-  backend with other tools brings its own modules.
+  shows no output of a command. Sanoid and Syncoid remain ZFS-only tools; Btrfs uses
+  built-in `btrfs` snapshot scheduling, `btrfs send/receive`, and `nas-storage-scrub.service`.
 - The consistency `snapshot` of a V2 resource uses the chosen backend's snapshot
-  mechanism (`storage.Backend`) and stays independent of ZFS.
+  mechanism (`storage.Backend`) and works on both ZFS and Btrfs.

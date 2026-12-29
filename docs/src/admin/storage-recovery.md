@@ -25,6 +25,11 @@ To replace a failed disk or add one, see [Replace, add, and test disks](disks.md
 
 For pool import, encrypted-storage recovery, boot-device replacement, KeePass restore, Authentik restore, Syncoid replicas, Restic recovery, and post-restore verification, follow the [Recovery runbook](../reference/project-RECOVERY.md).
 
+### Btrfs degraded mounts and LUKS2 header backups
+
+- **Degraded mounts:** When a Btrfs pool is unlocked with a missing disk, the unlock guard mounts it `degraded,rw` only if enough disks remain to write full copies for both data and metadata profiles (for example, 3-disk `raid1` with 1 disk missing). A two-disk `raid1` pool missing a disk mounts `degraded,ro` so Btrfs cannot silently fall back to unredundant `single` chunks; replace the missing disk to restore read-write operation.
+- **LUKS2 header backups:** On an encrypted Btrfs pool, compressed LUKS2 headers are stored at `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` (mode `0600`) after pool creation and after every disk replacement or addition. System backups include `/var/lib/nas-storage` alongside `layout.json` (which records each disk's `luksUuid`), and `nas-doctor` checks header backup presence and integrity under `storage.luks-headers`. Refresh backups manually with `sudo nas-storage backup-luks-headers`.
+
 ## Recover missing setup evidence
 
 If installation admission reports missing or inconsistent evidence, preserve the

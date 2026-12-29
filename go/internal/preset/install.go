@@ -21,6 +21,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // Run runs a command with this input.
@@ -348,6 +350,21 @@ func (i Installer) createPlace(root *os.Root, p plan, name string, storage resou
 // this one.
 func (i Installer) createDataset(root *os.Root, directory string) error {
 	parts := strings.Split(directory, "/")
+	if storage.Selected() == storageplanrule.Btrfs {
+		for at := range parts {
+			below := strings.Join(parts[:at+1], "/")
+			if info, err := root.Stat(below); err == nil && info.IsDir() {
+				continue
+			}
+			if _, err := i.command("", "btrfs", "subvolume", "create", path.Join(i.Root, below)); err != nil {
+				return err
+			}
+			if err := root.Chmod(below, 0o700); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for at := range parts {
 		below := strings.Join(parts[:at+1], "/")
 		result, err := i.Run("", "zfs", "list", "-H", i.Dataset+"/"+below)

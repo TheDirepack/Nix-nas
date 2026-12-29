@@ -31,11 +31,12 @@ type RecordedGroup struct {
 // RecordedDisk has what finds a disk again. What the host does not say is empty.
 type RecordedDisk struct {
 	// ID is how the pool calls the disk.
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Model  string `json:"model"`
-	Serial string `json:"serial"`
-	Size   uint64 `json:"size"`
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Model    string `json:"model"`
+	Serial   string `json:"serial"`
+	Size     uint64 `json:"size"`
+	LUKSUUID string `json:"luksUuid,omitempty"`
 
 	// gone is a disk that the host does not see. Another one may have its path.
 	gone bool

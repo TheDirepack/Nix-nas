@@ -322,10 +322,13 @@ func normalizeStorage(raw any) (Storage, error) {
 	if storage.WipeDevices, err = boolean(m["wipeDevices"], "storage.wipeDevices", false); err != nil {
 		return Storage{}, err
 	}
+	if topology == "raid5" || topology == "raid6" {
+		return Storage{}, setupErrorf("storage.topology=%s is refused: Btrfs RAID5/RAID6 is unsafe because of the write hole", topology)
+	}
 	switch setuprule.PoolShape(storage.CreatePool, storage.WipeDevices, topology, len(devices)) {
 	case setuprule.ShapeOK: // the layout is accepted
 	case setuprule.ShapeUnknown:
-		return Storage{}, setupErrorf("storage.topology must be one of: mirror, raidz1, raidz2, raidz3, single, stripe")
+		return Storage{}, setupErrorf("storage.topology must be one of: mirror, raid0, raid1, raid10, raid1c3, raid1c4, raidz1, raidz2, raidz3, single, stripe")
 	case setuprule.ShapeUnrequested:
 		return Storage{}, setupErrorf("storage.devices/wipeDevices require storage.createPool=true")
 	case setuprule.ShapeTooFew:

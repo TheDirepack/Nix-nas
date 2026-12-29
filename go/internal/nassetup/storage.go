@@ -72,26 +72,40 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 
 // storageOptions is what the storage page of the wizard offers.
 type storageOptions struct {
-	Devices []storage.Device `json:"devices"`
+	Backend  storageplanrule.Backend   `json:"backend"`
+	Backends []storageplanrule.Backend `json:"backends"`
+	Devices  []storage.Device          `json:"devices"`
 	// Presets are the pools to propose, the recommended one first.
 	Presets []storagePreset `json:"presets"`
 	Pool    PoolName        `json:"pool"`
 	Dataset DatasetName     `json:"dataset"`
 	// Algorithms are the ciphers to choose from, the current one is Algorithm.
-	Algorithm   string   `json:"algorithm"`
-	Algorithms  []string `json:"algorithms"`
-	PoolPresent bool     `json:"poolPresent"`
+	Algorithm           string                               `json:"algorithm"`
+	Algorithms          []string                             `json:"algorithms"`
+	AlgorithmsByBackend map[storageplanrule.Backend][]string `json:"algorithmsByBackend"`
+	PoolPresent         bool                                 `json:"poolPresent"`
 	// Importable are the pools on the disks that are not imported.
 	Importable []storage.Importable `json:"importable"`
 }
 
 func (s *Setup) storageOptions() (storageOptions, error) {
-	options := storageOptions{Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, Algorithm: s.Cfg.Algorithm, Algorithms: algorithms}
+	options := storageOptions{
+		Backend:    s.Cfg.StorageBackend,
+		Backends:   []storageplanrule.Backend{storageplanrule.ZFS, storageplanrule.Btrfs},
+		Pool:       s.Cfg.StoragePool,
+		Dataset:    s.Cfg.StorageVolume,
+		Algorithm:  s.Cfg.Algorithm,
+		Algorithms: algorithmsFor(s.Cfg.StorageBackend),
+		AlgorithmsByBackend: map[storageplanrule.Backend][]string{
+			storageplanrule.ZFS:   algorithms,
+			storageplanrule.Btrfs: btrfsAlgorithms,
+		},
+	}
 	var err error
 	if options.Devices, err = s.storageDeviceInventory(); err != nil {
 		return storageOptions{}, err
 	}
-	options.Presets = storagePresets(s.Cfg.StorageBackend, options.Devices)
+	options.Presets = allStoragePresets(s.Cfg.StorageBackend, options.Devices)
 	if options.PoolPresent, err = s.poolExists(defaultProbe); err != nil {
 		return storageOptions{}, err
 	}
@@ -292,7 +306,7 @@ func (s *Setup) requireUsableDisks(topology string, devices []setuprule.DeviceId
 		return nil
 	case storageplanrule.DiskHostManaged, storageplanrule.DiskZonesUnknown, storageplanrule.SizesDiffer:
 		return setupErrorf("%s cannot be used for the pool: %s", devices[at].Path, storage.Explain(verdict))
-	case storageplanrule.BackendUnknown, storageplanrule.LayoutRefused:
+	case storageplanrule.BackendUnknown, storageplanrule.LayoutRefused, storageplanrule.LayoutUnsafe:
 	case storageplanrule.PoolBusy, storageplanrule.DiskTooSmall, storageplanrule.GroupDegraded, storageplanrule.WeakerThanPool:
 		// Only for changes of an existing pool.
 	}
@@ -377,11 +391,6 @@ type runtimePrepared struct {
 }
 
 func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bool) (runtimePrepared, error) {
-	// The activations of setup copy the record to the KeePassXC database. Only a
-	// recovery needs it and its unit tries again, so setup goes on without it.
-	if err := s.recordStorage(true); err != nil {
-		s.progress("The layout of the pool was not recorded: %v", err)
-	}
 	if encrypt {
 		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 		if err != nil {
@@ -394,6 +403,12 @@ func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bo
 		if _, err := s.runRoot([]string{"systemctl", "start", "nas-storage-unlock.service"}, RunOpts{}); err != nil {
 			return runtimePrepared{}, err
 		}
+	}
+	// Record after unlock so encrypted Btrfs pools (whose LUKS2 mappers open
+	// during unlock) are visible; the later setup activation syncs the record to
+	// KeePassXC. Only recovery needs it and its timer retries, so setup continues.
+	if err := s.recordStorage(true); err != nil {
+		s.progress("The layout of the pool was not recorded: %v", err)
 	}
 	if _, err := s.runStorageHost([]string{"nas-storage", "mount-check"}, RunOpts{}, ""); err != nil {
 		return runtimePrepared{}, err

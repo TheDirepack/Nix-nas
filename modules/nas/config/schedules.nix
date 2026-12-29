@@ -32,6 +32,7 @@ in
     nas-storage-pool-health = calendar "hourly" "5min";
     nas-storage-capacity-health = daily;
     nas-storage-record = calendar "hourly" "5min";
+    nas-storage-scrub = calendar "Sun *-*-1..7 03:00" "2h";
     nas-storage-snapshot-health = daily;
     nas-doctor = daily;
     nas-identity-sync = every cfg.identity.syncInterval;

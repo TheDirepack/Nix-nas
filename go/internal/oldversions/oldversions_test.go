@@ -253,3 +253,40 @@ func TestDownloads(t *testing.T) {
 		}
 	}
 }
+
+func TestBtrfsOldVersionsReadsSnapshotsDirectly(t *testing.T) {
+	root := t.TempDir()
+	shares := filepath.Join(root, "shares")
+	for _, p := range []struct{ dir, file, body string }{
+		{filepath.Join(shares, "docs"), "note.txt", "current"},
+		{filepath.Join(root, ".snapshots", "autosnap_2026-06-15_12:00:00_hourly", "shares", "docs"), "note.txt", "older"},
+		{filepath.Join(root, ".snapshots", "nas-v2-restic-1700000300-1", "shares", "docs"), "note.txt", "backup-temp"},
+	} {
+		if err := os.MkdirAll(p.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.dir, p.file), []byte(p.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &server{
+		shares:    shares,
+		copyparty: &http.Client{Transport: copyparty{shares}},
+		backend: storage.Open(storageplanrule.Btrfs, func(argv ...string) (storage.Result, error) {
+			t.Fatalf("unprivileged Btrfs oldversions must not invoke subprocess %q", argv)
+			return storage.Result{}, nil
+		}),
+		log: log.New(t.Output(), "", 0),
+		mounts: func() []backupstatus.Mount {
+			return []backupstatus.Mount{{Root: "/nas", Point: root, Filesystem: "btrfs", Source: "/dev/mapper/nas-tank-1111"}}
+		},
+	}
+	n := nas{t: t, root: root, handler: s.handler()}
+	status, body := n.get("alice", "download", "docs/note.txt", "autosnap_2026-06-15_12:00:00_hourly")
+	if status != http.StatusOK || body != "older" {
+		t.Fatalf("btrfs download: %d %q", status, body)
+	}
+	if status, _ := n.get("alice", "download", "docs/note.txt", "nas-v2-restic-1700000300-1"); status != http.StatusNotFound {
+		t.Fatalf("backup snapshot leaked on Btrfs: status %d", status)
+	}
+}

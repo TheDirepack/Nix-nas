@@ -132,7 +132,7 @@ func ConfigFromEnv() (Config, error) {
 		StoragePool:            pool,
 		StorageVolume:          dataset,
 		StorageRoot:            storageRoot,
-		Algorithm:              envString("NAS_STORAGE_CIPHER", algorithms[0]),
+		Algorithm:              envString("NAS_STORAGE_CIPHER", algorithmsFor(backend)[0]),
 		StorageChoicePath:      envString("NAS_STORAGE_CHOICE", "/var/lib/nas-storage/choice.env"),
 		StorageRecordPath:      envString("NAS_STORAGE_RECORD", storage.RecordPath),
 		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(storageRoot, "shares")),

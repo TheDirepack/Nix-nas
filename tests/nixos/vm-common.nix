@@ -150,6 +150,38 @@ let
       ${builtins.readFile ../vm/encrypted-guest-test.sh}
     '';
   };
+  btrfsGuestTest = pkgs.writeShellApplication {
+    name = "nas-vm-btrfs-guest-test";
+    runtimeInputs = with pkgs; [
+      bash
+      btrfs-progs
+      coreutils
+      cryptsetup
+      curl
+      expect
+      findutils
+      gnugrep
+      gzip
+      jq
+      keepassxc
+      kmod
+      procps
+      python3
+      systemd
+      util-linux
+    ];
+    text = ''
+      ${builtins.readFile ../../scripts/lib/nas-vm-report.sh}
+      ${builtins.readFile ../../scripts/lib/nas-vm-cleanup.sh}
+      ${builtins.readFile ../../scripts/lib/nas-vm-process-cleanup.sh}
+      export NAS_VM_TIMEOUT_BUDGET_FILE=/var/lib/nas-test/repo/tests/vm/timeout-budget.json
+      ${builtins.readFile ../vm/timeout-budget.sh}
+      ${builtins.readFile ../../scripts/lib/nas-vm-secret-input.sh}
+      ${builtins.readFile ../../scripts/lib/nas-vm-profile.sh}
+      nas_vm_profile_install
+      ${builtins.readFile ../vm/btrfs-guest-test.sh}
+    '';
+  };
 in
 {
   imports = [ ./installation-ready-fixture.nix ];
@@ -161,7 +193,7 @@ in
   # that name resolvable inside the isolated guest without depending on a host
   # DNS service or a physical NIC.
   networking.extraHosts = "127.0.0.1 nas-test.local";
-  boot.supportedFilesystems = [ "zfs" ];
+  boot.supportedFilesystems = [ "zfs" "btrfs" ];
 
   # Pool import uses -N after reboot; V2 storage declarations do not own mounts.
   systemd.mounts = [
@@ -255,6 +287,7 @@ in
     guestTest
     secretAdversarialTest
     encryptedGuestTest
+    btrfsGuestTest
     reconfigureTest
     pkgs.parted
     pkgs.e2fsprogs
@@ -305,6 +338,7 @@ in
     unitConfig.ConditionPathExists = "/var/lib/nas-test/setup-reboot-e2e-state.json";
     serviceConfig = {
       Type = "oneshot";
+      EnvironmentFile = "-/var/lib/nas-storage/choice.env";
       TimeoutStartSec = "20min";
       ExecStart = "${guestTest}/bin/nas-vm-guest-test --setup-reboot-e2e --resume";
     };

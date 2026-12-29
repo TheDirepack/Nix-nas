@@ -35,6 +35,25 @@ type plan struct {
 
 type settings struct {
 	Pool, Dataset, Root string
+	Backend             storageplanrule.Backend
+	Cipher              string
+}
+
+func (s settings) backend() storageplanrule.Backend {
+	if s.Backend == storageplanrule.Backend("") {
+		return storageplanrule.ZFS
+	}
+	return s.Backend
+}
+
+func (s settings) cipher() string {
+	if s.Cipher != "" {
+		return s.Cipher
+	}
+	if s.backend() == storageplanrule.Btrfs {
+		return "aes-xts-plain64"
+	}
+	return "aes-256-gcm"
 }
 
 type result struct {
@@ -51,12 +70,14 @@ type host interface {
 	// run executes every command that cannot destroy a device's contents.
 	//
 	// @ preserves Mem()
-	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage"
+	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage" || name == "nas-secrets" || name == "blkid" || name == "btrfs" || name == "cryptsetup" || name == "mount" || name == "umount" || name == "mktemp" || name == "rmdir" || name == "install"
 	// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ requires name == "zpool" ==> len(args) > 0 && (args[0] == "list" || args[0] == "set")
 	// @ requires name == "zfs" ==> len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "create" || args[0] == "mount")
-	// @ requires name == "nas-storage" ==> len(args) == 1 && (args[0] == "create-volume" || args[0] == "mount-check")
-	// @ requires stdin != nil ==> name == "nas-storage" && args[0] == "create-volume" && acc(stdin, _) && (*stdin).Inner().Mem()
+	// @ requires name == "nas-storage" ==> len(args) == 1 && (args[0] == "create-volume" || args[0] == "mount-check" || args[0] == "backup-luks-headers")
+	// @ requires name == "nas-secrets" ==> len(args) == 1 && args[0] == "show-storage-key-stdin"
+	// @ requires name == "cryptsetup" ==> len(args) > 0 && (args[0] == "luksUUID" || args[0] == "open" || args[0] == "close")
+	// @ requires stdin != nil ==> ((name == "nas-storage" && args[0] == "create-volume") || (name == "nas-secrets" && args[0] == "show-storage-key-stdin") || (name == "cryptsetup" && args[0] == "open")) && acc(stdin, _) && (*stdin).Inner().Mem()
 	// @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 	// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 	run(stdin *secret.Payload, name string, args ...string) (output []byte, err error)
@@ -79,9 +100,24 @@ type host interface {
 	// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 	// @ requires Checked(disks)
 	create(options []string, disks []device) error
+
+	// @ preserves Mem()
+	// @ requires 0 <= index && index < len(disks)
+	// @ requires acc(diskcheck.Readable(disks), _)
+	// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+	// @ requires stdin != nil && acc(stdin, _) && (*stdin).Inner().Mem()
+	// @ requires Checked(disks)
+	// @ ensures acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
+	luksFormat(stdin *secret.Payload, options []string, disks []device, index int) error
+
+	// @ preserves Mem()
+	// @ requires len(targets) > 0
+	// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+	// @ requires forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i], _)
+	mkfsBtrfs(options []string, targets []string) error
 }
 
-type osHost struct{}
+type osHost struct{ backend storageplanrule.Backend }
 
 /*@
 pred (h osHost) Mem() { true }
@@ -114,7 +150,11 @@ func (h osHost) run(stdin *secret.Payload, name string, args ...string) (output 
 // @ ensures acc(diskcheck.Readable(disks), _)
 // @ ensures err == nil ==> h.Checked(disks)
 func (h osHost) verify(disks []device) (err error) {
-	err = diskcheck.Verify(storageplanrule.ZFS, disks)
+	backend := h.backend
+	if backend == storageplanrule.Backend("") {
+		backend = storageplanrule.ZFS
+	}
+	err = diskcheck.Verify(backend, disks)
 	// @ ghost if err == nil {
 	// @     fold h.Checked(disks)
 	// @ }
@@ -138,6 +178,57 @@ func (h osHost) wipe(disks []device, index int) error {
 // @ requires h.Checked(disks)
 func (h osHost) create(options []string, disks []device) error {
 	_, err := command(nil, "zpool", createArgs(options, disks))
+	return err
+}
+
+// @ preserves h.Mem()
+// @ requires 0 <= index && index < len(disks)
+// @ requires acc(diskcheck.Readable(disks), _)
+// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+// @ requires stdin != nil && acc(stdin, _) && (*stdin).Inner().Mem()
+// @ requires h.Checked(disks)
+// @ ensures acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
+func (h osHost) luksFormat(stdin *secret.Payload, options []string, disks []device, index int) error {
+	args := make([]string, len(options)+1)
+	// @ invariant forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+	// @ invariant len(args) == len(options)+1
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i])
+	// @ invariant 0 <= oi && oi <= len(options)
+	// @ decreases len(options) - oi
+	//lint:ignore S1001 explicit loop keeps Gobra slice permissions linear
+	for oi := 0; oi < len(options); oi++ {
+		args[oi] = options[oi]
+	}
+	// @ unfold acc(diskcheck.Readable(disks), _)
+	args[len(options)] = disks[index].Path
+	_, err := command(stdin, "cryptsetup", args)
+	return err
+}
+
+// @ preserves h.Mem()
+// @ requires len(targets) > 0
+// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+// @ requires forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i], _)
+func (h osHost) mkfsBtrfs(options []string, targets []string) error {
+	args := make([]string, len(options)+len(targets))
+	// @ invariant forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
+	// @ invariant len(args) == len(options)+len(targets)
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i])
+	// @ invariant 0 <= oi && oi <= len(options)
+	// @ decreases len(options) - oi
+	//lint:ignore S1001 explicit loop keeps Gobra slice permissions linear
+	for oi := 0; oi < len(options); oi++ {
+		args[oi] = options[oi]
+	}
+	// @ invariant forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i], _)
+	// @ invariant len(args) == len(options)+len(targets)
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i])
+	// @ invariant 0 <= ti && ti <= len(targets)
+	// @ decreases len(targets) - ti
+	for ti := 0; ti < len(targets); ti++ {
+		args[len(options)+ti] = targets[ti]
+	}
+	_, err := command(nil, "mkfs.btrfs", args)
 	return err
 }
 
@@ -198,7 +289,8 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	}
 	cmd := cmdexec.New(cmdexec.Program(name), words...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit)
 	if stdin != nil {
-		cmd = cmd.WithStdin(*stdin)
+		// The runner destroys its stdin payload after each command.
+		cmd = cmd.WithStdin(secret.Exact(*stdin))
 	}
 	outcome, err := cmdexec.NewOS().Run(context.Background(), cmd)
 	// @ unfold cmd.Inv()
@@ -225,12 +317,18 @@ func cleanUnder(path, prefix string) (res bool) {
 // @ ensures err == nil && len(p.Devices) > 0 ==> (p.Topology == "single" ==> len(p.Devices) == 1)
 // @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !diskcheck.VirtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
 // @ ensures err == nil ==> forall i, j int :: { &p.Devices[i], &p.Devices[j] } 0 <= j && j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
-func (p plan) validate() (err error) {
+func (p plan) validate(backend storageplanrule.Backend) (err error) {
+	if backend == storageplanrule.Backend("") {
+		backend = storageplanrule.ZFS
+	}
 	if len(p.Devices) == 0 {
 		if p.WipeDevices || p.Topology != "" || p.Ashift != 0 {
 			return errors.New("invalid existing-pool plan")
 		}
 		return nil
+	}
+	if storageplanrule.BackendLayout(backend, p.Topology) != storageplanrule.PoolAllowed {
+		return fmt.Errorf("topology %q is refused for storage backend %s", p.Topology, backend)
 	}
 	minimum := setuprule.MinimumDevices(p.Topology)
 	if minimum == 0 || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
@@ -298,8 +396,11 @@ func poolPresent(pool string, target host) (present bool, err error) {
 // @ ensures p.Encrypted ==> acc(password, _) && *password == old(*password) && (*password).Inner().Mem()
 // @ ensures len(p.Devices) == 0 ==> !outcome.CreatedPool
 func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (outcome result, err error) {
-	if err := p.validate(); err != nil {
+	if err := p.validate(cfg.backend()); err != nil {
 		return outcome, err
+	}
+	if cfg.backend() == storageplanrule.Btrfs {
+		return applyBtrfsPlan(p, cfg, password, target)
 	}
 	present, err := poolPresent(cfg.Pool, target)
 	if err != nil {
@@ -318,6 +419,347 @@ func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (out
 
 	outcome.CreatedDataset, err = ensureDataset(p.Encrypted, cfg, password, target)
 	return outcome, err
+}
+
+// validUUID checks an ASCII hex/hyphen LUKS2 UUID that cannot begin with '-'.
+//
+// @ ensures res ==> len(uuid) > 0 && len(uuid) <= 128 && uuid[0] != '-'
+// @ decreases
+func validUUID(uuid string) (res bool) {
+	if len(uuid) == 0 || len(uuid) > 128 || uuid[0] == '-' {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(uuid)
+	// @ decreases len(uuid) - i
+	for i := 0; i < len(uuid); i++ {
+		c := uuid[i]
+		isHex := ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+		if !isHex && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// btrfsPoolPresent reports whether any block device already carries a Btrfs or
+// LUKS2 header labeled with pool.
+//
+// @ requires target != nil && target.Mem()
+// @ ensures target.Mem()
+func btrfsPoolPresent(pool string, target host) (present bool, err error) {
+	out, err := target.run(nil, "blkid", "-o", "export")
+	if err != nil {
+		// blkid exits 2 when no matching block devices exist yet.
+		return false, nil
+	}
+	lines := strings.Split(string(out), "\n")
+	fstype, label := "", ""
+	// @ invariant 0 <= i && i <= len(lines)+1
+	// @ invariant forall j int :: { &lines[j] } 0 <= j && j < len(lines) ==> acc(&lines[j])
+	// @ decreases len(lines) + 1 - i
+	for i := 0; i <= len(lines); i++ {
+		line := ""
+		if i < len(lines) {
+			line = strings.TrimSpace(lines[i])
+		}
+		if line == "" {
+			if (fstype == "btrfs" || fstype == "crypto_LUKS") && label == pool {
+				return true, nil
+			}
+			fstype, label = "", ""
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "TYPE":
+			fstype = val
+		case "LABEL":
+			label = val
+		}
+	}
+	return false, nil
+}
+
+// @ requires target != nil && target.Mem()
+// @ requires acc(diskcheck.Readable(devices), _)
+// @ requires payload != nil && acc(payload, _) && (*payload).Inner().Mem()
+// @ ensures target.Mem()
+// @ ensures acc(payload, _) && *payload == old(*payload) && (*payload).Inner().Mem()
+func formatLUKSDevices(devices []device, cfg settings, payload *secret.Payload, target host) error {
+	luksOpts := []string{
+		"luksFormat", "--batch-mode", "--type", "luks2",
+		"--cipher", cfg.cipher(), "--key-size", "512",
+		"--hash", "sha256", "--pbkdf", "argon2id",
+		"--label", cfg.Pool, "--subsystem", "nas-btrfs",
+		"--key-file", "-", "--keyfile-size", "64", "--",
+	}
+	// @ invariant target.Mem()
+	// @ invariant acc(diskcheck.Readable(devices), _)
+	// @ invariant forall i int :: { &luksOpts[i] } 0 <= i && i < len(luksOpts) ==> acc(&luksOpts[i], _)
+	// @ invariant acc(payload, _) && *payload == old(*payload) && (*payload).Inner().Mem()
+	// @ invariant 0 <= di && di <= len(devices)
+	// @ decreases len(devices) - di
+	for di := 0; di < len(devices); di++ {
+		if err := target.verify(devices); err != nil {
+			return err
+		}
+		if err := target.luksFormat(payload, luksOpts, devices, di); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// @ requires target != nil && target.Mem()
+// @ requires len(devices) > 0
+// @ requires acc(diskcheck.Readable(devices), _)
+// @ requires payload != nil && acc(payload, _) && (*payload).Inner().Mem()
+// @ ensures target.Mem()
+// @ ensures acc(payload, _) && *payload == old(*payload) && (*payload).Inner().Mem()
+// @ ensures err == nil ==> len(targets) == len(devices) && len(targets) > 0
+// @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i])
+// @ ensures err == nil ==> forall i int :: { &mappers[i] } 0 <= i && i < len(mappers) ==> acc(&mappers[i])
+func openLUKSDevices(devices []device, pool string, payload *secret.Payload, target host) (targets, mappers []string, err error) {
+	targets = make([]string, len(devices))
+	mappers = make([]string, len(devices))
+	// @ invariant target.Mem()
+	// @ invariant acc(diskcheck.Readable(devices), _)
+	// @ invariant acc(payload, _) && *payload == old(*payload) && (*payload).Inner().Mem()
+	// @ invariant len(targets) == len(devices)
+	// @ invariant len(mappers) == len(devices)
+	// @ invariant forall j int :: { &targets[j] } 0 <= j && j < len(targets) ==> acc(&targets[j])
+	// @ invariant forall j int :: { &mappers[j] } 0 <= j && j < len(mappers) ==> acc(&mappers[j])
+	// @ invariant 0 <= di && di <= len(devices)
+	// @ decreases len(devices) - di
+	for di := 0; di < len(devices); di++ {
+		// @ unfold acc(diskcheck.Readable(devices), _)
+		devPath := devices[di].Path
+		uuidOut, err := target.run(nil, "cryptsetup", "luksUUID", "--", devPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		uuid := strings.TrimSpace(string(uuidOut))
+		if !validUUID(uuid) {
+			return nil, nil, fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, devPath)
+		}
+		mapper := "nas-" + pool + "-" + uuid
+		if _, err := target.run(payload, "cryptsetup", "open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", devPath, mapper); err != nil {
+			return nil, nil, err
+		}
+		targets[di] = "/dev/mapper/" + mapper
+		mappers[di] = mapper
+	}
+	return targets, mappers, nil
+}
+
+// prepareEncryptedBtrfs formats every disk with LUKS2 using the storage key
+// from KeePassXC (passed only on stdin), opens each mapper, and backs up the
+// LUKS2 headers. Formatting happens for all disks before any mapper is opened
+// so verify() can enforce O_EXCL before every destructive LUKS format.
+//
+// @ requires target != nil && target.Mem()
+// @ requires len(p.Devices) > 0
+// @ requires acc(diskcheck.Readable(p.Devices), _)
+// @ requires password != nil && acc(password, _) && (*password).Inner().Mem()
+// @ ensures target.Mem()
+// @ ensures acc(password, _) && *password == old(*password) && (*password).Inner().Mem()
+// @ ensures err == nil ==> len(targets) == len(p.Devices) && len(targets) > 0
+// @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i])
+// @ ensures err == nil ==> forall i int :: { &mappers[i] } 0 <= i && i < len(mappers) ==> acc(&mappers[i])
+func prepareEncryptedBtrfs(p plan, cfg settings, password *secret.Payload, target host) (targets, mappers []string, err error) {
+	rawKey, err := target.run(password, "nas-secrets", "show-storage-key-stdin")
+	if err != nil {
+		return nil, nil, fmt.Errorf("read storage key from KeePassXC: %w", err)
+	}
+	keySecret := secret.TrimTrailingNewlines(secret.FromBytes(rawKey))
+	key, err := secret.NewHexKey(keySecret, 64, "storage key")
+	if err != nil {
+		keySecret.Destroy()
+		return nil, nil, err
+	}
+	payload /*@@@*/ := secret.Exact(key)
+	err = formatLUKSDevices(p.Devices, cfg, &payload, target)
+	if err == nil {
+		targets, mappers, err = openLUKSDevices(p.Devices, cfg.Pool, &payload, target)
+	}
+	payload.Destroy()
+	key.Secret().Destroy()
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := target.run(nil, "nas-storage", "backup-luks-headers"); err != nil {
+		return nil, nil, fmt.Errorf("backup LUKS2 headers: %w", err)
+	}
+	return targets, mappers, nil
+}
+
+// @ requires target != nil && target.Mem()
+// @ requires acc(diskcheck.Readable(devices), _)
+// @ ensures target.Mem()
+func wipePlanDevices(devices []device, target host) error {
+	// @ invariant target.Mem()
+	// @ invariant acc(diskcheck.Readable(devices), _)
+	// @ invariant 0 <= di && di <= len(devices)
+	// @ decreases len(devices) - di
+	for di := 0; di < len(devices); di++ {
+		if err := target.verify(devices); err != nil {
+			return err
+		}
+		if err := target.wipe(devices, di); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// @ requires len(devices) > 0
+// @ requires acc(diskcheck.Readable(devices), _)
+// @ ensures len(targets) == len(devices) && len(targets) > 0
+// @ ensures forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i])
+func plainDeviceTargets(devices []device) (targets []string) {
+	targets = make([]string, len(devices))
+	// @ invariant acc(diskcheck.Readable(devices), _)
+	// @ invariant len(targets) == len(devices)
+	// @ invariant forall j int :: { &targets[j] } 0 <= j && j < len(targets) ==> acc(&targets[j])
+	// @ invariant 0 <= di && di <= len(devices)
+	// @ decreases len(devices) - di
+	for di := 0; di < len(devices); di++ {
+		// @ unfold acc(diskcheck.Readable(devices), _)
+		targets[di] = devices[di].Path
+	}
+	return targets
+}
+
+// @ requires target != nil && target.Mem()
+// @ ensures target.Mem()
+func createBtrfsSubvolumes(target host, firstTarget, subvol string) error {
+	tmpOut, err := target.run(nil, "mktemp", "-d", "/run/nas-btrfs-setup.XXXXXX")
+	if err != nil {
+		return err
+	}
+	tmpDir := strings.TrimSpace(string(tmpOut))
+	if _, err := target.run(nil, "mount", "-t", "btrfs", "-o", "rw,subvolid=5", "--", firstTarget, tmpDir); err != nil {
+		_, _ = target.run(nil, "rmdir", "--", tmpDir)
+		return err
+	}
+	subvolDir := tmpDir + "/" + subvol
+	_, subErr := target.run(nil, "btrfs", "subvolume", "create", subvolDir)
+	if subErr == nil {
+		// The storage worker's private umask must not restrict traversal of the NAS root.
+		_, subErr = target.run(nil, "install", "-d", "-m", "0755", "--", subvolDir)
+	}
+	if subErr == nil {
+		_, subErr = target.run(nil, "btrfs", "subvolume", "create", subvolDir+"/.snapshots")
+	}
+	if subErr == nil {
+		_, subErr = target.run(nil, "install", "-d", "-m", "0755", "--", subvolDir+"/.snapshots")
+	}
+	_, umountErr := target.run(nil, "umount", "--", tmpDir)
+	_, _ = target.run(nil, "rmdir", "--", tmpDir)
+	if subErr != nil {
+		return subErr
+	}
+	return umountErr
+}
+
+// @ requires target != nil && target.Mem()
+// @ requires forall j int :: { &mappers[j] } 0 <= j && j < len(mappers) ==> acc(&mappers[j], _)
+// @ ensures target.Mem()
+func finishBtrfsPool(encrypted bool, cfg settings, firstTarget, subvol string, mappers []string, target host) error {
+	if encrypted {
+		// Leave encrypted pools locked so setup unlocks via nas-storage-unlock.service.
+		// @ invariant target.Mem()
+		// @ invariant forall j int :: { &mappers[j] } 0 <= j && j < len(mappers) ==> acc(&mappers[j], _)
+		// @ invariant 0 <= mi && mi <= len(mappers)
+		// @ decreases len(mappers) - mi
+		for mi := 0; mi < len(mappers); mi++ {
+			if _, err := target.run(nil, "cryptsetup", "close", "--", mappers[mi]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if _, err := target.run(nil, "install", "-d", "-m", "0755", cfg.Root); err != nil {
+		return err
+	}
+	mountOpts := "rw,noatime,compress=zstd,space_cache=v2,subvol=" + subvol
+	if _, err := target.run(nil, "mount", "-t", "btrfs", "-o", mountOpts, "--", firstTarget, cfg.Root); err != nil {
+		return err
+	}
+	_, err := target.run(nil, "nas-storage", "mount-check")
+	return err
+}
+
+// applyBtrfsPlan creates or adopts a Btrfs pool with optional per-disk LUKS2
+// encryption. Every wipe and every LUKS format is preceded by a fresh device
+// identity check; LUKS keys arrive only via stdin and never touch argv or disk.
+//
+// @ requires target != nil && target.Mem()
+// @ requires forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
+// @ requires p.Encrypted ==> password != nil && acc(password, _) && (*password).Inner().Mem()
+// @ ensures target.Mem()
+// @ ensures p.Encrypted ==> acc(password, _) && *password == old(*password) && (*password).Inner().Mem()
+// @ ensures len(p.Devices) == 0 ==> !outcome.CreatedPool
+func applyBtrfsPlan(p plan, cfg settings, password *secret.Payload, target host) (outcome result, err error) {
+	present, err := btrfsPoolPresent(cfg.Pool, target)
+	if err != nil {
+		return outcome, err
+	}
+	if present == (len(p.Devices) != 0) {
+		return outcome, errors.New("managed pool presence changed after validation")
+	}
+	if len(p.Devices) == 0 {
+		if !p.Encrypted {
+			if _, err := target.run(nil, "nas-storage", "mount-check"); err != nil {
+				return outcome, err
+			}
+		} else {
+			_, _ = target.run(nil, "nas-storage", "backup-luks-headers")
+		}
+		return outcome, nil
+	}
+	if len(cfg.Pool)+1 >= len(cfg.Dataset) {
+		return outcome, errors.New("invalid managed Btrfs subvolume")
+	}
+	subvol := cfg.Dataset[len(cfg.Pool)+1:]
+	metaProfile := storageplanrule.BtrfsMetadataProfile(p.Topology, len(p.Devices))
+	if metaProfile == "" {
+		return outcome, errors.New("no valid Btrfs metadata profile for layout")
+	}
+	// @ fold acc(diskcheck.Readable(p.Devices), _)
+	if p.WipeDevices {
+		if err := wipePlanDevices(p.Devices, target); err != nil {
+			return outcome, err
+		}
+	}
+	var targets, mappers []string
+	if p.Encrypted {
+		targets, mappers, err = prepareEncryptedBtrfs(p, cfg, password, target)
+		if err != nil {
+			return outcome, err
+		}
+	} else {
+		if err := target.verify(p.Devices); err != nil {
+			return outcome, err
+		}
+		targets = plainDeviceTargets(p.Devices)
+	}
+	mkfsOpts := []string{"-f", "-L", cfg.Pool, "-d", p.Topology, "-m", metaProfile, "--"}
+	if err := target.mkfsBtrfs(mkfsOpts, targets); err != nil {
+		return outcome, err
+	}
+	outcome.CreatedPool = true
+	if err := createBtrfsSubvolumes(target, targets[0], subvol); err != nil {
+		return outcome, err
+	}
+	outcome.CreatedDataset = true
+	if err := finishBtrfsPool(p.Encrypted, cfg, targets[0], subvol, mappers, target); err != nil {
+		return outcome, err
+	}
+	return outcome, nil
 }
 
 // ensureDataset creates the managed dataset, or accepts an existing one whose
@@ -533,7 +975,7 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 	if err := reader.ExpectEOF(); err != nil {
 		return err
 	}
-	target := osHost{}
+	target := osHost{backend: cfg.backend()}
 	// @ fold target.Mem()
 	outcome, err := applyPlan(p, cfg, &password, target)
 	if err != nil {
@@ -561,9 +1003,25 @@ func processArgs() (res []string) {
 func newSettings(pool, dataset, root string) (res settings, err error) {
 	mountpoint, err := syspath.NewAbs(root)
 	if err != nil || mountpoint.IsRoot() || !setuprule.ValidPool(pool) || !setuprule.ValidDataset(dataset, pool) {
-		return settings{}, errors.New("invalid managed ZFS configuration")
+		return settings{}, errors.New("invalid managed storage configuration")
 	}
-	return settings{Pool: pool, Dataset: dataset, Root: root}, nil
+	backend := storageplanrule.Backend(os.Getenv("NAS_STORAGE_BACKEND"))
+	if backend == storageplanrule.Backend("") {
+		backend = storageplanrule.ZFS
+	}
+	if _, known := storageplanrule.CapabilitiesOf(backend); !known {
+		return settings{}, fmt.Errorf("unknown storage backend %q", backend)
+	}
+	cipher := os.Getenv("NAS_STORAGE_CIPHER")
+	if backend == storageplanrule.Btrfs {
+		if cipher == "" {
+			cipher = "aes-xts-plain64"
+		}
+		if cipher != "aes-xts-plain64" {
+			return settings{}, fmt.Errorf("unsupported LUKS2 cipher %q", cipher)
+		}
+	}
+	return settings{Pool: pool, Dataset: dataset, Root: root, Backend: backend, Cipher: cipher}, nil
 }
 
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
