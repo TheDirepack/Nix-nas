@@ -3356,6 +3356,9 @@ entries:
     attrs:
       type: ldap
       service_connection: null
+      config:
+        authentik_host: ""
+        log_level: info
       providers:
         - !Find [authentik_providers_ldap.ldapprovider, [name, "ldap.media"]]
   - model: authentik_core.token
@@ -3374,6 +3377,9 @@ entries:
     attrs:
       type: proxy
       service_connection: null
+      config:
+        authentik_host: ""
+        log_level: info
       providers:
         - !Find [authentik_providers_proxy.proxyprovider, [name, "proxy.console"]]
   - model: authentik_core.token
