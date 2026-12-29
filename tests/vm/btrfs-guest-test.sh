@@ -114,11 +114,13 @@ activate_secrets() {
 }
 
 verify_luks_headers() {
-  local pool=$1 expected_count=$2 found=0 hdr
+  local pool=$1 expected_count=$2 found=0 hdr signature
   shopt -s nullglob
   for hdr in "/var/lib/nas-storage/luks-headers/${pool}"/*.hdr.gz; do
     [[ "$(stat -c '%a' "$hdr")" == "600" ]] || fail "LUKS header backup $hdr has unsafe permissions"
-    [[ "$(gzip -dc "$hdr" | head -c 6 | od -An -tx1 | tr -d ' \n')" == '4c554b53babe' ]] || \
+    signature="$(gzip -dc "$hdr" | { head -c 6; cat >/dev/null; } | od -An -tx1 | tr -d ' \n')" || \
+      fail "LUKS header backup $hdr could not be decompressed"
+    [[ "$signature" == '4c554b53babe' ]] || \
       fail "LUKS header backup $hdr is missing LUKS magic"
     found=$((found + 1))
   done
@@ -127,8 +129,12 @@ verify_luks_headers() {
 }
 
 verify_doctor_btrfs() {
-  local report=/tmp/nas-btrfs-doctor.json
-  nas-doctor --json >"$report"
+  local report=/tmp/nas-btrfs-doctor.json status=0
+  nas-doctor --json >"$report" || status=$?
+  if (( status > 1 )); then
+    cat "$report" >&2
+    fail "nas-doctor failed or reported a critical finding"
+  fi
   jq -e '
     (.checks[] | select(.id == "storage.record") | .status == "ok") and
     (.checks[] | select(.id == "storage.luks-headers") | .status == "ok")
