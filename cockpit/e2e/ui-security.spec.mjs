@@ -446,10 +446,15 @@ test("handles narrow, wide, and enlarged-text layouts without document overflow"
         document.documentElement.style.fontSize = `${scale * 100}%`;
       }, fontScale);
       // The navigation clips its own overflow, so the width of the page hides a link that is cut off.
-      for (const link of await page.getByRole("navigation", {name: "NAS sections"}).getByRole("link").all()) {
+      for (const link of await page
+        .getByRole("navigation", {name: "NAS sections"})
+        .getByRole("link")
+        .all()) {
         const box = await link.boundingBox();
         expect(box.x, `${viewport.width}px at ${fontScale * 100}%`).toBeGreaterThanOrEqual(-1);
-        expect(box.x + box.width, `${viewport.width}px at ${fontScale * 100}%`).toBeLessThanOrEqual(viewport.width + 1);
+        expect(box.x + box.width, `${viewport.width}px at ${fontScale * 100}%`).toBeLessThanOrEqual(
+          viewport.width + 1,
+        );
       }
       const metrics = await page.evaluate(() => ({
         viewport: document.documentElement.clientWidth,
