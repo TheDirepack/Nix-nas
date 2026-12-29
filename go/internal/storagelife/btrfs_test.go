@@ -88,6 +88,9 @@ func TestBtrfsUnlockDegradedMountPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := string(raw)
+		if !strings.Contains(got, "btrfs filesystem show /dev/vdb\n") {
+			t.Fatalf("expected filesystem lookup by device, got:\n%s", got)
+		}
 		if !strings.Contains(got, "mount -t btrfs -o degraded,ro,noatime,compress=zstd,space_cache=v2,subvol=nas -- /dev/vdb") {
 			t.Fatalf("expected degraded,ro mount, got:\n%s", got)
 		}

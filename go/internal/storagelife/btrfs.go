@@ -308,7 +308,8 @@ func (a *app) btrfsUnlock(ctx context.Context) error {
 	if err := a.root(ctx, a.cfg().Install, "-d", "-m", "0755", a.cfg().Mountpoint); err != nil {
 		return fmt.Errorf("create mountpoint %s: %w", a.cfg().Mountpoint, err)
 	}
-	showRes, err := a.runRoot(ctx, cmdexec.Root(a.cfg().Btrfs, words([]string{"filesystem", "show", a.cfg().Pool})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+	device := btrfsDevs[0].Device
+	showRes, err := a.runRoot(ctx, cmdexec.Root(a.cfg().Btrfs, words([]string{"filesystem", "show", device})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err := commandError(err, showRes); err != nil {
 		return fmt.Errorf("inspect Btrfs pool %s: %w", a.cfg().Pool, err)
 	}
@@ -318,7 +319,6 @@ func (a *app) btrfsUnlock(ctx context.Context) error {
 		return errors.New("invalid Btrfs volume name")
 	}
 	subvol := subvolPath(a.cfg().Pool, a.cfg().Volume)
-	device := btrfsDevs[0].Device
 	if total > 0 && present < total {
 		if err := a.mountDegradedBtrfs(ctx, device, subvol, total, present); err != nil {
 			return err

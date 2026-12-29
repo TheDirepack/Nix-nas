@@ -289,7 +289,8 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	}
 	cmd := cmdexec.New(cmdexec.Program(name), words...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit)
 	if stdin != nil {
-		cmd = cmd.WithStdin(*stdin)
+		// The runner destroys its stdin payload after each command.
+		cmd = cmd.WithStdin(secret.Exact(*stdin))
 	}
 	outcome, err := cmdexec.NewOS().Run(context.Background(), cmd)
 	// @ unfold cmd.Inv()

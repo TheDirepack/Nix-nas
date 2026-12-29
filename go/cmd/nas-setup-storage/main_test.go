@@ -383,3 +383,20 @@ func TestBtrfsPlainAndEncryptedCreation(t *testing.T) {
 		}
 	})
 }
+
+func TestCommandPreservesReusableStdinPayload(t *testing.T) {
+	key := secret.FromBytes([]byte("fixture-key"))
+	defer key.Destroy()
+	payload := secret.Exact(key)
+	defer payload.Destroy()
+
+	for range 2 {
+		output, err := command(&payload, "cat", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(output) != "fixture-key" {
+			t.Fatal("child did not receive the complete payload")
+		}
+	}
+}
