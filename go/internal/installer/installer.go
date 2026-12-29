@@ -176,9 +176,10 @@ func (i *Installer) choose(question string, count int) (int, error) {
 
 // plan is everything that the operator reviewed.
 type plan struct {
-	disk     disk
-	settings installrule.Settings
-	password secret.Secret
+	disk         disk
+	settings     installrule.Settings
+	password     secret.Secret
+	host, hostID string
 }
 
 func (i *Installer) dialogue() error {
@@ -357,7 +358,7 @@ func (i *Installer) gather(chosen disk) (plan, error) {
 	i.say("  SSH key                 %s", map[bool]string{true: "none", false: "yes"}[answers.Key == ""])
 	i.say("  Host ID for ZFS         %s   (write it down)", answers.HostID)
 	i.say("  Firmware                %s", map[bool]string{true: "UEFI, systemd-boot", false: "legacy BIOS, GRUB"}[i.uefi])
-	return plan{chosen, settings, password}, nil
+	return plan{disk: chosen, settings: settings, password: password, host: answers.Host, hostID: answers.HostID}, nil
 }
 
 func hostID() (string, error) {
@@ -571,7 +572,7 @@ func (i *Installer) install(target installrule.Target, parts []string, reviewed 
 		_ = i.run.show("swapoff", "--all")
 		result = errors.Join(result, os.RemoveAll(swap), i.run.show("umount", "--recursive", i.Target))
 		if result == nil {
-			result = i.finish()
+			result = i.finish(reviewed.host, reviewed.hostID)
 		}
 	}()
 	if i.uefi {
@@ -641,14 +642,15 @@ func (i *Installer) place(hash secret.Secret) error {
 	return errors.Join(secret.WriteNewPrivateFile(directory, filepath.Base(file), hash), directory.Close())
 }
 
-func (i *Installer) finish() error {
+func (i *Installer) finish(host, hostID string) error {
 	if err := i.run.show("sync"); err != nil {
 		return err
 	}
 	i.say("\nThe NAS is installed.\n")
 	i.say("  1. Remove the installer stick and press Enter to restart.")
-	i.say("  2. Read the password of akadmin on the screen of the NAS.")
-	i.say("  3. Go on with \"Complete guided setup\" in the installation guide.\n")
+	i.say("  2. Use the Linux akadmin password on the NAS console. Record the ZFS host ID %s.", hostID)
+	i.say("  3. Open https://%s.local/setup/. Follow the guide to trust the NAS certificate and read the separate Authentik akadmin password.", host)
+	i.say("  4. Go on with \"Complete guided setup\" in the installation guide.\n")
 	return nil
 }
 

@@ -72,7 +72,7 @@ const StorageStep = ({
               Change storage plan
             </Button>
           )}
-          <Button component="a" href="/cockpit/storage" target="_blank" rel="noreferrer">
+          <Button component="a" href="/cockpit/storage" target="_blank" rel="noreferrer" variant="secondary">
             Open Storage
           </Button>
           <Button component="a" href="/cockpit/system/terminal" target="_blank" rel="noreferrer" variant="secondary">

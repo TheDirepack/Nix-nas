@@ -121,7 +121,7 @@ func (d *Doctor) unitChecks(seen observedUnits) []Check {
 			checks = append(checks, check(id, status, "An essential unit does not run").in(area.id).detail(strings.Join(problems, "; ")).
 				remediation("Read journalctl -u UNIT, repair the cause, then run sudo nas-secrets activate"))
 		case status == Warning:
-			checks = append(checks, check(id, status, "A unit is not in its intended state").in(area.id).detail(strings.Join(problems, "; ")).
+			checks = append(checks, check(id, status, problems[0]).in(area.id).detail(strings.Join(problems, "; ")).
 				remediation("Read journalctl -u UNIT, then restart the unit"))
 		case len(unseen) != 0:
 			checks = append(checks, check(id, Indeterminate, "The state of a unit is unknown").in(area.id).detail(strings.Join(unseen, ", ")))

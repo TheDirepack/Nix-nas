@@ -119,7 +119,7 @@ func TestSecretContractEnforcesAdministratorPolicy(t *testing.T) {
 		{"email", "invalid"}, {"email", "a@b"}, {"email", "a@.b"}, {"email", "a@b."}, {"email", "a b@c.d"},
 		{"email", "a@b@c.d"}, {"email", "@b.c"}, {"email", "a@b .c"},
 		{"password", "short"}, {"password", "administrator:password"}, {"password", "line\nbreak-password"},
-		{"name", ""}, {"name", "x\x00y"}, {"name", 5}, {"name", strings.Repeat("n", 257)},
+		{"name", ""}, {"name", "   "}, {"name", "\u00a0"}, {"name", "x\x00y"}, {"name", 5}, {"name", strings.Repeat("n", 257)},
 		{"password", strings.Repeat("p", 4097)},
 	} {
 		admin := goodAdmin()

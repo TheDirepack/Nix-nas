@@ -171,7 +171,7 @@ sudo nas-setup validate-config /var/lib/nas-first-start/first-start.json
 On the first installed boot, complete setup through the browser wizard: sign
 in at the appliance address with the bootstrap Authentik identity above and
 open the First start wizard. The wizard shows the exact pool, dataset,
-topology, stable device paths, and SHA-256 plan digest prepared from the
+topology, and stable device paths prepared from the
 configuration file; it collects the KeePassXC database password and the
 administrator account, submits the guarded first-start job, and reports
 progress until the appliance is complete.
@@ -212,10 +212,10 @@ configured local recovery administrator, plan digest or exact disk confirmations
 Keep secrets out of arguments, environment variables and persistent JSON files.
 
 When the plan creates a pool, the wizard requires the destructive-storage
-confirmation and the displayed SHA-256 plan digest before it will submit. The
-backend re-reads and normalizes the root-owned configuration, recomputes the
-digest, copies the exact device list into the guarded invocation, and rejects
-a stale digest or mismatched device confirmation.
+confirmation before it will submit. It includes the SHA-256 digest of the plan
+you reviewed in that request. The backend re-reads and normalizes the root-owned
+configuration, recomputes the digest, copies the exact device list into the guarded
+invocation, and rejects a stale digest or mismatched device confirmation.
 
 Setup is resumable. Completed stages are reused only after their live
 postcondition probes still pass. A `manual-recovery-required` journal never

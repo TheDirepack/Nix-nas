@@ -18,7 +18,7 @@
     {{if .Times}}<ul>{{range .Times}}<li><a href="{{.Link}}">{{.Name}}</a></li>{{end}}</ul>{{else}}<p>There is no copy yet.</p>{{end}}
   </div>
 {{- else if eq .Kind "folder"}}
-  <p>This folder on <strong>{{date .Taken}}</strong>. <a href="{{.OtherTimes}}">Choose another time</a>{{if .Zip}} · <a href="{{.Zip}}">Download this folder as ZIP</a>{{end}}</p>
+  <p>Snapshot <strong>{{.Taken}}</strong>. <a href="{{.OtherTimes}}">Choose another time</a>{{if .Zip}} · <a href="{{.Zip}}">Download this folder as ZIP</a>{{end}}</p>
   <div class="panel">
     {{if .Rows}}{{template "rows" .}}{{else}}<p>There is nothing to show in this folder.</p>{{end}}
   </div>

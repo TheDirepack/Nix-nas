@@ -65,6 +65,18 @@ func TestMissingPoolIsCriticalAfterSetup(t *testing.T) {
 		t.Errorf("before setup: %+v", got)
 	}
 	write(t, d.cfg.SetupState, "{}")
+	if got := d.poolCheck(); got.Status != Info {
+		t.Errorf("locked: %+v", got)
+	}
+	d.run = compiler("", 1, "dataset does not exist")
+	if got := d.datasetCheck(); got.Status != Info {
+		t.Errorf("locked dataset: %+v", got)
+	}
+	if got := d.encryptionCheck(); got.Status != Info {
+		t.Errorf("locked encryption check: %+v", got)
+	}
+	write(t, d.cfg.Ready, "")
+	d.run = compiler("other\tONLINE\t4%\n", 0, "")
 	if got := d.poolCheck(); got.Status != Critical || text(got.Detail) != "tank is not imported" {
 		t.Errorf("after setup: %+v", got)
 	}

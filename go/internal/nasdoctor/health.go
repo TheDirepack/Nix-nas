@@ -78,13 +78,16 @@ func (d *Doctor) poolCheck() Check {
 			problems = append(problems, fmt.Sprintf("%s is %d%% full", pool.Name, pool.UsedPercent))
 		}
 	}
-	if d.cfg.Pool != "" && !found && d.setupAge() > 0 {
+	if d.cfg.Pool != "" && !found && d.setupAge() > 0 && d.lifecycle() != locked {
 		status = Critical
 		problems = append(problems, d.cfg.Pool+" is not imported")
 	}
 	if status != OK {
 		return check(id, status, "A ZFS pool needs attention").detail(strings.Join(problems, "; ")).
 			remediation("Run zpool status -x and replace failing disks or free space")
+	}
+	if d.cfg.Pool != "" && !found && d.lifecycle() == locked {
+		return check(id, Info, "The managed pool is checked after unlocking the NAS").observed(MissingObservation)
 	}
 	if len(pools) == 0 {
 		return check(id, Info, "No ZFS pool is imported")
@@ -98,6 +101,8 @@ func (d *Doctor) encryptionCheck() Check {
 	const id = "storage.encryption"
 	cipher, err := d.storage().VolumeEncryption(d.cfg.Dataset)
 	switch {
+	case err != nil && d.lifecycle() == locked:
+		return check(id, Info, "Dataset encryption is checked after unlocking the NAS").observed(MissingObservation)
 	case err != nil:
 		return check(id, Indeterminate, "The encryption of the NAS dataset is unknown").detail(err.Error())
 	case cipher == "":
@@ -112,6 +117,8 @@ func (d *Doctor) datasetCheck() Check {
 	const id = "storage.dataset"
 	state, err := d.storage().VolumeState(d.cfg.Dataset)
 	switch {
+	case err != nil && d.lifecycle() == locked:
+		return check(id, Info, "The NAS dataset is checked after unlocking the NAS").observed(MissingObservation)
 	case errors.Is(err, storage.ErrAnswer):
 		return check(id, Indeterminate, "The state of the NAS dataset is unknown").detail(err.Error())
 	case err != nil:

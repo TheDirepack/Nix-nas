@@ -25,7 +25,7 @@ const ExistingPool = ({ pool, onImported }) => {
       setBusy(false);
     }
   };
-  const problem = inspection ? importProblem(dataset, inspection) : '';
+  const problem = inspection ? (dataset ? importProblem(dataset, inspection) : 'Enter a dataset below this pool.') : '';
 
   return (
     <div id={`wizard-existing-pool-${pool.name}`}>
@@ -57,7 +57,7 @@ const ExistingPool = ({ pool, onImported }) => {
               onChange={(_event, checked) => setReleased(checked)} />
           )}
           <Button isLoading={busy}
-            isDisabled={busy || inspection.blocking.length > 0 || (pool.usedElsewhere && !released)}
+            isDisabled={busy || !dataset || inspection.blocking.length > 0 || (pool.usedElsewhere && !released)}
             onClick={() => run(async () => onImported(await post('api/storage/import', { pool: pool.name, dataset, usedElsewhere: pool.usedElsewhere })))}>
             Import the pool
           </Button>

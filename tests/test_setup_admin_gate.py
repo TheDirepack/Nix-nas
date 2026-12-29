@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import pathlib
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -24,6 +25,13 @@ class SetupAdministratorGateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = pathlib.Path(temporary.name)
+        # The real directory and socket of nas-setup-api.service. Caddy cannot
+        # open a socket, so a regular file would not show what a matcher does.
+        self.setup_api_runtime = root / "nas-setup-api"
+        self.setup_api_runtime.mkdir()
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.setup_api_runtime / "capability.sock"))
         reservations = self.enterContext(contextlib.ExitStack())
         ports = []
         for _ in range(3):
@@ -191,6 +199,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path, method=method, **{"X-Test-Anonymous": "yes"}), 200)
+
+    def test_completed_setup_endpoints_are_unavailable_when_the_api_has_stopped(self) -> None:
+        # systemd removes the runtime directory with the service.
+        shutil.rmtree(self.setup_api_runtime)
+        self.assertEqual(self.request("/setup/api/first-start/job"), 404)
+        self.assertEqual(self.request("/setup/api/reboot", method="POST"), 404)
 
     def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
         administrator = {"groups": "nas_admin", "method": "POST"}

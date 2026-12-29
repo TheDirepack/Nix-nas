@@ -170,6 +170,11 @@ systemctl start nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection executed before unlock"
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
+doctor_status=0
+nas-doctor --json > /tmp/nas-before-setup-doctor.json || doctor_status=$?
+((doctor_status <= 2)) || fail "nas-doctor did not produce a pre-setup report"
+jq -e 'any(.checks[]; .id == "state.authority.copyparty-config" and .status == "info" and .observation == "missing")' \
+  /tmp/nas-before-setup-doctor.json || fail "the doctor reported NAS data authority before storage setup"
 
 for _ in $(seq 1 60); do
   [[ -b "$ZFS_DEVICE" ]] && break
@@ -314,6 +319,13 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection was skipped after secret activation"
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
+issuer="https://nas-test.local:8443/identity/application/o/sso-vaultwarden/"
+curl --silent --show-error --insecure --fail --max-time 20 --resolve nas-test.local:8443:127.0.0.1 \
+  "${issuer}.well-known/openid-configuration" |
+  jq -e --arg issuer "$issuer" '.issuer == $issuer' >/dev/null ||
+  fail "Vaultwarden cannot discover its canonical OIDC issuer on the forwarded port"
+pass "the forwarded Vaultwarden authority answers locally with the same issuer"
+
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"
@@ -496,6 +508,18 @@ wait_inactive nas-storage-unlock.service
 [[ ! -e /run/nas-secrets/storage/key ]]
 [[ "$(zfs get -H -o value keystatus vault/media/private)" == unavailable ]] || fail "the lock keeps the key of an existing dataset"
 [[ -z "$(findmnt --noheadings --types zfs || true)" ]] || fail "the lock left a dataset mounted"
+
+log "Check health when the locked pool is not imported"
+zpool export vault
+doctor_status=0
+nas-doctor --json > /tmp/nas-locked-doctor.json || doctor_status=$?
+((doctor_status <= 2)) || fail "nas-doctor did not produce a report"
+jq -e '
+  [.checks[] | select(.id | IN("storage.pools", "storage.dataset", "storage.encryption"))]
+  | length == 3 and all(.status == "info")
+' /tmp/nas-locked-doctor.json || fail "the doctor flags the locked storage as unhealthy"
+zpool import -N vault
+pass "health reports the unimported pool as waiting for unlock"
 
 # The lock stops Caddy and Authentik with the protected services. The browser can
 # unlock the NAS only if they come back, and then they may serve nothing else.

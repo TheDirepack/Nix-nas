@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
@@ -59,14 +60,23 @@ func (d *Doctor) authorityChecks() ([]Check, *nasstate.Digest) {
 		return []Check{check("state.registry", Critical, "State authority registry is invalid").detail(err.Error())}, nil
 	}
 	checks := []Check{check("state.registry", OK, fmt.Sprintf("State authority registry contains %d entries", len(registry))).detail(digest.String())}
+	storageReady := d.lifecycle() == unlocked
 	for _, authority := range registry {
 		id := "state.authority." + authority.Name().String()
+		if !storageReady && d.cfg.StorageRoot != "" {
+			relative, err := filepath.Rel(d.cfg.StorageRoot, authority.Source())
+			if err == nil && filepath.IsLocal(relative) {
+				checks = append(checks, check(id, Info, "State authority is checked after unlocking NAS storage").
+					detail(authority.Source()).observed(MissingObservation))
+				continue
+			}
+		}
 		info, err := os.Lstat(authority.Source())
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && authority.Optional():
 			checks = append(checks, check(id, OK, "Optional authority is absent").detail(authority.Source()))
 			continue
-		case errors.Is(err, fs.ErrNotExist) && d.lifecycle() != unlocked:
+		case errors.Is(err, fs.ErrNotExist) && !storageReady:
 			checks = append(checks, check(id, Info, "State authority is readable while the NAS is unlocked").detail(authority.Source()).observed(MissingObservation))
 			continue
 		case errors.Is(err, fs.ErrNotExist):
