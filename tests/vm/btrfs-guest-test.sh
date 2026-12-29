@@ -247,8 +247,9 @@ phase_setup() {
   pass "encrypted LUKS2 Btrfs RAID1 setup, header backups, and recovery record succeeded"
 
   log "Verify Btrfs snapshots, freshness check, and old-versions discovery"
-  install -d -m 0755 /tank/shares/docs
+  install -d -m 2770 -o copyparty -g copyparty /tank/shares/docs
   printf 'version-one\n' >/tank/shares/docs/sentinel.txt
+  chown copyparty:copyparty /tank/shares/docs/sentinel.txt
   sha256sum /tank/shares/docs/sentinel.txt >/var/lib/nas-test/btrfs-sentinel.sha256
   nas-storage snapshot
   nas-storage snapshot-due
@@ -259,10 +260,13 @@ phase_setup() {
   (( snap_count >= 6 )) || fail "expected manual + 5 scheduled snapshots, found $snap_count"
   wait_active nas-old-versions.service
   local versions_html
-  versions_html="$(curl --fail --silent --show-error --max-time 30 \
-    --unix-socket /run/nas-old-versions/http.sock \
-    -H 'Remote-User: nasadmin' -H 'Remote-Groups: application.copyparty.files' -H 'X-Forwarded-For: 127.0.0.1' \
-    'http://localhost/versions/docs/sentinel.txt')"
+  versions_html="$(curl --fail-with-body --silent --show-error --max-time 30 \
+    --unix-socket /run/nas-old-versions/http.sock --get \
+    -H 'Remote-User: nasadmin' -H 'Remote-Groups: application.copyparty.files' -H 'X-Forwarded-For: 192.0.2.33' \
+    --data-urlencode 'path=docs/sentinel.txt' 'http://localhost/versions/file')" || {
+    printf '%s\n' "$versions_html" >&2
+    fail "nas-old-versions did not open the history of sentinel.txt"
+  }
   grep -F 'autosnap_' <<<"$versions_html" >/dev/null || \
     fail "nas-old-versions did not list Btrfs snapshots for sentinel.txt"
   pass "Btrfs snapshots, freshness check, and /versions/ discovery succeeded"
@@ -335,7 +339,8 @@ phase_degraded_replace() {
   grep -Eq '(^|,)rw(,|$)' <<<"$opts" || fail "pool did not return to rw after disk replacement: $opts"
   local df_out
   df_out="$(btrfs filesystem df /tank)"
-  ! grep -i 'single' <<<"$df_out" >/dev/null || fail "single chunks remain after disk replacement rebalance"
+  ! grep -Eiq '^(Data|Metadata|System),[[:space:]]+single:' <<<"$df_out" ||
+    fail "single chunks remain after disk replacement rebalance"
   sha256sum -c /var/lib/nas-test/btrfs-sentinel.sha256 || fail "sentinel checksum failed after encrypted disk replacement"
   systemctl start nas-storage-record.service
   verify_luks_headers tank 2
