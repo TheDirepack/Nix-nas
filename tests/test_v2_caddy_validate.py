@@ -95,7 +95,12 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                         )
                         response = connection.getresponse()
                         self.assertEqual(response.status, status)
-                        self.assertEqual(response.read(), b"application" if status == 200 else b"")
+                        expected = (
+                            b"application"
+                            if status == 200
+                            else b"Your account does not have access to this application. Ask a NAS administrator for access."
+                        )
+                        self.assertEqual(response.read(), expected)
                         connection.close()
             finally:
                 process.terminate()

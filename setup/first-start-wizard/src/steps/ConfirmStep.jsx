@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, useWizardContext } from '@patternfly/react-core';
+import { Alert, Button, Spinner, useWizardContext } from '@patternfly/react-core';
 import { plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
 import { jobRecoveryMessage } from '../setup-state.js';
@@ -41,23 +41,39 @@ const ConfirmStep = ({
       encryptStorage,
     });
 
-  const storage = (plan && plan.storage) || {};
+  const storage = plan?.storage || {};
+  const startedAt = job?.startedAt;
+  const [now, setNow] = React.useState(Date.now);
+  React.useEffect(() => {
+    if (phase !== 'running' || !Number.isFinite(startedAt)) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [phase, startedAt]);
+  const elapsed = Number.isFinite(startedAt) ? Math.max(0, Math.floor(now / 1000 - startedAt)) : null;
+  const reviewing = actions.submit && administrator.username && plan?.storage;
+  const canReturn = phase !== 'complete' && phase !== 'restarting';
   return (
     <div>
-      <p>
-        Finishing setup applies the reviewed plan: it creates the storage,
-        initializes the KeePassXC database and secrets, creates the configured
-        accounts plus your administrator, and verifies the stack. The appliance
-        reboots afterwards.
-      </p>
-      <ul>
-        <li>Administrator: {administrator.username || '(unset)'}</li>
-        <li>Pool: {storage.pool || '(plan pending)'}</li>
-        <li>Encryption of the data: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
-        <li>
-          Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
-        </li>
-      </ul>
+      {reviewing && (
+        <>
+          <p>
+            Finishing setup applies the reviewed plan: it creates the storage,
+            initializes the KeePassXC database and secrets, creates the configured
+            accounts plus your administrator, and verifies the stack. The appliance
+            reboots afterwards.
+          </p>
+          <ul>
+            <li>Administrator: {administrator.username}</li>
+            <li>Pool: {storage.pool}</li>
+            {storage.dataset && <li>Dataset: {storage.dataset}</li>}
+            <li>Encryption of the data: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
+            <li>
+              Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
+            </li>
+          </ul>
+        </>
+      )}
       {actions.submit && problem && <Alert variant="warning" isInline title={problem} />}
       {phase === 'uncertain' && (
         <Alert variant="warning" isInline title="Setup may have started">
@@ -75,18 +91,16 @@ const ConfirmStep = ({
           resubmitting it.
         </Alert>
       )}
-      {phase === 'absent' && !error && (
-        <Alert variant="info" isInline title="No running setup job">
-          No active setup job was found for this session. Starting setup below is the only way to create one.
+      {phase === 'running' && (
+        <Alert variant="info" isInline title="Setup is in progress">
+          <Spinner size="md" aria-hidden="true" />
+          <p>{job.message || 'Configuring the appliance. This can take several minutes.'}</p>
+          {elapsed !== null && <p>Elapsed time: {Math.floor(elapsed / 60)}m {elapsed % 60}s</p>}
         </Alert>
       )}
-      {(phase === 'running' || phase === 'failed') && (
-        <Alert
-          variant={phase === 'failed' ? 'danger' : 'info'}
-          isInline
-          title={`Setup job ${job.jobId || ''}: ${job.status}`}
-        >
-          {job.message || job.error || 'The setup job is running. This can take several minutes.'}
+      {phase === 'failed' && request !== 'submit' && (
+        <Alert variant="danger" isInline title="Setup failed">
+          {job.error || job.message || 'Read the setup journal for details before retrying.'}
         </Alert>
       )}
       {recoveryMessage && (
@@ -120,13 +134,15 @@ const ConfirmStep = ({
       )}
       {phase === 'restarting' && (
         <Alert variant="info" isInline title="Reboot requested">
-          This page will disconnect while the appliance restarts.
+          This page will disconnect while the appliance restarts. <a href="/unlock/">Open the unlock page</a> once it is back.
         </Alert>
       )}
       <div className="nas-confirm-actions">
-        <Button variant="secondary" onClick={goToPrevStep} isDisabled={!actions.back}>
-          Back
-        </Button>
+        {canReturn && (
+          <Button variant="secondary" onClick={goToPrevStep} isDisabled={!actions.back}>
+            Back
+          </Button>
+        )}
         {actions.submit && (
           <Button
             variant="primary"

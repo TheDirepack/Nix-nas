@@ -546,6 +546,23 @@ func TestPlanCreationUsesTheFixedCommandAndStdin(t *testing.T) {
 	}
 }
 
+func TestPlanCreationExplainsInvalidStorageNames(t *testing.T) {
+	env := newTestEnv(t)
+	_, socket := liveServer(t, env)
+	for _, test := range []struct{ body, message string }{
+		{`{"storage":{},"pool":"mirror-test"}`, "Enter a pool name"},
+		{`{"storage":{},"pool":"tank","dataset":"other/nas"}`, "Enter a dataset below the chosen pool"},
+	} {
+		got := exchange(t, socket, "POST", "/setup/api/first-start/plan", nil, test.body, "")
+		if message, _ := got.body["error"].(string); got.status != 400 || !strings.Contains(message, test.message) {
+			t.Errorf("%s: %+v", test.body, got)
+		}
+	}
+	if got := env.host.callsFor("nas-setup", "create-first-start-plan"); len(got) != 0 {
+		t.Fatalf("invalid names reached the setup command: %+v", got)
+	}
+}
+
 func TestAnExistingPoolIsImportedOnlyAsRequested(t *testing.T) {
 	env := newTestEnv(t)
 	env.host.on([]string{"nas-setup", "inspect-pool"}, ok(`{"volumes":[]}`), nil)

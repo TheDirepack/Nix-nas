@@ -318,6 +318,34 @@ func TestAuthorityLstatErrorsAreReportedAndOthersContinue(t *testing.T) {
 	}
 }
 
+func TestAuthorityUnderStorageRootWaitsForUnlock(t *testing.T) {
+	d, root := fixture(t)
+	d.cfg.StorageRoot = filepath.Join(root, "data")
+	if err := os.Mkdir(d.cfg.StorageRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shadow := filepath.Join(d.cfg.StorageRoot, "config")
+	write(t, shadow, "root-disk placeholder")
+	local := filepath.Join(root, "data-local")
+	write(t, local, "system configuration")
+	registry := `[
+	  {"name":"dataset","source":"` + shadow + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
+	  {"name":"local","source":"` + local + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
+	d.cfg.State.RegistryJSON = &registry
+	checks, _ := d.authorityChecks()
+	if got := find(checks, "state.authority.dataset"); got == nil || got.Status != Info || got.Observation != MissingObservation {
+		t.Errorf("data storage before unlock: %+v", got)
+	}
+	if got := find(checks, "state.authority.local"); got == nil || got.Status != OK {
+		t.Errorf("system storage before unlock: %+v", got)
+	}
+	write(t, d.cfg.Ready, "")
+	checks, _ = d.authorityChecks()
+	if got := find(checks, "state.authority.dataset"); got == nil || got.Status != OK {
+		t.Errorf("data storage after unlock: %+v", got)
+	}
+}
+
 func TestAuthoritySymlinksAndInvalidRegistryAreCritical(t *testing.T) {
 	d, root := fixture(t)
 	target := filepath.Join(root, "target")

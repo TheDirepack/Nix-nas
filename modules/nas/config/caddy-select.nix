@@ -135,7 +135,7 @@ https://${siteHost} {
 ${caddySiteHeaders}
 
   handle / {
-    redir * ${cfg.identity.authentikPath}if/user/ 303
+    redir * /setup/ 303
   }
   # /setup without the slash would make the wizard's relative asset URLs
   # resolve against /, so canonicalise to /setup/ before serving.
@@ -156,7 +156,7 @@ ${caddySiteHeaders}
     route {
       ${caddyForwardAuth}
       @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-      respond @missingSetupPageAdmin 403
+      respond @missingSetupPageAdmin "This page requires a NAS administrator account." 403
       header Content-Security-Policy ${builtins.toJSON wizardCsp}
       @post method POST
       handle @post {

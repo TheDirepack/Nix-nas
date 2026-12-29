@@ -73,7 +73,7 @@
       @v2_photos_admin_missing_capability {
         not header_regexp X-Authentik-Groups "(^|[|])(application[.]photos[.]admin|nas_admin)([|]|$)"
       }
-      respond @v2_photos_admin_missing_capability 403
+      respond @v2_photos_admin_missing_capability "Your account does not have access to this application. Ask a NAS administrator for access." 403
       request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
       request_header Remote-Name {http.request.header.X-Authentik-Name}
@@ -159,7 +159,7 @@
       @v2_reports_main_missing_capability {
         not header_regexp X-Authentik-Groups "(^|[|])(application[.]reports[.]access|nas_admin)([|]|$)"
       }
-      respond @v2_reports_main_missing_capability 403
+      respond @v2_reports_main_missing_capability "Your account does not have access to this application. Ask a NAS administrator for access." 403
       request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
       request_header Remote-Name {http.request.header.X-Authentik-Name}
@@ -242,7 +242,7 @@
       @v2_office_main_missing_capability {
         not header_regexp X-Authentik-Groups "(^|[|])(application[.]office[.]access|nas_admin)([|]|$)"
       }
-      respond @v2_office_main_missing_capability 403
+      respond @v2_office_main_missing_capability "Your account does not have access to this application. Ask a NAS administrator for access." 403
       request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
       request_header Remote-Name {http.request.header.X-Authentik-Name}
@@ -325,7 +325,7 @@
       @v2_photos_main_missing_capability {
         not header_regexp X-Authentik-Groups "(^|[|])(application[.]photos[.]access|nas_admin)([|]|$)"
       }
-      respond @v2_photos_main_missing_capability 403
+      respond @v2_photos_main_missing_capability "Your account does not have access to this application. Ask a NAS administrator for access." 403
       request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
       request_header Remote-Name {http.request.header.X-Authentik-Name}

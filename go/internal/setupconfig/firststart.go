@@ -143,6 +143,8 @@ func parseAdministrator(value any) (Administrator, error) {
 		return Administrator{}, setupErrorf("Administrator username is the reserved bootstrap identity")
 	case !firststartrule.AdministratorOK(fields["username"]):
 		return Administrator{}, setupErrorf("Administrator username is invalid")
+	case strings.TrimFunc(fields["name"], nascommon.IsPySpace) == "":
+		return Administrator{}, setupErrorf("Administrator name must include a non-whitespace character")
 	case !validEmail(fields["email"]):
 		return Administrator{}, setupErrorf("Administrator email is invalid")
 	case utf8.RuneCountInString(fields["password"]) < 12:
