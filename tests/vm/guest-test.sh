@@ -2608,7 +2608,8 @@ while true; do
     -H 'X-Authentik-Groups: nas_admin' \
     "https://$basic_host/basic/whoami")"
   case "$basic_unauth" in
-    302\ https://"$basic_host"/outpost.goauthentik.io/start*|302\ */outpost.goauthentik.io/start*) break ;;
+    # The outpost starts the sign-in itself and wants the answer at the host of the application.
+    "302 https://$AUTHENTIK_PUBLIC_HOST/identity/application/o/authorize/?"*"redirect_uri=https%3A%2F%2F$basic_host%2Foutpost.goauthentik.io%2Fcallback"*) break ;;
     200*) fail "unauthenticated proxy-basic request with forged headers reached the backend: $basic_unauth" ;;
   esac
   ((SECONDS < basic_deadline)) || {
@@ -2678,6 +2679,13 @@ for _ in range(16):
             continue
         current = nxt
         continue
+    address = urllib.parse.urlsplit(current)
+    if address.netloc != urllib.parse.urlsplit(url).netloc:
+        # Authentik shows its page "Access denied" with status 200 and gives out no code.
+        if status == 200 and address.path == "/identity/application/o/authorize/":
+            print(json.dumps({"status": 403, "denied": True}))
+            sys.exit(0)
+        raise RuntimeError(f"the sign-in ends at {address.netloc}{address.path}: {status} {body[:200]!r}")
     parsed_body = None
     try:
         parsed_body = json.loads(body.decode("utf-8"))
