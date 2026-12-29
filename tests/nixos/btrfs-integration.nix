@@ -52,14 +52,17 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    machine.start(allow_reboot=True)
     machine.wait_for_unit("multi-user.target")
     machine.succeed("test $(systemctl show -p Result --value nas-vm-test-repository.service) = success")
     machine.succeed(
       "timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s "
       "nas-vm-btrfs-guest-test --phase setup"
     )
+    boot_id = machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
     machine.reboot()
     machine.wait_for_unit("multi-user.target")
+    machine.wait_until_succeeds(f'test "$(cat /proc/sys/kernel/random/boot_id)" != "{boot_id}"')
     machine.succeed(
       "timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s "
       "nas-vm-btrfs-guest-test --phase post-reboot"
