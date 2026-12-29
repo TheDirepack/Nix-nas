@@ -78,3 +78,49 @@ test("a proposal says what it holds and survives, and a change leaves it", async
   assert.equal(matchingPreset(presets, {topology: "raidz2", devices: ["a", "b", "c", "e"]}), -1);
   assert.equal(matchingPreset(presets, {topology: "mirror", devices: ["a", "b"]}), -1);
 });
+
+test("btrfs presets label backend and mixed sizes, and layouts follow backend", async () => {
+  const {layoutsFor, matchingPreset, presetLabel, recommendedLayout} =
+    await import("../../setup/first-start-wizard/src/disks.js");
+  const mixedBtrfs = {
+    backend: "btrfs",
+    topology: "raid1",
+    devices: ["a", "b"],
+    size: 4e12,
+    spare: 1,
+    mixed: true,
+  };
+  const zfsSingle = {
+    backend: "zfs",
+    topology: "single",
+    devices: ["a"],
+    size: 4e12,
+    spare: 0,
+  };
+  assert.equal(
+    presetLabel(mixedBtrfs),
+    "Btrfs RAID1 on 2 disks (disks of different sizes) — about 4 TB for data, nothing is lost when one disk fails",
+  );
+  assert.match(presetLabel(zfsSingle), /^ZFS Single disk on one disk/);
+  assert.equal(
+    matchingPreset([mixedBtrfs, zfsSingle], {
+      backend: "btrfs",
+      topology: "raid1",
+      devices: ["b", "a"],
+    }),
+    0,
+  );
+  assert.equal(
+    matchingPreset([mixedBtrfs, zfsSingle], {
+      backend: "zfs",
+      topology: "raid1",
+      devices: ["a", "b"],
+    }),
+    -1,
+  );
+  assert.equal(recommendedLayout(2, "btrfs"), "raid1");
+  assert.equal(recommendedLayout(5, "btrfs"), "raid1c3");
+  assert.equal(recommendedLayout(2, "zfs"), "mirror");
+  const btrfsValues = layoutsFor("btrfs").map((item) => item.value);
+  assert.deepEqual(btrfsValues, ["single", "raid1", "raid1c3", "raid1c4", "raid10", "raid0"]);
+});

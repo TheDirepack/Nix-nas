@@ -19,7 +19,20 @@ const LAYOUTS = {
   raidz1: "RAIDZ1",
   raidz2: "RAIDZ2",
   raidz3: "RAIDZ3",
+  raid1: "RAID1",
+  raid1c3: "RAID1C3",
+  raid1c4: "RAID1C4",
+  raid10: "RAID10",
+  raid0: "RAID0",
 };
+const SPACE_WIDEN_LAYOUTS = new Set(["raid1", "raid1c3", "raid1c4", "raid10", "raid0"]);
+
+export function widenLabel(group) {
+  const layout = group?.layout || "";
+  return layout.startsWith("raidz") || SPACE_WIDEN_LAYOUTS.has(layout)
+    ? "Add a disk for more space"
+    : "Add a mirrored disk";
+}
 const ROLES = {special: "metadata", dedup: "deduplication", logs: "write log"};
 
 export function groupTitle(group) {

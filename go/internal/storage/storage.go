@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
@@ -190,9 +191,16 @@ type Programs struct {
 	Blkid           string
 	Findmnt         string
 	Mount           string
+	SSH             string
 	HeaderBackupDir string
 	StorageRoot     string
 	KeyFile         string
+	// Non-JSON hooks used by tests and in-process callers for stdin-fed secrets,
+	// send/receive pipes, and deterministic clocks.
+	RunWithStdin func(stdin *secret.Payload, argv ...string) (Result, error) `json:"-"`
+	KeyReader    func(path string) (secret.HexKey, error)                    `json:"-"`
+	StreamPipe   func(sendArgv, recvArgv []string) error                     `json:"-"`
+	Now          func() time.Time                                            `json:"-"`
 }
 
 // tools runs the commands of a backend, and those that all of them share.

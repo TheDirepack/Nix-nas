@@ -23,6 +23,7 @@ import {
   taskText,
   testState,
   usableDisks,
+  widenLabel,
 } from "../disks-model.js";
 import {message} from "../lib/format.js";
 
@@ -79,9 +80,7 @@ function GroupTable({pool, group, capabilities, busy, ask}) {
                 change(`Add a disk to ${group.name}`, {action: "widen", group: group.name})
               }
             >
-              {group.layout.startsWith("raidz")
-                ? "Add a disk for more space"
-                : "Add a mirrored disk"}
+              {widenLabel(group)}
             </Button>
           ) : null}
           {canGrow ? (

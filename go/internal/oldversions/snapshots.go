@@ -38,7 +38,11 @@ func (s *server) history(name string) (history, error) {
 	if err != nil {
 		return history{}, err
 	}
-	all, err := s.backend.NewestSnapshots(mount.Source)
+	query := mount.Source
+	if expectedFS == "btrfs" {
+		query = mount.Point
+	}
+	all, err := s.backend.NewestSnapshots(query)
 	if err != nil {
 		return history{}, err
 	}

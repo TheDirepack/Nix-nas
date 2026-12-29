@@ -222,3 +222,18 @@ func TestPolicyRefusesPathsOutsideTheSharesAndInlineCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestBtrfsCloudSyncMatchesMountRoot(t *testing.T) {
+	f := newFixture(t, "push")
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	t.Setenv("NAS_STORAGE_POOL", "tank")
+	t.Setenv("NAS_STORAGE_VOLUME", "tank/nas")
+	f.write("mountinfo", "40 22 0:40 /nas "+f.shares+" rw - btrfs /dev/mapper/nas-tank-1111 rw,subvol=/nas\n")
+	f.expect(0, "copy ")
+
+	// Another subvolume /other must not satisfy tank/nas.
+	f.write("mountinfo", "40 22 0:40 /other "+f.shares+" rw - btrfs /dev/mapper/nas-tank-1111 rw,subvol=/other\n")
+	if got := f.runner.Run(context.Background(), "photos"); got != exitDataset {
+		t.Fatalf("wrong btrfs subvolume returned %d, want %d", got, exitDataset)
+	}
+}

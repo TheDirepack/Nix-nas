@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // VolumePresent reports whether the Btrfs subvolume exists in its pool.
@@ -331,10 +333,17 @@ func (b btrfs) Snapshots(volume string) ([]string, error) {
 
 // NewestSnapshots lists the snapshots of volume from <mountpoint>/.snapshots, newest first.
 // Reading directory entries directly works both as root and unprivileged (e.g. nas-old-versions).
+// When volume is already a mountpoint path (starting with "/" and not "/dev/"), it is read directly.
 func (b btrfs) NewestSnapshots(volume string) ([]Snapshot, error) {
-	mp, err := b.Mountpoint(volume)
-	if err != nil {
-		return nil, err
+	var mp string
+	if strings.HasPrefix(volume, "/") && !strings.HasPrefix(volume, "/dev/") {
+		mp = volume
+	} else {
+		var err error
+		mp, err = b.Mountpoint(volume)
+		if err != nil {
+			return nil, err
+		}
 	}
 	entries, err := os.ReadDir(filepath.Join(mp, ".snapshots"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -399,23 +408,231 @@ func (b btrfs) ClonedFrom(string, string) (bool, error) { return false, nil }
 // Promote is a no-op on Btrfs because subvolume snapshots are already independent.
 func (b btrfs) Promote(string) error { return nil }
 
-// TakeDueSnapshots, CheckSnapshots, and Replicate are completed in Commit 3.
-func (b btrfs) TakeDueSnapshots(volume string) error {
-	name := "autosnap_" + time.Now().UTC().Format("2006-01-02_15:04:05") + "_hourly"
-	return b.CreateSnapshots(volume, name)
+type snapshotCadence struct {
+	name     string
+	interval time.Duration
+	keep     int
+	crit     time.Duration
 }
 
+// btrfsCadences matches the Sanoid retention and monitoring thresholds used for ZFS.
+var btrfsCadences = []snapshotCadence{
+	{name: "hourly", interval: time.Hour, keep: 24, crit: 4 * time.Hour},
+	{name: "daily", interval: 24 * time.Hour, keep: 14, crit: 36 * time.Hour},
+	{name: "weekly", interval: 7 * 24 * time.Hour, keep: 8, crit: 12 * 24 * time.Hour},
+	{name: "monthly", interval: 30 * 24 * time.Hour, keep: 12, crit: 45 * 24 * time.Hour},
+	{name: "yearly", interval: 365 * 24 * time.Hour, keep: 3, crit: 500 * 24 * time.Hour},
+}
+
+const autosnapTimeLayout = "2006-01-02_15:04:05"
+
+// parseAutosnap parses "autosnap_YYYY-MM-DD_HH:MM:SS_<cadence>" without regex.
+func parseAutosnap(name string) (cadence string, ts time.Time, ok bool) {
+	rest, hasPrefix := strings.CutPrefix(name, "autosnap_")
+	if !hasPrefix {
+		return "", time.Time{}, false
+	}
+	sep := strings.LastIndexByte(rest, '_')
+	if sep <= 0 || sep+1 >= len(rest) {
+		return "", time.Time{}, false
+	}
+	parsed, err := time.ParseInLocation(autosnapTimeLayout, rest[:sep], time.UTC)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	return rest[sep+1:], parsed, true
+}
+
+func (b btrfs) takeDueForVolume(volume string, now time.Time) error {
+	snaps, err := b.NewestSnapshots(volume)
+	if err != nil {
+		return err
+	}
+	byCadence := map[string][]Snapshot{}
+	for _, snap := range snaps {
+		cadence, ts, ok := parseAutosnap(snap.Name)
+		if !ok {
+			continue
+		}
+		byCadence[cadence] = append(byCadence[cadence], Snapshot{Name: snap.Name, Created: ts})
+	}
+	for _, c := range btrfsCadences {
+		list := byCadence[c.name]
+		slices.SortFunc(list, func(a, d Snapshot) int {
+			if d.Created.After(a.Created) {
+				return 1
+			}
+			if a.Created.After(d.Created) {
+				return -1
+			}
+			return strings.Compare(d.Name, a.Name)
+		})
+		if len(list) == 0 || now.Sub(list[0].Created) >= c.interval {
+			name := "autosnap_" + now.Format(autosnapTimeLayout) + "_" + c.name
+			if err := b.CreateSnapshot(volume, name); err != nil {
+				return err
+			}
+			list = append([]Snapshot{{Name: name, Created: now}}, list...)
+		}
+		for _, expired := range list[min(len(list), c.keep):] {
+			if err := b.DestroySnapshot(volume, expired.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// TakeDueSnapshots takes due scheduled snapshots for volume and every child
+// subvolume, then prunes expired autosnap_* snapshots while leaving manual,
+// backup, and replication snapshots untouched.
+func (b btrfs) TakeDueSnapshots(volume string) error {
+	now := b.now()
+	if err := b.takeDueForVolume(volume, now); err != nil {
+		return err
+	}
+	children, err := b.Children(volume)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		if err := b.takeDueForVolume(child, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckSnapshots verifies that scheduled snapshots for volume exist and are
+// within the critical freshness thresholds for every cadence.
 func (b btrfs) CheckSnapshots(volume string) (Report, error) {
 	snaps, err := b.NewestSnapshots(volume)
 	if err != nil {
 		return Report{}, err
 	}
-	if len(snaps) == 0 {
-		return Report{Problems: []string{"No snapshots exist for " + volume}}, nil
+	now := b.now()
+	newestByCadence := map[string]Snapshot{}
+	for _, snap := range snaps {
+		cadence, ts, ok := parseAutosnap(snap.Name)
+		if !ok {
+			continue
+		}
+		cur, seen := newestByCadence[cadence]
+		if !seen || ts.After(cur.Created) {
+			newestByCadence[cadence] = Snapshot{Name: snap.Name, Created: ts}
+		}
 	}
-	return Report{Summary: fmt.Sprintf("Newest snapshot of %s is %s.", volume, snaps[0].Name)}, nil
+	var problems []string
+	var newestOverall Snapshot
+	for _, c := range btrfsCadences {
+		latest, ok := newestByCadence[c.name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("No %s scheduled snapshot exists for %s", c.name, volume))
+			continue
+		}
+		if latest.Created.After(newestOverall.Created) {
+			newestOverall = latest
+		}
+		if age := now.Sub(latest.Created); age > c.crit {
+			problems = append(problems, fmt.Sprintf("Newest %s snapshot of %s (%s) is %s old (limit %s)",
+				c.name, volume, latest.Name, age.Truncate(time.Minute), c.crit))
+		}
+	}
+	if len(problems) > 0 {
+		return Report{Problems: problems}, nil
+	}
+	return Report{Summary: fmt.Sprintf("Scheduled snapshots of %s are current (newest %s).", volume, newestOverall.Name)}, nil
 }
 
+// Replicate streams a read-only Btrfs snapshot (incremental when a common
+// sync-* parent exists on target) via btrfs send | btrfs receive (local or over SSH).
 func (b btrfs) Replicate(volume, target string) error {
-	return fmt.Errorf("replication for Btrfs volume %s to %s is not configured yet", volume, target)
+	if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, " \t\n") {
+		return errors.New("the replication target is not a place")
+	}
+	pool, _ := splitVolume(volume)
+	if pool != "" && storageplanrule.InPool(target, pool) {
+		return fmt.Errorf("the replication target is in the pool %s of the NAS. A copy there is lost together with the data; choose another pool or another host", pool)
+	}
+	mp, err := b.Mountpoint(volume)
+	if err != nil {
+		return err
+	}
+	var isRemote bool
+	var host, remotePath string
+	if h, p, ok := strings.Cut(target, ":"); ok && h != "" && !strings.HasPrefix(target, "/") {
+		if strings.HasPrefix(h, "-") || !strings.HasPrefix(p, "/") {
+			return fmt.Errorf("invalid remote Btrfs replication target %q", target)
+		}
+		isRemote, host, remotePath = true, h, p
+	} else {
+		cleanTarget := filepath.Clean(target)
+		if !strings.HasPrefix(cleanTarget, "/") {
+			return fmt.Errorf("local Btrfs replication target %q must be an absolute path", target)
+		}
+		cleanMP := filepath.Clean(mp)
+		if cleanTarget == cleanMP || strings.HasPrefix(cleanTarget, cleanMP+"/") {
+			return fmt.Errorf("the replication target %s is inside the pool mount %s; choose another filesystem or host", cleanTarget, cleanMP)
+		}
+		target = cleanTarget
+	}
+
+	existing, err := b.NewestSnapshots(volume)
+	if err != nil {
+		return err
+	}
+	remoteNames := map[string]bool{}
+	if isRemote {
+		if res, err := b.run(b.sshBin(), "--", host, "ls", "-1", "--", remotePath); err == nil && res.Code == 0 {
+			for line := range strings.Lines(res.Stdout) {
+				if name := strings.TrimSpace(line); strings.HasPrefix(name, "sync-") {
+					remoteNames[name] = true
+				}
+			}
+		}
+	} else if entries, err := os.ReadDir(target); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "sync-") {
+				remoteNames[e.Name()] = true
+			}
+		}
+	}
+
+	var parentName string
+	var oldSync []string
+	for _, snap := range existing {
+		if !strings.HasPrefix(snap.Name, "sync-") {
+			continue
+		}
+		oldSync = append(oldSync, snap.Name)
+		if parentName == "" && remoteNames[snap.Name] {
+			parentName = snap.Name
+		}
+	}
+
+	newName := "sync-" + b.now().Format("20060102T150405Z")
+	if err := b.CreateSnapshot(volume, newName); err != nil {
+		return err
+	}
+	sendArgv := []string{b.btrfsBin(), "send", "--proto", "0", "--compressed-data"}
+	if parentName != "" {
+		sendArgv = append(sendArgv, "-p", b.SnapshotPath(mp, parentName))
+	}
+	sendArgv = append(sendArgv, b.SnapshotPath(mp, newName))
+	var recvArgv []string
+	if isRemote {
+		recvArgv = []string{b.sshBin(), "--", host, "btrfs", "receive", "--", remotePath}
+	} else {
+		recvArgv = []string{b.btrfsBin(), "receive", "--", target}
+	}
+	if err := b.streamPipe(sendArgv, recvArgv); err != nil {
+		_ = b.DestroySnapshot(volume, newName)
+		return err
+	}
+	for _, name := range oldSync {
+		if name != newName {
+			_ = b.DestroySnapshot(volume, name)
+		}
+	}
+	return nil
 }

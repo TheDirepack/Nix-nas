@@ -375,3 +375,61 @@ func TestOverviewReportsCapabilitiesAndRefusesUnsupportedOperations(t *testing.T
 		}
 	}
 }
+
+func TestBtrfsDiskOverviewReviewAndWiden(t *testing.T) {
+	m := newMachine(t)
+	m.name = storageplanrule.Btrfs
+	showOut := "Label: 'tank'  uuid: aaaa\n\tTotal devices 2 FS bytes used 100\n" +
+		"\tdevid 1 size 100000000000 used 1000 path /dev/disk/by-id/a\n" +
+		"\tdevid 2 size 100000000000 used 1000 path /dev/disk/by-id/b\n"
+	dfOut := `{"filesystem-df":[{"bg-type":"Data","bg-profile":"RAID1","total":1000,"used":100},{"bg-type":"Metadata","bg-profile":"RAID1","total":100,"used":10}]}`
+	btrfsRun := func(argv ...string) (storage.Result, error) {
+		line := strings.Join(argv, " ")
+		switch {
+		case strings.HasPrefix(line, "btrfs filesystem show"):
+			return storage.Result{Stdout: showOut}, nil
+		case strings.HasPrefix(line, "findmnt"):
+			return storage.Result{Stdout: "/tank /dev/disk/by-id/a rw,subvol=/nas\n"}, nil
+		case strings.HasPrefix(line, "btrfs --format json filesystem df"):
+			return storage.Result{Stdout: dfOut}, nil
+		case strings.HasPrefix(line, "btrfs --format json device stats"):
+			return storage.Result{Stdout: `{"device-stats":[]}`}, nil
+		case strings.HasPrefix(line, "btrfs filesystem usage"):
+			return storage.Result{Stdout: "Overall:\n    Device slack:\t 0\n"}, nil
+		case strings.HasPrefix(line, "btrfs replace status"), strings.HasPrefix(line, "btrfs balance status"), strings.HasPrefix(line, "cryptsetup status"):
+			return storage.Result{Code: 1}, nil
+		}
+		return m.answer(argv...)
+	}
+	m.backend = storage.Open(storageplanrule.Btrfs, btrfsRun)
+
+	ov, err := m.Overview()
+	if err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	if ov.Backend != storageplanrule.Btrfs || !ov.Capabilities.ReplaceDisk || !ov.Capabilities.WidenGroup || ov.Capabilities.AddGroup || !ov.Capabilities.GrowGroup {
+		t.Fatalf("unexpected Btrfs capabilities: %+v", ov)
+	}
+	// Adding a separate group is refused for Btrfs.
+	if _, err := m.Review(Request{Action: "add", Pool: "tank", Layout: "raid1", Disks: byID("c", "d")}); err == nil {
+		t.Fatal("expected add refusal on Btrfs")
+	}
+	// Widening a RAID1 Btrfs pool reports more space across all disks.
+	plan, err := m.Review(Request{Action: "widen", Pool: "tank", Group: "tank", Disks: byID("e")})
+	if err != nil {
+		t.Fatalf("Review widen: %v", err)
+	}
+	if !slices.Contains(plan.Facts, "The pool gets more space across all disks.") {
+		t.Fatalf("unexpected Btrfs widen facts: %q", plan.Facts)
+	}
+	// Widening a single-disk Btrfs pool explains RAID1 copy conversion.
+	showOut = "Label: 'tank'  uuid: aaaa\n\tTotal devices 1 FS bytes used 100\n\tdevid 1 size 100000000000 used 1000 path /dev/disk/by-id/a\n"
+	dfOut = `{"filesystem-df":[{"bg-type":"Data","bg-profile":"single","total":1000,"used":100},{"bg-type":"Metadata","bg-profile":"DUP","total":100,"used":10}]}`
+	planSingle, err := m.Review(Request{Action: "widen", Pool: "tank", Group: "tank", Disks: byID("c")})
+	if err != nil {
+		t.Fatalf("Review single widen: %v", err)
+	}
+	if !slices.Contains(planSingle.Facts, "The new disk gets a copy of all data of the pool (RAID1). The space stays the same.") {
+		t.Fatalf("unexpected Btrfs single widen facts: %q", planSingle.Facts)
+	}
+}

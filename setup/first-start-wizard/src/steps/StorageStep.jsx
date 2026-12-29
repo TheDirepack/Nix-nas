@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, FormGroup, Checkbox, Label, HelperText, HelperTextItem } from '@patternfly/react-core';
-import { LAYOUTS, plannedDevice } from '../disks.js';
+import { BACKEND_NAMES, findLayout, plannedDevice } from '../disks.js';
 import StoragePlanForm from './StoragePlanForm.jsx';
 
 const StorageStep = ({
@@ -91,6 +91,13 @@ const StorageStep = ({
           </HelperText>
         )}
       </FormGroup>
+      {storage.backend && (
+        <FormGroup label="Storage backend" fieldId="wizard-plan-backend">
+          <div id="wizard-plan-backend" className="nas-readonly-value">
+            {BACKEND_NAMES[storage.backend] || storage.backend}
+          </div>
+        </FormGroup>
+      )}
       <FormGroup label="Pool" fieldId="wizard-plan-pool">
         <div id="wizard-plan-pool" className="nas-readonly-value">{storage.pool || 'Not specified'}</div>
       </FormGroup>
@@ -100,7 +107,7 @@ const StorageStep = ({
       {storage.createPool && (
         <FormGroup label="Layout" fieldId="wizard-plan-layout">
           <div id="wizard-plan-layout" className="nas-readonly-value">
-            {LAYOUTS.find((layout) => layout.value === storage.topology)?.label || storage.topology}
+            {findLayout(storage.topology, storage.backend)?.label || storage.topology}
           </div>
         </FormGroup>
       )}

@@ -191,7 +191,7 @@ let
   # choice that setup made.
   nasStorage = pkgs.writeShellApplication {
     name = "nas-storage";
-    runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.keepassxc pkgs.util-linux pkgs.zfs ];
+    runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.keepassxc pkgs.openssh pkgs.util-linux pkgs.zfs ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       ${storageChoice}

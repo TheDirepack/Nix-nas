@@ -121,7 +121,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	result.RequiresPassword = true
 	result.RequiresDestructiveConfirmation = &destructive
 	result.Storage = &statusStorage{
-		Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, PoolPresent: poolPresent, CreatePool: storage.CreatePool,
+		Backend: s.Cfg.StorageBackend, Pool: s.Cfg.StoragePool, Dataset: s.Cfg.StorageVolume, PoolPresent: poolPresent, CreatePool: storage.CreatePool,
 		Topology: storage.Topology, Devices: append([]string{}, storage.Devices...),
 		WipeDevices: storage.WipeDevices, Ashift: storage.Ashift, Encryption: s.fixedEncryption(journal, poolPresent),
 	}

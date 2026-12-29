@@ -2,15 +2,20 @@ package storage
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
@@ -26,7 +31,80 @@ func (b btrfs) cryptsetupBin() string { return cmp.Or(b.programs.Cryptsetup, "cr
 func (b btrfs) blkidBin() string      { return cmp.Or(b.programs.Blkid, "blkid") }
 func (b btrfs) findmntBin() string    { return cmp.Or(b.programs.Findmnt, "findmnt") }
 func (b btrfs) mountBin() string      { return cmp.Or(b.programs.Mount, "mount") }
+func (b btrfs) sshBin() string        { return cmp.Or(b.programs.SSH, "ssh") }
 func (b btrfs) headerDir() string     { return cmp.Or(b.programs.HeaderBackupDir, LUKSHeaderDir) }
+func (b btrfs) keyFile() string {
+	return cmp.Or(b.programs.KeyFile, "/run/nas-secret-runtime/live/storage/key")
+}
+
+func (b btrfs) now() time.Time {
+	if b.programs.Now != nil {
+		return b.programs.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (b btrfs) readKey(path string) (secret.HexKey, error) {
+	if b.programs.KeyReader != nil {
+		return b.programs.KeyReader(path)
+	}
+	return secret.ReadStagedKey(path)
+}
+
+func (b btrfs) runWithStdin(stdin *secret.Payload, argv ...string) (Result, error) {
+	if b.programs.RunWithStdin != nil {
+		return b.programs.RunWithStdin(stdin, argv...)
+	}
+	if len(argv) == 0 {
+		return Result{}, errors.New("empty command")
+	}
+	args := make([]cmdexec.Arg, len(argv)-1)
+	for i := 1; i < len(argv); i++ {
+		args[i-1] = cmdexec.Word(argv[i])
+	}
+	cmd := cmdexec.New(cmdexec.Program(argv[0]), args...).Stdout(cmdexec.Capture).Stderr(cmdexec.Capture)
+	if stdin != nil {
+		cmd = cmd.WithStdin(*stdin)
+	}
+	res, err := cmdexec.NewOS().Run(context.Background(), cmd)
+	return Result{Code: res.Code, Stdout: string(res.Stdout), Stderr: string(res.Stderr)}, err
+}
+
+func (b btrfs) streamPipe(sendArgv, recvArgv []string) error {
+	if b.programs.StreamPipe != nil {
+		return b.programs.StreamPipe(sendArgv, recvArgv)
+	}
+	if len(sendArgv) == 0 || len(recvArgv) == 0 {
+		return errors.New("empty send or receive command")
+	}
+	sendCmd := exec.Command(sendArgv[0], sendArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
+	recvCmd := exec.Command(recvArgv[0], recvArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
+	pipe, err := sendCmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	recvCmd.Stdin = pipe
+	var sendErrBuf, recvErrBuf strings.Builder
+	sendCmd.Stderr = &sendErrBuf
+	recvCmd.Stderr = &recvErrBuf
+	if err := recvCmd.Start(); err != nil {
+		return fmt.Errorf("start %s: %w", recvArgv[0], err)
+	}
+	if err := sendCmd.Start(); err != nil {
+		_ = recvCmd.Process.Kill()
+		_ = recvCmd.Wait()
+		return fmt.Errorf("start %s: %w", sendArgv[0], err)
+	}
+	sendErr := sendCmd.Wait()
+	recvErr := recvCmd.Wait()
+	if sendErr != nil {
+		return fmt.Errorf("btrfs send failed: %w: %s", sendErr, strings.TrimSpace(sendErrBuf.String()))
+	}
+	if recvErr != nil {
+		return fmt.Errorf("btrfs receive failed: %w: %s", recvErr, strings.TrimSpace(recvErrBuf.String()))
+	}
+	return nil
+}
 
 type btrfsDev struct {
 	Devid string
@@ -855,11 +933,67 @@ func (b btrfs) structure(pool, volume string) (Record, error) {
 	}, nil
 }
 
-// Replace, Widen, AddGroup, Grow are wired here and completed with LUKS2 + balance in Commit 3.
+// prepareDiskForEncryptedPool formats rawDev with LUKS2 using the pool's
+// staged key on stdin (never argv or disk), opens its dm-crypt mapper, and
+// writes a compressed LUKS2 header backup.
+func (b btrfs) prepareDiskForEncryptedPool(pool, cipher, rawDev string) (string, error) {
+	if cipher == "" {
+		cipher = "aes-xts-plain64"
+	}
+	key, err := b.readKey(b.keyFile())
+	if err != nil {
+		return "", fmt.Errorf("read staged storage key for LUKS2 format: %w", err)
+	}
+	defer key.Secret().Destroy()
+	payload := secret.Exact(key)
+	defer payload.Destroy()
+
+	fmtRes, err := b.runWithStdin(&payload, b.cryptsetupBin(),
+		"luksFormat", "--batch-mode", "--type", "luks2",
+		"--cipher", cipher, "--key-size", "512",
+		"--hash", "sha256", "--pbkdf", "argon2id",
+		"--label", pool, "--subsystem", "nas-btrfs",
+		"--key-file", "-", "--keyfile-size", "64", "--", rawDev,
+	)
+	if err != nil {
+		return "", fmt.Errorf("luksFormat %s: %w", rawDev, err)
+	}
+	if fmtRes.Code != 0 {
+		return "", fmt.Errorf("cryptsetup luksFormat %s: exit status %d: %s", rawDev, fmtRes.Code, strings.TrimSpace(fmtRes.Stderr))
+	}
+	uuid, err := b.answer(b.cryptsetupBin(), "luksUUID", "--", rawDev)
+	if err != nil {
+		return "", fmt.Errorf("read LUKS2 UUID of %s: %w", rawDev, err)
+	}
+	if !ValidUUID(uuid) {
+		return "", fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, rawDev)
+	}
+	mapper := MapperName(pool, uuid)
+	openRes, err := b.runWithStdin(&payload, b.cryptsetupBin(),
+		"open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", rawDev, mapper,
+	)
+	if err != nil {
+		return "", fmt.Errorf("open LUKS2 mapper %s: %w", mapper, err)
+	}
+	if openRes.Code != 0 {
+		return "", fmt.Errorf("cryptsetup open %s: exit status %d: %s", rawDev, openRes.Code, strings.TrimSpace(openRes.Stderr))
+	}
+	if _, err := BackupLUKSHeader(b.run, b.cryptsetupBin(), b.headerDir(), pool, rawDev, uuid); err != nil {
+		_, _ = b.run(b.cryptsetupBin(), "close", "--", mapper)
+		return "", fmt.Errorf("backup LUKS2 header for %s: %w", rawDev, err)
+	}
+	return MapperPath(pool, uuid), nil
+}
+
+// AddGroup is unsupported on Btrfs because all devices belong to one pool.
 func (b btrfs) AddGroup(string, string, setuprule.ApprovedDevices) error {
 	return errors.New("btrfs pools do not use separate disk groups; add a disk directly to the pool instead")
 }
 
+// Replace moves a Btrfs member's data to a replacement disk. Encrypted pools
+// LUKS2-format the replacement with the pool key and back up its header; any
+// single chunks created during degraded operation are balanced back to the
+// pool's redundant profile afterwards.
 func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) error {
 	paths := disk.Devices()
 	if len(paths) != 1 {
@@ -869,9 +1003,16 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 	if err != nil {
 		return err
 	}
-	target := paths[0].Path
-	if cipher, _ := b.VolumeEncryption(pool + "/nas"); cipher != "" {
-		return fmt.Errorf("encrypted Btrfs disk replacement is not yet configured for %s", target)
+	cipher, err := b.VolumeEncryption(pool + "/nas")
+	if err != nil {
+		return err
+	}
+	var oldMapper string
+	for _, d := range fsInfo.Devices {
+		if d.Devid == member && strings.HasPrefix(d.Path, "/dev/mapper/") {
+			oldMapper = strings.TrimPrefix(d.Path, "/dev/mapper/")
+			break
+		}
 	}
 	if hasMountOption(m.Options, "ro") {
 		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
@@ -881,14 +1022,36 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 	if err := b.Erase(disk); err != nil {
 		return err
 	}
+	target := paths[0].Path
+	if cipher != "" {
+		target, err = b.prepareDiskForEncryptedPool(pool, cipher, target)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := b.answer(b.btrfsBin(), "replace", "start", "-B", "-f", member, target, m.Target); err != nil {
 		return err
 	}
-	_, _ = b.answer(b.btrfsBin(), "filesystem", "resize", member+":max", m.Target)
-	_ = fsInfo
+	if member != "" && member != "missing" {
+		_, _ = b.answer(b.btrfsBin(), "filesystem", "resize", member+":max", m.Target)
+	}
+	if dp, mp, hasSingle, profErr := b.profiles(m.Target); profErr == nil && hasSingle && dp != "" && dp != "single" {
+		targetMeta := cmp.Or(mp, storageplanrule.BtrfsMetadataProfile(dp, fsInfo.TotalDevices))
+		if targetMeta == "" || targetMeta == "single" {
+			targetMeta = dp
+		}
+		if _, err := b.answer(b.btrfsBin(), "balance", "start", "-dprofiles=single,convert="+dp, "-mprofiles=single,convert="+targetMeta, m.Target); err != nil {
+			return fmt.Errorf("rebalance single chunks after replace: %w", err)
+		}
+	}
+	if oldMapper != "" {
+		_, _ = b.run(b.cryptsetupBin(), "close", "--", oldMapper)
+	}
 	return nil
 }
 
+// Widen adds a disk to the Btrfs pool (LUKS2-formatting and backing up its
+// header when encrypted) and converts a single-disk pool to RAID1.
 func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) error {
 	paths := disk.Devices()
 	if len(paths) != 1 {
@@ -898,10 +1061,26 @@ func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) e
 	if err != nil {
 		return err
 	}
+	cipher, err := b.VolumeEncryption(pool + "/nas")
+	if err != nil {
+		return err
+	}
+	if hasMountOption(m.Options, "ro") {
+		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
+			return fmt.Errorf("remount %s read-write for adding a disk: %w", m.Target, err)
+		}
+	}
 	if err := b.Erase(disk); err != nil {
 		return err
 	}
-	if _, err := b.answer(b.btrfsBin(), "device", "add", "-f", paths[0].Path, m.Target); err != nil {
+	target := paths[0].Path
+	if cipher != "" {
+		target, err = b.prepareDiskForEncryptedPool(pool, cipher, target)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := b.answer(b.btrfsBin(), "device", "add", "-f", target, m.Target); err != nil {
 		return err
 	}
 	if group.Layout == "single" {
@@ -911,14 +1090,25 @@ func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) e
 	return nil
 }
 
+// Grow expands LUKS2 mappings (if encrypted) and every Btrfs member to fill its device.
 func (b btrfs) Grow(pool string, group Group) error {
-	_, m, err := b.mountForPool(pool)
+	fsInfo, m, err := b.mountForPool(pool)
 	if err != nil {
 		return err
+	}
+	devPaths := map[string]string{}
+	for _, d := range fsInfo.Devices {
+		devPaths[d.Devid] = d.Path
 	}
 	for _, member := range group.Members {
 		if member.ID == "" || member.ID == "missing" {
 			continue
+		}
+		if livePath := devPaths[member.ID]; strings.HasPrefix(livePath, "/dev/mapper/") {
+			mapper := strings.TrimPrefix(livePath, "/dev/mapper/")
+			if _, err := b.answer(b.cryptsetupBin(), "resize", mapper); err != nil {
+				return fmt.Errorf("resize LUKS2 mapper %s: %w", mapper, err)
+			}
 		}
 		if _, err := b.answer(b.btrfsBin(), "filesystem", "resize", member.ID+":max", m.Target); err != nil {
 			return err

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // decodeStrict decodes exactly one JSON document and rejects unknown fields
@@ -128,15 +130,16 @@ type statusDeviceIdentity struct {
 }
 
 type statusStorage struct {
-	Pool             PoolName               `json:"pool"`
-	Dataset          DatasetName            `json:"dataset"`
-	PoolPresent      bool                   `json:"poolPresent"`
-	CreatePool       bool                   `json:"createPool"`
-	Topology         string                 `json:"topology"`
-	Devices          []string               `json:"devices"`
-	DeviceIdentities []statusDeviceIdentity `json:"deviceIdentities,omitempty"`
-	WipeDevices      bool                   `json:"wipeDevices"`
-	Ashift           int                    `json:"ashift"`
+	Backend          storageplanrule.Backend `json:"backend,omitempty"`
+	Pool             PoolName                `json:"pool"`
+	Dataset          DatasetName             `json:"dataset"`
+	PoolPresent      bool                    `json:"poolPresent"`
+	CreatePool       bool                    `json:"createPool"`
+	Topology         string                  `json:"topology"`
+	Devices          []string                `json:"devices"`
+	DeviceIdentities []statusDeviceIdentity  `json:"deviceIdentities,omitempty"`
+	WipeDevices      bool                    `json:"wipeDevices"`
+	Ashift           int                     `json:"ashift"`
 	// Encryption is the choice that is already made, or null.
 	Encryption *bool `json:"encryption"`
 }

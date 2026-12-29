@@ -721,6 +721,7 @@ func v2TestExecutable(t *testing.T, name string) string {
 
 func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 	mounts := []backupstatus.Mount{{Point: "/tank"}, {Point: "/tank/immich"}, {Point: "/tank/immich/.zfs/snapshot/daily"},
+		{Point: "/tank/immich/.snapshots/autosnap_2026-06-15_12:00:00_hourly"},
 		{Point: "/tank/immich/upload"}, {Point: "/tank/immich/db"}, {Point: "/tank/immich2"},
 		{Point: "/tank/immich/thumbs"}, {Point: "/tank/immich/thumbs/large"}, {Point: "/tank/immich/db/wal"},
 		{Point: "/tank/immich/db.copy-import"}}
@@ -730,6 +731,79 @@ func TestASnapshotReportsTheFileSystemsBelowIt(t *testing.T) {
 	}, mounts)
 	if !slices.Equal(missed, []string{"/tank/immich/upload", "/tank/immich/db.copy-import"}) {
 		t.Fatalf("missed = %q", missed)
+	}
+}
+
+func TestBtrfsSnapshotBackupPrepareAndClean(t *testing.T) {
+	root := t.TempDir()
+	mnt := filepath.Join(root, "tank")
+	if err := os.MkdirAll(filepath.Join(mnt, ".snapshots"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toolsDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(root, "btrfs.log")
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	t.Setenv("NAS_TEST_BTRFS_MNT", mnt)
+	t.Setenv("NAS_TEST_BTRFS_LOG", logFile)
+
+	findmntScript := "#!/bin/sh\nprintf '%s /dev/vdb rw,subvol=/nas\\n' \"$NAS_TEST_BTRFS_MNT\"\n"
+	btrfsScript := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$NAS_TEST_BTRFS_LOG"
+case "$1 $2" in
+  "subvolume snapshot")
+    mkdir -p "$5"
+    ;;
+  "subvolume delete")
+    rm -rf "$3"
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(toolsDir, "findmnt"), []byte(findmntScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(toolsDir, "btrfs"), []byte(btrfsScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dataset := "tank/nas"
+	inventory := backupInventory{SchemaVersion: 1, Resources: []backupResource{
+		{ID: "app-data", Path: mnt, Dataset: &dataset, Consistency: "snapshot"},
+	}}
+	raw, err := json.Marshal(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(root, "selected.json")
+	if err := os.WriteFile(selected, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := Runtime{
+		Inventory: filepath.Join(root, "inventory.json"), State: filepath.Join(root, "state.json"),
+		Paths: filepath.Join(root, "paths"), Staging: filepath.Join(root, "staging"),
+		StorageTools: toolsDir,
+	}
+	if err := os.Symlink(selected, runtime.Inventory); err != nil {
+		t.Fatal(err)
+	}
+	res, err := runtime.prepare(t.Context())
+	if err != nil {
+		t.Fatalf("btrfs prepare: %v", err)
+	}
+	if len(res.Paths) != 1 || !strings.HasPrefix(res.Paths[0].Source, filepath.Join(mnt, ".snapshots", "nas-v2-restic-")) {
+		t.Fatalf("unexpected btrfs prepared paths: %+v", res.Paths)
+	}
+	if _, err := runtime.clean(t.Context()); err != nil {
+		t.Fatalf("btrfs clean: %v", err)
+	}
+	logged, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "subvolume snapshot -r ") || !strings.Contains(string(logged), "subvolume delete ") {
+		t.Fatalf("unexpected btrfs commands:\n%s", logged)
 	}
 }
 

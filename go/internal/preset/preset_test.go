@@ -179,3 +179,35 @@ func TestBusyCatalogueIsAskedAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateDatasetUsesBtrfsSubvolumes(t *testing.T) {
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	rootDir := t.TempDir()
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var cmds []string
+	inst := Installer{
+		Root:    rootDir,
+		Dataset: "tank/nas",
+		Run: func(_ string, argv ...string) (nascommon.CommandResult, error) {
+			cmds = append(cmds, strings.Join(argv, " "))
+			if len(argv) == 4 && argv[0] == "btrfs" && argv[1] == "subvolume" && argv[2] == "create" {
+				return nascommon.CommandResult{}, os.MkdirAll(argv[3], 0o755)
+			}
+			return nascommon.CommandResult{}, nil
+		},
+	}
+	if err := inst.createDataset(root, "apps/notes"); err != nil {
+		t.Fatalf("createDataset btrfs: %v", err)
+	}
+	want := []string{
+		"btrfs subvolume create " + filepath.Join(rootDir, "apps"),
+		"btrfs subvolume create " + filepath.Join(rootDir, "apps/notes"),
+	}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("cmds = %q, want %q", cmds, want)
+	}
+}

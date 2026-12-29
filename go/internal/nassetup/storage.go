@@ -391,11 +391,6 @@ type runtimePrepared struct {
 }
 
 func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bool) (runtimePrepared, error) {
-	// The activations of setup copy the record to the KeePassXC database. Only a
-	// recovery needs it and its unit tries again, so setup goes on without it.
-	if err := s.recordStorage(true); err != nil {
-		s.progress("The layout of the pool was not recorded: %v", err)
-	}
 	if encrypt {
 		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 		if err != nil {
@@ -408,6 +403,12 @@ func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bo
 		if _, err := s.runRoot([]string{"systemctl", "start", "nas-storage-unlock.service"}, RunOpts{}); err != nil {
 			return runtimePrepared{}, err
 		}
+	}
+	// Record after unlock so encrypted Btrfs pools (whose LUKS2 mappers open
+	// during unlock) are visible; the later setup activation syncs the record to
+	// KeePassXC. Only recovery needs it and its timer retries, so setup continues.
+	if err := s.recordStorage(true); err != nil {
+		s.progress("The layout of the pool was not recorded: %v", err)
 	}
 	if _, err := s.runStorageHost([]string{"nas-storage", "mount-check"}, RunOpts{}, ""); err != nil {
 		return runtimePrepared{}, err

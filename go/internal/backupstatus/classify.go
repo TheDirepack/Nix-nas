@@ -31,9 +31,9 @@ var (
 )
 
 // Mount is one mountinfo row.
-type Mount struct{ Point, Filesystem, Source string }
+type Mount struct{ Root, Point, Filesystem, Source string }
 
-// ParseMountinfo returns the mount point, filesystem type and source of each
+// ParseMountinfo returns the mount root, mount point, filesystem type and source of each
 // well-formed row of /proc/self/mountinfo (proc(5)): fields are separated by
 // single spaces, the optional fields end at "-", and the kernel escapes
 // space, tab, newline and backslash as \ooo.
@@ -46,6 +46,7 @@ func ParseMountinfo(text string) []Mount {
 			continue
 		}
 		mounts = append(mounts, Mount{
+			Root:       backuprule.UnescapeMountField(fields[3]),
 			Point:      backuprule.UnescapeMountField(fields[4]),
 			Filesystem: tail[0],
 			Source:     backuprule.UnescapeMountField(tail[1]),
@@ -106,7 +107,19 @@ func Classify(reference, storagePool, storageRoot string, mounts []Mount, resolv
 		mount = &Mount{}
 	}
 	expectedFS := storageplanrule.MountFilesystem(storage.Selected())
-	location := backuprule.LocalLocation(underPool, found, expectedFS != "" && mount.Filesystem == expectedFS && backuprule.OnPool(mount.Source, storagePool),
+	samePoolMount := false
+	if expectedFS != "" && mount.Filesystem == expectedFS {
+		if expectedFS == "btrfs" {
+			if strings.HasPrefix(mount.Source, "/dev/mapper/nas-"+storagePool+"-") {
+				samePoolMount = true
+			} else if poolMount := ContainingMount(storageRoot, mounts); poolMount != nil && poolMount.Filesystem == "btrfs" && mount.Source == poolMount.Source {
+				samePoolMount = true
+			}
+		} else {
+			samePoolMount = backuprule.OnPool(mount.Source, storagePool)
+		}
+	}
+	location := backuprule.LocalLocation(underPool, found, samePoolMount,
 		volatileFilesystems[mount.Filesystem], mount.Point == "/")
 	return Classification{"local", location}
 }
