@@ -89,7 +89,7 @@ let
   };
   nasPreset = pkgs.writeShellApplication {
     name = "nas-preset";
-    runtimeInputs = [ pkgs.diffutils pkgs.util-linux pkgs.zfs nasV2 nasManagedServicesControl ];
+    runtimeInputs = [ pkgs.btrfs-progs pkgs.cryptsetup pkgs.diffutils pkgs.util-linux pkgs.zfs nasV2 nasManagedServicesControl ];
     text = ''
       export NAS_PRESET_CATALOGUE=${lib.escapeShellArg (if cfg.presets.catalogue == null then "" else cfg.presets.catalogue)}
       export NAS_PRESET_APPS=/var/lib/nas-control/apps

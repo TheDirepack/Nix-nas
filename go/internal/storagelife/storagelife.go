@@ -1,5 +1,5 @@
 // Package storagelife locks, unlocks and creates the managed volume and exports
-// its recovery key. The command nas-storage runs it; ZFS is the only backend.
+// its recovery key. The command nas-storage runs it for both ZFS and Btrfs.
 package storagelife
 
 // @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
@@ -26,9 +26,13 @@ import (
 )
 
 type settings struct {
-	Pool, Volume, Mountpoint, Cipher, KeyFile, FingerprintProperty      string
-	ZFS, Zpool, MountpointTool, Mktemp, Install, Remove, ID, NasSecrets cmdexec.Program
+	Backend                                                        string
+	Pool, Volume, Mountpoint, Cipher, KeyFile, FingerprintProperty string
+	ZFS, Zpool, Btrfs, Cryptsetup, Mount, Umount, Blkid            cmdexec.Program
+	MountpointTool, Mktemp, Install, Remove, ID, NasSecrets        cmdexec.Program
 }
+
+func (s settings) isBtrfs() bool { return s.Backend == "btrfs" }
 
 // validPath accepts a clean absolute path other than the root.
 //
@@ -82,17 +86,21 @@ func validProperty(s string) (res bool) {
 
 // validate refuses any setting that a command could read differently.
 //
+// @ ensures err == nil ==> s.Backend == "" || s.Backend == "zfs" || s.Backend == "btrfs"
 // @ ensures err == nil ==> len(s.Pool) > 0 && len(s.Volume) <= 255 && len(s.Pool)+1 < len(s.Volume)
 // @ ensures err == nil ==> s.Volume[:len(s.Pool)] == s.Pool && s.Volume[len(s.Pool)] == '/'
 // @ ensures err == nil ==> forall i int :: { s.Volume[i] } len(s.Pool) <= i && i < len(s.Volume) && s.Volume[i] == '/' ==> syspath.ComponentSpec(s.Volume, i+1)
 // @ ensures err == nil ==> syspath.CleanSpec(s.Mountpoint) && syspath.CleanSpec(s.KeyFile)
 // @ ensures err == nil ==> 0 < len(s.FingerprintProperty) && s.FingerprintProperty[0] != '-'
-// @ ensures err == nil ==> s.Cipher == "aes-128-gcm" || s.Cipher == "aes-192-gcm" || s.Cipher == "aes-256-gcm"
+// @ ensures err == nil ==> s.Cipher == "aes-128-gcm" || s.Cipher == "aes-192-gcm" || s.Cipher == "aes-256-gcm" || (s.Backend == "btrfs" && s.Cipher == "aes-xts-plain64")
 // @ decreases
 func (s settings) validate() (err error) {
 	// @ openDupPkgInv
+	if s.Backend != "" && s.Backend != "zfs" && s.Backend != "btrfs" {
+		return errors.New("unknown storage backend")
+	}
 	if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Volume, s.Pool) {
-		return errors.New("managed dataset must be a child of a valid ZFS pool")
+		return errors.New("managed dataset must be a child of a valid storage pool")
 	}
 	if !validPath(s.Mountpoint) || !validPath(s.KeyFile) {
 		return errors.New("managed mountpoint and key file must be clean absolute paths")
@@ -100,7 +108,11 @@ func (s settings) validate() (err error) {
 	if !validProperty(s.FingerprintProperty) {
 		return errors.New("invalid ZFS key fingerprint property")
 	}
-	if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Cipher) {
+	if s.Backend == "btrfs" {
+		if s.Cipher != "aes-xts-plain64" {
+			return errors.New("invalid LUKS2 encryption algorithm")
+		}
+	} else if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Cipher) {
 		return errors.New("invalid ZFS encryption algorithm")
 	}
 	return nil
@@ -127,6 +139,7 @@ func (a *app) cfg() settings { return /*@ unfolding acc(a.RunnerMem(), _) in @*/
 // @ requires ctx != nil && command.Inv()
 // @ preserves acc(a.RunnerMem(), _)
 // @ ensures command.Inv()
+// @ ensures command.HasStdin() ==> command.Stdin() == old(command.Stdin())
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (a *app) run(ctx context.Context, command cmdexec.Command) (res cmdexec.Result, err error) {
@@ -259,15 +272,35 @@ func execute(name string, args []string) error {
 	// @ fold acc(a.RunnerMem(), _)
 	switch name {
 	case "lock":
-		err = a.lock(ctx)
+		if s.isBtrfs() {
+			err = a.btrfsLock(ctx)
+		} else {
+			err = a.lock(ctx)
+		}
 	case "unlock":
-		err = a.unlock(ctx)
+		if s.isBtrfs() {
+			err = a.btrfsUnlock(ctx)
+		} else {
+			err = a.unlock(ctx)
+		}
 	case "mount-existing":
-		err = a.mountExisting(ctx)
+		if s.isBtrfs() {
+			err = a.btrfsMountExisting(ctx)
+		} else {
+			err = a.mountExisting(ctx)
+		}
 	case "create-volume":
-		err = a.create(ctx)
+		if s.isBtrfs() {
+			err = a.btrfsCreate(ctx)
+		} else {
+			err = a.create(ctx)
+		}
 	case "export-recovery-key":
-		err = a.export(ctx, args[0])
+		if s.isBtrfs() {
+			err = a.btrfsExport(ctx, args[0])
+		} else {
+			err = a.export(ctx, args[0])
+		}
 	default:
 		return exitError(2)
 	}
@@ -277,7 +310,7 @@ func execute(name string, args []string) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	if err == nil && name == "create-volume" {
+	if err == nil && name == "create-volume" && !s.isBtrfs() {
 		fmt.Printf("Created %s as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services.\n", s.Volume)
 	}
 	return err

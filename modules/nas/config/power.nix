@@ -74,7 +74,7 @@ in
         description = "Turn the NAS off for the night";
         restartIfChanged = false;
         onFailure = nasInternal.failureAlert;
-        path = [ config.boot.zfs.package pkgs.util-linux config.systemd.package ];
+        path = [ config.boot.zfs.package pkgs.btrfs-progs pkgs.cryptsetup pkgs.util-linux config.systemd.package ];
         environment = storageDefaults;
         serviceConfig = {
           Type = "exec";

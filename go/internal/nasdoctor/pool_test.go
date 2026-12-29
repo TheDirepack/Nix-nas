@@ -1,13 +1,17 @@
 package nasdoctor
 
 import (
+	"compress/gzip"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -116,5 +120,51 @@ func TestRecordOfThePoolIsCompared(t *testing.T) {
 				t.Errorf("%+v", checks)
 			}
 		})
+	}
+}
+
+func TestBtrfsLUKSHeaderBackupCheck(t *testing.T) {
+	d, _ := fixture(t)
+	d.cfg.Pool = "tank"
+	d.cfg.StorageBackend = storageplanrule.Btrfs
+	d.cfg.HeaderBackupDir = t.TempDir()
+	uuid := "11111111-2222-3333-4444-555555555555"
+	rec := storage.Record{
+		Backend:    storageplanrule.Btrfs,
+		Pool:       "tank",
+		Volume:     "tank/nas",
+		Encryption: "aes-xts-plain64",
+		Groups:     []storage.RecordedGroup{{Role: "normal", Layout: "raid1", Disks: []storage.RecordedDisk{{ID: "1", LUKSUUID: uuid}}}},
+	}
+	if got := d.luksHeaderCheck(rec); got.Status != Warning || !strings.Contains(text(got.Detail), "missing:") {
+		t.Fatalf("missing backup: %+v", got)
+	}
+	path := storage.LUKSHeaderBackupPath(d.cfg.HeaderBackupDir, "tank", uuid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	_, _ = gz.Write(append([]byte{'L', 'U', 'K', 'S', 0xba, 0xbe}, make([]byte, 32)...))
+	_ = gz.Close()
+	_ = f.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.luksHeaderCheck(rec); got.Status != OK {
+		t.Fatalf("valid backup: %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.luksHeaderCheck(rec); got.Status != Warning || !strings.Contains(text(got.Detail), "invalid:") {
+		t.Fatalf("corrupt backup: %+v", got)
+	}
+	rec.Groups[0].Disks[0].LUKSUUID = ""
+	if got := d.luksHeaderCheck(rec); got.Status != Warning {
+		t.Fatalf("empty UUIDs: %+v", got)
 	}
 }

@@ -81,7 +81,7 @@ in
       description = "Erase and test the disk %i";
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
-      path = [ config.boot.zfs.package pkgs.e2fsprogs pkgs.smartmontools pkgs.util-linux ];
+      path = [ config.boot.zfs.package pkgs.btrfs-progs pkgs.cryptsetup pkgs.e2fsprogs pkgs.smartmontools pkgs.util-linux ];
       environment = nasInternal.storageDefaults;
       serviceConfig = {
         Type = "exec";
@@ -107,6 +107,28 @@ in
         RestrictAddressFamilies = [ "AF_UNIX" ];
         RestrictNamespaces = true;
         RestrictSUIDSGID = true;
+      };
+    };
+
+    systemd.services.nas-storage-scrub = {
+      description = "Scheduled scrub for non-ZFS storage pools";
+      restartIfChanged = false;
+      onFailure = nasInternal.failureAlert;
+      after = [ "nas-storage-mount-guard.service" ];
+      partOf = [ "nas-protected-services.target" ];
+      unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
+      environment = nasInternal.storageDefaults;
+      serviceConfig = {
+        Type = "oneshot";
+        EnvironmentFile = "-${nasInternal.storageChoiceFile}";
+        ExecStart = pkgs.writeShellScript "nas-storage-scrub" ''
+          if [[ "''${NAS_STORAGE_BACKEND:-zfs}" != "btrfs" ]]; then
+            exit 0
+          fi
+          exec ${nasInternal.nasStorage}/bin/nas-storage scrub
+        '';
+        Nice = 10;
+        IOSchedulingClass = "idle";
       };
     };
 

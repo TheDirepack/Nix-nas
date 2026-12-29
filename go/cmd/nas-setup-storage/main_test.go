@@ -11,6 +11,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // fakeHost records commands; check stands in for the device recheck.
@@ -32,6 +33,18 @@ func (h fakeHost) wipe(disks []device, index int) error {
 
 func (h fakeHost) create(options []string, disks []device) error {
 	_, err := h.command(nil, "zpool", createArgs(options, disks)...)
+	return err
+}
+
+func (h fakeHost) luksFormat(stdin *secret.Payload, options []string, disks []device, index int) error {
+	args := append(append([]string(nil), options...), disks[index].Path)
+	_, err := h.command(stdin, "cryptsetup", args...)
+	return err
+}
+
+func (h fakeHost) mkfsBtrfs(options []string, targets []string) error {
+	args := append(append([]string(nil), options...), targets...)
+	_, err := h.command(nil, "mkfs.btrfs", args...)
 	return err
 }
 
@@ -71,7 +84,7 @@ func TestRejectOverlappingAndAliasedDevices(t *testing.T) {
 		{Path: "/dev/a1", MajorMinor: "8:1", SysPath: disk.SysPath + "/a1", DiskSeq: "10", Start: "1", Size: "90"},
 	} {
 		p := plan{Topology: "mirror", Ashift: 12, Devices: []device{disk, other}}
-		if err := p.validate(); err == nil {
+		if err := p.validate(storageplanrule.ZFS); err == nil {
 			t.Fatalf("accepted overlapping plan: %+v", p)
 		}
 	}
@@ -90,7 +103,7 @@ func TestPlainPoolAndDataset(t *testing.T) {
 		calls = append(calls, command+" "+strings.Join(args, " "))
 		return nil, nil
 	}
-	res, err := applyPlan(p, settings{"tank", "tank/nas", "/tank"}, nil, fakeHost{run, func([]device) error {
+	res, err := applyPlan(p, settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank"}, nil, fakeHost{run, func([]device) error {
 		calls = append(calls, "verify")
 		return nil
 	}})
@@ -125,7 +138,7 @@ func TestExistingDatasetEncryptionMustMatch(t *testing.T) {
 				return nil, nil
 			}
 		}
-		_, err := applyPlan(plan{Encrypted: tc.selected}, settings{"tank", "tank/nas", "/tank"}, nil, fakeHost{run, nil})
+		_, err := applyPlan(plan{Encrypted: tc.selected}, settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank"}, nil, fakeHost{run, nil})
 		if err == nil || !strings.Contains(err.Error(), "does not match the encryption choice") || calls != 3 {
 			t.Fatalf("unexpected encryption result: calls=%d err=%v", calls, err)
 		}
@@ -178,7 +191,7 @@ func TestReadPlan(t *testing.T) {
 
 func TestExecuteRefusesTrailingInput(t *testing.T) {
 	for _, input := range []string{"unencrypted\nexisting\nextra\n", "encrypted\nexisting\npassword\nextra\n", "encrypted\nexisting\n"} {
-		if err := execute(planInput(t, input), settings{"tank", "tank/nas", "/tank"}); err == nil {
+		if err := execute(planInput(t, input), settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank"}); err == nil {
 			t.Fatalf("accepted %q", input)
 		}
 	}
@@ -187,7 +200,7 @@ func TestExecuteRefusesTrailingInput(t *testing.T) {
 func TestValidateRefusesUnsafeDevices(t *testing.T) {
 	good := device{Path: "/dev/a", MajorMinor: "8:0", SysPath: "/sys/devices/pci/a", DiskSeq: "1", Size: "100"}
 	accepts := func(disk device) bool {
-		return plan{Topology: "single", Ashift: 12, Devices: []device{disk}}.validate() == nil
+		return plan{Topology: "single", Ashift: 12, Devices: []device{disk}}.validate(storageplanrule.ZFS) == nil
 	}
 	loop := good
 	loop.SysPath = "/sys/devices/virtual/block/loop0"
@@ -212,7 +225,7 @@ func TestValidateRefusesUnsafeDevices(t *testing.T) {
 }
 
 func TestNewSettings(t *testing.T) {
-	if got, err := newSettings("tank", "tank/nas", "/tank"); err != nil || got != (settings{"tank", "tank/nas", "/tank"}) {
+	if got, err := newSettings("tank", "tank/nas", "/tank"); err != nil || got != (settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank", Backend: storageplanrule.ZFS}) {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	for _, args := range [][3]string{
@@ -258,8 +271,115 @@ func TestEncryptedDatasetDelegatesPasswordToLifecycleHelper(t *testing.T) {
 			return nil, nil
 		}
 	}
-	res, err := applyPlan(plan{Encrypted: true}, settings{"tank", "tank/nas", "/tank"}, &payload, fakeHost{run, nil})
+	res, err := applyPlan(plan{Encrypted: true}, settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank"}, &payload, fakeHost{run, nil})
 	if err != nil || res.CreatedPool || !res.CreatedDataset || calls != 3 {
 		t.Fatalf("unexpected encrypted dataset result: %+v, %v, %d calls", res, err, calls)
 	}
+}
+
+func TestBtrfsPlainAndEncryptedCreation(t *testing.T) {
+	first := device{Path: "/dev/vdb", MajorMinor: "254:16", SysPath: "/sys/devices/pci/vdb", DiskSeq: "1", Size: "2048"}
+	second := device{Path: "/dev/vdc", MajorMinor: "254:32", SysPath: "/sys/devices/pci/vdc", DiskSeq: "2", Size: "4096"}
+
+	t.Run("raid5 refused", func(t *testing.T) {
+		p := plan{Devices: []device{first, second, first}, Topology: "raid5", Ashift: 12}
+		if err := p.validate(storageplanrule.Btrfs); err == nil {
+			t.Fatal("expected raid5 to be refused for Btrfs")
+		}
+	})
+
+	t.Run("plain raid1", func(t *testing.T) {
+		p := plan{Devices: []device{first, second}, Topology: "raid1", Ashift: 12, WipeDevices: true}
+		var calls []string
+		run := func(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
+			if stdin != nil {
+				t.Fatalf("plain Btrfs passed secret stdin to %s", name)
+			}
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			if name == "mktemp" {
+				return []byte("/run/nas-btrfs-setup.abc\n"), nil
+			}
+			return nil, nil
+		}
+		cfg := settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank", Backend: storageplanrule.Btrfs}
+		res, err := applyPlan(p, cfg, nil, fakeHost{run, func([]device) error {
+			calls = append(calls, "verify")
+			return nil
+		}})
+		if err != nil || !res.CreatedPool || !res.CreatedDataset {
+			t.Fatalf("plain btrfs failed: %+v, %v", res, err)
+		}
+		joined := strings.Join(calls, "\n")
+		for _, want := range []string{
+			"mkfs.btrfs -f -L tank -d raid1 -m raid1 -- /dev/vdb /dev/vdc",
+			"btrfs subvolume create /run/nas-btrfs-setup.abc/nas",
+			"btrfs subvolume create /run/nas-btrfs-setup.abc/nas/.snapshots",
+			"mount -t btrfs -o rw,noatime,compress=zstd,space_cache=v2,subvol=nas -- /dev/vdb /tank",
+			"nas-storage mount-check",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("missing %q in:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("encrypted raid1 with LUKS2", func(t *testing.T) {
+		keyHex := strings.Repeat("ab", 32)
+		pw := secret.FromBytes([]byte("database-password"))
+		defer pw.Destroy()
+		pwPayload := secret.Lines(pw)
+		defer pwPayload.Destroy()
+		p := plan{Devices: []device{first, second}, Topology: "raid1", Ashift: 12, WipeDevices: true, Encrypted: true}
+		var calls []string
+		run := func(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
+			line := name + " " + strings.Join(args, " ")
+			if strings.Contains(line, keyHex) || strings.Contains(line, "database-password") {
+				t.Fatalf("secret leaked into argv: %s", line)
+			}
+			calls = append(calls, line)
+			switch name {
+			case "nas-secrets":
+				if stdin != &pwPayload {
+					t.Fatal("nas-secrets did not receive KeePass password payload")
+				}
+				return []byte(keyHex), nil
+			case "cryptsetup":
+				if args[0] == "luksFormat" || args[0] == "open" {
+					if stdin == nil {
+						t.Fatalf("cryptsetup %s missing key payload on stdin", args[0])
+					}
+				}
+				if args[0] == "luksUUID" {
+					if args[len(args)-1] == "/dev/vdb" {
+						return []byte("11111111-1111-1111-1111-111111111111\n"), nil
+					}
+					return []byte("22222222-2222-2222-2222-222222222222\n"), nil
+				}
+			case "mktemp":
+				return []byte("/run/nas-btrfs-setup.enc\n"), nil
+			}
+			return nil, nil
+		}
+		cfg := settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank", Backend: storageplanrule.Btrfs, Cipher: "aes-xts-plain64"}
+		res, err := applyPlan(p, cfg, &pwPayload, fakeHost{run, func([]device) error {
+			calls = append(calls, "verify")
+			return nil
+		}})
+		if err != nil || !res.CreatedPool || !res.CreatedDataset {
+			t.Fatalf("encrypted btrfs failed: %+v, %v", res, err)
+		}
+		joined := strings.Join(calls, "\n")
+		for _, want := range []string{
+			"cryptsetup luksFormat --batch-mode --type luks2 --cipher aes-xts-plain64 --key-size 512 --hash sha256 --pbkdf argon2id --label tank --subsystem nas-btrfs --key-file - --keyfile-size 64 -- /dev/vdb",
+			"cryptsetup open --type luks2 --key-file - --keyfile-size 64 -- /dev/vdb nas-tank-11111111-1111-1111-1111-111111111111",
+			"nas-storage backup-luks-headers",
+			"mkfs.btrfs -f -L tank -d raid1 -m raid1 -- /dev/mapper/nas-tank-11111111-1111-1111-1111-111111111111 /dev/mapper/nas-tank-22222222-2222-2222-2222-222222222222",
+			"cryptsetup close -- nas-tank-11111111-1111-1111-1111-111111111111",
+			"cryptsetup close -- nas-tank-22222222-2222-2222-2222-222222222222",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("missing %q in:\n%s", want, joined)
+			}
+		}
+	})
 }

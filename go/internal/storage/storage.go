@@ -155,16 +155,20 @@ func Open(name storageplanrule.Backend, run Run) Backend { return OpenWith(name,
 
 // OpenWith is Open for a backend that also needs the programs of its schedule.
 func OpenWith(name storageplanrule.Backend, run Run, programs Programs) Backend {
-	if name != storageplanrule.ZFS {
-		run = func(...string) (Result, error) {
-			return Result{}, fmt.Errorf("unknown storage backend %q", name)
-		}
+	switch name {
+	case storageplanrule.ZFS:
+		return zfs{tools{name, run}, programs}
+	case storageplanrule.Btrfs:
+		return btrfs{tools{name, run}, programs}
+	}
+	run = func(...string) (Result, error) {
+		return Result{}, fmt.Errorf("unknown storage backend %q", name)
 	}
 	return zfs{tools{name, run}, programs}
 }
 
-// Programs are what the ZFS backend runs beside zfs and zpool: Sanoid takes,
-// expires and checks the scheduled snapshots, and Syncoid replicates.
+// Programs are what a backend runs beside its core tools: Sanoid and Syncoid
+// for ZFS, and Btrfs/LUKS tools and paths for Btrfs.
 type Programs struct {
 	Sanoid string
 	// SanoidTemplate is the file with the policy that every volume of the
@@ -180,6 +184,15 @@ type Programs struct {
 	// FingerprintProperty holds the fingerprint of the key of an encrypted
 	// volume.
 	FingerprintProperty string
+	// Btrfs and LUKS2 tool paths and state directories.
+	Btrfs           string
+	Cryptsetup      string
+	Blkid           string
+	Findmnt         string
+	Mount           string
+	HeaderBackupDir string
+	StorageRoot     string
+	KeyFile         string
 }
 
 // tools runs the commands of a backend, and those that all of them share.

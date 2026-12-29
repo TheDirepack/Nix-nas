@@ -121,7 +121,7 @@ in
       description = "Import, unlock and mount the pool of the NAS";
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
-      requires = [ "zfs.target" ];
+      wants = [ "zfs.target" ];
       after = [ "zfs.target" ];
       before = [ "nas-storage-mount-guard.service" ];
       unitConfig.ConditionPathExists = [ storageKeyPath "${secretRoot}/ready" ];
@@ -618,6 +618,7 @@ in
       description = "Take and expire the snapshots of the NAS";
       onFailure = failureAlert;
       after = [ "zfs.target" ];
+      partOf = [ "nas-protected-services.target" ];
       # A change of the clock would skip or repeat an hour.
       environment.TZ = "UTC";
       startAt = "hourly";
@@ -627,6 +628,7 @@ in
         ExecStart = "${nasStorage}/bin/nas-storage snapshot-due";
         CacheDirectory = "nas-storage-snapshots";
         RuntimeDirectory = "nas-storage-snapshots";
+        ReadWritePaths = [ "-${cfg.storageRoot}" ];
         CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
         LockPersonality = true;
         NoNewPrivileges = true;
@@ -678,7 +680,7 @@ in
         Type = "oneshot";
         ExecStart = "${nasSetup}/bin/nas-setup record-storage";
         ReadWritePaths = [ (dirOf storageChoiceFile) ];
-        CapabilityBoundingSet = [ "" ];
+        CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
         LockPersonality = true;
         NoNewPrivileges = true;
         PrivateNetwork = true;

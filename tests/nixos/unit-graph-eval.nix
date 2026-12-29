@@ -10,7 +10,7 @@ let
   needs = names: unit // { requires = names; after = names; };
   sound = {
     services = {
-      nas-storage-unlock = needs [ "zfs.target" ];
+      nas-storage-unlock = unit // { wants = [ "zfs.target" ]; after = [ "zfs.target" ]; };
       nas-storage-mount-guard = needs [ "nas-storage-unlock.service" ] // { partOf = [ "nas-protected-services.target" ]; };
       nas-copyparty-share-root = needs [ "nas-storage-mount-guard.service" ];
       copyparty = needs [ "nas-copyparty-share-root.service" ];

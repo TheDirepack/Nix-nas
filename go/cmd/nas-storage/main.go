@@ -13,7 +13,7 @@ import (
 
 const usage = `usage: nas-storage lock | unlock | mount-existing | create-volume
        nas-storage export-recovery-key /absolute/output-file
-       nas-storage mount-check | snapshot | scrub | snapshot-due
+       nas-storage mount-check | snapshot | scrub | snapshot-due | backup-luks-headers
        nas-storage replicate TARGET
        nas-storage check pool [--alert] | capacity | snapshots
 `

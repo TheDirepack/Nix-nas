@@ -60,6 +60,7 @@ type Config struct {
 	Pool             string
 	Dataset          string
 	StorageRecord    string
+	HeaderBackupDir  string
 	SetupJournal     string
 	FirstStart       string
 	ManagedSpec      string

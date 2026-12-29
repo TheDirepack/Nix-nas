@@ -72,7 +72,7 @@ let
     operator = item: map (name: { key = name; }) (requiredOf item.key);
   })));
 
-  storage = [ "nas-storage-mount-guard.service" "nas-storage-unlock.service" "zfs.target" ];
+  storage = [ "nas-storage-mount-guard.service" "nas-storage-unlock.service" ];
   # Everything whose failure may stop the unit named on the left. An optional
   # application, monitoring or onboarding must never appear on the right.
   essential = {

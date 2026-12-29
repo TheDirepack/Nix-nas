@@ -126,7 +126,9 @@ CURL_CONFIG
     name = "nas-update";
     runtimeInputs = [
       config.services.firewalld.package
+      pkgs.btrfs-progs
       pkgs.coreutils
+      pkgs.cryptsetup
       pkgs.git
       pkgs.iproute2
       pkgs.nix
