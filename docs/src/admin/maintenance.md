@@ -49,7 +49,7 @@ locked. This covers OCI, Python, VM and Compose applications.
 finished stopping. It then starts Authentik and Caddy again with the locked
 routes, so the NAS can be unlocked in the browser as after a reboot. To also
 unmount the ZFS datasets and unload their encryption keys, run
-`nas-zfs-lock`. A generated application owner can only start when the runtime
+`nas-storage lock`. A generated application owner can only start when the runtime
 secret-ready marker is present. When the target starts again after secret
 activation, a failed activation's rollback, or a protected restart, Managed
 Services queues every enabled application that is stopped. Applications set to
