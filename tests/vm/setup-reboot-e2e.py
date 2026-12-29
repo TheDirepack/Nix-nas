@@ -25,6 +25,7 @@ STATE = pathlib.Path("/var/lib/nas-test/setup-reboot-e2e-state.json")
 RESULT = pathlib.Path("/var/lib/nas-test/setup-reboot-e2e-result.json")
 SENTINEL = pathlib.Path("/tank/shares/e2e-reboot-sentinel.txt")
 PUBLIC_ORIGIN = "https://nas-test.local:8443"
+BROWSER_PROXY_ADDRESS = "127.0.0.3"  # Separate from Vaultwarden’s loopback OIDC relay.
 REQUIRED_UNITS = (
     "nas-protected-services.target",
     "caddy.service",
@@ -467,7 +468,7 @@ def browser_sign_in(stage: str) -> None:
         # Inherit the journal stream: an unread stderr pipe can stall the proxy.
         # Keep SIGPIPE ignored so a closed browser connection cannot kill the proxy.
         proxy = subprocess.Popen(
-            [str(activate), "--listen", "127.0.0.1:8443", str(proxyd), "127.0.0.1:443"],
+            [str(activate), "--listen", f"{BROWSER_PROXY_ADDRESS}:8443", str(proxyd), "127.0.0.1:443"],
             stdout=subprocess.DEVNULL,
             stderr=sys.stderr,
             text=True,
@@ -482,13 +483,13 @@ def browser_sign_in(stage: str) -> None:
                     "--silent",
                     "--show-error",
                     "--resolve",
-                    "nas-test.local:8443:127.0.0.1",
+                    f"nas-test.local:8443:{BROWSER_PROXY_ADDRESS}",
                     "https://nas-test.local:8443/identity/",
                 ),
                 "browser callback proxy",
                 60,
             )
-            environment = {**os.environ, "NAS_BROWSER_HOST_ADDRESS": "127.0.0.1"}
+            environment = {**os.environ, "NAS_BROWSER_HOST_ADDRESS": BROWSER_PROXY_ADDRESS}
             command = [
                 sys.executable,
                 str(REPO / "tests/browser/authz.py"),

@@ -38,9 +38,8 @@ start_browser_port_forward() {
   fi
   public_port="${BASH_REMATCH[1]}"
   [[ "$public_port" != 443 ]] || return 0
-  # The VM maps the public test host back to its own HTTPS listener. Avoid
-  # resolver races with DHCP-provided addresses; callers may override it.
-  public_address="${NAS_BROWSER_HOST_ADDRESS:-127.0.0.1}"
+  # Use a different loopback address from Vaultwarden's local OIDC relay.
+  public_address="${NAS_BROWSER_HOST_ADDRESS:-127.0.0.3}"
   export NAS_BROWSER_HOST_ADDRESS="$public_address"
   systemd_path="$(command -v systemctl)"
   systemd_root="$(dirname "$(dirname "$(readlink -f "$systemd_path")")")"
@@ -58,11 +57,10 @@ start_browser_port_forward() {
     "$proxy_path" 127.0.0.1:443) >"$BROWSER_PORT_FORWARD_LOG" 2>&1 &
   BROWSER_PORT_FORWARD_PID=$!
   nas_vm_cleanup_add stop_browser_port_forward
-  if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-    "$TEST_TIMEOUT" bash -c \
-    'until ss -tln | grep -E "'"$public_address"':'"$public_port"'[[:space:]]" >/dev/null; do sleep 1; done'; then
+  if ! wait_http "https://$AUTHENTIK_PUBLIC_HOST/identity/" --insecure \
+    --resolve "$AUTHENTIK_PUBLIC_HOST:$public_address"; then
     cat "$BROWSER_PORT_FORWARD_LOG" >&2 || true
-    fail "timed out waiting for the browser callback port $public_port"
+    fail "timed out waiting for browser callback HTTPS on $public_address:$public_port"
   fi
   pass "browser callback port $public_address:$public_port forwards to guest HTTPS"
 }
