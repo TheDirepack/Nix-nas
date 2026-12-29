@@ -21,7 +21,7 @@
 let
   # The release of upstream that the fork starts from.
   base = final: lib.head (lib.splitString "-" final.version);
-  revision = "0c1ee7943754585c6d8b6d6be5cdb2062f4e3706";
+  revision = "5f4600b51692486bab05166190b89c123b118bfc";
 in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
@@ -31,7 +31,7 @@ stdenvNoCC.mkDerivation (final: {
     owner = "TheDirepack";
     repo = "hangar";
     rev = revision;
-    hash = "sha256-1fYpLXP82+MnFYCYtcOHwruGGGTO66jxM6brn4twB3M=";
+    hash = "sha256-2v4SgGo48uQ9WL+wr+4kVf2L7Qp9fDEPmHvv6Fnt6NU=";
   };
 
   # The runner has the shebang of the store.
@@ -39,7 +39,13 @@ stdenvNoCC.mkDerivation (final: {
   nativeBuildInputs = [ makeWrapper ];
   # With the last three the tests of Buddy Backup run a real pair of hosts.
   nativeCheckInputs = [ git nodejs python3 util-linux openssl restic restic-rest-server ];
-  postPatch = "install -m 0555 ${./repository-environment.py} libexec/repository-environment";
+  postPatch = ''
+    install -m 0555 ${./repository-environment.py} libexec/repository-environment
+    # Units name these, so the tests of Buddy Backup need them too.
+    substituteInPlace libexec/hangar-buddy \
+      --replace-fail /usr/lib/systemd/systemd-socket-proxyd ${systemd}/lib/systemd/systemd-socket-proxyd \
+      --replace-fail 'ExecStartPre=/bin/sleep' 'ExecStartPre=${coreutils}/bin/sleep'
+  '';
   dontBuild = true;
 
   # The tests of upstream and of the fork. Those that need a network, Podman,
@@ -56,7 +62,7 @@ stdenvNoCC.mkDerivation (final: {
     bash ${./contract.sh}
     node --test tests/unit/*.test.js
     node --test tests/integration/hangar-run*.test.js
-    node --test tests/integration/buddy-{life,pairing,port,storage}.test.js
+    timeout 300 node --test tests/integration/buddy-{life,pairing,port,storage}.test.js
     runHook postCheck
   '';
 
@@ -80,9 +86,7 @@ stdenvNoCC.mkDerivation (final: {
       --replace-fail 'SWITCH_DEFAULT = False' 'SWITCH_DEFAULT = True' \
       --replace-fail '"HANGAR_WANTS_DIR", ""' '"HANGAR_WANTS_DIR", "/etc/hangar/units/nas-protected-services.target.wants"' \
       --replace-fail '"HANGAR_UNIT_DIR", "/etc/systemd/system"' '"HANGAR_UNIT_DIR", "/etc/hangar/units"' \
-      --replace-fail /usr/libexec/hangar/hangar-buddy $out/libexec/hangar-buddy \
-      --replace-fail /usr/lib/systemd/systemd-socket-proxyd ${systemd}/lib/systemd/systemd-socket-proxyd \
-      --replace-fail 'ExecStartPre=/bin/sleep' 'ExecStartPre=${coreutils}/bin/sleep'
+      --replace-fail /usr/libexec/hangar/hangar-buddy $out/libexec/hangar-buddy
     # The host installs and updates the tools, so nothing loads these files.
     rm $out/share/cockpit/hangar/html/modals/{provision,update}.html \
       $out/share/cockpit/hangar/js/features/provision-ui.js
