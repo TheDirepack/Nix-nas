@@ -350,6 +350,32 @@ nas-setup status | jq -e '
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
 
+log "Look for the user's data on the raw disks"
+ciphertext() { python3 /var/lib/nas-test/repo/tests/vm/ciphertext.py "$@"; }
+# Every disk counts, with the system disk and its swap. RAM disks are none.
+mapfile -t raw_disks < <(lsblk --nodeps --noheadings --paths --output NAME,TYPE | awk '$2 == "disk" && $1 !~ "/(zram|ram|loop|zd)" { print $1 }')
+((${#raw_disks[@]} >= 2)) || fail "the scan does not see the system disk and the data disk: ${raw_disks[*]}"
+ciphertext plant /tank/shares /run/nas-vm-ciphertext
+zfs create -o encryption=off -o mountpoint=/run/nas-vm-plain vault/vm-plain
+ciphertext plant /run/nas-vm-plain /run/nas-vm-plaintext
+sync
+zpool sync vault
+echo 3 >/proc/sys/vm/drop_caches
+ciphertext scan present /run/nas-vm-plaintext "$ZFS_DEVICE" || fail "the scan misses data that is not encrypted, so it proves nothing"
+ciphertext scan absent /run/nas-vm-ciphertext --key /run/nas-secrets/storage/key "${raw_disks[@]}" ||
+  fail "a disk holds data, a file name or the key of the encrypted storage in the clear"
+zfs destroy vault/vm-plain
+rm -f -- /tank/shares/nas-ciphertext-* /run/nas-vm-ciphertext /run/nas-vm-plaintext
+pass "the disks hold the user's data, its file name and the storage key only encrypted"
+
+# A dataset without encryption below the encrypted one would hold plain files.
+zfs create -o encryption=off -o mountpoint=none vault/box/vm-plain
+! nas-storage mount-check 2>/tmp/nas-plain-child.err || fail "the mount guard accepts a plain dataset below the encrypted one"
+grep -q 'vault/box/vm-plain is not encrypted' /tmp/nas-plain-child.err || fail "the mount guard does not name the plain dataset: $(cat /tmp/nas-plain-child.err)"
+zfs destroy vault/box/vm-plain
+nas-storage mount-check
+pass "the mount guard refuses a plain dataset below the encrypted one"
+
 log "Compare the record of the pool with the pool"
 record=/var/lib/nas-storage/layout.json
 jq -e '.pool == "vault" and .volume == "vault/box" and .encryption == "aes-128-gcm" and all(.groups[].disks[]; .id != "" and .size > 0)' \

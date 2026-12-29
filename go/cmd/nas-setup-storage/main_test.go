@@ -42,7 +42,21 @@ func (h fakeHost) luksFormat(stdin *secret.Payload, options []string, disks []de
 	return err
 }
 
-func (h fakeHost) mkfsBtrfs(options []string, targets []string) error {
+func (h fakeHost) openLUKS(stdin *secret.Payload, disk, mapper string) (string, error) {
+	_, err := h.command(stdin, "cryptsetup", "open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", disk, mapper)
+	return "/dev/mapper/" + mapper, err
+}
+
+func (h fakeHost) createPlainDataset(encrypted bool, dataset, root string) error {
+	if encrypted {
+		return errPlain
+	}
+	_, err := h.command(nil, "zfs", "create", "-p", "-o", "encryption=off", "-o", "atime=off", "-o", "xattr=sa",
+		"-o", "acltype=posixacl", "-o", "mountpoint="+root, dataset)
+	return err
+}
+
+func (h fakeHost) mkfsBtrfs(encrypted bool, options []string, targets []string) error {
 	args := append(append([]string(nil), options...), targets...)
 	_, err := h.command(nil, "mkfs.btrfs", args...)
 	return err
@@ -401,5 +415,26 @@ func TestCommandPreservesReusableStdinPayload(t *testing.T) {
 		if string(output) != "fixture-key" {
 			t.Fatal("child did not receive the complete payload")
 		}
+	}
+}
+
+func TestTheHostRefusesPlainStorageAfterTheChoiceOfEncryption(t *testing.T) {
+	// A program of this name would record the call.
+	bin := t.TempDir()
+	for _, name := range []string{"zfs", "mkfs.btrfs"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\ntouch "+bin+"/called\n"), 0o700); err != nil { // #nosec G306 -- a program of the test
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	h := osHost{}
+	if err := h.createPlainDataset(true, "tank/nas", "/tank"); !errors.Is(err, errPlain) {
+		t.Errorf("a plain dataset: %v", err)
+	}
+	if err := h.mkfsBtrfs(true, nil, []string{"/dev/mapper/nas-tank-1", "/dev/sdb"}); !errors.Is(err, errPlain) {
+		t.Errorf("a disk without LUKS2: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "called")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a program ran")
 	}
 }

@@ -73,11 +73,11 @@ type host interface {
 	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage" || name == "nas-secrets" || name == "blkid" || name == "btrfs" || name == "cryptsetup" || name == "mount" || name == "umount" || name == "mktemp" || name == "rmdir" || name == "install"
 	// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ requires name == "zpool" ==> len(args) > 0 && (args[0] == "list" || args[0] == "set")
-	// @ requires name == "zfs" ==> len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "create" || args[0] == "mount")
+	// @ requires name == "zfs" ==> len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "mount")
 	// @ requires name == "nas-storage" ==> len(args) == 1 && (args[0] == "create-volume" || args[0] == "mount-check" || args[0] == "backup-luks-headers")
 	// @ requires name == "nas-secrets" ==> len(args) == 1 && args[0] == "show-storage-key-stdin"
-	// @ requires name == "cryptsetup" ==> len(args) > 0 && (args[0] == "luksUUID" || args[0] == "open" || args[0] == "close")
-	// @ requires stdin != nil ==> ((name == "nas-storage" && args[0] == "create-volume") || (name == "nas-secrets" && args[0] == "show-storage-key-stdin") || (name == "cryptsetup" && args[0] == "open")) && acc(stdin, _) && (*stdin).Inner().Mem()
+	// @ requires name == "cryptsetup" ==> len(args) > 0 && (args[0] == "luksUUID" || args[0] == "close")
+	// @ requires stdin != nil ==> ((name == "nas-storage" && args[0] == "create-volume") || (name == "nas-secrets" && args[0] == "show-storage-key-stdin")) && acc(stdin, _) && (*stdin).Inner().Mem()
 	// @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 	// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 	run(stdin *secret.Payload, name string, args ...string) (output []byte, err error)
@@ -110,12 +110,44 @@ type host interface {
 	// @ ensures acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 	luksFormat(stdin *secret.Payload, options []string, disks []device, index int) error
 
+	// openLUKS opens the LUKS2 container on disk and returns the device that
+	// encrypts everything written to it. Nothing else opens a container.
+	//
+	// @ preserves Mem()
+	// @ requires stdin != nil && acc(stdin, _) && (*stdin).Inner().Mem()
+	// @ ensures acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
+	// @ ensures err == nil ==> cipherBacked(path)
+	openLUKS(stdin *secret.Payload, disk, mapper string) (path string, err error)
+
+	// createPlainDataset creates the managed dataset without encryption. The
+	// reviewed choice forbids it when the administrator chose encryption.
+	//
+	// @ preserves Mem()
+	// @ requires !encrypted
+	createPlainDataset(encrypted bool, dataset, root string) error
+
+	// mkfsBtrfs makes the file system. With encryption, each target must be a
+	// device that openLUKS returned.
+	//
 	// @ preserves Mem()
 	// @ requires len(targets) > 0
 	// @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 	// @ requires forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i], _)
-	mkfsBtrfs(options []string, targets []string) error
+	// @ requires encrypted ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> cipherBacked(targets[i])
+	mkfsBtrfs(encrypted bool, options []string, targets []string) error
 }
+
+// errPlain refuses to store data without the encryption that was chosen. The
+// contracts prove that it is never reached; it guards a build without them.
+var errPlain = errors.New("refusing to create unencrypted storage: setup reviewed encrypted storage")
+
+/*@
+// cipherBacked holds for a device whose content the kernel encrypts before it
+// reaches a disk. Only a successful openLUKS establishes it.
+ghost
+decreases _
+pure func cipherBacked(path string) bool
+@*/
 
 type osHost struct{ backend storageplanrule.Backend }
 
@@ -205,11 +237,37 @@ func (h osHost) luksFormat(stdin *secret.Payload, options []string, disks []devi
 	return err
 }
 
+// openLUKS is trusted for one fact: when "cryptsetup open" succeeds, the mapper
+// device encrypts. The VM tests check it on the disks.
+//
+// @ trusted
+// @ preserves h.Mem()
+// @ requires stdin != nil && acc(stdin, _) && (*stdin).Inner().Mem()
+// @ ensures acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
+// @ ensures err == nil ==> cipherBacked(path)
+func (h osHost) openLUKS(stdin *secret.Payload, disk, mapper string) (path string, err error) {
+	_, err = command(stdin, "cryptsetup", []string{"open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", disk, mapper})
+	return "/dev/mapper/" + mapper, err
+}
+
+// @ preserves h.Mem()
+// @ requires !encrypted
+func (h osHost) createPlainDataset(encrypted bool, dataset, root string) error {
+	if encrypted {
+		return errPlain
+	}
+	// A pool of another system passes on its own encryption and rights.
+	_, err := command(nil, "zfs", []string{"create", "-p", "-o", "encryption=off", "-o", "atime=off", "-o", "xattr=sa",
+		"-o", "acltype=posixacl", "-o", "mountpoint=" + root, dataset})
+	return err
+}
+
 // @ preserves h.Mem()
 // @ requires len(targets) > 0
 // @ requires forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 // @ requires forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i], _)
-func (h osHost) mkfsBtrfs(options []string, targets []string) error {
+// @ requires encrypted ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> cipherBacked(targets[i])
+func (h osHost) mkfsBtrfs(encrypted bool, options []string, targets []string) error {
 	args := make([]string, len(options)+len(targets))
 	// @ invariant forall i int :: { &options[i] } 0 <= i && i < len(options) ==> acc(&options[i], _)
 	// @ invariant len(args) == len(options)+len(targets)
@@ -226,6 +284,9 @@ func (h osHost) mkfsBtrfs(options []string, targets []string) error {
 	// @ invariant 0 <= ti && ti <= len(targets)
 	// @ decreases len(targets) - ti
 	for ti := 0; ti < len(targets); ti++ {
+		if encrypted && !strings.HasPrefix(targets[ti], "/dev/mapper/nas-") {
+			return errPlain
+		}
 		args[len(options)+ti] = targets[ti]
 	}
 	_, err := command(nil, "mkfs.btrfs", args)
@@ -521,6 +582,7 @@ func formatLUKSDevices(devices []device, cfg settings, payload *secret.Payload, 
 // @ ensures acc(payload, _) && *payload == old(*payload) && (*payload).Inner().Mem()
 // @ ensures err == nil ==> len(targets) == len(devices) && len(targets) > 0
 // @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i])
+// @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> cipherBacked(targets[i])
 // @ ensures err == nil ==> forall i int :: { &mappers[i] } 0 <= i && i < len(mappers) ==> acc(&mappers[i])
 func openLUKSDevices(devices []device, pool string, payload *secret.Payload, target host) (targets, mappers []string, err error) {
 	targets = make([]string, len(devices))
@@ -533,6 +595,7 @@ func openLUKSDevices(devices []device, pool string, payload *secret.Payload, tar
 	// @ invariant forall j int :: { &targets[j] } 0 <= j && j < len(targets) ==> acc(&targets[j])
 	// @ invariant forall j int :: { &mappers[j] } 0 <= j && j < len(mappers) ==> acc(&mappers[j])
 	// @ invariant 0 <= di && di <= len(devices)
+	// @ invariant forall j int :: { &targets[j] } 0 <= j && j < di ==> cipherBacked(targets[j])
 	// @ decreases len(devices) - di
 	for di := 0; di < len(devices); di++ {
 		// @ unfold acc(diskcheck.Readable(devices), _)
@@ -546,10 +609,11 @@ func openLUKSDevices(devices []device, pool string, payload *secret.Payload, tar
 			return nil, nil, fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, devPath)
 		}
 		mapper := "nas-" + pool + "-" + uuid
-		if _, err := target.run(payload, "cryptsetup", "open", "--type", "luks2", "--key-file", "-", "--keyfile-size", "64", "--", devPath, mapper); err != nil {
+		opened, err := target.openLUKS(payload, devPath, mapper)
+		if err != nil {
 			return nil, nil, err
 		}
-		targets[di] = "/dev/mapper/" + mapper
+		targets[di] = opened
 		mappers[di] = mapper
 	}
 	return targets, mappers, nil
@@ -568,6 +632,7 @@ func openLUKSDevices(devices []device, pool string, payload *secret.Payload, tar
 // @ ensures acc(password, _) && *password == old(*password) && (*password).Inner().Mem()
 // @ ensures err == nil ==> len(targets) == len(p.Devices) && len(targets) > 0
 // @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> acc(&targets[i])
+// @ ensures err == nil ==> forall i int :: { &targets[i] } 0 <= i && i < len(targets) ==> cipherBacked(targets[i])
 // @ ensures err == nil ==> forall i int :: { &mappers[i] } 0 <= i && i < len(mappers) ==> acc(&mappers[i])
 func prepareEncryptedBtrfs(p plan, cfg settings, password *secret.Payload, target host) (targets, mappers []string, err error) {
 	rawKey, err := target.run(password, "nas-secrets", "show-storage-key-stdin")
@@ -748,7 +813,7 @@ func applyBtrfsPlan(p plan, cfg settings, password *secret.Payload, target host)
 		targets = plainDeviceTargets(p.Devices)
 	}
 	mkfsOpts := []string{"-f", "-L", cfg.Pool, "-d", p.Topology, "-m", metaProfile, "--"}
-	if err := target.mkfsBtrfs(mkfsOpts, targets); err != nil {
+	if err := target.mkfsBtrfs(p.Encrypted, mkfsOpts, targets); err != nil {
 		return outcome, err
 	}
 	outcome.CreatedPool = true
@@ -786,9 +851,7 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 		if encrypted {
 			_, err = target.run(password, "nas-storage", "create-volume")
 		} else {
-			// A pool of another system passes on its own encryption and rights.
-			_, err = target.run(nil, "zfs", "create", "-p", "-o", "encryption=off", "-o", "atime=off", "-o", "xattr=sa",
-				"-o", "acltype=posixacl", "-o", "mountpoint="+cfg.Root, cfg.Dataset)
+			err = target.createPlainDataset(encrypted, cfg.Dataset, cfg.Root)
 		}
 		if err != nil {
 			return false, err

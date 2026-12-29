@@ -40,6 +40,7 @@ func mountAnswers(overrides map[string]Result) map[string]Result {
 		"zfs get -H -o value mountpoint,mounted tank/nas":                                           {Stdout: "/tank\nyes\n"},
 		"zfs get -H -o value encryption tank/nas":                                                   {Stdout: "aes-256-gcm\n"},
 		"zfs get -H -o value encryptionroot,keyformat,keylocation,keystatus,org.nixos:key tank/nas": {Stdout: "tank/nas\nhex\nfile:///run/key\navailable\nabc\n"},
+		"zfs get -H -r -t filesystem,volume -o name,value encryption tank/nas":                      {Stdout: "tank/nas\taes-256-gcm\ntank/nas/app\taes-256-gcm\n"},
 	}
 	for prefix, result := range overrides {
 		for known := range answers {
@@ -107,6 +108,8 @@ func TestTheMountGuardRefusesWhatIsNotExactlyRight(t *testing.T) {
 		"key not loaded":               {map[string]Result{"zfs get -H -o value encryptionroot": {Stdout: "tank/nas\nhex\nfile:///run/key\nunavailable\nabc\n"}}, nil, "abc", "not loaded"},
 		"another key":                  {nil, nil, "def", "fingerprint"},
 		"no fingerprint":               {map[string]Result{"zfs get -H -o value encryptionroot": {Stdout: "tank/nas\nhex\nfile:///run/key\navailable\n-\n"}}, nil, "abc", "fingerprint"},
+		"a plain dataset below":        {map[string]Result{"zfs get -H -r": {Stdout: "tank/nas\taes-256-gcm\ntank/nas/app\toff\n"}}, &yes, "abc", "tank/nas/app is not encrypted"},
+		"a plain volume below":         {map[string]Result{"zfs get -H -r": {Stdout: "tank/nas\taes-256-gcm\ntank/nas/vm\toff\n"}}, nil, "abc", "tank/nas/vm is not encrypted"},
 	} {
 		backend, _ := answeredBy(t, mountAnswers(test.overrides))
 		err := backend.CheckMount("tank/nas", want(test.encrypted, fingerprint(test.fingerprint)))

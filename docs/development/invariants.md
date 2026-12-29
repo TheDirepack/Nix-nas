@@ -108,6 +108,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - The installer erases one disk: the one whose recorded identity was reviewed, that is not the installer medium, not in use and not read-only when it is read again directly before the first write, and whose serial number (or stable path) was typed. A member of a pool, array or volume group needs a second confirmation. `installrule.Authorize` alone permits it.
 - The installer has no answers file, no kernel parameter and no other way to erase a disk without a person or a test that types on its console. It opens no network port.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
+- When the administrator chose encryption, no path of setup may create unencrypted storage, and protected services may not start while a dataset below the volume is unencrypted.
 - The backup destroys only snapshots that its runtime state lists, or that have the exact generated name on a dataset of the compiled backup inventory. It holds the backup lock and never uses a recursive or deferred `zfs destroy`.
 - A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
 - The backup status answers configured, successful, current, independent, restore-verified and replacement-host-verified one by one. A missing observation is unknown, and no observation on this host may answer the last one.

@@ -88,6 +88,30 @@ func (z zfs) CheckMount(volume string, want Mounted) error {
 	if values[4] != staged {
 		return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", volume)
 	}
+	return z.everythingEncrypted(volume)
+}
+
+// everythingEncrypted refuses a dataset or volume below the encrypted one that
+// was created or received without encryption: its files look protected and are not.
+func (z zfs) everythingEncrypted(volume string) error {
+	rows, err := z.answer("zfs", "get", "-H", "-r", "-t", "filesystem,volume", "-o", "name,value", "encryption", volume)
+	if err != nil {
+		return err
+	}
+	var names, ciphers []string
+	for row := range strings.Lines(rows) {
+		name, cipher, found := strings.Cut(strings.TrimSuffix(row, "\n"), "\t")
+		if !found {
+			return fmt.Errorf("%w: %q", ErrAnswer, row)
+		}
+		names, ciphers = append(names, name), append(ciphers, cipher)
+	}
+	if !slices.Contains(names, volume) {
+		return fmt.Errorf("%w: %q", ErrAnswer, rows)
+	}
+	if at := storageplanrule.Unencrypted(ciphers); at >= 0 {
+		return fmt.Errorf("%s is not encrypted, although it is below the encrypted %s. Copy its data to a new dataset below %s and destroy it", names[at], volume, volume)
+	}
 	return nil
 }
 
