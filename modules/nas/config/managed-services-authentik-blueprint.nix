@@ -4,6 +4,7 @@ let
   cfg = config.nas;
   v2Go = "${nasInternal.nasV2}/bin/nas-v2";
   effectivePath = "/run/nas-control/settled/effective.json";
+  setupState = "/var/lib/nas-setup/state.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
   blueprintName = "nas-managed-services-v2.yaml";
@@ -192,23 +193,28 @@ in
     systemd.services.authentik-worker.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-migrate.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
 
+    systemd.paths.nas-managed-services-authentik-reconcile = {
+      description = "Project Authentik application access when first start completes";
+      wantedBy = [ "nas-protected-services.target" ];
+      partOf = [ "nas-protected-services.target" ];
+      pathConfig.PathChanged = setupState;
+    };
+
     # The import needs no API token and no network.
     systemd.services.nas-managed-services-authentik-reconcile = {
       description = "Apply Managed Services V2 Authentik blueprint";
       wantedBy = [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       onFailure = nasInternal.failureAlert;
-      # First-boot identity uses Authentik's bootstrap token. Apply the V2
-      # capability projection only after that one-time bootstrap has completed.
-      # Applications that need base identity state declare `completed` on the
-      # identity job in the desired state instead.
+      # During first start the setup transaction owns base identity bootstrap.
+      # The bootstrap unit can finish before that transaction creates nas_admin.
       requires = [ "authentik.service" "nas-identity-bootstrap.service" ];
       after = [
         "authentik.service"
         "nas-identity-bootstrap.service"
         "nas-managed-services-reconcile.service"
       ];
-      unitConfig.ConditionPathExists = [ effectivePath authentikEnvironment ];
+      unitConfig.ConditionPathExists = [ effectivePath authentikEnvironment setupState ];
       environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
       serviceConfig = {
         Type = "oneshot";

@@ -24,7 +24,8 @@ const AdminStep = ({
     <div className="nas-wizard-step">
       <p className="nas-wizard-intro">
         This account becomes the first NAS administrator in Authentik and on the local recovery
-        plane. Use a unique username and a strong password that you can store safely.
+        plane. Choose a username different from your recovery administrator and other local accounts.
+        Use a strong password that you can store safely.
       </p>
       <FormGroup label="Username" fieldId="wizard-admin-username" isRequired>
         <TextInput

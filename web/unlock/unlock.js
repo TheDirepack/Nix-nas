@@ -12,7 +12,28 @@
     status.dataset.kind = kind;
   };
 
+  let retryTimer;
+  const waitToRetry = (seconds) => {
+    window.clearTimeout(retryTimer);
+    const until = Date.now() + seconds * 1000;
+    button.disabled = true;
+    show("Too many failed attempts. Wait before trying again.", "error");
+    const tick = () => {
+      const remaining = Math.ceil((until - Date.now()) / 1000);
+      if (remaining > 0) {
+        button.textContent = `Retry in ${remaining}s`;
+        retryTimer = window.setTimeout(tick, 1000);
+      } else {
+        button.textContent = "Unlock";
+        button.disabled = false;
+        show("You can try unlocking again.");
+      }
+    };
+    tick();
+  };
+
   const finishUnlocked = (warning = "") => {
+    window.clearTimeout(retryTimer);
     form.hidden = true;
     show(`Unlocked. Protected services are starting; you will be asked to sign in again. ${warning}`.trim(), "ok");
     window.setTimeout(() => window.location.assign("/"), warning ? 15000 : 5000);
@@ -51,8 +72,7 @@
         show("An unlock is already running. This page follows its progress.");
         window.setTimeout(refresh, 3000);
       } else if (body.retryAfterSeconds > 0) {
-        show(`Too many failed attempts; retry in ${body.retryAfterSeconds} seconds.`, "error");
-        button.disabled = false;
+        waitToRetry(body.retryAfterSeconds);
       } else if (button.disabled) {
         button.disabled = false;
         show(body.lastFailure || "The unlock did not succeed. Try again.", "error");
@@ -70,7 +90,7 @@
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const password = input.value;
-    if (!password) return;
+    if (!password || button.disabled) return;
     button.disabled = true;
     show("Unlocking. Loading storage keys and starting services can take a few minutes…");
     try {
@@ -83,6 +103,11 @@
         body: new TextEncoder().encode(password),
       });
       const body = await readJson(response);
+      const retryAfter = Number(response.headers.get("Retry-After"));
+      if (response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+        waitToRetry(retryAfter);
+        return;
+      }
       if (!body && response.status >= 500) throw new Error("Caddy or the unlock service restarts");
       if (!body) {
         show(refusal(response), "error");

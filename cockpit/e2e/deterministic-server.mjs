@@ -5,6 +5,7 @@ import {extname, isAbsolute, join, relative, resolve} from "node:path";
 const here = import.meta.dirname;
 const cockpitRoot = resolve(here, "..", "dist");
 const wizardRoot = resolve(here, "..", "..", "setup", "first-start-wizard", "dist");
+const unlockRoot = resolve(here, "../../web/unlock");
 const runtimeStub = readFileSync(join(here, "cockpit-runtime-stub.js"));
 for (const root of [cockpitRoot, wizardRoot]) {
   if (!existsSync(join(root, "index.html"))) {
@@ -30,12 +31,15 @@ function assetFor(url) {
   if (pathname === "/base1/cockpit.js") return {stub: true};
   if (!pathname.startsWith("/")) return null;
   const isWizard = pathname === "/setup" || pathname.startsWith("/setup/");
-  const root = isWizard ? wizardRoot : cockpitRoot;
+  const isUnlock = pathname.startsWith("/unlock/");
+  const root = isWizard ? wizardRoot : isUnlock ? unlockRoot : cockpitRoot;
   const relativePath = isWizard
     ? pathname === "/setup" || pathname === "/setup/"
       ? "index.html"
       : pathname.slice("/setup/".length)
-    : `.${pathname}`;
+    : isUnlock
+      ? pathname.slice("/unlock/".length) || "index.html"
+      : `.${pathname}`;
   const asset = resolve(root, relativePath);
   const withinRoot = relative(root, asset);
   if (withinRoot.startsWith("..") || isAbsolute(withinRoot)) return null;
