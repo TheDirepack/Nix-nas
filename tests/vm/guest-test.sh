@@ -677,6 +677,7 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   --admin-password-file "$wizard_secret_dir/nasadmin" \
   --no-encrypt-storage \
   --create-plan \
+  --storage-backend zfs \
   --device "$ZFS_DEVICE" \
   --job-timeout-seconds "$(nas_vm_timeout_value firstStart)"
 cleanup_wizard_secrets
@@ -730,8 +731,8 @@ curl --fail --silent --show-error \
   fail "permanent administrator home is not on the ZFS data root"
 [[ -d /tank/homes/nasadmin ]] || fail "permanent administrator ZFS home is missing"
 [[ ! -e /home/nasadmin ]] || fail "permanent administrator data was created on the system partition"
-findmnt -n -o FSTYPE -T /tank/homes/nasadmin | grep -x zfs >/dev/null || \
-  fail "permanent administrator home is not backed by ZFS"
+home_filesystem="$(findmnt -n -o FSTYPE -T /tank/homes/nasadmin)" || fail "no mount found for the permanent administrator home"
+[[ "$home_filesystem" == zfs ]] || fail "permanent administrator home uses $home_filesystem, expected ZFS"
 administrator_login_log=/tmp/nas-administrator-login.log
 rm -f -- "$administrator_login_log"
 administrator_login_status=0

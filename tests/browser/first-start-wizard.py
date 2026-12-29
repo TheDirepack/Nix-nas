@@ -17,7 +17,7 @@ import time
 from selenium import webdriver
 from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 from authz import browser, browser_diagnostics, close_browser, first, login, read_secret, search_roots
 
@@ -68,6 +68,9 @@ def fill_wizard(
     if args.create_plan:
         wait.until(lambda current: first(current, ["#wizard-presets"]))
         click_button("Advanced")
+        if args.storage_backend:
+            backend = wait.until(lambda current: first(current, ["#wizard-pool-backend"]))
+            Select(backend).select_by_value(args.storage_backend)
         container = wait.until(lambda current: first(current, ["#wizard-data-disks"]))
         selected = []
         for checkbox in container.find_elements(By.CSS_SELECTOR, 'input[type="checkbox"]'):
@@ -134,6 +137,7 @@ def main() -> int:
     parser.add_argument("--admin-email", required=True)
     parser.add_argument("--admin-password-file", required=True, help="File with the administrator password")
     parser.add_argument("--device", action="append", default=[], help="Storage device to confirm; repeatable")
+    parser.add_argument("--storage-backend", choices=("zfs", "btrfs"), help="Storage backend for a fresh plan")
     parser.add_argument(
         "--create-plan", action="store_true", help="Require discovery and creation of a fresh plan through the GUI"
     )
