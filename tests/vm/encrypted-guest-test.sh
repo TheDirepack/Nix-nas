@@ -170,6 +170,11 @@ systemctl start nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection executed before unlock"
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
+doctor_status=0
+nas-doctor --json > /tmp/nas-before-setup-doctor.json || doctor_status=$?
+((doctor_status <= 2)) || fail "nas-doctor did not produce a pre-setup report"
+jq -e 'any(.checks[]; .id == "state.authority.copyparty-config" and .status == "info" and .observation == "missing")' \
+  /tmp/nas-before-setup-doctor.json || fail "the doctor reported NAS data authority before storage setup"
 
 for _ in $(seq 1 60); do
   [[ -b "$ZFS_DEVICE" ]] && break
