@@ -18,11 +18,11 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.1.1 from the branch `nix-nas-1.1.1` of our fork,
+ship version 1.1.2 from the branch `nix-nas-1.1.2` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
-upstream; the last ones, [#9](https://github.com/ismetozalp/hangar/pull/9) to
-[#11](https://github.com/ismetozalp/hangar/pull/11), are in version 1.1.1. The fork
+upstream; the last ones, [#13](https://github.com/ismetozalp/hangar/pull/13) and
+[#14](https://github.com/ismetozalp/hangar/pull/14), are in version 1.1.2. The fork
 adds only Buddy Backup and what the NAS needs. The build runs the unit and
 integration tests of upstream and of the fork. This is an exception to the rule that
 [upstream packages stay unmodified](dependencies.md#upstream-packages-stay-unmodified).
