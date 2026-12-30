@@ -124,6 +124,7 @@ func TestRefusals(t *testing.T) {
 		"other dataset":    {func(f *fixture) { f.write("mountinfo", "1 0 0:1 / / rw - zfs tank rw\n") }, exitDataset},
 		"no mount table":   {func(f *fixture) { f.write("mountinfo", "") }, exitDataset},
 		"no configuration": {func(f *fixture) { f.write("rclone-config", unconfiguredMarker) }, exitNotConfigured},
+		"too long":         {func(f *fixture) { f.write("rclone-config", strings.Repeat("QUJD", maxConfigBytes/4+1)) }, exitNotConfigured},
 		"broken base64":    {func(f *fixture) { f.write("rclone-config", "%") }, exitNotConfigured},
 		"missing folder":   {func(f *fixture) { _ = os.Remove(f.shares + "/family/photos") }, exitFolder},
 		"link in the path": {func(f *fixture) {
@@ -236,4 +237,17 @@ func TestBtrfsCloudSyncMatchesMountRoot(t *testing.T) {
 	if got := f.runner.Run(context.Background(), "photos"); got != exitDataset {
 		t.Fatalf("wrong btrfs subvolume returned %d, want %d", got, exitDataset)
 	}
+
+	// The kernel says which filesystem has a disk without LUKS2.
+	f.runner.Btrfs = filepath.Join(f.root, "sysfs")
+	if err := os.MkdirAll(filepath.Join(f.runner.Btrfs, "aaaa/devices/sdx1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write("mountinfo", "40 22 0:40 /nas "+f.shares+" rw - btrfs /dev/sdx1 rw,subvol=/nas\n")
+	f.write("sysfs/aaaa/label", "usb\n")
+	if got := f.runner.Run(context.Background(), "photos"); got != exitDataset {
+		t.Fatalf("the same subvolume of another filesystem returned %d, want %d", got, exitDataset)
+	}
+	f.write("sysfs/aaaa/label", "tank\n")
+	f.expect(0, "copy ")
 }
