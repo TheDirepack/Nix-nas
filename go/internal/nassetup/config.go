@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -33,7 +34,7 @@ const (
 	// the one of Authentik.
 	SetupAdministrator = identityrule.BootstrapUser
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
-	StorageMutationUnit = "nas-storage-host-first-start.service"
+	StorageMutationUnit = nascommon.StorageHostUnitPrefix + "first-start.service"
 	// Workflow names the first-start journal.
 	Workflow = "first-start"
 	// StatusStorageProbeSeconds bounds each probe of the status path: three

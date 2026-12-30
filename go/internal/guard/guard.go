@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -102,25 +104,10 @@ func (guard Guard) describe(ctx context.Context, unit string) (liveUnit, error) 
 	if err != nil {
 		return details, err
 	}
+	state := nascommon.ParseSystemdProperties(raw)
 	details = liveUnit{IsActive: active == 0, IsFailed: failed == 0,
-		LoadState: "unknown", ActiveState: "unknown", SubState: "unknown"}
-	for _, line := range strings.Split(raw, "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		switch strings.TrimSpace(key) {
-		case "LoadState":
-			details.LoadState = strings.TrimSpace(value)
-		case "ActiveState":
-			details.ActiveState = strings.TrimSpace(value)
-		case "SubState":
-			details.SubState = strings.TrimSpace(value)
-		case "Result":
-			details.Result = strings.TrimSpace(value)
-		case "Job":
-			details.Job = strings.TrimSpace(value)
-		case "InvocationID":
-			details.Invocation = strings.TrimSpace(value)
-		}
-	}
+		LoadState: cmp.Or(state["LoadState"], "unknown"), ActiveState: cmp.Or(state["ActiveState"], "unknown"),
+		SubState: cmp.Or(state["SubState"], "unknown"), Result: state["Result"], Job: state["Job"], Invocation: state["InvocationID"]}
 	if status != 0 && details.LoadState != "not-found" {
 		return details, fmt.Errorf("unable to observe guard unit %s: %s", unit, detail)
 	}

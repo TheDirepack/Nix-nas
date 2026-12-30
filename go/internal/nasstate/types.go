@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -16,7 +18,7 @@ import (
 type Digest struct{ hex string }
 
 func NewDigest(text string) (Digest, error) {
-	if !staterule.LowerHex(text, 64) {
+	if !inputrule.Exact(text, inputrule.LowerHex, 64) {
 		return Digest{}, stateErrorf("invalid digest %q", text)
 	}
 	return Digest{text}, nil
@@ -33,7 +35,7 @@ func (d *Digest) UnmarshalText(text []byte) (err error) {
 type Signature struct{ hex string }
 
 func NewSignature(text string) (Signature, error) {
-	if !staterule.LowerHex(text, 64) {
+	if !inputrule.Exact(text, inputrule.LowerHex, 64) {
 		return Signature{}, stateErrorf("State bundle authentication metadata is invalid")
 	}
 	return Signature{text}, nil
@@ -49,7 +51,7 @@ func (s *Signature) UnmarshalText(text []byte) (err error) {
 type SnapshotEpoch struct{ hex string }
 
 func NewSnapshotEpoch(text string) (SnapshotEpoch, error) {
-	if !staterule.LowerHex(text, 32) {
+	if !inputrule.Exact(text, inputrule.LowerHex, 32) {
 		return SnapshotEpoch{}, stateErrorf("State bundle snapshot epoch is invalid")
 	}
 	return SnapshotEpoch{text}, nil
@@ -65,7 +67,7 @@ func (e *SnapshotEpoch) UnmarshalText(text []byte) (err error) {
 type RestoreID struct{ hex string }
 
 func NewRestoreID(text string) (RestoreID, error) {
-	if !staterule.LowerHex(text, 24) {
+	if !inputrule.Exact(text, inputrule.LowerHex, 24) {
 		return RestoreID{}, stateErrorf("Invalid restore ID; preserve and inspect the journal manually")
 	}
 	return RestoreID{text}, nil
@@ -81,7 +83,7 @@ func (r *RestoreID) UnmarshalText(text []byte) (err error) {
 type AuthorityName struct{ name string }
 
 func NewAuthorityName(text string) (AuthorityName, error) {
-	if !staterule.ValidAuthorityName(text) {
+	if !routerule.ValidID(text) {
 		return AuthorityName{}, stateErrorf("State authority name is invalid")
 	}
 	return AuthorityName{text}, nil

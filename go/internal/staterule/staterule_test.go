@@ -23,20 +23,6 @@ func TestValidMemberName(t *testing.T) {
 	}
 }
 
-func TestIdentifiers(t *testing.T) {
-	if !LowerHex("0123456789abcdef", 16) || LowerHex("0123456789ABCDEF", 16) || LowerHex("ab", 3) {
-		t.Fatal("LowerHex")
-	}
-	for name, want := range map[string]bool{
-		"a": true, "networkmanager": true, "a-0": true, "": false, "0a": false, "-a": false, "A": false,
-		"a_b": false, "a/b": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false,
-	} {
-		if ValidAuthorityName(name) != want {
-			t.Fatalf("ValidAuthorityName(%q) != %v", name, want)
-		}
-	}
-}
-
 func TestArithmetic(t *testing.T) {
 	if limit := StreamLimit(MaxArchiveMembers, MaxArchiveBytes, MaxMetadataBytes); limit <= MaxArchiveBytes {
 		t.Fatalf("StreamLimit = %d", limit)

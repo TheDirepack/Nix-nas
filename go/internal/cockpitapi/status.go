@@ -110,7 +110,6 @@ func (a *App) staticLinks() map[string]string {
 		"identity":        a.Cfg.IdentityURL,
 		"scheduler":       "/cockpit/system/services#/?type=timer",
 		"containers":      "/cockpit/podman",
-		"storage":         "/cockpit/storage",
 		"network":         "/cockpit/network",
 		"power":           "/cockpit/system",
 		"logs":            "/cockpit/system/logs",

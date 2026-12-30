@@ -10,6 +10,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
 const keepassFixture = "keepass fixture passphrase"
@@ -252,6 +253,35 @@ func TestStartFirstStartNeedsARecordedJob(t *testing.T) {
 	wantError(t, err, "no space left")
 	if len(env.host.callsFor("systemd-run")) != 0 {
 		t.Fatal("an untracked worker was started")
+	}
+}
+
+func TestStartFirstStartGoesOnWithARecordThatIsInPlace(t *testing.T) {
+	env, request := submitFixture(t)
+	env.app.writeReplaceFn = func(path, content string) error {
+		if err := writePrivateReplace(path, content); err != nil {
+			return err
+		}
+		return outcome.Committed(path, errors.New("directory sync failed"))
+	}
+	result, err := env.app.StartFirstStart(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, found := env.app.readActiveSetupJob()
+	if !found || result.submitted == nil || active != *result.submitted {
+		t.Fatalf("recorded %v (%v), submitted %v", active, found, result.submitted)
+	}
+	for _, suffix := range []string{".json", ".password"} {
+		if _, err := os.Stat(filepath.Join(env.app.Cfg.RequestRoot, active.String()+suffix)); err != nil {
+			t.Errorf("the worker misses its input: %v", err)
+		}
+	}
+	if len(env.host.callsFor("systemd-run")) != 1 {
+		t.Error("no worker started")
+	}
+	if token, err := env.app.IssueSetupCapability(active); err != nil || token.String() == "" {
+		t.Errorf("capability: %v", err)
 	}
 }
 

@@ -230,10 +230,6 @@ func TestBtrfsLockCreateExportAndHelpers(t *testing.T) {
 		t.Fatalf("expected stop + umount, got:\n%s", got)
 	}
 
-	// validUUID edge cases.
-	if validUUID("") || validUUID("-abc") || validUUID("xyz!") || !validUUID("11111111-abcd-ABCD-0123") {
-		t.Fatal("validUUID edge cases failed")
-	}
 	// retryRoot cancels cleanly on canceled context.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

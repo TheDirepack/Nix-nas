@@ -13,7 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 var (
@@ -115,34 +116,15 @@ func ensureRecordDirectory(directory string) error {
 	return err
 }
 
-func writePrivateJSON(path string, value any) (err error) {
+func writePrivateJSON(path string, value any) error {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	directory := filepath.Dir(path)
-	if err = ensureRecordDirectory(directory); err != nil {
+	if err := ensureRecordDirectory(filepath.Dir(path)); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(directory, "."+filepath.Base(path)+".")
-	if err != nil {
-		return err
-	}
-	temporary := file.Name()
-	defer func() { _ = os.Remove(temporary) }()
-	if _, err = file.Write(append(encoded, '\n')); err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(temporary, path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(directory)
+	return statefile.WritePrivate(path, append(encoded, '\n'))
 }
 
 func newRunID() (string, error) {
@@ -235,10 +217,11 @@ func (r Runs) Finish(environment map[string]string, now time.Time) (*Record, err
 		}
 		record.RunID = runID
 	}
-	if err := writePrivateJSON(r.recordPath(), record); err != nil {
-		return nil, err
+	unsynced := writePrivateJSON(r.recordPath(), record)
+	if unsynced != nil && !outcome.IsCommitted(unsynced) {
+		return nil, unsynced
 	}
-	return record, r.Discard()
+	return record, errors.Join(unsynced, r.Discard())
 }
 
 // Discard forgets the attempt and keeps the result of the run before it.

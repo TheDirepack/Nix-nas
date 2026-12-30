@@ -59,7 +59,7 @@ func ParseMountinfo(text string) []Mount {
 func ContainingMount(p string, mounts []Mount) *Mount {
 	var best *Mount
 	for i := range mounts {
-		if backuprule.Under(p, mounts[i].Point) && (best == nil || len(mounts[i].Point) >= len(best.Point)) {
+		if backuprule.Beneath(mounts[i].Point, p) && (best == nil || len(mounts[i].Point) >= len(best.Point)) {
 			best = &mounts[i]
 		}
 	}
@@ -100,7 +100,7 @@ func Classify(reference, storagePool, storageRoot string, mounts []Mount, resolv
 		resolve = realpath
 	}
 	lexical, resolved := path.Clean(candidate), path.Clean(resolve(candidate))
-	underPool := backuprule.Under(lexical, storageRoot) || backuprule.Under(resolved, storageRoot)
+	underPool := backuprule.Beneath(storageRoot, lexical) || backuprule.Beneath(storageRoot, resolved)
 	mount := ContainingMount(resolved, mounts)
 	found = mount != nil
 	if !found {

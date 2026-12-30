@@ -385,3 +385,32 @@ func TestAReplicaInThePoolIsNoIndependentCopy(t *testing.T) {
 		}
 	}
 }
+
+// A directory without the read permission takes files but cannot be synced.
+func TestAnUnsyncedResultStillEndsTheAttempt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	records, err := syspath.NewAbs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := policyRuns(&Policy{StoragePool: "tank", RecordDirectory: records}, "replication")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runs.Start(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(records.String(), 0o300); err != nil { // #nosec G302 -- a directory needs search permission
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(records.String(), 0o700) }) // #nosec G302 -- a directory needs search permission
+	record, err := runs.Finish(success(), time.Time{})
+	if record == nil || err == nil {
+		t.Fatalf("%+v, %v", record, err)
+	}
+	if runs.record() == nil || readAttempt(runs) != nil {
+		t.Errorf("result %+v, attempt %+v", runs.record(), readAttempt(runs))
+	}
+}

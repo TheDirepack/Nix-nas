@@ -6,13 +6,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 func TestHealthChecksReportTheRunningMachine(t *testing.T) {
@@ -80,6 +83,55 @@ func TestMissingPoolIsCriticalAfterSetup(t *testing.T) {
 	d.run = compiler("other\tONLINE\t4%\n", 0, "")
 	if got := d.poolCheck(); got.Status != Critical || text(got.Detail) != "tank is not imported" {
 		t.Errorf("after setup: %+v", got)
+	}
+}
+
+func TestPoolCheckNamesTheBackend(t *testing.T) {
+	d, _ := fixture(t)
+	d.cfg.Pool = "tank"
+	write(t, d.cfg.SetupState, "{}")
+	write(t, d.cfg.Ready, "")
+	poolsAre := func(show string, code int) {
+		d.run = func(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
+			if argv[0] == "btrfs" && slices.Contains(argv, "show") {
+				return nascommon.CommandResult{ReturnCode: code, Stdout: show, Stderr: "failed"}, nil
+			}
+			return nascommon.CommandResult{ReturnCode: 1}, nil
+		}
+	}
+	d.cfg.StorageBackend = storageplanrule.Btrfs
+	const pool = "Label: 'tank'  uuid: aaaa\n\tTotal devices 2 FS bytes used 1\n\tdevid    1 size 10 used 5 path /dev/vda\n"
+	for _, test := range []struct {
+		show                      string
+		code                      int
+		status                    Status
+		summary, detail, remedied string
+	}{
+		{pool + "\tdevid    2 size 10 used 5 path /dev/vdb\n", 0, OK, "1 Btrfs pool(s) are online with free space", "", ""},
+		{pool + "\t*** Some devices missing\n", 0, Warning, "A Btrfs pool needs attention", "tank is DEGRADED", "btrfs device stats"},
+		{"", 0, Critical, "A Btrfs pool needs attention", "tank is not present", "nas-secrets activate"},
+		{strings.ReplaceAll(pool, "tank", "archive") + "\t*** Some devices missing\n", 0, Critical, "A Btrfs pool needs attention", "archive is DEGRADED; tank is not present", "replace them or free space. Run lsblk"},
+		{"", 3, Indeterminate, "Btrfs pools cannot be inspected", "failed", ""},
+	} {
+		poolsAre(test.show, test.code)
+		got := d.poolCheck()
+		if got.Status != test.status || got.Summary != test.summary || !strings.Contains(text(got.Detail), test.detail) ||
+			!strings.Contains(text(got.Remediation), test.remedied) || strings.Contains(text(got.Remediation), "zpool") {
+			t.Errorf("%q: %+v, %s, %s", test.show, got, text(got.Detail), text(got.Remediation))
+		}
+		if test.detail == "tank is not present" && strings.Contains(text(got.Remediation), "device stats") {
+			t.Errorf("a pool that is not there has no mount: %s", text(got.Remediation))
+		}
+	}
+	d.cfg.Pool = ""
+	poolsAre("", 0)
+	if got := d.poolCheck(); got.Summary != "No Btrfs pool is present" {
+		t.Errorf("no pool: %+v", got)
+	}
+	d.cfg.StorageBackend = storageplanrule.ZFS
+	d.run = compiler("tank\tDEGRADED\t40%\n", 0, "")
+	if got := d.poolCheck(); got.Summary != "A ZFS pool needs attention" || !strings.Contains(text(got.Remediation), "zpool status") {
+		t.Errorf("ZFS: %+v", got)
 	}
 }
 

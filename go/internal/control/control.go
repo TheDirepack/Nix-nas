@@ -2,7 +2,6 @@
 package control
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -53,7 +53,7 @@ func Installed() Control {
 	if info, err := os.Stat(options.Platform); err != nil || !info.Mode().IsRegular() { // #nosec G703 -- the unit names the file, and only its presence is read
 		options.Platform = ""
 	}
-	effective := cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json")
+	effective := nascommon.EffectivePath()
 	return Control{
 		Options: options, Effective: effective,
 		Reconciled: cmp.Or(os.Getenv("NAS_V2_SYSTEMD_STATE"), "/run/nas-control/systemd-reconciled.json"),
@@ -98,31 +98,6 @@ func (control Control) reconcileTimeout() time.Duration {
 		return 330 * time.Second
 	}
 	return time.Duration(budget.TransactionSeconds+30) * time.Second
-}
-
-func recordUnitState(snapshot map[string]map[string]string, state map[string]string) {
-	if id := state["Id"]; id != "" {
-		snapshot[id] = state
-	}
-}
-
-func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
-	snapshot := map[string]map[string]string{}
-	state := map[string]string{}
-	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			recordUnitState(snapshot, state)
-			state = map[string]string{}
-			continue
-		}
-		if key, value, ok := strings.Cut(line, "="); ok {
-			state[key] = value
-		}
-	}
-	recordUnitState(snapshot, state)
-	return snapshot, scanner.Err()
 }
 
 // controlStateLabel describes only what runs. The mode, and whether the
@@ -268,10 +243,7 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		states, err = parseUnitSnapshot(output)
-		if err != nil {
-			return nil, err
-		}
+		states = nascommon.ParseSystemdShow(string(output))
 	}
 	revisions, ok := result["revisions"].(map[string]any)
 	if !ok || revisions == nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,5 +277,22 @@ func TestConfigurationIsACloneAtTheRevisionOfTheImage(t *testing.T) {
 				t.Errorf("state of the checkout: %s", got)
 			}
 		})
+	}
+}
+
+// repeated is a broken random source that gives the same bytes again and again.
+type repeated []byte
+
+func (r repeated) Read(p []byte) (int, error) { return copy(p, r), nil }
+
+func TestHostIDEndsWithABrokenRandomSource(t *testing.T) {
+	if id, err := hostID(repeated{0x84, 0x25, 0xe3, 0x49}); err == nil {
+		t.Errorf("a published host ID: %s", id)
+	}
+	if id, err := hostID(io.MultiReader(bytes.NewReader(make([]byte, 4)), repeated{0xc1, 0xa0, 0x5e, 0xed})); err != nil || id != "c1a05eed" {
+		t.Errorf("the second draw: %q, %v", id, err)
+	}
+	if _, err := hostID(bytes.NewReader(nil)); err == nil {
+		t.Error("an empty random source")
 	}
 }

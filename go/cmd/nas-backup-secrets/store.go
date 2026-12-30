@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 const (
@@ -99,19 +100,16 @@ func (s *store) drop(name string) error {
 	return s.sync()
 }
 
+// sync puts what keepassxc-cli wrote on the disk.
 func (s *store) sync() error {
-	for _, path := range []string{s.database, filepath.Dir(s.database)} {
-		file, err := os.Open(path) // #nosec G304 -- the database of the service configuration
-		if err != nil {
-			return err
-		}
-		err = file.Sync()
-		_ = file.Close()
-		if err != nil {
-			return err
-		}
+	file, err := os.Open(s.database) // #nosec G304 -- the database of the service configuration
+	if err != nil {
+		return err
 	}
-	return nil
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return nascommon.FsyncDirectory(filepath.Dir(s.database))
 }
 
 func (s *store) run(attachment []byte, capture bool, arguments ...string) ([]byte, error) {

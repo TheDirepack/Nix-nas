@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
@@ -57,6 +58,15 @@ func endpointLabel(raw string) string {
 	return parsed.String()
 }
 
+// withheld reports whether the value of a field stays out of the diagnostics.
+// Beyond the names that every log of the NAS withholds, an upstream names its
+// credentials as it likes: Authentik has the fields key and signing_key.
+func withheld(field string) bool {
+	lowered := strings.ToLower(field)
+	return naslog.SensitiveKey(field) || strings.Contains(lowered, "token") || strings.Contains(lowered, "password") ||
+		strings.Contains(lowered, "secret") || strings.Contains(lowered, "key")
+}
+
 func sanitizeErrorPayload(payload []byte) string {
 	var value any
 	if err := json.Unmarshal(payload, &value); err != nil {
@@ -68,10 +78,8 @@ func sanitizeErrorPayload(payload []byte) string {
 		case map[string]any:
 			out := make(map[string]any, len(t))
 			for key, nested := range t {
-				lowered := strings.ToLower(key)
-				if strings.Contains(lowered, "token") || strings.Contains(lowered, "password") ||
-					strings.Contains(lowered, "secret") || strings.Contains(lowered, "key") {
-					out[key] = "[redacted]"
+				if withheld(key) {
+					out[key] = naslog.Redacted
 				} else {
 					out[key] = redact(nested)
 				}

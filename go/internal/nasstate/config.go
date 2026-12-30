@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
@@ -82,7 +83,7 @@ func DefaultConfig() Config {
 		SourceRevision:        "unknown",
 		SigningKeyPath:        "/run/nas-secrets/state/bundle-signing-key",
 		ExportQuiesce:         true,
-		EffectivePath:         "/run/nas-control/effective.json",
+		EffectivePath:         nascommon.DefaultEffectivePath,
 	}
 }
 
@@ -121,7 +122,10 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 	text("NAS_SOURCE_REVISION", &cfg.SourceRevision)
 	text("NAS_STATE_SIGNING_KEY", &cfg.SigningKeyPath)
 	text("NAS_STATE_REGISTRY_FILE", &cfg.RegistryFile)
-	text("NAS_V2_EFFECTIVE", &cfg.EffectivePath)
+	// Without this file the export would not stop the applications that write.
+	if value, _ := getenv("NAS_V2_EFFECTIVE"); value != "" {
+		cfg.EffectivePath = value
+	}
 	cfg.RegistryJSON = optional("NAS_STATE_REGISTRY_JSON")
 	cfg.QuiesceUnitsJSON = optional("NAS_STATE_QUIESCE_UNITS_JSON")
 	if value, ok := getenv("NAS_STATE_RESTORE_UNITS_JSON"); ok {

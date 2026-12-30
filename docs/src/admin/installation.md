@@ -210,11 +210,13 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
 
 `/root/machine/local.nix` holds the settings of this machine. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` for now.
 
-1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique eight-hex-digit value once:
+1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique value of eight lowercase hex digits once:
 
    ```console
    head -c 8 /etc/machine-id
    ```
+
+   The configuration refuses `00000000`, `8425e349` and `4b327644`, which are placeholders or examples that several computers could share.
 
    Write it down with your recovery material. It must never change after the pool is created or imported.
 

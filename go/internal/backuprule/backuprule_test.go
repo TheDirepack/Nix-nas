@@ -13,13 +13,13 @@ func TestUnescapeMountField(t *testing.T) {
 	}
 }
 
-func TestUnderAndOnPool(t *testing.T) {
+func TestBeneathAndOnPool(t *testing.T) {
 	for _, c := range []struct {
 		p, root string
 		want    bool
 	}{{"/tank", "/tank", true}, {"/tank/x", "/tank", true}, {"/tankfoo", "/tank", false}, {"/x", "/", true}, {"/", "/tank", false}} {
-		if Under(c.p, c.root) != c.want {
-			t.Errorf("Under(%q, %q) != %v", c.p, c.root, c.want)
+		if Beneath(c.root, c.p) != c.want {
+			t.Errorf("Beneath(%q, %q) != %v", c.root, c.p, c.want)
 		}
 	}
 	if !OnPool("tank", "tank") || !OnPool("tank/a", "tank") || OnPool("tankfoo/a", "tank") || OnPool("vault/x", "tank") {

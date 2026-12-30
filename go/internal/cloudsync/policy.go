@@ -96,7 +96,7 @@ func (t Task) validate(name, shareRoot string) error {
 		return errors.New("the direction must be push, pull or mirror")
 	}
 	path := t.path(shareRoot)
-	if _, err := syspath.NewAbs(path); err != nil || path == shareRoot || !backuprule.Under(path, shareRoot) {
+	if _, err := syspath.NewAbs(path); err != nil || path == shareRoot || !backuprule.Beneath(shareRoot, path) {
 		return errors.New("the folder must be below the share tree")
 	}
 	// A connection string would carry credentials outside the vault.

@@ -437,3 +437,11 @@ func TestBtrfsDiskOverviewReviewAndWiden(t *testing.T) {
 		t.Fatalf("unexpected Btrfs single widen facts: %q", planSingle.Facts)
 	}
 }
+
+func TestSizesAreWrittenAsThePagesWriteThem(t *testing.T) {
+	for sectors, want := range map[int]string{7814037168: "4 TB", 976773168: "500.1 GB", 2930277168: "1.5 TB"} {
+		if got := bytes(sectors); got != want {
+			t.Errorf("%d sectors: %s, want %s", sectors, got, want)
+		}
+	}
+}

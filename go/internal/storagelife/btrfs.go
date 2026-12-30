@@ -15,74 +15,28 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
-type blkidDevice struct {
-	Device string
-	UUID   string
-}
-
-// validUUID accepts an ASCII hex/hyphen LUKS UUID that cannot start with '-'.
-//
-// @ ensures res ==> len(uuid) > 0 && len(uuid) <= 128 && uuid[0] != '-'
-// @ decreases
-func validUUID(uuid string) (res bool) {
-	if len(uuid) == 0 || len(uuid) > 128 || uuid[0] == '-' {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(uuid)
-	// @ decreases len(uuid) - i
-	for i := 0; i < len(uuid); i++ {
-		c := uuid[i]
-		isHex := ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
-		if !isHex && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-// parseBlkidOutput extracts LUKS2 and Btrfs devices labeled with pool from
-// `blkid -o export` output.
+// poolMembers returns the LUKS2 and Btrfs devices labeled with pool in the
+// output of `blkid -o export`.
 //
 // @ ensures forall i int :: { &luks[i] } 0 <= i && i < len(luks) ==> acc(&luks[i])
 // @ ensures forall i int :: { &btrfs[i] } 0 <= i && i < len(btrfs) ==> acc(&btrfs[i])
 // @ decreases
-func parseBlkidOutput(output, pool string) (luks, btrfs []blkidDevice) {
-	lines := strings.Split(output, "\n")
-	dev, fstype, uuid, label := "", "", "", ""
-	// @ invariant 0 <= i && i <= len(lines)+1
-	// @ invariant forall j int :: { &lines[j] } 0 <= j && j < len(lines) ==> acc(&lines[j])
+func poolMembers(output, pool string) (luks, btrfs []storageplanrule.BlkidEntry) {
+	entries := storageplanrule.ParseBlkid(output)
+	// @ invariant 0 <= i && i <= len(entries)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
 	// @ invariant forall j int :: { &luks[j] } 0 <= j && j < len(luks) ==> acc(&luks[j])
 	// @ invariant forall j int :: { &btrfs[j] } 0 <= j && j < len(btrfs) ==> acc(&btrfs[j])
-	// @ decreases len(lines) + 1 - i
-	for i := 0; i <= len(lines); i++ {
-		line := ""
-		if i < len(lines) {
-			line = strings.TrimSpace(lines[i])
-		}
-		if line == "" {
-			if dev != "" && label == pool {
-				if fstype == "crypto_LUKS" && validUUID(uuid) {
-					luks = append( /*@ perm(1/2), @*/ luks, blkidDevice{Device: dev, UUID: uuid})
-				} else if fstype == "btrfs" {
-					btrfs = append( /*@ perm(1/2), @*/ btrfs, blkidDevice{Device: dev, UUID: uuid})
-				}
-			}
-			dev, fstype, uuid, label = "", "", "", ""
+	// @ decreases len(entries) - i
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if entry.Label != pool {
 			continue
 		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "DEVNAME":
-			dev = val
-		case "TYPE":
-			fstype = val
-		case "UUID":
-			uuid = val
-		case "LABEL":
-			label = val
+		if entry.Type == "crypto_LUKS" && storageplanrule.ValidLUKSUUID(entry.UUID) {
+			luks = append( /*@ perm(1/2), @*/ luks, entry)
+		} else if entry.Type == "btrfs" {
+			btrfs = append( /*@ perm(1/2), @*/ btrfs, entry)
 		}
 	}
 	return luks, btrfs
@@ -169,7 +123,7 @@ func subvolPath(pool, volume string) string {
 // @ preserves acc(a.RunnerMem(), _)
 // @ ensures err == nil ==> forall i int :: { &luks[i] } 0 <= i && i < len(luks) ==> acc(&luks[i])
 // @ ensures err == nil ==> forall i int :: { &btrfs[i] } 0 <= i && i < len(btrfs) ==> acc(&btrfs[i])
-func (a *app) discoverBtrfs(ctx context.Context) (luks, btrfs []blkidDevice, err error) {
+func (a *app) discoverBtrfs(ctx context.Context) (luks, btrfs []storageplanrule.BlkidEntry, err error) {
 	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().Blkid, cmdexec.Word("-o"), cmdexec.Word("export")).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err != nil {
 		return nil, nil, err
@@ -177,7 +131,7 @@ func (a *app) discoverBtrfs(ctx context.Context) (luks, btrfs []blkidDevice, err
 	if !result.OK() && result.Code != 2 {
 		return nil, nil, exitError(result.Code)
 	}
-	luks, btrfs = parseBlkidOutput(string(result.Stdout), a.cfg().Pool)
+	luks, btrfs = poolMembers(string(result.Stdout), a.cfg().Pool)
 	return luks, btrfs, nil
 }
 
@@ -212,7 +166,7 @@ func (a *app) retryRoot(ctx context.Context, program cmdexec.Program, args ...st
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 // @ preserves forall i int :: { &luksDevs[i] } 0 <= i && i < len(luksDevs) ==> acc(&luksDevs[i], _)
-func (a *app) openLUKSDevices(ctx context.Context, luksDevs []blkidDevice) error {
+func (a *app) openLUKSDevices(ctx context.Context, luksDevs []storageplanrule.BlkidEntry) error {
 	key, err := secret.ReadStagedKey(a.cfg().KeyFile)
 	if err != nil {
 		return err

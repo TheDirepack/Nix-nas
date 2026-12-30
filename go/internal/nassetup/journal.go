@@ -238,7 +238,7 @@ func (s *Setup) loadSetupJournal() (*journalView, error) {
 
 // requireIdleStorageHost refuses while a storage mutation may still be running.
 func (s *Setup) requireIdleStorageHost() error {
-	units, err := s.runRoot([]string{"systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "nas-storage-host-*.service"}, RunOpts{})
+	units, err := s.runRoot(nascommon.StorageHostQuery(), RunOpts{})
 	if err != nil {
 		return err
 	}

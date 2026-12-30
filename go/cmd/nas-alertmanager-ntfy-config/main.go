@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -166,38 +165,5 @@ func publish(out string, doc secret.Secret) (err error) {
 		return err
 	}
 	defer root.Close()
-	tmp := ".config." + rand.Text()
-	complete := false
-	defer func() {
-		if !complete {
-			_ = root.Remove(tmp)
-		}
-	}()
-	if err := secret.WriteNewPrivateFile(root, tmp, doc); err != nil {
-		return err
-	}
-	if err := root.Chmod(tmp, 0o400); err != nil {
-		return err
-	}
-	f, err := root.Open(tmp)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := root.Rename(tmp, name); err != nil {
-		return err
-	}
-	complete = true
-	d, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return secret.ReplacePrivateFile(root, name, doc, os.Geteuid(), os.Getegid())
 }

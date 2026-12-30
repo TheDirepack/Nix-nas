@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 // maxJournalBytes is far above any journal, whose texts naslog bounds.
@@ -35,47 +36,16 @@ func journalErrorf(format string, args ...any) error {
 var nowUnix = func() int64 { return time.Now().Unix() }
 
 // AtomicWriteJSON writes value as indented, key-sorted JSON with a trailing
-// newline to path: parents are created, the data is fsynced in a temporary
-// sibling that is chmodded to mode and renamed over path, then the directory
-// is fsynced. The temporary file is removed on any failure before the rename.
-func AtomicWriteJSON(path string, value any, mode os.FileMode) (err error) {
+// newline to path. Missing parents get the mode 0750.
+func AtomicWriteJSON(path string, value any, mode os.FileMode) error {
 	encoded, err := nascommon.MarshalIndentJSON(value)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	name := file.Name()
-	replaced := false
-	defer func() {
-		if !replaced {
-			_ = file.Close()
-			_ = os.Remove(name)
-		}
-	}()
-	if _, err := file.Write(encoded); err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := file.Chmod(mode); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, path); err != nil {
-		return err
-	}
-	replaced = true
-	return nascommon.FsyncDirectory(dir)
+	return statefile.Write(path, encoded, mode)
 }
 
 // LoadJSON reads a journal object. A missing file yields (nil, nil); an

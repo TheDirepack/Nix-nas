@@ -280,11 +280,12 @@ in
       {
         assertion =
           !cfg.installationReady
-          || (builtins.match "^[0-9a-fA-F]{8}$" config.networking.hostId != null
+          # The installer decides with installrule.HostID, which must agree.
+          || (builtins.match "^[0-9a-f]{8}$" config.networking.hostId != null
             && config.networking.hostId != "00000000"
             && config.networking.hostId != "8425e349"
             && config.networking.hostId != "4b327644");
-        message = "networking.hostId must be a unique stable eight-hex-digit value.";
+        message = "networking.hostId must be a unique stable value of eight lowercase hex digits.";
       }
       {
         assertion = !cfg.installationReady || nasInstallationReadyTestFixture || rootFilesystemConfigured;

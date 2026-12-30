@@ -2,11 +2,10 @@ package reconcile
 
 import (
 	"context"
-	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
-	"slices"
-	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/applyrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -31,10 +30,9 @@ func interruptible(ctx context.Context, systemctl nativetool.Systemctl, unit str
 	if err != nil || code != 0 {
 		return false
 	}
-	properties := strings.Split(output, "\n")
+	state := nascommon.ParseSystemdProperties(output)
 	// Between two waits a restarted unit starts again. NRestarts alone stays set
 	// after an old restart of a unit that runs now.
-	return slices.Contains(properties, "SubState=auto-restart") ||
-		slices.Contains(properties, "ActiveState=activating") &&
-			(slices.Contains(properties, "Type=oneshot") || !slices.Contains(properties, "NRestarts=0"))
+	return state["SubState"] == "auto-restart" ||
+		state["ActiveState"] == "activating" && (state["Type"] == "oneshot" || state["NRestarts"] != "0")
 }

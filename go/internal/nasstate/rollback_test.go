@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 )
 
 func TestRollbackSnapshotIsCapturedBeforeQuiesce(t *testing.T) {
@@ -91,6 +92,27 @@ func TestAnUnwritableJournalDoesNotPreventTheRollback(t *testing.T) {
 	mustFail(t, err, "no space left on device")
 	if f.read(public) != "mutated-public\n" {
 		t.Fatalf("the restored state stayed live: %q", f.read(public))
+	}
+}
+
+func TestAnUnsyncedLastJournalEntryDoesNotUndoTheRestore(t *testing.T) {
+	f := newFixture(t, "")
+	public, _, _ := f.standard("bundle-public\n", "bundle-sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, true)
+	mustNotFail(t, os.WriteFile(public, []byte("mutated-public\n"), 0o640))
+	f.m.fn.reapplyConsumers = func(UnitSnapshot) error { return nil }
+	update := f.m.fn.journalUpdate
+	f.m.fn.journalUpdate = func(status string, apply func(*journalRecord)) error {
+		if err := update(status, apply); err != nil || status != restorerule.PhaseCommitted {
+			return err
+		}
+		return outcome.Committed(f.m.cfg.RestoreJournal, errors.New("directory sync failed"))
+	}
+	result, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true})
+	mustNotFail(t, err)
+	if !result.OK || result.Outcome.CleanupComplete || len(result.Warnings) != 1 || f.read(public) != "bundle-public\n" {
+		t.Fatalf("%+v, public = %q", result, f.read(public))
 	}
 }
 

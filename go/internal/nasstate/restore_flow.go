@@ -188,7 +188,13 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return err
 		}
 		completed := m.now().Unix()
-		return m.journal(restorerule.PhaseCommitted, func(r *journalRecord) { r.CompletedAt, r.Outcome = &completed, &final })
+		if err := m.journal(restorerule.PhaseCommitted, func(r *journalRecord) { r.CompletedAt, r.Outcome = &completed, &final }); outcome.IsCommitted(err) {
+			// The journal says that the restore is complete, so nothing may undo it.
+			final.CleanupComplete, warnings = false, append(warnings, err.Error())
+		} else if err != nil {
+			return err
+		}
+		return nil
 	}()
 	if original != nil {
 		return RestoreResult{}, m.compensate(original, stateMutated, rollback, snapshot, networkChange)

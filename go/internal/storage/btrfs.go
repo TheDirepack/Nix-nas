@@ -845,7 +845,7 @@ func (b btrfs) Importable() ([]Importable, error) {
 		}
 	}
 	byLabel := map[string]*Importable{}
-	for _, entry := range ParseBlkidExport(res.Stdout) {
+	for _, entry := range storageplanrule.ParseBlkid(res.Stdout) {
 		if (entry.Type != "btrfs" && entry.Type != "crypto_LUKS") || entry.Label == "" || mountedLabels[entry.Label] {
 			continue
 		}
@@ -1047,7 +1047,7 @@ func (b btrfs) prepareDiskForEncryptedPool(pool, cipher, rawDev string) (string,
 	if err != nil {
 		return "", fmt.Errorf("read LUKS2 UUID of %s: %w", rawDev, err)
 	}
-	if !ValidUUID(uuid) {
+	if !storageplanrule.ValidLUKSUUID(uuid) {
 		return "", fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, rawDev)
 	}
 	mapper := MapperName(pool, uuid)

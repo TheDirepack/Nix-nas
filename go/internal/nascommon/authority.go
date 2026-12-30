@@ -1,6 +1,7 @@
 package nascommon
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -15,8 +16,9 @@ import (
 // NAS_V2_EFFECTIVE overrides it.
 const DefaultEffectivePath = "/run/nas-control/effective.json"
 
-// EffectivePath returns NAS_V2_EFFECTIVE or DefaultEffectivePath.
-func EffectivePath() string { return envOr("NAS_V2_EFFECTIVE", DefaultEffectivePath) }
+// EffectivePath returns NAS_V2_EFFECTIVE, or DefaultEffectivePath when it is
+// unset or empty.
+func EffectivePath() string { return cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), DefaultEffectivePath) }
 
 func asObject(v any) (map[string]any, bool) {
 	m, ok := v.(map[string]any)
