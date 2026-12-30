@@ -29,7 +29,7 @@ The archive holds the committed files and `MANIFEST.sha256` under `nixos-nas-<VE
 
 The `.cdx.json` file is an SBOM in CycloneDX format. `scripts/lib/sbom.py` writes it from the lock files: Go modules, npm packages (`excluded` marks tools of the build) and flake inputs. The packages of the installed system are not in it, because the `nixpkgs` revision and the configuration of the host decide about them. For a host, ask Nix: `nix path-info --recursive /run/current-system`.
 
-The installer image is not built again for a release: the workflow takes the file that the CI run of the commit built and installed in QEMU, so that run must be less than 30 days old. `scripts/build-installer-image.sh DIR` makes the image, its checksum and its SBOM, which lists the components of the source and every Nix package in the image. The script refuses an image of 2 GiB or more, the limit of GitHub for one file. This is why the image does not carry the whole system.
+The installer image is not built again for a release: the workflow takes the file that the CI run of the commit built and installed in QEMU, so that run must be less than a day old: the image stays there no longer, because it holds GPL programs without the source that a release must offer. `scripts/build-installer-image.sh DIR` makes the image, its checksum and its SBOM, which lists the components of the source and every Nix package in the image. The script refuses an image of 2 GiB or more, the limit of GitHub for one file. This is why the image does not carry the whole system.
 
 `VERSION` is the only source of the version. In a file name, `X.Y.0-alpha.N` becomes `X.Y.N`.
 

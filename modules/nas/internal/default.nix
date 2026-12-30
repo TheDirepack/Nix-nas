@@ -39,6 +39,7 @@ let
     nasCockpitGate
     nasControl
     nasKeepass
+    nasLicenses
     nasServiceCommands
     nasUpdateBinary
     nasV2

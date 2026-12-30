@@ -112,6 +112,11 @@ let
         runHook preInstall
         mkdir -p "$out"
         cp -R dist/. "$out/"
+        npm ls --omit=dev --all --parseable | tail -n +2 | while IFS= read -r package; do
+          find "$package" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYRIGHT*' -o -iname 'NOTICE*' \) \
+            -exec install -Dm 0444 -t "$out/licenses/''${package##*/node_modules/}" {} +
+        done
+        test -s "$out/licenses/react/LICENSE"
         runHook postInstall
       '';
     };
@@ -135,7 +140,18 @@ let
     install -d "$out/share/nas-portal-wizard"
     cp -R ${wizardBundle}/. "$out/share/nas-portal-wizard/"
   '';
+
+  # What the licences of the libraries in our programs and pages ask us to pass on.
+  nasLicenses = pkgs.runCommand "nas-licenses" { } ''
+    install -Dm 0444 -t "$out" ${../../../LICENSE} ${../../../licenses}/*
+    mv "$out"/*-LICENSE "$out/LICENSE"
+    ln -s ${cockpitBundle}/licenses "$out/cockpit"
+    ln -s ${wizardBundle}/licenses "$out/setup-page"
+    cd ${nasV2.goModules}
+    find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'PATENTS*' \) -exec install -Dm 0444 {} "$out/go/{}" \;
+    test -s "$out/go/go.yaml.in/yaml/v4/NOTICE"
+  '';
 in
 {
-  inherit nasDocumentation cockpitBundle cockpitNasPlugin firstStartWizardStatic;
+  inherit nasLicenses nasDocumentation cockpitBundle cockpitNasPlugin firstStartWizardStatic;
 }

@@ -21,6 +21,7 @@ let
     proxyBasicDoor
     caddyLoopbackAddress
     nasAuthentikBlueprints
+    nasLicenses
     cockpitNasPlugin
     cockpitPort
     cockpitOauthPort
@@ -531,6 +532,7 @@ in
     };
 
     environment.etc."authentik/config.yml".source = authentikSettings;
+    environment.etc."nix-nas/licenses".source = nasLicenses;
     systemd.tmpfiles.rules = [
       "d ${controlPlaneRoot} 0755 root root -"
       "d ${controlPlaneAuthentikDir} 0750 authentik authentik -"

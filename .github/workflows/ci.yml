@@ -232,7 +232,7 @@ jobs:
         with:
           name: nix-handoff
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
           compression-level: 0
           path: ${{ runner.temp }}/nix-handoff
       - name: Package the source release
@@ -246,7 +246,7 @@ jobs:
         with:
           name: installer-image
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
+          retention-days: 1 # it holds GPL programs, and a release brings their source
           compression-level: 0
           path: ${{ runner.temp }}/installer-image
 
