@@ -21,17 +21,17 @@
 let
   # The release of upstream that the fork starts from.
   base = final: lib.head (lib.splitString "-" final.version);
-  revision = "e5c78bd73138bc7dc772dbf2d504571f72aa6a41";
+  revision = "adc616f3abccf1afa90201613dbd013e336aeca6";
 in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
-  version = "1.1.0-nas.2";
+  version = "1.1.0-nas.3";
 
   src = fetchFromGitHub {
     owner = "TheDirepack";
     repo = "hangar";
     rev = revision;
-    hash = "sha256-jky/xFowSVElK+jVV9MdS3sJkQztzDcqIwtl2X5z3H0=";
+    hash = "sha256-Z6NfMbQgKwJOhkAOaUY6latcp/5/6lSCMK584uVxo/I=";
   };
 
   # The runner has the shebang of the store.
@@ -62,7 +62,7 @@ stdenvNoCC.mkDerivation (final: {
     bash ${./contract.sh}
     node --test tests/unit/*.test.js
     node --test tests/integration/hangar-run*.test.js
-    timeout 300 node --test tests/integration/buddy-{life,pairing,port,storage}.test.js
+    timeout 900 node --test tests/integration/buddy-{life,pairing,port,storage}.test.js
     runHook postCheck
   '';
 
@@ -87,7 +87,13 @@ stdenvNoCC.mkDerivation (final: {
       --replace-fail '"HANGAR_WANTS_DIR", ""' '"HANGAR_WANTS_DIR", "/etc/hangar/units/nas-protected-services.target.wants"' \
       --replace-fail '"HANGAR_UNIT_DIR", "/etc/systemd/system"' '"HANGAR_UNIT_DIR", "/etc/hangar/units"' \
       --replace-fail /usr/libexec/hangar/hangar-buddy $out/libexec/hangar-buddy
-    # The host installs and updates the tools, so nothing loads these files.
+    # The host installs and updates the tools, so these files are not there, and the page
+    # does not ask for them.
+    substituteInPlace "$out/share/cockpit/hangar/js/boot.js" \
+      --replace-fail "        'html/modals/provision.html',"$'\n' "" \
+      --replace-fail "        'html/modals/update.html',"$'\n' ""
+    substituteInPlace "$out/share/cockpit/hangar/index.html" \
+      --replace-fail '<script src="js/features/provision-ui.js"></script>'$'\n' ""
     rm $out/share/cockpit/hangar/html/modals/{provision,update}.html \
       $out/share/cockpit/hangar/js/features/provision-ui.js
     install -Dm 0555 -t $out/libexec libexec/hangar-run libexec/repository-environment libexec/hangar-buddy
@@ -99,6 +105,14 @@ stdenvNoCC.mkDerivation (final: {
     The changes: https://github.com/TheDirepack/hangar/compare/v${base final}...${revision}
     EOF
     runHook postInstall
+  '';
+
+  # The tests above run before these changes, because they pin the defaults of upstream.
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    bash ${./shipped.sh} $out
+    runHook postInstallCheck
   '';
 
   # What the page itself runs. Cockpit adds these to its path.

@@ -42,8 +42,10 @@ ZFS snapshots and replication stay separate. They answer other failures.
 
 ### Buddy Backup
 
-Upstream Hangar owns the Buddy Backup workflow, including adding and managing
-peers, configuring what each peer backs up, and browsing and restoring backups.
+Buddy Backup is ours, in the fork, until upstream takes
+[#12](https://github.com/ismetozalp/hangar/pull/12); then upstream owns it. The
+workflow is Hangar's: adding and managing peers, configuring what each peer backs up,
+and browsing and restoring backups.
 Build it on Hangar's existing Restic repositories, jobs, schedules, retention,
 run history, and restore UI. Submit shared behavior upstream. Keep any
 Hangar changes for the Nix-nas KeePass integration in our Hangar fork, with
@@ -65,7 +67,9 @@ Until upstream answers, our fork carries the open pull requests
 [#12](https://github.com/ismetozalp/hangar/pull/12). Upstream has Buddy Backup off by
 default. The package switches it on: without a buddy it is a page and no more.
 `nas-buddy-backup.service` lets `hangar-buddy` write and start its units after the
-unlock and stops them before the lock, because systemd cannot enable units here. The
+unlock and stops them before the lock, because systemd cannot enable units here. If
+that fails, there is an alert, the timer of `hangar-buddy` tries again, and the units
+are part of the protected target, so the lock stops them all the same. The
 port is open in the zones of the VPNs only.
 
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
@@ -82,7 +86,7 @@ The tree is a unit of its own: when a job is killed, systemd still removes the
 snapshots and dumps.
 
 **Secrets come from a KeePass database through a file system.** Hangar and rclone
-want files. `nas-backup-secrets` shows `/etc/hangar/repos` and
+want files. `nas-backup-secrets` shows `/etc/hangar/repos`, `/etc/hangar/buddy` and
 `/root/.config/rclone` with FUSE and stores each change in `NAS-backup.kdbx` before
 it answers. The key of that database is an entry of the main vault, which
 `nas-secrets activate` hands over as a systemd credential. The service never sees
