@@ -95,6 +95,25 @@ test("managed service and application link models follow V2 state", () => {
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });
 
+test("pages that bypass Managed services stand apart, and Cockpit Storage is not offered", () => {
+  const links = {
+    storage: "/cockpit/storage",
+    network: "/cockpit/network",
+    containers: "/cockpit/podman",
+    virtualMachines: "/cockpit/@localhost/machines",
+    scheduler: "/cockpit/system/services#/?type=timer",
+  };
+  assert.deepEqual(
+    staticLinks({links}).map((entry) => [entry.key, entry.direct]),
+    [
+      ["network", false],
+      ["containers", true],
+      ["virtualMachines", true],
+      ["scheduler", true],
+    ],
+  );
+});
+
 test("the storage card names the pool, its file system and its space", () => {
   const storage = {
     backend: "zfs",
@@ -105,7 +124,7 @@ test("the storage card names the pool, its file system and its space", () => {
     free: 0,
   };
   assert.equal(storageModel({storage}).fileSystem, "ZFS");
-  assert.equal(storageModel({storage}).space, "2.0 TB used, nothing free");
+  assert.equal(storageModel({storage}).space, "2 TB used, nothing free");
   assert.equal(storageModel({}).state, "Status unavailable");
   assert.equal(storageModel({storage: {backend: "zfs"}}).space, "");
 });

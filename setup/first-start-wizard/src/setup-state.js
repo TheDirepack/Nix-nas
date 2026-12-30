@@ -32,11 +32,13 @@ export const interruptedNotice = (plan) => {
   const journal = plan?.status === 'ready' ? plan.setupJournal : null;
   if (!journal || typeof journal !== 'object' || !journal.status || journal.status === 'complete') return null;
   const step = journal.step ? ` at ${journal.step}` : '';
+  const same =
+    plan.passwordMode === 'resume' ? '; enter the same administrator and KeePassXC passwords as before' : '';
   return {
     title: 'Previous setup attempt did not finish',
     message:
-      `The setup journal stopped${step} (${journal.status}). Running setup resumes it; ` +
-      'enter the same administrator and KeePassXC passwords as before. To start over with other answers, run ' +
+      `The setup journal stopped${step} (${journal.status}). Running setup resumes it${same}. ` +
+      'To start over with other answers, run ' +
       'sudo nas-setup abandon-first-start on the console; it refuses once storage or accounts were created.',
   };
 };

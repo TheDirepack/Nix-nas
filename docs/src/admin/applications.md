@@ -19,7 +19,7 @@ A command that is none of these belongs in the NixOS configuration as a unit.
 
 ## Install a ready preset
 
-Some applications come with a tested description, so that you need not write one. In Cockpit, open **Applications** and choose **Add from a preset**. Or run this on the NAS:
+Some applications come with a tested description, so that you need not write one. In Cockpit, open **Managed services** and choose **Add from a preset**. Or run this on the NAS:
 
 ```bash
 sudo nas-preset list

@@ -280,6 +280,9 @@ func journalDocument(status, step string, extra ...func(map[string]any)) map[str
 	if step == "" {
 		document["currentStep"] = nil
 		document["steps"] = map[string]any{}
+	} else {
+		// A run records its verifier before its first step.
+		document["passwordVerifier"] = map[string]any{"salt": "x"}
 	}
 	for _, change := range extra {
 		change(document)

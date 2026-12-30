@@ -75,6 +75,13 @@ export default function App() {
   const active = PAGES.find(([id]) => id === page) || PAGES[0];
   const ActivePage = active[2];
 
+  // A finished setup leaves nothing to do on its page. The address keeps
+  // working, and the section is listed again when a recovery is due.
+  const setup = setupModel(data || {});
+  const setupDone = setup.complete && setup.journal?.status !== "manual-recovery-required";
+  const listSetup = page === "setup" || (!setupDone && !(loading && !data));
+  const sections = PAGES.filter(([id]) => id !== "setup" || listSetup);
+
   return (
     <Page className="nas-page">
       <PageSection>
@@ -94,7 +101,7 @@ export default function App() {
       <PageSection>
         <Nav variant="horizontal-subnav" aria-label="NAS sections">
           <NavList className="nas-section-links">
-            {PAGES.map(([id, label]) => (
+            {sections.map(([id, label]) => (
               <NavItem
                 key={id}
                 itemId={id}
@@ -135,7 +142,7 @@ export default function App() {
               {data.authentikTokenWarning}
             </Alert>
           ) : null}
-          {data && data.protectedReady === false && setupModel(data).complete ? (
+          {data && data.protectedReady === false && setup.complete ? (
             <Alert variant="info" isInline title="The NAS is locked">
               Files, applications and accounts are available after you{" "}
               <a href="/unlock/" target="_top">
@@ -144,7 +151,7 @@ export default function App() {
               .
             </Alert>
           ) : null}
-          {data && data.protectedReady === false && !setupModel(data).complete ? (
+          {data && data.protectedReady === false && !setup.complete ? (
             <Card>
               <CardHeader>
                 <CardTitle>Setup is not finished</CardTitle>
@@ -167,7 +174,12 @@ export default function App() {
                 {servicesOpened ? (
                   <div hidden={page !== "services"}>
                     <ErrorBoundary>
-                      <ServicesPage data={data} mutate={mutate} busy={busy} />
+                      <ServicesPage
+                        data={data}
+                        active={page === "services"}
+                        mutate={mutate}
+                        busy={busy}
+                      />
                     </ErrorBoundary>
                   </div>
                 ) : null}

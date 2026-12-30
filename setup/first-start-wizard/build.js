@@ -11,9 +11,28 @@ const OUTDIR = path.resolve(ROOT, 'dist');
 
 const MODE = process.argv[2] || 'build';
 const VALID_MODES = new Set(['build', '--watch', '--check-source']);
-if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
-  console.error('Usage: node build.js [build|--watch|--check-source]');
-  process.exit(2);
+
+function verifyOutput(outdir) {
+  // A bundle that lost its stylesheet has no CSS to scan, so ask the page.
+  const page = fs.readFileSync(path.join(outdir, 'index.html'), 'utf8');
+  for (const [, reference] of page.matchAll(/(?:href|src)="(\.\/[^"]+)"/g)) {
+    if (!fs.existsSync(path.join(outdir, reference))) {
+      throw new Error(`Wizard page references missing asset ${reference}`);
+    }
+  }
+  if (fs.readFileSync(path.join(outdir, 'first-start-wizard.js'), 'utf8').includes('Dynamic require of')) {
+    throw new Error('Wizard bundle requires a module that the browser cannot load');
+  }
+  for (const name of fs.readdirSync(outdir, { recursive: true }).filter((item) => item.endsWith('.css'))) {
+    const file = path.join(outdir, name);
+    const css = fs.readFileSync(file, 'utf8');
+    for (const match of css.matchAll(/url\((?:["']?)([^"')]+)(?:["']?)\)/g)) {
+      const reference = match[1];
+      if (/^(?:data:|https?:|#)/.test(reference)) continue;
+      const resolved = path.resolve(file, '..', reference.split(/[?#]/, 1)[0]);
+      if (!fs.existsSync(resolved)) throw new Error(`Wizard CSS references missing asset ${reference}`);
+    }
+  }
 }
 
 function sourceCheck() {
@@ -31,8 +50,8 @@ function sourceCheck() {
   if (!index.includes('createRoot') || !index.includes('@patternfly/patternfly/patternfly.css')) {
     throw new Error('Wizard entry point is not a React/PatternFly entry point');
   }
-  // @patternfly/react-core 6.1.0 builds wizard steps exclusively from
-  // WizardStep children; the steps-array prop arrived in a later 6.x.
+  // The Wizard of @patternfly/react-core builds its steps from WizardStep
+  // children. Only the deprecated one takes a steps array.
   if (index.includes('steps={[')) throw new Error('Wizard entry point uses the unsupported steps-array prop');
   if (!index.includes('<WizardStep')) throw new Error('Wizard entry point does not declare WizardStep children');
 }
@@ -85,9 +104,14 @@ async function build() {
   }
   await esbuild.build(esbuildOptions());
   copyAssets();
+  verifyOutput(OUTDIR);
 }
 
 async function main() {
+  if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
+    console.error('Usage: node build.js [build|--watch|--check-source]');
+    process.exit(2);
+  }
   try {
     if (MODE === '--check-source') sourceCheck();
     else await build();
@@ -97,4 +121,6 @@ async function main() {
   }
 }
 
-main();
+// The tests load the output check without building.
+if (require.main === module) main();
+module.exports = { verifyOutput };

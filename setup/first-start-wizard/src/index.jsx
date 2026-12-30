@@ -93,9 +93,11 @@ const App = () => {
     };
   }, [planRequest, planAnswered]);
 
-  // The setup journal of an unfinished run is part of the plan.
+  // The appliance says what the journal of an unfinished run asks of the
+  // passwords: fresh ones, those of that run, or none that could resume it.
+  const passwordsBlocked = plan?.passwordMode === 'blocked';
   const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm, {
-    resumed: Boolean(plan?.setupJournal),
+    resumed: plan?.passwordMode === 'resume',
   });
   const accountProblem = firstError(errors);
   const storageProblem = submissionProblem({ plan, allowDestructive });
@@ -141,7 +143,7 @@ const App = () => {
             step={1}
             isDisabled={locked}
             name="Admin Account"
-            footer={{ isCancelHidden: true, isNextDisabled: Boolean(accountProblem) }}
+            footer={{ isCancelHidden: true, isNextDisabled: passwordsBlocked || Boolean(accountProblem) }}
           >
             <AdminStep
               errors={errors}

@@ -47,8 +47,9 @@ function PresetReview({review}) {
   );
 }
 
-// installed holds the names of the applications that the NAS has already.
-export function PresetDialog({installed, busy, mutate, onClose}) {
+// installed holds the names of the applications that the NAS has already. active
+// says that the page of the dialog is shown.
+export function PresetDialog({installed, active, busy, mutate, onClose}) {
   const [presets, setPresets] = useState(null);
   const [listError, setListError] = useState("");
   const [search, setSearch] = useState("");
@@ -72,18 +73,25 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
     };
   }, []);
 
-  const run = async (operation) => {
+  // The dialog is drawn outside its page, so it leaves with the page. One that
+  // holds an installation or its result is only hidden until the page returns.
+  const idle = !running && !done && !unknown;
+  useEffect(() => {
+    if (!active && idle) onClose();
+  }, [active, idle, onClose]);
+
+  // What follows from the outcome is set before the dialog counts as idle again.
+  const run = async (operation, failed) => {
     setRunning(true);
     setError("");
     try {
       await operation();
     } catch (reason) {
       setError(message(reason));
-      return reason;
+      failed?.(reason);
     } finally {
       setRunning(false);
     }
-    return null;
   };
 
   const look = (read) =>
@@ -103,13 +111,16 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
     });
   };
 
-  const install = async () => {
-    const reason = await run(() =>
-      mutate(() => installPreset(chosen, review.digest), {notice: `${review.name} is installed.`}),
+  const install = () =>
+    run(
+      async () => {
+        await mutate(() => installPreset(chosen, review.digest), {
+          notice: `${review.name} is installed.`,
+        });
+        setDone(true);
+      },
+      (reason) => setUnknown(!changeRejected(reason)),
     );
-    setUnknown(reason !== null && !changeRejected(reason));
-    setDone(reason === null);
-  };
 
   const title = review
     ? done
@@ -120,7 +131,7 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
   const address = done ? safeApplicationUrl(review.address) : null;
   return (
     <Modal
-      isOpen
+      isOpen={active}
       variant={ModalVariant.medium}
       aria-label={title}
       onClose={running ? undefined : onClose}

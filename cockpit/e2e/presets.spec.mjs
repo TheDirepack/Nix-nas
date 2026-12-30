@@ -42,7 +42,7 @@ async function open(page, answers) {
     },
     {presets: {presets: CATALOGUE}, "preset-review": REVIEW, "preset-install": REVIEW, ...answers},
   );
-  await page.goto("/index.html#/applications");
+  await page.goto("/index.html#/services");
   await page.getByRole("button", {name: "Add from a preset"}).click();
 }
 

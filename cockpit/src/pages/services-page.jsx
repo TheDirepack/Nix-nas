@@ -26,6 +26,7 @@ import {
   splitManagedServices,
 } from "../api.js";
 import {SchemaEditor} from "../schema-editor.jsx";
+import {PresetDialog} from "../components/preset-dialog.jsx";
 import {ServiceCard} from "../components/service-card.jsx";
 import {SectionHeader} from "../components/section-header.jsx";
 import {useConfirm} from "../hooks/use-confirm.jsx";
@@ -36,7 +37,7 @@ const REJECTED = "The change was refused and nothing was saved.";
 const UNKNOWN =
   "The outcome of the save is unknown. Load the current revision before you save again.";
 
-export function ServicesPage({data, mutate, busy}) {
+export function ServicesPage({data, active, mutate, busy}) {
   const services = managedServiceRows(data || {});
   const serviceBusy = managedServiceOperationsBusy(data || {}) || busy;
   const [document, setDocument] = useState(null);
@@ -55,6 +56,7 @@ export function ServicesPage({data, mutate, busy}) {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const [adding, setAdding] = useState(false);
   const {ask, dialog} = useConfirm(serviceBusy);
   const editorRequest = useRef(false);
 
@@ -238,15 +240,34 @@ export function ServicesPage({data, mutate, busy}) {
         hint="/var/lib/nas-control/services is the sole mutable lifecycle authority. Each application has its own file."
         actionLabel="Edit services"
         onAction={loadDocument}
-        actionDisabled={saving || document !== null}
-      />
+        actionDisabled={saving || loading || adding || document !== null}
+      >
+        <Button
+          variant="secondary"
+          onClick={() => setAdding(true)}
+          isDisabled={!data?.protectedReady || loading || document !== null}
+        >
+          Add from a preset
+        </Button>
+      </SectionHeader>
+      {adding ? (
+        <PresetDialog
+          installed={services.map((service) => service.id)}
+          active={active}
+          busy={serviceBusy}
+          mutate={mutate}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {dialog}
       {data?.managedServices?.error ? (
         <Alert variant="danger" isInline title="Some application settings cannot be read">
           {data.managedServices.error}
         </Alert>
       ) : null}
-      {document ? <p className="nas-muted">Close the editor to change modes here.</p> : null}
+      {document ? (
+        <p className="nas-muted">Close the editor to change modes or add a preset here.</p>
+      ) : null}
       {!document && editorError ? <Alert variant="danger" isInline title={editorError} /> : null}
       <Gallery hasGutter>
         {services.map((service) => (

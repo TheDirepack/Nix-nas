@@ -285,18 +285,64 @@ test("the recovery notice of setup stands above the steps", async ({page}) => {
   expect(wizard.y + wizard.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
 });
 
-test("a resumed setup takes the repetitive password that it began with", async ({page}) => {
+test("only the passwords of a resumed setup may be repetitive", async ({page}) => {
   const plan = {status: "ready", planDigest: "a".repeat(64), storage: {devices: []}};
-  await mockSetup(page, plan, {}, "abababababab");
   const next = page.getByRole("button", {name: "Next"});
+  // A journal without a verifier and without a step binds no passwords.
+  const journal = {status: "failed", step: null};
+  await mockSetup(
+    page,
+    {...plan, passwordMode: "fresh", setupJournal: journal},
+    {},
+    "abababababab",
+  );
+  await expect(page.getByText("Running setup resumes it.")).toBeVisible();
   await expect(next).toBeDisabled();
   await mockSetup(
     page,
-    {...plan, setupJournal: {status: "failed", step: "identity-accounts"}},
+    {
+      ...plan,
+      passwordMode: "resume",
+      setupJournal: {status: "failed", step: "identity-accounts"},
+    },
     {},
     "abababababab",
   );
   await expect(next).toBeEnabled();
+});
+
+test("a setup that no password resumes takes none", async ({page}) => {
+  const message = "It cannot be resumed. To start over, run `sudo nas-setup abandon-first-start`.";
+  await mockSetup(page, {status: "journal-invalid", passwordMode: "blocked", message});
+  await expect(page.getByText(message)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
+});
+
+test("names and addresses are limited in characters, not in UTF-16 units", async ({page}) => {
+  await mockSetup(page, {status: "configuration-missing"});
+  const next = page.getByRole("button", {name: "Next"});
+  const name = page.getByLabel("Full name");
+  const email = page.getByLabel("Email");
+  await name.fill("\u{1F600}".repeat(129));
+  await email.fill(`${"\u{1F600}".repeat(170)}@b.test`);
+  await expect(name).toHaveValue("\u{1F600}".repeat(129));
+  await expect(email).toHaveValue(`${"\u{1F600}".repeat(170)}@b.test`);
+  await expect(next).toBeEnabled();
+  await name.fill("\u{1F600}".repeat(257));
+  await expect(page.getByText("Enter a full name.")).toBeVisible();
+  await expect(next).toBeDisabled();
+});
+
+test("a password that only setup finds equal is refused in its words", async ({page}) => {
+  const error = "KeePass database password must differ from the administrator password";
+  await mockSetup(page, {status: "ready", planDigest: "a".repeat(64), storage: {devices: []}});
+  await page.route("**/setup/api/first-start/run", (route) =>
+    route.fulfill({status: 400, json: {error}}),
+  );
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.getByRole("button", {name: "Run setup"}).click();
+  await expect(page.getByText(error)).toBeVisible();
 });
 
 test("the wipe warning is shown for the review and gone during the run", async ({page}) => {
@@ -361,4 +407,126 @@ test("a chosen pool layout survives a disk selection, and an empty pool says so"
   await layout.selectOption("stripe");
   await disk(2).check();
   await expect(layout).toHaveValue("stripe");
+});
+
+test("First start is listed until setup is complete, and its address keeps working", async ({
+  page,
+}) => {
+  const complete = {protectedReady: true, setup: {firstStart: {status: "complete"}}};
+  await openPage(page, "overview", {overview: [complete]});
+  const nav = page.getByRole("navigation", {name: "NAS sections"});
+  const tab = nav.getByRole("link", {name: "First start"});
+  await expect(page.getByText("First start: complete")).toBeVisible();
+  await expect(tab).toHaveCount(0);
+  await page.evaluate(() => (window.location.hash = "#/setup"));
+  await expect(page.getByRole("heading", {name: "First start"})).toBeVisible();
+  await expect(tab).toBeVisible();
+});
+
+test("First start stays listed while a journal asks for a recovery", async ({page}) => {
+  await openPage(page, "overview", {
+    overview: [
+      {
+        setup: {
+          firstStart: {status: "complete"},
+          setupJournal: {status: "manual-recovery-required"},
+        },
+      },
+    ],
+  });
+  await expect(page.getByRole("link", {name: "First start"})).toBeVisible();
+});
+
+test("pages that bypass Managed services carry a warning", async ({page}) => {
+  await openPage(page, "applications", {
+    overview: [
+      {
+        protectedReady: true,
+        links: {
+          storage: "/cockpit/storage",
+          network: "/cockpit/network",
+          containers: "/cockpit/podman",
+        },
+      },
+    ],
+  });
+  const section = (name) =>
+    page.locator(".nas-section").filter({has: page.getByRole("heading", {name})});
+  await expect(section("Platform tools").getByRole("link")).toHaveCount(1);
+  await expect(section("Direct system tools").getByRole("link")).toHaveAttribute(
+    "href",
+    "/cockpit/podman",
+  );
+  await expect(page.getByText("Changes here bypass Managed services")).toBeVisible();
+  await expect(page.locator('a[href="/cockpit/storage"]')).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Add from a preset"})).toHaveCount(0);
+});
+
+test("no preset is installed under an open editor", async ({page}) => {
+  await openPage(page, "services", {"services-document": [DOCUMENT]});
+  const add = page.getByRole("button", {name: "Add from a preset"});
+  await expect(add).toBeEnabled();
+  await page.getByRole("button", {name: "Edit services"}).click();
+  await expect(add).toBeDisabled();
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(add).toBeEnabled();
+});
+
+test("the editor and the presets never open over each other", async ({page}) => {
+  await openPage(page, "services", {"services-document": [{held: DOCUMENT}]});
+  const add = page.getByRole("button", {name: "Add from a preset"});
+  const edit = page.getByRole("button", {name: "Edit services"});
+  await edit.click();
+  await expect(add).toBeDisabled();
+  await page.evaluate(() => window.answer());
+  await expect(page.getByRole("button", {name: "Close", exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await add.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  // The page behind an open dialog is hidden from assistive technology.
+  await expect(page.locator("button", {hasText: "Edit services"})).toBeDisabled();
+});
+
+const goTo = (page, hash) => page.evaluate((next) => (window.location.hash = next), hash);
+
+test("an idle preset dialog closes when the administrator leaves its page", async ({page}) => {
+  await openPage(page, "services", {presets: [{presets: []}]});
+  await page.getByRole("button", {name: "Add from a preset"}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await goTo(page, "#/operations");
+  await expect(page.getByRole("heading", {name: "Operations"})).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await goTo(page, "#/services");
+  await expect(page.getByRole("button", {name: "Add from a preset"})).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a running installation is hidden with its page and keeps its result", async ({page}) => {
+  const review = {
+    id: "notes",
+    name: "Notes",
+    description: "Notes",
+    digest: "a".repeat(64),
+    address: "https://notes.local/",
+    access: [],
+    images: [],
+    storage: [],
+    after: "Create the first account.",
+  };
+  await openPage(page, "services", {
+    presets: [{presets: [{id: "notes", name: "Notes", category: "Test"}]}],
+    "preset-review": [review],
+    "preset-install": [{held: review}],
+  });
+  await page.getByRole("button", {name: "Add from a preset"}).click();
+  await page.getByRole("button", {name: "Look at Notes"}).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", {name: "Install"}).click();
+  await expect(dialog.getByRole("status")).toBeVisible();
+  await goTo(page, "#/operations");
+  await expect(page.getByRole("heading", {name: "Operations"})).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => window.answer());
+  await goTo(page, "#/services");
+  await expect(dialog.getByText(review.after)).toBeVisible();
 });

@@ -16,7 +16,6 @@ export const LINK_LABELS = {
   identity: "Identity (Authentik)",
   accountSettings: "My account settings",
   docs: "NAS help",
-  storage: "Storage",
   backups: "Backups (Hangar)",
   containers: "Containers",
   virtualMachines: "Virtual machines",
@@ -26,6 +25,9 @@ export const LINK_LABELS = {
   terminal: "Terminal",
   scheduler: "Schedules",
 };
+
+// Cockpit pages that change what Managed Services V2 runs without telling it.
+const DIRECT_LINKS = new Set(["containers", "virtualMachines", "scheduler"]);
 
 // Jobs and pages of the appliance itself. Those whose unit is not installed,
 // or whose backend capability is absent, are not offered.
@@ -70,8 +72,6 @@ function unitInstalled(data, unit) {
 const FILE_SYSTEMS = {
   zfs: "ZFS",
   btrfs: "Btrfs",
-  mergerfs: "mergerfs + SnapRAID",
-  xfs: "XFS",
 };
 
 export function storageModel(data = {}) {
@@ -188,8 +188,16 @@ export function staticLinks(data = {}) {
   const pages = HOST_PAGES.filter(([, , unit]) => unitInstalled(data, unit)).map(
     ([label, url, unit]) => ({key: unit, label, url}),
   );
+  // Cockpit's Storage page knows neither the pools of the NAS nor their locks.
+  // The Disks page does.
   return Object.entries(links)
-    .map(([key, url]) => ({key, label: LINK_LABELS[key] || key, url: safeInternalPath(url)}))
+    .filter(([key]) => key !== "storage")
+    .map(([key, url]) => ({
+      key,
+      label: LINK_LABELS[key] || key,
+      url: safeInternalPath(url),
+      direct: DIRECT_LINKS.has(key),
+    }))
     .filter((entry) => entry.url)
     .concat(pages);
 }

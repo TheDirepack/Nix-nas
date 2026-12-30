@@ -102,6 +102,14 @@ func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bo
 	return databaseResult{Result: result.Name, Preserved: result.Kept}, nil
 }
 
+const unverifiedJournal = "The interrupted first-start operation recorded no password verifier, so it cannot be resumed safely"
+
+// passwordMode is what the journal asks of the passwords of the next run.
+func (v *journalView) passwordMode() firststartrule.PasswordMode {
+	unfinished := v != nil && v.Workflow == Workflow && v.Status != "complete" && v.Status != "cancelled"
+	return firststartrule.PasswordsAfter(unfinished, unfinished && v.Verifier != nil, unfinished && v.Started)
+}
+
 // verifyJournalPasswordInputs binds a resumed journal to the passwords it
 // started with. A journal may lack a usable verifier only before its first step.
 // resumed says that these are the passwords of an unfinished run.
@@ -110,14 +118,12 @@ func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.Ke
 	if err != nil {
 		return false, err
 	}
-	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" {
+	switch view.passwordMode() {
+	case firststartrule.FreshPasswords:
 		return false, nil
-	}
-	if view.Verifier == nil {
-		if !view.Started {
-			return false, nil
-		}
-		return false, &opjournal.JournalError{Msg: "The interrupted first-start operation recorded no password verifier, so it cannot be resumed safely"}
+	case firststartrule.BlockedPasswords:
+		return false, &opjournal.JournalError{Msg: unverifiedJournal}
+	case firststartrule.ResumePasswords:
 	}
 	matched, err := verifierMatches(*view.Verifier, plan, keepass)
 	if err != nil {
