@@ -14,6 +14,7 @@ import {answerAgent, api, setAgents} from "../api.js";
 import {AgentDialog} from "../components/agent-dialog.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
 import {StatusLabel} from "../components/status-label.jsx";
+import {useConfirm} from "../hooks/use-confirm.jsx";
 import {usePoll} from "../hooks/use-poll.js";
 
 const REFRESH_MS = 10_000;
@@ -58,6 +59,7 @@ function WaitingCall({call, busy, answer}) {
 export function AgentsPage({mutate, busy}) {
   const {data: view, error, refresh: load} = usePoll(readAgents, REFRESH_MS);
   const [edited, setEdited] = useState(null);
+  const {ask, dialog} = useConfirm(busy);
 
   const run = async (operation, notice) => {
     try {
@@ -163,7 +165,13 @@ export function AgentsPage({mutate, busy}) {
                   variant="danger"
                   isDisabled={busy}
                   aria-label={`Remove ${name}`}
-                  onClick={() => store(view, name, null, "The agent was removed.").catch(() => {})}
+                  onClick={() =>
+                    ask({
+                      title: `Remove ${name}?`,
+                      text: `${agent.title} and its settings are deleted. It cannot sign in any more.`,
+                      action: () => store(view, name, null, "The agent was removed."),
+                    })
+                  }
                 >
                   Remove
                 </Button>
@@ -175,10 +183,19 @@ export function AgentsPage({mutate, busy}) {
       {agents.length ? null : <p>No agent can use the NAS yet.</p>}
       <Button
         isDisabled={busy}
-        onClick={() => setEdited({name: "", agent: newAgent(view.tools), view})}
+        onClick={() => {
+          const add = () => setEdited({name: "", agent: newAgent(view.tools), view});
+          if (!view.error) return add();
+          ask({
+            title: "Replace the damaged settings?",
+            text: "Saving a new agent replaces all settings of the agents. What the damaged file holds is lost.",
+            action: add,
+          });
+        }}
       >
         Add an agent
       </Button>
+      {dialog}
       {edited ? (
         <AgentDialog
           key={edited.name}

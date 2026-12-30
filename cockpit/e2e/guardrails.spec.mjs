@@ -14,7 +14,11 @@ async function openPage(page, hash, answers) {
         const reply = replies.length > 1 ? replies.shift() : replies[0];
         const process = reply.refused
           ? Promise.reject(Object.assign(new Error(reply.refused), {exit_status: 1}))
-          : Promise.resolve(JSON.stringify(reply));
+          : reply.held
+            ? new Promise((resolve) => {
+                window.answer = () => resolve(JSON.stringify(reply.held));
+              })
+            : Promise.resolve(JSON.stringify(reply));
         process.catch(() => {});
         process.input = (text) => window.sent.push([command, JSON.parse(text)]);
         return process;
@@ -118,18 +122,16 @@ test("a recovery is acknowledged only with a note and a confirmation", async ({p
   expect(await sent(page)).toEqual([["first-start-reconcile", {note: "repaired the pool"}]]);
 });
 
-async function openEditor(page) {
-  await openPage(page, "services", {
-    "services-document": [
-      {
-        ok: true,
-        revision: "a".repeat(64),
-        split: false,
-        files: [{application: "services", document: {limits: [1, 2]}, yaml: "limits: [1, 2]\n"}],
-        schema: {type: "object", properties: {limits: {type: "array", items: {type: "integer"}}}},
-      },
-    ],
-  });
+const DOCUMENT = {
+  ok: true,
+  revision: "a".repeat(64),
+  split: false,
+  files: [{application: "services", document: {limits: [1, 2]}, yaml: "limits: [1, 2]\n"}],
+  schema: {type: "object", properties: {limits: {type: "array", items: {type: "integer"}}}},
+};
+
+async function openEditor(page, documents = [DOCUMENT], answers = {}) {
+  await openPage(page, "services", {"services-document": documents, ...answers});
   await page.getByRole("button", {name: "Edit services"}).click();
   return {
     first: page.getByRole("spinbutton", {name: "Item 1"}),
@@ -182,6 +184,82 @@ test("a removed list item takes only its own draft along", async ({page}) => {
   await expect(second).toHaveValue("2");
   await expect(first).toHaveValue("1");
   await expect(save).toBeEnabled();
+});
+
+test("nothing typed while the current revision loads can be lost", async ({page}) => {
+  const {first, second, save} = await openEditor(page, [DOCUMENT, {held: DOCUMENT}], {
+    "services-review": [{refused: "not valid"}],
+  });
+  await first.fill("7");
+  await save.click();
+  const load = page.getByRole("button", {name: "Load current revision"});
+  await load.click();
+  await expect(second).toBeDisabled();
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Close", exact: true})).toBeDisabled();
+  await page.evaluate(() => window.answer());
+  await expect(second).toBeEnabled();
+  await expect(first).toHaveValue("7");
+  await second.fill("");
+  await expect(second).toHaveValue("");
+});
+
+test("a map key that cannot be used says so while it is typed", async ({page}) => {
+  const names = {
+    ...DOCUMENT,
+    files: [{application: "services", document: {alpha: "1", beta: "2"}, yaml: "alpha: '1'\n"}],
+    schema: {type: "object", additionalProperties: {type: "string"}},
+  };
+  const {save} = await openEditor(page, [names]);
+  const key = page.getByRole("textbox", {name: "Key for alpha", exact: true});
+  await key.fill("beta");
+  await expect(page.getByText("That key already exists.")).toBeVisible();
+  await expect(key).toBeFocused();
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", {name: "Discard edits"}).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
+  await expect(key).toHaveValue("alpha");
+  await expect(save).toBeEnabled();
+});
+
+const AGENTS = {
+  enabled: true,
+  host: "nas.example",
+  revision: "a".repeat(64),
+  tools: [],
+  waiting: [],
+  settings: {
+    agents: {old: {title: "Old helper", enabled: false, mode: "read"}},
+  },
+};
+
+test("an agent is removed only after a confirmation", async ({page}) => {
+  await openPage(page, "agents", {agents: [AGENTS]});
+  await page.getByRole("button", {name: "Remove old"}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Old helper and its settings are deleted.")).toBeVisible();
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  expect(await sent(page)).toEqual([]);
+  await page.getByRole("button", {name: "Remove old"}).click();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(page.getByText("The agent was removed.")).toBeVisible();
+  const [[command, request]] = await sent(page);
+  expect(command).toBe("agents-set");
+  expect(request.settings.agents).toEqual({});
+});
+
+test("damaged agent settings are replaced only after a confirmation", async ({page}) => {
+  const damaged = {...AGENTS, error: "the file is not JSON.", settings: {agents: {}}};
+  await openPage(page, "agents", {agents: [damaged]});
+  await page.getByRole("button", {name: "Add an agent"}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Saving a new agent replaces all settings")).toBeVisible();
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", {name: "Add an agent"}).click();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(dialog.getByLabel("Name in the address")).toBeVisible();
+  expect(await sent(page)).toEqual([]);
 });
 
 async function mockSetup(page, plan, extra = {}, password = "administrator-password") {

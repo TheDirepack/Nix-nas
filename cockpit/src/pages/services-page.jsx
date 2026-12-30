@@ -53,6 +53,7 @@ export function ServicesPage({data, mutate, busy}) {
   const hasEdits = dirty || (editorMode === "form" && !formValid);
   const [editorError, setEditorError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const {ask, dialog} = useConfirm(serviceBusy);
   const editorRequest = useRef(false);
@@ -135,6 +136,7 @@ export function ServicesPage({data, mutate, busy}) {
   const loadDocument = async () => {
     if (editorRequest.current) return;
     editorRequest.current = true;
+    setLoading(true);
     try {
       if (!document) setEditorMode("form");
       await readDocument({keepEdits: true});
@@ -142,6 +144,7 @@ export function ServicesPage({data, mutate, busy}) {
       setEditorError(message(reason));
     } finally {
       editorRequest.current = false;
+      setLoading(false);
     }
   };
 
@@ -286,163 +289,170 @@ export function ServicesPage({data, mutate, busy}) {
             <CardTitle>Schema-driven desired state</CardTitle>
           </CardHeader>
           <CardBody>
-            <p className="nas-muted">
-              The form below is generated from the same JSON Schema used by the V2 compiler. Raw
-              YAML remains available for advanced edits.
-            </p>
-            {editorError ? (
-              <Alert variant={needsReload ? "warning" : "danger"} isInline title={editorError} />
-            ) : null}
-            {file?.error ? (
-              <Alert variant="danger" isInline title={`${application}.yaml cannot be read`}>
-                {file.error}
-              </Alert>
-            ) : null}
-            {document.ignored?.length ? (
-              <Alert variant="warning" isInline title="Ignored files next to the application files">
-                {document.ignored.join(", ")}
-              </Alert>
-            ) : null}
-            {document.split ? (
-              <div className="nas-actions nas-actions--wrap">
-                <FormSelect
-                  aria-label="Application file"
-                  value={application}
-                  isDisabled={saving || needsReload}
-                  onChange={(_event, value) => discarding(() => showApplication(document, value))}
+            {/* An answer replaces the editor, so nothing is typed while one is under way. */}
+            <fieldset className="nas-editor-fields" disabled={saving || loading}>
+              <p className="nas-muted">
+                The form below is generated from the same JSON Schema used by the V2 compiler. Raw
+                YAML remains available for advanced edits.
+              </p>
+              {editorError ? (
+                <Alert variant={needsReload ? "warning" : "danger"} isInline title={editorError} />
+              ) : null}
+              {file?.error ? (
+                <Alert variant="danger" isInline title={`${application}.yaml cannot be read`}>
+                  {file.error}
+                </Alert>
+              ) : null}
+              {document.ignored?.length ? (
+                <Alert
+                  variant="warning"
+                  isInline
+                  title="Ignored files next to the application files"
                 >
-                  {document.files.map((file) => (
-                    <FormSelectOption
-                      key={file.application}
-                      value={file.application}
-                      label={`${file.application}.yaml`}
-                    />
-                  ))}
-                </FormSelect>
-                <TextInput
-                  aria-label="New application name"
-                  placeholder="new-application"
-                  value={newApplication}
-                  onChange={(_event, value) => setNewApplication(value)}
-                />
+                  {document.ignored.join(", ")}
+                </Alert>
+              ) : null}
+              {document.split ? (
+                <div className="nas-actions nas-actions--wrap">
+                  <FormSelect
+                    aria-label="Application file"
+                    value={application}
+                    isDisabled={saving || needsReload}
+                    onChange={(_event, value) => discarding(() => showApplication(document, value))}
+                  >
+                    {document.files.map((file) => (
+                      <FormSelectOption
+                        key={file.application}
+                        value={file.application}
+                        label={`${file.application}.yaml`}
+                      />
+                    ))}
+                  </FormSelect>
+                  <TextInput
+                    aria-label="New application name"
+                    placeholder="new-application"
+                    value={newApplication}
+                    onChange={(_event, value) => setNewApplication(value)}
+                  />
+                  <Button
+                    variant="secondary"
+                    onClick={() => discarding(addApplication)}
+                    isDisabled={
+                      saving ||
+                      needsReload ||
+                      !isApplicationName(newApplication) ||
+                      document.files.some((file) => file.application === newApplication)
+                    }
+                  >
+                    Add application
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() =>
+                      ask({
+                        title: `Delete ${application}.yaml?`,
+                        text: "Its services stop and disappear from the NAS. Their stored data stays, but the NAS forgets who may use it. To stop it for a while, turn it off instead.",
+                        action: removeApplication,
+                      })
+                    }
+                    isDisabled={saving || serviceBusy || needsReload || document.files.length === 1}
+                  >
+                    Delete application
+                  </Button>
+                </div>
+              ) : (
+                <div className="nas-actions nas-actions--wrap">
+                  <Button
+                    variant="secondary"
+                    onClick={() => submit(() => splitManagedServices(document.revision))}
+                    isDisabled={saving || serviceBusy || needsReload}
+                  >
+                    Give each application its own file
+                  </Button>
+                </div>
+              )}
+              <div className="nas-actions nas-actions--wrap">
                 <Button
-                  variant="secondary"
-                  onClick={() => discarding(addApplication)}
+                  variant={editorMode === "form" ? "primary" : "secondary"}
+                  onClick={() => setEditorMode("form")}
+                  isDisabled={editorMode !== "form" && (hasEdits || !formValue)}
+                >
+                  Schema form
+                </Button>
+                <Button
+                  variant={editorMode === "yaml" ? "primary" : "secondary"}
+                  onClick={() => setEditorMode("yaml")}
+                  isDisabled={editorMode !== "yaml" && hasEdits}
+                >
+                  Advanced YAML
+                </Button>
+                {hasEdits ? (
+                  <span className="nas-muted">Save or discard to change the view.</span>
+                ) : null}
+              </div>
+              {editorMode === "form" && formValue ? (
+                <SchemaEditor
+                  key={formNumber}
+                  onValidity={setFormValid}
+                  schema={document.schema}
+                  value={formValue}
+                  onChange={edit(setFormValue)}
+                />
+              ) : (
+                <TextArea
+                  value={yaml}
+                  aria-label={`YAML of ${application}`}
+                  onChange={(_event, value) => edit(setYaml)(value)}
+                  rows={24}
+                  resizeOrientation="vertical"
+                />
+              )}
+              {formValid ? null : (
+                <p className="nas-schema-error">Correct the marked fields before you save.</p>
+              )}
+              <div className="nas-actions nas-actions--wrap">
+                <Button
+                  onClick={reviewDocument}
+                  isLoading={saving}
                   isDisabled={
                     saving ||
+                    serviceBusy ||
                     needsReload ||
-                    !isApplicationName(newApplication) ||
-                    document.files.some((file) => file.application === newApplication)
+                    !formValid ||
+                    (editorMode === "form" ? !formValue : !yaml)
                   }
                 >
-                  Add application
+                  Validate, save, and reconcile
                 </Button>
+                {editorError ? (
+                  <Button variant="secondary" onClick={loadDocument} isDisabled={saving}>
+                    Load current revision
+                  </Button>
+                ) : null}
+                {hasEdits ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => discarding(() => showApplication(document, application))}
+                    isDisabled={saving}
+                  >
+                    Discard edits
+                  </Button>
+                ) : null}
                 <Button
-                  variant="danger"
+                  variant="link"
                   onClick={() =>
-                    ask({
-                      title: `Delete ${application}.yaml?`,
-                      text: "Its services stop and disappear from the NAS. Their stored data stays, but the NAS forgets who may use it. To stop it for a while, turn it off instead.",
-                      action: removeApplication,
+                    discarding(() => {
+                      setDocument(null);
+                      setDirty(false);
+                      setNeedsReload(false);
                     })
                   }
-                  isDisabled={saving || serviceBusy || needsReload || document.files.length === 1}
-                >
-                  Delete application
-                </Button>
-              </div>
-            ) : (
-              <div className="nas-actions nas-actions--wrap">
-                <Button
-                  variant="secondary"
-                  onClick={() => submit(() => splitManagedServices(document.revision))}
-                  isDisabled={saving || serviceBusy || needsReload}
-                >
-                  Give each application its own file
-                </Button>
-              </div>
-            )}
-            <div className="nas-actions nas-actions--wrap">
-              <Button
-                variant={editorMode === "form" ? "primary" : "secondary"}
-                onClick={() => setEditorMode("form")}
-                isDisabled={editorMode !== "form" && (hasEdits || !formValue)}
-              >
-                Schema form
-              </Button>
-              <Button
-                variant={editorMode === "yaml" ? "primary" : "secondary"}
-                onClick={() => setEditorMode("yaml")}
-                isDisabled={editorMode !== "yaml" && hasEdits}
-              >
-                Advanced YAML
-              </Button>
-              {hasEdits ? (
-                <span className="nas-muted">Save or discard to change the view.</span>
-              ) : null}
-            </div>
-            {editorMode === "form" && formValue ? (
-              <SchemaEditor
-                key={formNumber}
-                onValidity={setFormValid}
-                schema={document.schema}
-                value={formValue}
-                onChange={edit(setFormValue)}
-              />
-            ) : (
-              <TextArea
-                value={yaml}
-                aria-label={`YAML of ${application}`}
-                onChange={(_event, value) => edit(setYaml)(value)}
-                rows={24}
-                resizeOrientation="vertical"
-              />
-            )}
-            {formValid ? null : (
-              <p className="nas-schema-error">Correct the marked fields before you save.</p>
-            )}
-            <div className="nas-actions nas-actions--wrap">
-              <Button
-                onClick={reviewDocument}
-                isLoading={saving}
-                isDisabled={
-                  saving ||
-                  serviceBusy ||
-                  needsReload ||
-                  !formValid ||
-                  (editorMode === "form" ? !formValue : !yaml)
-                }
-              >
-                Validate, save, and reconcile
-              </Button>
-              {editorError ? (
-                <Button variant="secondary" onClick={loadDocument} isDisabled={saving}>
-                  Load current revision
-                </Button>
-              ) : null}
-              {hasEdits ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => discarding(() => showApplication(document, application))}
                   isDisabled={saving}
                 >
-                  Discard edits
+                  Close
                 </Button>
-              ) : null}
-              <Button
-                variant="link"
-                onClick={() =>
-                  discarding(() => {
-                    setDocument(null);
-                    setDirty(false);
-                    setNeedsReload(false);
-                  })
-                }
-                isDisabled={saving}
-              >
-                Close
-              </Button>
-            </div>
+              </div>
+            </fieldset>
           </CardBody>
         </Card>
       ) : null}

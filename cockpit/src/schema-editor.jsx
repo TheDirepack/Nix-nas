@@ -233,16 +233,13 @@ function keyProblem(key, names, pattern) {
 
 function MapKeyInput({name, names, pattern, onRename}) {
   const [draft, setDraft] = useState(name);
-  const [left, setLeft] = useState(false);
   const errorId = useId();
   const next = draft.trim();
-  const problem = draft === name || next === name ? "" : keyProblem(next, names, pattern);
-  const error = left ? problem : "";
-  useInvalidDraft(Boolean(problem));
+  // Shown while typing, like the message of a number field.
+  const error = draft === name || next === name ? "" : keyProblem(next, names, pattern);
+  useInvalidDraft(Boolean(error));
   const commit = () => {
-    if (draft === name) return;
-    setLeft(true);
-    if (problem) return;
+    if (draft === name || error) return;
     setDraft(next);
     if (next !== name) onRename(next);
   };
@@ -253,10 +250,7 @@ function MapKeyInput({name, names, pattern, onRename}) {
         aria-label={`Key for ${name}`}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
-        onChange={(_event, typed) => {
-          setDraft(typed);
-          setLeft(false);
-        }}
+        onChange={(_event, typed) => setDraft(typed)}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
