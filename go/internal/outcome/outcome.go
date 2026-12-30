@@ -1,3 +1,5 @@
+// +gobra
+
 // Package outcome says how much of a change is in effect when a step after it
 // failed. An ordinary error means that nothing changed; without the difference,
 // a caller would undo or repeat a change that is complete.
