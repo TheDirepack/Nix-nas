@@ -11,7 +11,7 @@ It covers **nothing on the system disk**. The appliance does not encrypt that di
 | On the system disk | What it gives away |
 |---|---|
 | `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`, and every `NAS.kdbx.replaced-*` beside it | The encrypted password database. Its password is then the only protection, and guessing has no limit. |
-| `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` | Compressed LUKS2 header backups for encrypted Btrfs pool members (keyslots, cipher, pool label, UUID; encrypted by the pool key in `NAS.kdbx`) |
+| `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` | Gzip copy of the raw LUKS2 header for each encrypted Btrfs pool member. The label, UUID, and cipher metadata are readable; the keyslot protects the volume key (opened with the pool key in `NAS.kdbx`). Protect the copy like other key metadata. |
 | PostgreSQL and `/var/lib/authentik` | Users, email addresses, groups, password hashes, and MFA enrollments of Authentik |
 | `/var/lib/nas-control-plane/authentik-credentials/outpost-token` | A token that can only read the outpost configuration |
 | `/etc/ssh`, `/var/lib/caddy`, `/etc/shadow` | SSH host keys, the private key of the internal CA, the password hashes of the Linux accounts |

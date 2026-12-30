@@ -13,15 +13,20 @@ The appliance uses separate tools for separate recovery jobs. Do not treat a sam
 On ZFS, Sanoid owns snapshot retention of the snapshots it makes and optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target. On Btrfs, `nas-storage snapshot-due` maintains read-only snapshots under `.snapshots/` using the same retention schedule (`hourly`, `daily`, `weekly`, `monthly`, `yearly`), `nas-storage check snapshots` monitors their freshness, and `nas-storage replicate` streams incremental `btrfs send | btrfs receive` copies (locally to another filesystem or over SSH). A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions).
 
 ```nix
+# ZFS example:
 nas.zfsReplication = {
   enable = true;
   target = "backup@backup-nas:tank/replicas/nas";
 };
+
+# Btrfs example (absolute local path on another filesystem, or SSH host:/abs/path):
+# target = "/mnt/replica/nas";
+# target = "backup@backup-nas:/srv/replicas/nas";
 ```
 
-When replication is enabled, the **Operations** page of Cockpit offers **Replicate the snapshots now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than the one of the NAS; the replication fails otherwise.
+When replication is enabled, the **Operations** page of Cockpit offers **Replicate the snapshots now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool or filesystem than the one of the NAS; the replication fails otherwise.
 
-Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. Run Sanoid there with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want.
+Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. On ZFS, run Sanoid on the target with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want; on Btrfs, prune old `sync-*` snapshots on the target separately.
 
 ## Set up the backup
 

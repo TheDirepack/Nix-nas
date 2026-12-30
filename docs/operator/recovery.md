@@ -85,7 +85,9 @@ the risk; it does not arm a timed connectivity rollback.
 2. Clone the project to `/etc/nixos/nixos-nas` of the target root, as in the [manual installation](../src/admin/installation.md#manual-installation-for-advanced-users).
 3. Restore `/etc/nixos/machine` with `hardware-configuration.nix`, `local.nix`, and the exact recorded `networking.hostId`.
 4. Partition/format only the replacement boot disk. The example in `installation/disko-os-disk-example.nix` is destructive and must contain the exact replacement `/dev/disk/by-id/...` path before use.
-5. Import the existing pool without formatting or mounting any data disk:
+5. Import or prepare the existing pool without formatting or mounting any data disk:
+
+   **ZFS:**
 
    ```bash
    sudo zpool import
@@ -93,7 +95,15 @@ the risk; it does not arm a timed connectivity rollback.
    sudo zpool status -v tank
    ```
 
-   Replace `tank` with the name of your pool, which is `NAS_STORAGE_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup. The entry `storage-layout` of the KeePassXC database also names the pool, its dataset and the model and serial number of each disk, so you can check that no disk is missing. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
+   **Btrfs:**
+
+   Intact LUKS2 members still carry their own headers; off-host copies in `/var/lib/nas-storage/luks-headers/` are needed only when a header is damaged. Inspect the pool without formatting or mounting:
+
+   ```bash
+   sudo btrfs filesystem show
+   ```
+
+   Replace `tank` with the name of your pool, which is `NAS_STORAGE_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup (`NAS_STORAGE_BACKEND` records `zfs` or `btrfs`). The entry `storage-layout` of the KeePassXC database also names the pool, its dataset, and the model and serial number of each disk, so you can check that no disk is missing. For ZFS, omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
 6. Mount the target root and boot filesystems.
 7. Before you install, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). Do this first: `nixos-install` gives the recovery account the password from `/var/lib/nas/recovery-password-hash` only when it creates the account. Without the file the account has no password, and `sudo` refuses it. The state also includes `/var/lib/nas-setup`, which tells the NAS that setup is complete, and `/var/lib/nas-storage`, which names its pool. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS. Then install with the `nixos-install` command of the manual installation, which names both directories.
@@ -124,16 +134,16 @@ The repository must be reachable without the old system. A repository inside the
 
    An `rclone:` repository also needs its `rclone.conf`; name it in `RCLONE_CONFIG`.
 
-2. Restore the newest backup to an empty directory:
+2. Inspect the snapshots and restore the recorded last successful snapshot to an empty directory (avoid `latest` if Hangar may have left a newer incomplete snapshot):
 
    ```bash
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
      snapshots --path /run/nas-backup/tree
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
-     restore latest:/run/nas-backup/tree --path /run/nas-backup/tree --target /root/restore/files
+     restore SNAPSHOT_ID:/run/nas-backup/tree --path /run/nas-backup/tree --target /root/restore/files
    ```
 
-   This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
+   Replace `SNAPSHOT_ID` with the last completed snapshot ID from the listing above (or from the backup status record). This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
 
 3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/var/lib/nas-storage`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
@@ -166,8 +176,10 @@ If the drive only lost its connection, reconnect it and run `sudo zpool online t
 1. Verify firmware mode, controller mode, drive cabling, and stable `/dev/disk/by-id/...` names.
 2. Reuse the recorded host ID. ZFS host identity must remain stable.
 3. Recreate only the operating-system disk from the installation specification.
-4. Import the existing data pool with `zpool import -N`, inspect it, then mount datasets.
-5. Restore the repository, KDBX, Authentik database/media, and critical-state backup.
+4. Prepare the existing data pool without formatting it:
+   - **ZFS:** import with `zpool import -N`, inspect it, then mount datasets.
+   - **Btrfs:** confirm all members appear with `btrfs filesystem show` (intact LUKS2 members carry their own headers; restore `/var/lib/nas-storage/luks-headers/` only if a header is damaged). Do not run `nas-secrets activate` until step 5 restores `/var/lib/nas-storage/choice.env` and the KeePassXC database.
+5. Restore the repository, `/var/lib/nas-storage` (including `choice.env` and any LUKS2 header backups), KDBX, Authentik database/media, and critical-state backup.
 6. Build and activate the configuration with `nas.installationReady = false` first. Run `./scripts/preflight.sh`, correct the target-specific values, then set it to true and build again.
 7. Run the verification checklist at the end of this document before enabling scheduled jobs.
 
@@ -413,23 +425,38 @@ Use these procedures when `NAS_STORAGE_BACKEND=btrfs` in `/var/lib/nas-storage/c
 
 On an encrypted Btrfs pool, each pool disk has its own LUKS2 header labeled with the pool name and subsystem `nas-btrfs`. Losing a member's LUKS2 header destroys access to that member even if the KeePassXC storage key survives. Compressed header backups live at `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` (mode `0600`) and are included in system backups alongside `/var/lib/nas-storage/layout.json`.
 
-1. Stop protected services and close the affected mapper if it is open:
+1. Stop protected services and lock storage so the filesystem is cleanly unmounted and its mappers are closed:
 
    ```bash
    sudo systemctl stop nas-protected-services.target
-   sudo cryptsetup close -- "nas-<pool>-<uuid>" 2>/dev/null || true
+   sudo nas-storage lock
+   ```
+
+   If `nas-storage lock` cannot run (for example, offline recovery from an installer USB), manually unmount the Btrfs mountpoint and close the affected mapper without ignoring errors:
+
+   ```bash
+   sudo umount /tank
+   sudo cryptsetup close -- "nas-<pool>-<uuid>"
+   ```
+
+   Do not continue unless both checks confirm the filesystem is unmounted and the mapper is gone:
+
+   ```bash
+   findmnt /tank && echo "ERROR: still mounted" || echo "ok: unmounted"
+   test ! -e "/dev/mapper/nas-<pool>-<uuid>" && echo "ok: mapper closed" || echo "ERROR: mapper still open"
    ```
 
 2. Match the target disk's `/dev/disk/by-id/...` path and serial number against its recorded `luksUuid` in `/var/lib/nas-storage/layout.json`. Never restore a header onto the wrong disk: the wrong header overwrites the first megabytes of that device.
 
-3. Decompress the matching header backup into a root-only file on tmpfs, restore it, and remove the temporary file:
+3. From a root shell (`sudo -i`), decompress the matching header backup into a private file on tmpfs, restore it, and remove the temporary file:
 
    ```bash
    umask 077
    tmp_hdr=$(mktemp /run/luks-header-restore.XXXXXX)
-   sudo gzip -dc "/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz" > "$tmp_hdr"
-   sudo cryptsetup luksHeaderRestore /dev/disk/by-id/AFFECTED_DISK --header-backup-file "$tmp_hdr"
-   sudo rm -f -- "$tmp_hdr"
+   gzip -dc "/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz" > "$tmp_hdr"
+   cryptsetup luksHeaderRestore /dev/disk/by-id/AFFECTED_DISK --header-backup-file "$tmp_hdr"
+   rm -f -- "$tmp_hdr"
+   exit
    ```
 
 4. Verify the restored header and unlock normally:
@@ -457,45 +484,38 @@ When a Btrfs pool unlocks with a missing device, `nas-storage unlock` mounts it 
 
 ### Encrypted disk replacement
 
-Cockpit **Disks** ([Replace, add, and test disks](../src/admin/disks.md)) handles LUKS2 formatting, header backup, `btrfs replace`, resizing, and chunk rebalancing automatically after serial-number confirmation. Use the CLI sequence only when Cockpit is unavailable.
+Use Cockpit **Disks** ([Replace, add, and test disks](../src/admin/disks.md)) whenever available. From a console or SSH session, use the same guarded API command so that serial-number confirmation, device-in-use checks, the appliance lock, LUKS2 header backup, resizing, rebalancing, and automatic `remount,ro` rollback on failure all stay active:
 
-1. Identify the failed or missing `devid` (`sudo btrfs filesystem show /tank`) and confirm the replacement disk's `/dev/disk/by-id/...` path is empty (`lsblk`). Note the pool's cipher (`sudo cryptsetup luksDump` on a surviving member; default `aes-xts-plain64`) and ensure `/run/nas-secret-runtime/live/storage/key` is staged (NAS unlocked).
-
-2. Wipe and LUKS2-format the replacement disk with the 64-byte pool key over stdin (never shell arguments or disk files), open its mapper, and back up the new header:
+1. Inspect the pool and unused disks to get the exact member `id` and replacement `/dev/disk/by-id/...` path:
 
    ```bash
-   NEW_DISK=/dev/disk/by-id/NEW_DISK
-   POOL=tank
-   sudo wipefs --all --force "$NEW_DISK"
-   sudo cryptsetup luksFormat --batch-mode --type luks2 \
-     --cipher aes-xts-plain64 --key-size 512 --hash sha256 --pbkdf argon2id \
-     --label "$POOL" --subsystem nas-btrfs \
-     --key-file - --keyfile-size 64 -- "$NEW_DISK" < /run/nas-secret-runtime/live/storage/key
-   UUID=$(sudo cryptsetup luksUUID -- "$NEW_DISK")
-   MAPPER="nas-${POOL}-${UUID}"
-   sudo cryptsetup open --type luks2 --key-file - --keyfile-size 64 \
-     -- "$NEW_DISK" "$MAPPER" < /run/nas-secret-runtime/live/storage/key
-   sudo nas-storage backup-luks-headers
+   sudo nas-cockpit-api disks
    ```
 
-3. If the pool was mounted `degraded,ro`, remount it read-write for the replace, run `btrfs replace`, resize to full device capacity, and rebalance any `single` chunks back to the redundant profile (replace `DEVID` with the numeric `devid` from `btrfs filesystem show`, and `raid1` with the pool's profile):
+2. Review the exact replacement plan and confirm the target disk's serial number (send the JSON request on stdin):
 
    ```bash
-   sudo mount -o remount,rw /tank
-   sudo btrfs replace start -B -f DEVID "/dev/mapper/$MAPPER" /tank
-   sudo btrfs filesystem resize "DEVID:max" /tank
-   sudo btrfs balance start -dprofiles=single,convert=raid1 -mprofiles=single,convert=raid1 /tank
+   sudo nas-cockpit-api disks-review <<'EOF'
+   {"request":{"action":"replace","pool":"tank","member":"OLD_MEMBER_ID","disks":["/dev/disk/by-id/NEW_DISK"]}}
+   EOF
    ```
 
-4. Close the old device's mapper (if still present), run a scrub, and verify health:
+3. Apply the reviewed replacement using the exact `reviewed` array returned by `disks-review` and the typed serial number in `confirmed`:
 
    ```bash
-   sudo cryptsetup close -- "nas-${POOL}-<OLD_UUID>" 2>/dev/null || true
+   sudo nas-cockpit-api disks-change <<'EOF'
+   {"request":{"action":"replace","pool":"tank","member":"OLD_MEMBER_ID","disks":["/dev/disk/by-id/NEW_DISK"],"reviewed":[...],"confirmed":["EXACT_SERIAL"]}}
+   EOF
+   ```
+
+4. After replacement completes, run a scrub and verify health:
+
+   ```bash
    sudo systemctl start nas-storage-manual-scrub.service
    sudo nas-doctor
    ```
 
-For an unencrypted Btrfs pool, skip the `cryptsetup` and `backup-luks-headers` steps and pass `$NEW_DISK` directly to `btrfs replace start`.
+For an unencrypted Btrfs pool, the same `disks-review` / `disks-change` workflow applies without LUKS2 formatting or header backup. Avoid manual `wipefs --all --force` + `btrfs replace` unless the appliance tooling itself cannot run; if you ever must run it offline, verify the disk is unused and unmounted first, keep the serial number verified, and remount the pool `degraded,ro` again if `btrfs replace` fails.
 
 ### `btrfs receive` replica recovery
 
@@ -520,7 +540,7 @@ Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs r
    sudo umount /mnt/btrfs-top
    ```
 
-   Keep the received read-only `sync-*` snapshot or move it under `/tank/.snapshots/` if you want the next replication run to resume incrementally.
+   After recovery, run a fresh full replication (`sudo nas-storage replicate`) unless you have placed and verified the matching incremental parent snapshot under `/tank/.snapshots/` (a snapshot left at the top level is invisible to `nas-storage replicate`).
 
 4. Save fresh LUKS2 header backups (if encrypted), delete `/root/storage-recovery-key`, unlock the appliance, and verify:
 
