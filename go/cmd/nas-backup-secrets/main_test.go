@@ -226,7 +226,7 @@ func TestAnythingElseIsRefused(t *testing.T) {
 
 // hangar-buddy is a Python program: mkstemp, then os.replace.
 func TestABuddyKeepsItsFilesApartFromARepositoryWithTheSameID(t *testing.T) {
-	kept := &memory{files: map[string]string{"anna.json": "repository", "buddy._host.json": "host"}}
+	kept := &memory{files: map[string]string{"anna.json": "repository", "_buddy._host.json": "host"}}
 	repos, _ := mounted(t, kept)
 	buddies := filepath.Join(filepath.Dir(repos), "buddy")
 	if read(t, filepath.Join(buddies, "_host.json")) != "host" {
@@ -242,7 +242,7 @@ func TestABuddyKeepsItsFilesApartFromARepositoryWithTheSameID(t *testing.T) {
 	if err := errors.Join(write(buddies, "anna.json", "buddy"), write(buddies, "_host.json", "new"), write(repos, "anna.pem", "certificate")); err != nil {
 		t.Fatal(err)
 	}
-	if got := kept.all(); got["anna.json"] != "repository" || got["buddy.anna.json"] != "buddy" || got["buddy._host.json"] != "new" || got["anna.pem"] != "certificate" {
+	if got := kept.all(); got["anna.json"] != "repository" || got["_buddy.anna.json"] != "buddy" || got["_buddy._host.json"] != "new" || got["anna.pem"] != "certificate" {
 		t.Fatalf("%v", got)
 	}
 	refused(t, "a password beside the buddies", write(buddies, "anna.key", "x"), os.ErrPermission)
@@ -250,7 +250,7 @@ func TestABuddyKeepsItsFilesApartFromARepositoryWithTheSameID(t *testing.T) {
 	if err := os.Remove(filepath.Join(buddies, "anna.json")); err != nil {
 		t.Fatal(err)
 	}
-	if got := kept.all(); got["anna.json"] != "repository" || got["buddy.anna.json"] != "" {
+	if got := kept.all(); got["anna.json"] != "repository" || got["_buddy.anna.json"] != "" {
 		t.Fatalf("%v", got)
 	}
 }
@@ -292,5 +292,27 @@ func TestTheDatabaseKeepsTheFiles(t *testing.T) {
 	}
 	if _, _, err := open("b"); !errors.Is(err, errWrongKey) {
 		t.Fatalf("a wrong key: %v", err)
+	}
+}
+
+func TestEveryFileComesBackInItsDirectory(t *testing.T) {
+	for _, file := range []struct {
+		kind backuprule.SecretDir
+		name string
+	}{
+		{backuprule.Repositories, "buddy.json"}, {backuprule.Repositories, "buddy.key"}, {backuprule.Repositories, "buddy.pem"},
+		{backuprule.Repositories, "host.json"}, {backuprule.Buddies, "host.json"}, {backuprule.Buddies, "buddy.json"},
+		{backuprule.Remotes, "rclone.conf"},
+	} {
+		if !backuprule.PermanentName(file.kind, file.name) {
+			t.Fatalf("%s is no name in directory %v", file.name, file.kind)
+		}
+		kept := keptName(file.kind, file.name)
+		if kind, ok := directoryOf(kept); !ok || kind != file.kind || shownName(kept) != file.name {
+			t.Errorf("%s of directory %v comes back in %v (%v)", file.name, file.kind, kind, ok)
+		}
+	}
+	if backuprule.PermanentName(backuprule.Repositories, "_buddy.json") {
+		t.Error("a repository can have the prefix of the buddies")
 	}
 }
