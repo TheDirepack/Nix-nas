@@ -16,7 +16,7 @@ CONFIRM_STEP = ROOT / "setup/first-start-wizard/src/steps/ConfirmStep.jsx"
 
 def load_script() -> types.ModuleType:
     """Import the script without Selenium, which only the VM has."""
-    stubs = {
+    stubs: dict[str, object] = {
         name: mock.MagicMock()
         for name in (
             "authz",
