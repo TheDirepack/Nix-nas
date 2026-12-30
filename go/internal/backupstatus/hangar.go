@@ -64,7 +64,7 @@ func (job backupJob) reads(directory string) bool {
 	return slices.ContainsFunc(job.Sources, func(source backupSource) bool {
 		return (source.Kind == "" || source.Kind == "filesystem") && slices.ContainsFunc(source.Paths, func(path string) bool {
 			clean := filepath.Clean(path)
-			return backuprule.Under(clean, directory) || backuprule.Under(directory, clean)
+			return backuprule.Beneath(directory, clean) || backuprule.Beneath(clean, directory)
 		})
 	})
 }

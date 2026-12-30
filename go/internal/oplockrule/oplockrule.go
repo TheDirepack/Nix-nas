@@ -4,6 +4,8 @@
 // these verdicts.
 package oplockrule
 
+import "github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+
 // Appliance is the class that covers every other class.
 const Appliance = "appliance"
 
@@ -85,18 +87,10 @@ pure func RankedSpec(name string) bool {
 	return 0 <= RankSpec(name) && RankSpec(name) < ClassCount && knownAt(RankSpec(name)) == name
 }
 
-ghost
-decreases
-pure func hexSpec(c byte) bool {
-	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f'
-}
-
 // TokenSpec is exactly 32 lowercase hexadecimal characters.
 ghost
 decreases
-pure func TokenSpec(s string) bool {
-	return len(s) == 32 && forall i int :: { s[i] } 0 <= i && i < len(s) ==> hexSpec(s[i])
-}
+pure func TokenSpec(s string) bool { return inputrule.ExactSpec(s, inputrule.LowerHex, 32) }
 
 // CoverSpec holds when a lock holding held may run requested: the appliance
 // class covers everything, otherwise each requested class must be held.
@@ -307,21 +301,7 @@ func Normalize(classes []string) (res []string, status Status, at int) {
 //
 // @ ensures res == TokenSpec(token)
 // @ decreases
-func TokenValid(token string) (res bool) {
-	if len(token) != 32 {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(token)
-	// @ invariant forall j int :: { token[j] } 0 <= j && j < i ==> hexSpec(token[j])
-	// @ decreases len(token) - i
-	for i := 0; i < len(token); i++ {
-		c := token[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
+func TokenValid(token string) (res bool) { return inputrule.Exact(token, inputrule.LowerHex, 32) }
 
 // Covers reports whether a lock holding held may run requested.
 //

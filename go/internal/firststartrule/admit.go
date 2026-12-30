@@ -1,5 +1,7 @@
 package firststartrule
 
+import "github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+
 // Admission is what first start does at entry.
 type Admission int
 
@@ -80,10 +82,6 @@ pure func JobWriteSpec(existing, next string) bool {
 	return (existing == "" && (next == "running" || next == "failed")) ||
 		(existing == "running" && (next == "complete" || next == "failed"))
 }
-
-ghost
-decreases
-pure func hexSpec(c byte) bool { return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') }
 @*/
 
 // JobWrite reports whether a job document with status existing (empty when
@@ -97,30 +95,8 @@ func JobWrite(existing, next string) (res bool) {
 		(existing == "running" && (next == "complete" || next == "failed"))
 }
 
-// lowerHex reports exactly n lowercase hexadecimal digits.
-//
-// @ ensures res ==> len(s) == n
-// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> hexSpec(s[i])
-// @ decreases
-func lowerHex(s string, n int) (res bool) {
-	if len(s) != n {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(s)
-	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> hexSpec(s[j])
-	// @ decreases len(s) - i
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
 // ValidJobID accepts the 24 lowercase hex digits that name a job result file.
 //
-// @ ensures res ==> len(s) == 24
-// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> hexSpec(s[i])
+// @ ensures res == inputrule.ExactSpec(s, inputrule.LowerHex, 24)
 // @ decreases
-func ValidJobID(s string) (res bool) { return lowerHex(s, 24) }
+func ValidJobID(s string) (res bool) { return inputrule.Exact(s, inputrule.LowerHex, 24) }

@@ -26,10 +26,10 @@ ghost
 decreases
 pure func octalSpec(c byte) bool { return '0' <= c && c <= '7' }
 
-// UnderSpec holds when p is root or lies below it, component-wise.
+// BeneathSpec holds when p is root or lies below it, component-wise.
 ghost
 decreases
-pure func UnderSpec(p, root string) bool {
+pure func BeneathSpec(root, p string) bool {
 	return p == root || root == "/" ||
 		(len(root) < len(p) && p[:len(root)] == root && p[len(root)] == '/')
 }
@@ -63,17 +63,20 @@ func UnescapeMountField(field string) (res string) {
 	return string(out)
 }
 
-// Under reports whether the clean path p is root or lies below it.
+// Beneath reports whether the clean path p is root or lies below it. It takes
+// any text, unlike claimrule.Beneath, which proves its answer for the paths that
+// syspath admits: the kernel mounts at names with control characters too, and
+// leaving out such a mount could place a repository on the wrong disk.
 //
-// @ ensures res == UnderSpec(p, root)
+// @ ensures res == BeneathSpec(root, p)
 // @ decreases
-func Under(p, root string) (res bool) {
+func Beneath(root, p string) (res bool) {
 	return p == root || root == "/" || (len(root) < len(p) && p[:len(root)] == root && p[len(root)] == '/')
 }
 
 // OnPool reports whether a ZFS dataset source belongs to pool.
 //
-// @ ensures res == (source == pool || (pool != "/" && UnderSpec(source, pool)))
+// @ ensures res == (source == pool || (pool != "/" && BeneathSpec(pool, source)))
 // @ decreases
 func OnPool(source, pool string) (res bool) {
 	return source == pool || (pool != "/" && len(pool) < len(source) && source[:len(pool)] == pool && source[len(pool)] == '/')
