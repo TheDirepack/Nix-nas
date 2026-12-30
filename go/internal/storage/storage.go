@@ -193,15 +193,14 @@ type Programs struct {
 	Blkid           string
 	Findmnt         string
 	Mount           string
-	SSH             string
+	Btrbk           string
 	HeaderBackupDir string
 	StorageRoot     string
 	KeyFile         string
 	// Non-JSON hooks used by tests and in-process callers for stdin-fed secrets,
-	// send/receive pipes, and deterministic clocks.
+	// and deterministic clocks.
 	RunWithStdin func(stdin *secret.Payload, argv ...string) (Result, error) `json:"-"`
 	KeyReader    func(path string) (secret.HexKey, error)                    `json:"-"`
-	StreamPipe   func(sendArgv, recvArgv []string) error                     `json:"-"`
 	Now          func() time.Time                                            `json:"-"`
 }
 

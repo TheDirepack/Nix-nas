@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -442,55 +441,5 @@ func TestSnapshotsDoNotFollowALinkOfAnApplication(t *testing.T) {
 	p := newProgs(volume, listFromNas)
 	if err := p.open(Programs{}).CreateSnapshot("tank/nas", "s1"); err == nil {
 		t.Fatalf("a snapshot was made behind a link: %q", p.calls)
-	}
-}
-
-func TestCheckSnapshotsCoversEverySubvolume(t *testing.T) {
-	mnt := t.TempDir()
-	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	p := newProgs(mnt, listFromNas)
-	made := []string{}
-	p.do = func(argv []string) (Result, error) {
-		if argv[2] == "create" || argv[2] == "snapshot" {
-			made = append(made, argv[len(argv)-1])
-			return Result{}, os.MkdirAll(argv[len(argv)-1], 0o755)
-		}
-		return Result{}, nil
-	}
-	created := map[string]string{"apps/photos": "2026-01-01 00:00:00 +0000", "apps/photos/db/pg": "2026-01-01 00:00:00 +0000"}
-	for child, at := range created {
-		p.answers["btrfs subvolume show "+filepath.Join(mnt, child)] = Result{Stdout: child + "\n\tCreation time: \t\t" + at + "\n"}
-	}
-	if err := os.MkdirAll(filepath.Join(mnt, "apps/photos/db/pg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	b := p.open(Programs{Now: func() time.Time { return now }})
-	if err := b.takeDueForVolume("tank/nas", now); err != nil {
-		t.Fatal(err)
-	}
-	if report, err := b.CheckSnapshots("tank/nas"); err != nil || len(report.Problems) != 2*len(btrfsCadences) {
-		t.Fatalf("subvolumes without snapshots: %+v, %v", report, err)
-	}
-	// The schedule may not have reached a new subvolume.
-	for child := range created {
-		p.answers["btrfs subvolume show "+filepath.Join(mnt, child)] = Result{Stdout: "\tCreation time: \t\t2026-06-15 11:30:00 +0000\n"}
-	}
-	if report, err := b.CheckSnapshots("tank/nas"); err != nil || !report.OK() {
-		t.Fatalf("new subvolumes: %+v, %v", report, err)
-	}
-	made = nil
-	if err := b.TakeDueSnapshots("tank/nas"); err != nil {
-		t.Fatal(err)
-	}
-	// The directory for the snapshots and one for each cadence, in both.
-	if len(made) != 2*(1+len(btrfsCadences)) {
-		t.Fatalf("made %q", made)
-	}
-	if report, err := b.CheckSnapshots("tank/nas"); err != nil || !report.OK() || !strings.Contains(report.Summary, "2 subvolume(s)") {
-		t.Fatalf("after the schedule: %+v, %v", report, err)
-	}
-	now = now.Add(5 * time.Hour)
-	if report, err := b.CheckSnapshots("tank/nas"); err != nil || len(report.Problems) != 3 {
-		t.Fatalf("old snapshots: %+v, %v", report, err)
 	}
 }

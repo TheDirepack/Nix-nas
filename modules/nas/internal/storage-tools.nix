@@ -111,7 +111,8 @@ let
 
   # What the commands of the storage need beside the choice of the operator.
   # Sanoid takes, expires and checks the scheduled snapshots, and Syncoid
-  # replicates; only the ZFS backend of nas-storage runs them.
+  # replicates; only the ZFS backend of nas-storage runs them. btrbk does both
+  # for Btrfs, with the same retention (btrbkPolicy in btrfs_btrbk.go).
   sanoidPolicy = {
     autosnap = true;
     autoprune = true;
@@ -159,6 +160,7 @@ let
     Syncoid = "${pkgs.sanoid}/bin/syncoid";
     SyncoidArgs = syncoidArgs;
     Btrfs = "${pkgs.btrfs-progs}/bin/btrfs";
+    Btrbk = "${pkgs.btrbk}/bin/btrbk";
     Cryptsetup = "${pkgs.cryptsetup}/bin/cryptsetup";
     Blkid = "${pkgs.util-linux}/bin/blkid";
     Findmnt = "${pkgs.util-linux}/bin/findmnt";

@@ -69,6 +69,7 @@ let
     emit_version ZFS ${pkgs.zfs}/bin/zfs version
     emit_version Sanoid ${pkgs.sanoid}/bin/sanoid --version
     emit_version Syncoid ${pkgs.sanoid}/bin/syncoid --version
+    emit_version btrbk ${pkgs.btrbk}/bin/btrbk --version
     emit_version Podman ${pkgs.podman}/bin/podman --version
     emit_version Nix ${pkgs.nix}/bin/nix --version
 

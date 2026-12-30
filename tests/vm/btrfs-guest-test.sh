@@ -258,7 +258,7 @@ phase_setup() {
   printf 'version-two\n' >/tank/shares/docs/sentinel.txt
   local snap_count
   snap_count="$(find /tank/.snapshots -mindepth 1 -maxdepth 1 -type d | wc -l)"
-  (( snap_count >= 6 )) || fail "expected manual + 5 scheduled snapshots, found $snap_count"
+  (( snap_count >= 2 )) || fail "expected a manual and a scheduled snapshot, found $snap_count"
   wait_active nas-old-versions.service
   runuser -u copyparty -- test -r /tank/.snapshots || fail "nas-old-versions cannot list the snapshots directory"
   local versions_html download_link restored
@@ -293,7 +293,7 @@ phase_setup() {
   nas-storage check snapshots
   for child in nas-vm-child nas-vm-child/inner; do
     snap_count="$(find "/tank/$child/.snapshots" -mindepth 2 -maxdepth 2 -name data | wc -l)"
-    (( snap_count == 5 )) || fail "expected 5 scheduled snapshots of $child with its data, found $snap_count"
+    (( snap_count == 1 )) || fail "expected a scheduled snapshot of $child with its data, found $snap_count"
   done
   truncate -s 1G "$image"
   mkfs.btrfs --quiet "$image"
@@ -301,11 +301,17 @@ phase_setup() {
   mount -o loop "$image" "$replica"
   nas-storage replicate "$replica"
   printf 'changed\n' >/tank/nas-vm-child/inner/data
+  # What an interrupted copy leaves has no UUID of its origin.
+  btrfs subvolume create "$replica/nas@nas-vm-child@inner.20260101T000000+0000" >/dev/null
   nas-storage replicate "$replica"
-  copies="$(cat "$replica"/children/nas-vm-child/inner/sync-*/data)"
+  # The first copy of the day and the newest one stay on the target.
+  copies="$(cat "$replica"/nas@nas-vm-child@inner.*/data)"
   [[ "$copies" == $'inner\nchanged' ]] || fail "the replica of the inner subvolume holds: $copies"
-  [[ "$(cat "$replica"/children/nas-vm-child/sync-*/data)" == $'child\nchild' ]] || fail "the replica misses the child subvolume"
-  [[ "$(find "$replica" -mindepth 1 -maxdepth 1 -name 'sync-*' | wc -l)" == 2 ]] || fail "the replica misses the NAS itself"
+  [[ ! -e "$replica/nas@nas-vm-child@inner.20260101T000000+0000" ]] || fail "an interrupted copy stays on the target"
+  [[ "$(cat "$replica"/nas@nas-vm-child.*/data)" == $'child\nchild' ]] || fail "the replica misses the child subvolume"
+  copies="$(find "$replica" -mindepth 1 -maxdepth 1 -name 'nas.*' | sort | tail -1)"
+  [[ "$(cat "$copies/shares/docs/sentinel.txt")" == version-two ]] || fail "the replica misses the NAS itself"
+  ! nas-storage replicate /tank/shares 2>/dev/null || fail "the pool of the NAS was accepted as its own replica"
   umount "$replica"
   rm -f -- "$image"
   for child in nas-vm-child/inner nas-vm-child; do

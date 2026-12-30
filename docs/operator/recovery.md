@@ -525,7 +525,7 @@ For an unencrypted Btrfs pool, the same `disks-review` / `disks-change` workflow
 
 ### `btrfs receive` replica recovery
 
-Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs receive` to another Btrfs filesystem (local or over SSH). When the NAS pool is lost, recreate the pool on replacement disks and receive the newest `sync-*` snapshot back.
+btrbk copies read-only snapshots to another Btrfs filesystem, locally or over SSH. When the NAS pool is lost, recreate the pool on replacement disks and receive the newest copy of each subvolume back.
 
 1. Prepare the replacement disks (confirm every target `/dev/disk/by-id/...` path is empty with `lsblk` first). For an unencrypted pool, use the raw `/dev/disk/by-id/...` paths directly in step 2. For an encrypted pool, LUKS2-format and open each replacement disk with the offline 64-byte raw storage recovery key (`/root/storage-recovery-key`; replace `aes-xts-plain64` if your pool used a different cipher):
 
@@ -552,50 +552,32 @@ Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs r
    sudo mount -t btrfs -o rw,noatime,compress=zstd,space_cache=v2,subvolid=5 /dev/mapper/nas-tank-UUID1 /mnt/btrfs-top
    ```
 
-3. Stream the newest top-level `sync-*` snapshot from the replica host (or local replica path) into the top-level subvolume, create a writable `nas` subvolume from it, and restore every replicated child subvolume. Snapshot names end with the UTC timestamp (`sync-<time>` or `sync-<hash>-<time>`), so always sort on the final `-`-separated timestamp field rather than plain lexical order.
-
-   > **Child subvolume note:** Application child subvolumes under `nas/` are replicated into `<TARGET>/children/<path>/sync-*` together with PR #525 (before #525, `nas-storage replicate` copies only the top-level volume and does not replicate child subvolumes). With child replication active, restoring only the top-level snapshot leaves empty directories where child subvolumes lived; restore every child subvolume parents-first and verify all of them before treating recovery as complete.
+3. Receive the newest copy of the NAS and of every subvolume below it, parents first. `nas.<time>` is the NAS itself, and `nas@apps@photos.<time>` belongs to `nas/apps/photos`. A copy of a parent has an empty directory in the place of a subvolume, so restore all of them. For a local replica, leave out the `ssh` commands.
 
    ```bash
    REPLICA_HOST="root@backup-nas"
    REPLICA_DIR="/srv/replicas/nas"
 
-   # 1) Receive the newest top-level snapshot (sorted by trailing timestamp field)
-   SNAP=$(ssh "$REPLICA_HOST" "ls -1 '$REPLICA_DIR'" \
-     | grep '^sync-' \
-     | awk -F- '{print $NF, $0}' | sort | tail -1 | cut -d' ' -f2-)
-   ssh "$REPLICA_HOST" "btrfs send '$REPLICA_DIR/$SNAP'" | sudo btrfs receive /mnt/btrfs-top
-   sudo btrfs subvolume snapshot "/mnt/btrfs-top/$SNAP" /mnt/btrfs-top/nas
-
-   # 2) Receive the newest snapshot of each child subvolume under children/, parents first
-   if ssh -n "$REPLICA_HOST" "test -d '$REPLICA_DIR/children'"; then
-     sudo mkdir -p /mnt/btrfs-top/.recv-children
-     ssh -n "$REPLICA_HOST" "find '$REPLICA_DIR/children' -mindepth 1 -maxdepth 8 -type d -name 'sync-*' -prune -printf '%h\n'" \
-       | sed "s|^$REPLICA_DIR/children/||" \
-       | LC_ALL=C sort -u \
-       | while IFS= read -r rel; do
-           CHILD_SNAP=$(ssh -n "$REPLICA_HOST" "ls -1 '$REPLICA_DIR/children/$rel'" \
-             | grep '^sync-' \
-             | awk -F- '{print $NF, $0}' | sort | tail -1 | cut -d' ' -f2-)
-           recv_dir="/mnt/btrfs-top/.recv-children/$rel"
-           dst="/mnt/btrfs-top/nas/$rel"
-           sudo mkdir -p -- "$recv_dir" "$(dirname -- "$dst")"
-           ssh -n "$REPLICA_HOST" "btrfs send '$REPLICA_DIR/children/$rel/$CHILD_SNAP'" \
-             | sudo btrfs receive -- "$recv_dir"
-           # Parent snapshots contain an empty directory stub at nested subvolume mountpoints.
-           if [ -d "$dst" ]; then
-             sudo rmdir -- "$dst"
-           fi
-           sudo btrfs subvolume snapshot "$recv_dir/$CHILD_SNAP" "$dst"
-         done
-   fi
+   sudo mkdir -p /mnt/btrfs-top/.received
+   ssh -n "$REPLICA_HOST" "ls -1 '$REPLICA_DIR'" | grep -E '^nas(@[^.].*)?\.[0-9]{8}T' \
+     | sed -E 's/\.[^.]*$//' | LC_ALL=C sort -u \
+     | while IFS= read -r name; do
+         SNAP=$(ssh -n "$REPLICA_HOST" "ls -1 '$REPLICA_DIR'" \
+           | awk -v n="$name." 'index($0, n) == 1 && substr($0, length(n) + 1) ~ /^[0-9]+T[^.]*$/' | sort | tail -1)
+         dst="/mnt/btrfs-top/$(printf %s "$name" | tr @ /)"
+         ssh -n "$REPLICA_HOST" "btrfs send '$REPLICA_DIR/$SNAP'" | sudo btrfs receive /mnt/btrfs-top/.received
+         sudo mkdir -p -- "$(dirname -- "$dst")"
+         # The parent has an empty directory here.
+         if [ -d "$dst" ]; then sudo rmdir -- "$dst"; fi
+         sudo btrfs subvolume snapshot "/mnt/btrfs-top/.received/$SNAP" "$dst"
+       done
 
    # Verify top-level nas and every expected child subvolume before unmounting:
    sudo btrfs subvolume list /mnt/btrfs-top
    sudo umount /mnt/btrfs-top
    ```
 
-   Do not treat recovery as complete until `btrfs subvolume list /mnt/btrfs-top` confirms every expected child subvolume under `nas/` is present and populated. After recovery, run a fresh full replication (`sudo systemctl start nas-storage-replication.service`, which uses the configured target and records the run) unless you have placed and verified the matching incremental parent snapshots under `/tank/.snapshots/` (snapshots left at the top level or under `.recv-children/` are invisible to `nas-storage replicate`).
+   Do not treat recovery as complete until `btrfs subvolume list /mnt/btrfs-top` confirms every expected child subvolume under `nas/` is present and populated. If a name of a subvolume has an `@` of its own, correct its place by hand. Then delete the snapshots in `.received`, and run a new replication (`sudo systemctl start nas-storage-replication.service`, which uses the configured target and records the run). It copies everything again.
 
 4. Save fresh LUKS2 header backups (if encrypted), delete `/root/storage-recovery-key`, unlock the appliance, and verify:
 
