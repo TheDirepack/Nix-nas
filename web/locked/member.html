@@ -6,16 +6,31 @@
   <meta name="robots" content="noindex">
   <title>NAS locked</title>
   <style>
-    :root { color-scheme: light dark; font-family: "Red Hat Text", system-ui, sans-serif; }
-    body { margin: 0; line-height: 1.5; }
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f5; --fg: #151515; --muted: #4d4d4d; --panel: #ffffff; --border: #c7c7c7; --accent: #0066cc;
+      font-family: "Red Hat Text", system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #151515; --fg: #f0f0f0; --muted: #c7c7c7; --panel: #1f1f1f; --border: #4d4d4d; --accent: #4394e5; }
+    }
+    body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5; }
     main { max-width: 42rem; margin: 0 auto; padding: 3rem 1rem; }
+    h1 { margin: 0 0 .5rem; font-size: clamp(1.75rem, 5vw, 2.5rem); }
+    p { color: var(--muted); }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: .5rem; padding: 1rem 1.25rem; margin: 1.5rem 0; }
+    h2 { margin: 0 0 .5rem; font-size: 1.1rem; color: var(--fg); }
+    a { color: var(--accent); }
   </style>
 </head>
 <body>
   <main>
     <h1 id="nas-locked">This NAS is locked</h1>
     <p>It was restarted and an administrator has to unlock it. Files and applications are back after that; there is nothing you need to do.</p>
-    <p>Are you an administrator? <a href="/outpost.goauthentik.io/sign_out">Sign in with another account</a>.</p>
+    <section>
+      <h2>Are you an administrator?</h2>
+      <p><a href="/outpost.goauthentik.io/sign_out">Sign in with another account</a>.</p>
+    </section>
   </main>
 </body>
 </html>
