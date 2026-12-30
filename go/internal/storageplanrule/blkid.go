@@ -14,8 +14,30 @@ type BlkidEntry struct {
 	Label  string
 }
 
+// unescape removes the backslash that blkid puts before a blank, a quote, a
+// backslash and the characters $ ` < >. It leaves the forms ^X and M-X of
+// control and other bytes, because blkid does not mark a value that holds these
+// characters itself: FILM-2020 is a label.
+//
+// @ ensures len(res) <= len(s)
+// @ decreases
+func unescape(s string) (res string) {
+	out := make([]byte, 0, len(s))
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant acc(out) && len(out) <= i
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		out = append( /*@ perm(1/2), @*/ out, s[i])
+	}
+	return string(out)
+}
+
 // ParseBlkid reads the output of `blkid -o export`. A blank line ends the
-// entry of a device, and an entry without DEVNAME is dropped.
+// entry of a device, and an entry without DEVNAME is dropped. blkid escapes the
+// values of tags, but not the path of the device.
 //
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> res[i].Device != ""
@@ -31,7 +53,7 @@ func ParseBlkid(output string) (res []BlkidEntry) {
 	for i := 0; i <= len(lines); i++ {
 		line := ""
 		if i < len(lines) {
-			line = strings.TrimSpace(lines[i])
+			line = lines[i]
 		}
 		if line == "" {
 			if device != "" {
@@ -48,11 +70,11 @@ func ParseBlkid(output string) (res []BlkidEntry) {
 		case "DEVNAME":
 			device = value
 		case "TYPE":
-			kind = value
+			kind = unescape(value)
 		case "UUID":
-			uuid = value
+			uuid = unescape(value)
 		case "LABEL":
-			label = value
+			label = unescape(value)
 		}
 	}
 	return res
