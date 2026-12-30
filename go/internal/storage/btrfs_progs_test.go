@@ -347,6 +347,58 @@ func TestAFailedWidenMakesThePoolReadOnlyAgain(t *testing.T) {
 	}
 }
 
+// btrfs filesystem usage -b of a pool with a missing disk that held chunks of
+// the profile single.
+const usageOnlyCopyLost = `Overall:
+    Device size:		        6442450944
+    Device allocated:		        3179282432
+    Device unallocated:		        3263168512
+    Device missing:		        3221225472
+    Device slack:		                 0
+    Used:			        1891565568
+    Free (estimated):		        4001366016	(min: 2369781760)
+    Data ratio:			              1.00
+    Metadata ratio:		              2.00
+
+Data,single: Size:2625634304, Used:1887436800 (71.88%)
+   /dev/vda	1317011456
+   missing	1308622848
+
+Metadata,RAID1: Size:268435456, Used:2048000 (0.76%)
+   /dev/vda	 268435456
+   missing	 268435456
+
+Unallocated:
+   /dev/vda	1627389952
+   missing	1635778560
+`
+
+func TestAPoolThatStaysReadOnlyIsNotOfferedAReplacement(t *testing.T) {
+	const replace, recover = "Replace the missing disk", "Copy the data that can still be read"
+	disk := approvedDisk(t, "/dev/vdd")
+	for name, test := range map[string]struct{ usage, notice string }{
+		"only copy lost":      {usageOnlyCopyLost, recover},
+		"copies left":         {strings.Replace(usageOnlyCopyLost, "Data,single", "Data,RAID1", 1), replace},
+		"single on this disk": {strings.Replace(usageOnlyCopyLost, "   missing	1308622848\n", "", 1), replace},
+	} {
+		p := newProgs("/tank", listFromNas)
+		p.answers["findmnt -n -r -o TARGET"] = Result{Stdout: "/tank" + strings.Replace(nasMount, " rw,", " ro,degraded,", 1)}
+		p.answers["btrfs filesystem usage"] = Result{Stdout: test.usage}
+		b := p.open(Programs{})
+		if pools, err := b.PoolDisks(); err != nil || !strings.Contains(pools[0].Notice, test.notice) {
+			t.Errorf("%s: %+v, %v", name, pools, err)
+		}
+		for change, err := range map[string]error{"Replace": b.Replace("tank", "2", disk), "Widen": b.Widen("tank", Group{Layout: "raid1"}, disk)} {
+			if refused := err != nil && strings.Contains(err.Error(), recover); refused != (test.notice == recover) {
+				t.Errorf("%s: %s = %v", name, change, err)
+			}
+		}
+		if erased := slices.Contains(p.calls, "wipefs --all -- /dev/vdd"); erased == (test.notice == recover) {
+			t.Errorf("%s: erased = %v", name, erased)
+		}
+	}
+}
+
 func TestReplaceReportsAnUnknownProfile(t *testing.T) {
 	p := newProgs("/tank", listFromNas)
 	failure := Result{Code: 1, Stderr: notBtrfs}

@@ -16,16 +16,19 @@ type replication struct {
 	mnt  string
 	now  time.Time
 	pipe func(send, receive []string) error
+	// targetMount is the filesystem and the source of every local target.
+	targetMount string
 	btrfs
 }
 
 func newReplication(t *testing.T) *replication {
 	t.Helper()
-	r := &replication{mnt: t.TempDir(), now: time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)}
+	r := &replication{mnt: t.TempDir(), targetMount: "btrfs /dev/sdx1", now: time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)}
 	if err := os.MkdirAll(filepath.Join(r.mnt, "apps/photos/db/pg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	r.progs = newProgs(r.mnt, listFromNas)
+	delete(r.answers, "btrfs subvolume show "+r.mnt)
 	r.do = func(argv []string) (Result, error) {
 		last := argv[len(argv)-1]
 		switch strings.Join(argv[:min(3, len(argv))], " ") {
@@ -36,6 +39,21 @@ func newReplication(t *testing.T) *replication {
 			return Result{}, os.MkdirAll(last, 0o755)
 		case "btrfs subvolume delete":
 			return Result{}, os.RemoveAll(last)
+		case "btrfs subvolume show":
+			// A snapshot has its name as UUID, and a copy the one that it came from.
+			received := "-"
+			if strings.HasPrefix(last, r.mnt+"/") {
+				return Result{Stdout: "\tUUID: \t\t\t" + filepath.Base(last) + "\n\tReceived UUID: \t\t-\n"}, nil
+			}
+			if raw, err := os.ReadFile(filepath.Join(last, "received")); err == nil {
+				received = string(raw)
+			} else if _, err := os.Stat(last); err != nil {
+				return Result{Code: 1, Stderr: "ERROR: cannot find real path for '" + last + "'"}, nil
+			}
+			return Result{Stdout: "\tUUID: \t\t\tde037f7b\n\tReceived UUID: \t\t" + received + "\n"}, nil
+		}
+		if strings.HasPrefix(strings.Join(argv, " "), "findmnt -n -r -o FSTYPE,SOURCE --target") {
+			return Result{Stdout: r.targetMount + "\n"}, nil
 		}
 		return Result{}, nil
 	}
@@ -48,7 +66,15 @@ func newReplication(t *testing.T) *replication {
 
 // receive puts what is sent into the local directory, like btrfs receive.
 func receive(send, receive []string) error {
-	return os.Mkdir(filepath.Join(receive[len(receive)-1], filepath.Base(send[len(send)-1])), 0o755)
+	name := filepath.Base(send[len(send)-1])
+	place := filepath.Join(receive[len(receive)-1], name)
+	return errors.Join(os.Mkdir(place, 0o755), os.WriteFile(filepath.Join(place, "received"), []byte(name), 0o600))
+}
+
+// interrupted leaves what btrfs receive leaves without the end of the stream.
+func interrupted(send, receive []string) error {
+	place := filepath.Join(receive[len(receive)-1], filepath.Base(send[len(send)-1]))
+	return errors.Join(os.Mkdir(place, 0o755), errors.New("unexpected EOF in stream"))
 }
 
 func names(t *testing.T, directory, prefix string) []string {
@@ -202,5 +228,114 @@ func TestReplicateRefusesATargetThatIsNoPlace(t *testing.T) {
 	}
 	if slices.ContainsFunc(r.calls, func(call string) bool { return strings.HasPrefix(call, "ssh") || strings.Contains(call, "snapshot") }) {
 		t.Errorf("a refused target was used: %q", r.calls)
+	}
+}
+
+func TestAnIncompleteCopyIsNoBase(t *testing.T) {
+	r, target := newReplication(t), t.TempDir()
+	r.answers["btrfs subvolume list"] = Result{Stdout: "ID 256 gen 10 top level 5 path nas\n"}
+	base := []string{}
+	r.pipe = func(send, to []string) error {
+		base = append(base, "")
+		if at := slices.Index(send, "-p"); at >= 0 {
+			base[len(base)-1] = filepath.Base(send[at+1])
+		}
+		return receive(send, to)
+	}
+	run := func() string {
+		t.Helper()
+		r.now = r.now.Add(time.Second)
+		if err := r.Replicate("tank/nas", target); err != nil {
+			t.Fatal(err)
+		}
+		found := names(t, target, "sync-")
+		return found[len(found)-1]
+	}
+	first := run()
+
+	// The NAS lost its power during a copy: both sides keep the new name.
+	broken := strings.Replace(first, "20260615T120001", "20260615T120002", 1)
+	for _, place := range []string{filepath.Join(r.mnt, ".snapshots", broken), filepath.Join(target, broken)} {
+		if err := os.Mkdir(place, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.now = r.now.Add(time.Second)
+	third := run()
+	if base[1] != first {
+		t.Fatalf("the copy after a power loss used %q, not %q", base[1], first)
+	}
+	if left := names(t, filepath.Join(r.mnt, ".snapshots"), "sync-"); !slices.Equal(left, []string{third}) {
+		t.Fatalf("the NAS keeps %q", left)
+	}
+
+	// Without any complete base the copy holds all data.
+	if err := os.WriteFile(filepath.Join(target, third, "received"), []byte("-"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if base[2] != "" {
+		t.Fatalf("an incomplete copy was the base %q", base[2])
+	}
+
+	// A copy of another snapshot with this name is no base either.
+	last := names(t, filepath.Join(r.mnt, ".snapshots"), "sync-")[0]
+	if err := os.WriteFile(filepath.Join(target, last, "received"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if base[3] != "" {
+		t.Fatalf("a foreign copy was the base %q", base[3])
+	}
+
+	// A run that fails removes what it left on the target.
+	before := names(t, target, "sync-")
+	r.pipe, r.now = interrupted, r.now.Add(time.Second)
+	if err := r.Replicate("tank/nas", target); err == nil {
+		t.Fatal("an interrupted copy succeeded")
+	}
+	if after := names(t, target, "sync-"); !slices.Equal(after, before) {
+		t.Fatalf("the target holds %q, before %q", after, before)
+	}
+}
+
+func TestReplicateFindsThePoolBehindAnotherPath(t *testing.T) {
+	r := newReplication(t)
+	r.pipe = receive
+	elsewhere, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(r.mnt, "apps"), link); err != nil {
+		t.Fatal(err)
+	}
+	// Another mount can show the other disk of the same pool.
+	for _, source := range []string{"btrfs /dev/vda[/replicas]", "btrfs /dev/vdb"} {
+		r.targetMount = source
+		for name, target := range map[string]string{"link": link, "other mount": elsewhere} {
+			if err := r.Replicate("tank/nas", target); err == nil || !strings.Contains(err.Error(), "in the pool tank") {
+				t.Errorf("%s on %s: %v", name, source, err)
+			}
+		}
+	}
+	// A link into the storage of the NAS is refused also when another disk is there.
+	r.targetMount = "btrfs /dev/sdx1"
+	if err := r.Replicate("tank/nas", link); err == nil || !strings.Contains(err.Error(), "inside the pool mount") {
+		t.Errorf("a link into the storage: %v", err)
+	}
+	r.targetMount = "ext4 /dev/sda2"
+	if err := r.Replicate("tank/nas", elsewhere); err == nil || !strings.Contains(err.Error(), "ext4") {
+		t.Errorf("a disk that is not mounted: %v", err)
+	}
+	if err := r.Replicate("tank/nas", filepath.Join(elsewhere, "missing")); err == nil || !strings.Contains(err.Error(), "must exist") {
+		t.Errorf("a missing directory: %v", err)
+	}
+	if slices.ContainsFunc(r.calls, func(call string) bool { return strings.Contains(call, "subvolume snapshot") }) {
+		t.Errorf("a refused target got a snapshot: %q", r.calls)
+	}
+	r.targetMount = "btrfs /dev/sdx1"
+	good := filepath.Join(t.TempDir(), "good")
+	if err := os.Symlink(elsewhere, good); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Replicate("tank/nas", good); err != nil || len(names(t, elsewhere, "sync-")) != 1 {
+		t.Errorf("a link to another disk: %v", err)
 	}
 }

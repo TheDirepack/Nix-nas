@@ -662,6 +662,25 @@ func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
 	if err := b.streamPipe([]string{"true"}, []string{"false"}); err == nil {
 		t.Fatal("expected recv failure error")
 	}
+	if err := b.streamPipe([]string{"true"}, []string{"/no/such/program"}); err == nil {
+		t.Fatal("expected recv start error")
+	}
+	if err := b.streamPipe([]string{"/no/such/program"}, []string{"cat"}); err == nil {
+		t.Fatal("expected send start error")
+	}
+	// The stream is far larger than a pipe, and the receiver ends at once.
+	ended := make(chan error, 1)
+	go func() {
+		ended <- b.streamPipe([]string{"head", "-c", "16777216", "/dev/zero"}, []string{"sh", "-c", "echo no space left >&2; exit 1"})
+	}()
+	select {
+	case err := <-ended:
+		if err == nil || !strings.Contains(err.Error(), "no space left") {
+			t.Fatalf("a receiver without space gave %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the sender still waits for a receiver that has ended")
+	}
 
 	// Real OS runWithStdin passes secret payload via stdin.
 	key, err := secret.NewHexKey(secret.FromBytes([]byte(strings.Repeat("b", 64))), 64, "test key")

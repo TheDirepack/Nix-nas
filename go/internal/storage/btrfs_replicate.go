@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -105,6 +106,52 @@ func (b btrfs) received(t replicaTarget, create bool) (map[string]bool, error) {
 	return names, nil
 }
 
+// on is a command for the machine of the target. It gets the path last.
+func (b btrfs) on(t replicaTarget, path string, words ...string) []string {
+	if t.host == "" {
+		return slices.Concat([]string{b.btrfsBin()}, words, []string{path})
+	}
+	return slices.Concat([]string{b.sshBin(), "--", t.host, "btrfs"}, words, []string{shellQuote(path)})
+}
+
+// receivedFrom is the UUID of the snapshot that a copy on the target was made
+// from. It is empty for a copy that btrfs receive did not finish: that sets it
+// at the end of the stream, and send needs it to find the base of a difference.
+func (b btrfs) receivedFrom(t replicaTarget, name string) (string, error) {
+	out, err := b.answer(b.on(t, path.Join(t.directory, name), "subvolume", "show")...)
+	if err != nil {
+		return "", fmt.Errorf("read the copy %s in %s: %w", name, t, err)
+	}
+	return subvolumeFacts(out)["Received UUID"], nil
+}
+
+// parent is the newest of the older snapshots that the target has completely,
+// or empty when the next copy must hold all data.
+func (b btrfs) parent(mp string, older []string, have map[string]bool, to replicaTarget) (string, error) {
+	for _, name := range slices.Backward(older) {
+		if !have[name] {
+			continue
+		}
+		origin, err := b.receivedFrom(to, name)
+		if err != nil {
+			return "", err
+		}
+		if origin == "" {
+			continue
+		}
+		out, err := b.answer(b.btrfsBin(), "subvolume", "show", b.SnapshotPath(mp, name))
+		if err != nil {
+			return "", err
+		}
+		facts := subvolumeFacts(out)
+		// A volume that was itself received passes its first UUID on.
+		if cmp.Or(facts["Received UUID"], facts["UUID"]) == origin {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
 // send copies the snapshot name of volume to the target, as the difference to
 // the newest older one that both sides have. The older ones of this target are
 // then no longer needed on the NAS.
@@ -130,19 +177,21 @@ func (b btrfs) send(volume, name, prefix string, to replicaTarget, create bool) 
 	// The names end with the time. The time of the directory is that of its
 	// files and not of the snapshot.
 	slices.Sort(older)
+	parent, err := b.parent(mp, older, have, to)
+	if err != nil {
+		return err
+	}
 	argv := []string{b.btrfsBin(), "send", "--proto", "0", "--compressed-data"}
-	for _, parent := range slices.Backward(older) {
-		if have[parent] {
-			argv = append(argv, "-p", b.SnapshotPath(mp, parent))
-			break
-		}
+	if parent != "" {
+		argv = append(argv, "-p", b.SnapshotPath(mp, parent))
 	}
 	argv = append(argv, b.SnapshotPath(mp, name))
-	receive := []string{b.btrfsBin(), "receive", "--", to.directory}
-	if to.host != "" {
-		receive = []string{b.sshBin(), "--", to.host, "btrfs", "receive", "--", shellQuote(to.directory)}
-	}
-	if err := b.streamPipe(argv, receive); err != nil {
+	if err := b.streamPipe(argv, b.on(to, to.directory, "receive", "--")); err != nil {
+		// What was received until then uses space and is no copy. The name is new,
+		// so it can only be of this run.
+		if origin, showErr := b.receivedFrom(to, name); showErr == nil && origin == "" {
+			_, _ = b.answer(b.on(to, path.Join(to.directory, name), "subvolume", "delete")...)
+		}
 		return err
 	}
 	for _, replaced := range older {
@@ -150,6 +199,40 @@ func (b btrfs) send(volume, name, prefix string, to replicaTarget, create bool) 
 		_ = b.DestroySnapshot(volume, replaced)
 	}
 	return nil
+}
+
+// resolveLocal follows the links of a local target and refuses one that is not
+// in another Btrfs filesystem than the pool. The path alone does not tell that:
+// the pool can be mounted at several places.
+func (b btrfs) resolveLocal(to replicaTarget, pool string) (replicaTarget, error) {
+	directory, err := filepath.EvalSymlinks(to.directory)
+	if err != nil {
+		return to, fmt.Errorf("the replication target must exist: %w", err)
+	}
+	list, err := b.showFilesystems(pool)
+	if err != nil {
+		return to, err
+	}
+	if len(list) == 0 {
+		return to, fmt.Errorf("btrfs pool %s is not present", pool)
+	}
+	out, err := b.answer(b.findmntBin(), "-n", "-r", "-o", "FSTYPE,SOURCE", "--target", directory)
+	if err != nil {
+		return to, fmt.Errorf("find the filesystem of the replication target %s: %w", directory, err)
+	}
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return to, fmt.Errorf("%w: findmnt returned %q", ErrAnswer, out)
+		}
+		if fields[0] != "btrfs" {
+			return to, fmt.Errorf("the replication target %s is on %s, but only a Btrfs filesystem can receive the copy. Is its disk mounted?", directory, fields[0])
+		}
+		if list[0].backs(btrfsMount{Source: fields[1]}) {
+			return to, fmt.Errorf("the replication target %s is in the pool %s of the NAS. A copy there is lost together with the data; choose another filesystem or another host", directory, pool)
+		}
+	}
+	return replicaTarget{directory: directory}, nil
 }
 
 // Replicate copies volume and every subvolume below it to the target with
@@ -169,6 +252,12 @@ func (b btrfs) Replicate(volume, target string) error {
 	if err != nil {
 		return err
 	}
+	prefix := to.snapshotPrefix()
+	if to.host == "" {
+		if to, err = b.resolveLocal(to, pool); err != nil {
+			return err
+		}
+	}
 	if mp = filepath.Clean(mp); to.host == "" && (to.directory == mp || strings.HasPrefix(to.directory, mp+"/")) {
 		return fmt.Errorf("the replication target %s is inside the pool mount %s; choose another filesystem or host", to, mp)
 	}
@@ -176,7 +265,6 @@ func (b btrfs) Replicate(volume, target string) error {
 	if err != nil {
 		return fmt.Errorf("list the subvolumes of %s, which a copy must hold: %w", volume, err)
 	}
-	prefix := to.snapshotPrefix()
 	name := prefix + b.now().Format("20060102T150405.000000000Z")
 	// Take all snapshots first, so that their data is of nearly the same moment.
 	volumes := append([]string{volume}, children...)

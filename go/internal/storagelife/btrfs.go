@@ -263,8 +263,8 @@ func (a *app) mountDegradedBtrfs(ctx context.Context, device, subvol string, tot
 				return fmt.Errorf("remount degraded Btrfs pool %s read-write: %w", a.cfg().Pool, err)
 			}
 			// The kernel refuses this when a single chunk was on the missing disk. The
-			// data that is left can still be read.
-			fmt.Fprintf(os.Stderr, "WARNING: Btrfs pool %s stays mounted degraded read-only (%d of %d devices present), because the kernel refused read-write: %v. Copy what you need, then replace the missing disk.\n", a.cfg().Pool, present, total, err)
+			// data that is left can still be read, but a new disk needs a writable pool.
+			fmt.Fprintf(os.Stderr, "WARNING: Btrfs pool %s stays mounted degraded read-only (%d of %d devices present), because the kernel refused read-write: %v. Replacing the disk needs read-write too, so it cannot work. Copy the data that can still be read to another pool. If the missing disk still works, connect it again; otherwise create the pool anew and restore it.\n", a.cfg().Pool, present, total, err)
 			return nil
 		}
 		fmt.Fprintf(os.Stderr, "WARNING: Btrfs pool %s mounted degraded read-write (%d of %d devices present); replace the missing disk.\n", a.cfg().Pool, present, total)

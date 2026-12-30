@@ -644,6 +644,19 @@ func (b btrfs) checkSnapshots(volume string, now time.Time, mayBeNew bool) (newe
 	return newestOverall.Name, append(absent, problems...), nil
 }
 
+// subvolumeFacts reads `btrfs subvolume show`, by the name before the colon.
+func subvolumeFacts(output string) map[string]string {
+	facts := map[string]string{}
+	for line := range strings.Lines(output) {
+		if name, value, found := strings.Cut(strings.TrimSpace(line), ":"); found {
+			if value = strings.TrimSpace(value); value != "-" {
+				facts[name] = value
+			}
+		}
+	}
+	return facts
+}
+
 // created reads when the subvolume was made.
 func (b btrfs) created(volume string) (time.Time, error) {
 	mp, err := b.Mountpoint(volume)
@@ -654,10 +667,9 @@ func (b btrfs) created(volume string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	for line := range strings.Lines(out) {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "Creation time:"); ok {
-			return time.Parse("2006-01-02 15:04:05 -0700", strings.TrimSpace(value))
-		}
+	at, err := time.Parse("2006-01-02 15:04:05 -0700", subvolumeFacts(out)["Creation time"])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: no creation time of %s", ErrAnswer, volume)
 	}
-	return time.Time{}, fmt.Errorf("%w: no creation time of %s", ErrAnswer, volume)
+	return at, nil
 }

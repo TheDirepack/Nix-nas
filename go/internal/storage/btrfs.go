@@ -80,31 +80,39 @@ func (b btrfs) streamPipe(sendArgv, recvArgv []string) error {
 	}
 	sendCmd := exec.Command(sendArgv[0], sendArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
 	recvCmd := exec.Command(recvArgv[0], recvArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
-	pipe, err := sendCmd.StdoutPipe()
+	reader, writer, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	recvCmd.Stdin = pipe
+	sendCmd.Stdout, recvCmd.Stdin = writer, reader
 	var sendErrBuf, recvErrBuf strings.Builder
 	sendCmd.Stderr = &sendErrBuf
 	recvCmd.Stderr = &recvErrBuf
-	if err := recvCmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", recvArgv[0], err)
+	recvStart := recvCmd.Start()
+	var sendStart error
+	if recvStart == nil {
+		sendStart = sendCmd.Start()
 	}
-	if err := sendCmd.Start(); err != nil {
+	// Only the two programs may hold the pipe. With a reader left here, a sender
+	// would wait forever after the receiver has ended.
+	closed := errors.Join(reader.Close(), writer.Close())
+	if recvStart != nil {
+		return fmt.Errorf("start %s: %w", recvArgv[0], recvStart)
+	}
+	if sendStart != nil {
 		_ = recvCmd.Process.Kill()
 		_ = recvCmd.Wait()
-		return fmt.Errorf("start %s: %w", sendArgv[0], err)
+		return fmt.Errorf("start %s: %w", sendArgv[0], sendStart)
 	}
-	sendErr := sendCmd.Wait()
-	recvErr := recvCmd.Wait()
+	sendErr, recvErr := sendCmd.Wait(), recvCmd.Wait()
 	if sendErr != nil {
-		return fmt.Errorf("btrfs send failed: %w: %s", sendErr, strings.TrimSpace(sendErrBuf.String()))
+		sendErr = fmt.Errorf("btrfs send failed: %w: %s", sendErr, strings.TrimSpace(sendErrBuf.String()))
 	}
 	if recvErr != nil {
-		return fmt.Errorf("btrfs receive failed: %w: %s", recvErr, strings.TrimSpace(recvErrBuf.String()))
+		recvErr = fmt.Errorf("btrfs receive failed: %w: %s", recvErr, strings.TrimSpace(recvErrBuf.String()))
 	}
-	return nil
+	// A receiver that ends early also breaks the sender, so its reason is first.
+	return errors.Join(recvErr, sendErr, closed)
 }
 
 type btrfsDev struct {
@@ -625,6 +633,13 @@ func (b btrfs) PoolDisks() ([]PoolDisks, error) {
 			if hasMountOption(m.Options, "ro") {
 				state = "DEGRADED"
 				notice = "The pool is mounted read-only because a disk is missing. Replace the missing disk to restore normal read-write operation."
+				lost, err := b.onlyCopyLost(m.Target)
+				if err != nil {
+					return nil, err
+				}
+				if lost {
+					notice = onlyCopyLostNotice
+				}
 			}
 			if growth, err = b.deviceSlack(m.Target); err != nil {
 				return nil, err
@@ -1059,6 +1074,43 @@ func (b btrfs) AddGroup(string, string, setuprule.ApprovedDevices) error {
 	return errors.New("btrfs pools do not use separate disk groups; add a disk directly to the pool instead")
 }
 
+const onlyCopyLostNotice = "Some data had its only copy on the missing disk, so the kernel keeps the pool read-only and no disk can be replaced or added. " +
+	"Copy the data that can still be read to another pool. If the missing disk still works, connect it again; otherwise create the pool anew and restore it."
+
+// onlyCopyLost reports whether the missing disk held a chunk without a second
+// copy. The kernel then refuses every read-write mount of the pool.
+func (b btrfs) onlyCopyLost(mountpoint string) (bool, error) {
+	out, err := b.answer(b.btrfsBin(), "filesystem", "usage", "-b", mountpoint)
+	if err != nil {
+		return false, err
+	}
+	single := false
+	for line := range strings.Lines(out) {
+		if head, _, found := strings.Cut(line, ":"); found && strings.TrimLeft(line, " \t") == line {
+			// Data,single: Size:2625634304, Used:1887436800 (71.88%)
+			_, profile, _ := strings.Cut(head, ",")
+			single = slices.Contains([]string{"single", "dup", "raid0"}, strings.ToLower(profile))
+			continue
+		}
+		if fields := strings.Fields(line); single && len(fields) > 1 && fields[0] == "missing" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// refuseUnwritable stops a change of the disks that cannot succeed before it
+// erases one.
+func (b btrfs) refuseUnwritable(m btrfsMount) error {
+	if !hasMountOption(m.Options, "ro") {
+		return nil
+	}
+	if lost, err := b.onlyCopyLost(m.Target); err != nil || lost {
+		return cmp.Or(err, errors.New(onlyCopyLostNotice))
+	}
+	return nil
+}
+
 // Replace moves a Btrfs member's data to a replacement disk. Encrypted pools
 // LUKS2-format the replacement with the pool key and back up its header; any
 // single chunks created during degraded operation are balanced back to the
@@ -1070,6 +1122,9 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 	}
 	fsInfo, m, err := b.mountForPool(pool)
 	if err != nil {
+		return err
+	}
+	if err := b.refuseUnwritable(m); err != nil {
 		return err
 	}
 	cipher, err := b.VolumeEncryption(pool + "/nas")
@@ -1164,6 +1219,9 @@ func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) e
 	}
 	_, m, err := b.mountForPool(pool)
 	if err != nil {
+		return err
+	}
+	if err := b.refuseUnwritable(m); err != nil {
 		return err
 	}
 	cipher, err := b.VolumeEncryption(pool + "/nas")
