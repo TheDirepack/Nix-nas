@@ -246,6 +246,10 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 	if err == nil {
 		err = out.Chmod(0o400)
 	}
+	// The rename must not reach the disk before the content.
+	if err == nil {
+		err = out.Sync()
+	}
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
@@ -255,7 +259,18 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 		}
 	}
 	complete = true
-	return nil
+	return syncDirectory(dst, filepath.Dir(to))
+}
+
+// syncDirectory puts the names of a directory on the disk.
+//
+// @ decreases
+func syncDirectory(root *os.Root, name string) error {
+	directory, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(directory.Sync(), directory.Close())
 }
 
 // ReadStagedKey checks and reads the same staged file descriptor.
@@ -348,5 +363,8 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) (r
 		return err
 	}
 	defer removePrivateInto(private, "key", &result)
-	return unix.Renameat(stagingFD, "key", parentFD, name)
+	if err := unix.Renameat(stagingFD, "key", parentFD, name); err != nil {
+		return err
+	}
+	return parent.Sync()
 }

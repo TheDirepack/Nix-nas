@@ -530,3 +530,26 @@ func TestRestoreRollbackRetentionKeepsNewestBundles(t *testing.T) {
 		t.Fatalf("inventory = %v", inventory)
 	}
 }
+
+func TestExpiredRollbacksMakeRoomBeforeTheSpaceCheck(t *testing.T) {
+	f := newFixture(t, "")
+	f.standard("public\n", "sensitive\n")
+	f.export(f.path("state.tar.gz"), false)
+	mustNotFail(t, os.MkdirAll(f.cfg.RollbackRoot, 0o700))
+	expired := filepath.Join(f.cfg.RollbackRoot, "rollback-expired.tar.gz")
+	mustNotFail(t, os.WriteFile(expired, []byte("old"), 0o600))
+	f.m.cfg.RollbackRetainCount = 0
+	full := errors.New("full")
+	f.m.fn.freeSpace = func(path string, _ int64) error {
+		if path != f.cfg.RollbackRoot {
+			return nil
+		}
+		if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the expired rollback still uses space: %v", err)
+		}
+		return full
+	}
+	if _, err := f.restore(f.path("state.tar.gz"), RestoreOptions{}); !errors.Is(err, full) {
+		t.Fatalf("restore = %v", err)
+	}
+}

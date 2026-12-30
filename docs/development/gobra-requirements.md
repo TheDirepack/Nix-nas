@@ -551,6 +551,8 @@ This is the only list of functions whose body the proofs take on trust. `tests/t
 | `internal/nassecrets` | `sprintf`, `fprintln` | nothing about the text | a variadic argument cannot be passed on | `tests/test_nas_secrets_blackbox.py` |
 | `internal/hardening` | `PeerUID` | nothing about the user; the kernel reports it (`SO_PEERCRED`) | closure given to `RawConn.Control` | `TestPeerUIDIsTheUserOfThePeer`, `test_unlisted_peer_is_disconnected` |
 | `internal/stateio` | `listTree` | the entries are readable; `authorityTree` checks their type | closure given to `fs.WalkDir` | `TestReplaceAndRemoveRefuseSymlinkAuthority`, `TestReplaceAuthorityPreservesLocalPolicy` |
+| `internal/stateio` | `readKey` | access to the key only; `decodeKey` checks its format | `privfile` has no contracts | `TestASigningKeyThatOthersCanReadIsRefused`, `TestSigningKeyFormatIsEnforced` |
+| `internal/stateio` | `wipe` | the access to the bytes returns; nothing about their values | builtin `clear` | none |
 | `internal/stateio` | `manifestMAC` | nothing about the sum; `verifySignature` compares it | function value `sha256.New` | `tests/test_state.py` |
 | `internal/syspath` | `refuse` | it does not return | `panic` stops on an invalid literal | `TestMustConstructorsPanicOnInvalidInput`, `test_panicking_path_constructors_take_only_valid_literals` |
 

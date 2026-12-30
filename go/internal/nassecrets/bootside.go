@@ -4,6 +4,7 @@ package nassecrets
 
 import (
 	"context"
+	"io"
 	"os"
 	"strconv"
 
@@ -147,6 +148,26 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	return nil
 }
 
+// maxRecordBytes is far above the record of a pool with many disks.
+const maxRecordBytes = 1024 * 1024
+
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func readRecord(name string) (res []byte, err error) {
+	file, err := os.Open(name) // #nosec G304 -- the configuration names the record of the pool
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	_ = file.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxRecordBytes {
+		return nil, fail(ExitFailure, "The record of the pool is too long.")
+	}
+	return raw, nil
+}
+
 // storeLayout copies the record of the pool to the database, for a recovery
 // without the system disk. The unlock succeeds without it.
 //
@@ -154,7 +175,7 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 // @ preserves acc(s.Mem(), 1/2)
 func (a *App) storeLayout(ctx context.Context, s *keepass.Session) error {
 	// @ unfold acc(a.Inv(), _)
-	raw, err := os.ReadFile(a.S.StorageRecord.String())
+	raw, err := readRecord(a.S.StorageRecord.String())
 	if err != nil {
 		return err
 	}

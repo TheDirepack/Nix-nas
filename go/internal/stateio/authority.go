@@ -245,8 +245,8 @@ func replaceAuthority(source, destination string, defaults pathPolicy) error {
 	}
 
 	parent := path.Dir(destination)
-	// #nosec G301 G703 -- the registry selects the destination, and missing parents inherit the process umask
-	if err := os.MkdirAll(parent, 0o777); err != nil {
+	// #nosec G301 G703 -- the registry selects the destination, and a parent only holds the way to it
+	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(parent)

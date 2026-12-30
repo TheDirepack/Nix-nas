@@ -41,6 +41,7 @@ type hooks struct {
 	journalUpdate    func(status string, apply func(*journalRecord)) error
 	syncDirectory    func(path string) error
 	contentMatches   func(live, payload string) (bool, error)
+	freeSpace        func(path string, required int64) error
 }
 
 // New builds a Manager that runs real commands.
@@ -74,6 +75,7 @@ func New(cfg Config) *Manager {
 		journalUpdate:    m.restoreJournalUpdate,
 		syncDirectory:    nascommon.FsyncDirectory,
 		contentMatches:   restoredContentMatches,
+		freeSpace:        requireFreeSpace,
 	}
 	return m
 }

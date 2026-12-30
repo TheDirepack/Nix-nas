@@ -160,8 +160,10 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 		err = a.cmdShow(ctx, FromTerminal, keepass.NtfyAdminPassword, secret.Lit(""), secret.Lit("\n"))
 	case CmdShowStorageKey:
 		err = a.cmdShow(ctx, FromTerminal, keepass.StorageKey, secret.Lit(""), secret.Lit(""))
-		// @ unfold acc(a.Inv(), _)
-		_, _ = a.Err.Write([]byte("\n"))
+		if err == nil {
+			// @ unfold acc(a.Inv(), _)
+			_, _ = a.Err.Write([]byte("\n"))
+		}
 	case CmdShowStorageKeyStdin:
 		err = a.cmdShowStorageStdin(ctx)
 	case CmdShowAuthentikBootstrap:
@@ -261,6 +263,7 @@ func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 		}
 		value, err := secret.NewOpaque(token, "Authentik bootstrap token")
 		if err != nil {
+			token.Destroy()
 			return formatFail(err)
 		}
 		err = s.Store(ctx, keepass.AuthentikAPIToken, value)

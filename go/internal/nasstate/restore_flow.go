@@ -46,14 +46,18 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	if err := requireFreeSpace(tempRoot, max(expanded*2, 64*1024*1024)); err != nil {
+	if err := m.fn.freeSpace(tempRoot, max(expanded*2, 64*1024*1024)); err != nil {
 		return RestoreResult{}, err
 	}
 	info, err := os.Stat(bundle)
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	if err := requireFreeSpace(m.cfg.RollbackRoot, staterule.RestoreSpace(expanded, info.Size(), 128*1024*1024)); err != nil {
+	// The expired rollbacks make room for the new one.
+	if err := m.pruneRollbacks(bundle); err != nil {
+		return RestoreResult{}, err
+	}
+	if err := m.fn.freeSpace(m.cfg.RollbackRoot, staterule.RestoreSpace(expanded, info.Size(), 128*1024*1024)); err != nil {
 		return RestoreResult{}, err
 	}
 	restoreID, err := NewRestoreID(randomHex(12))
@@ -107,9 +111,6 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return err
 		}
 		applyManifest = restoreManifestForNetworkPolicy(manifest, networkChange)
-		if err := m.pruneRollbacks(bundle); err != nil {
-			return err
-		}
 		rollback = filepath.Join(m.cfg.RollbackRoot, "rollback-"+strconv.FormatInt(m.now().Unix(), 10)+"-"+randomHex(4)+".tar.gz")
 		units, err := m.restoreUnits()
 		if err != nil {
