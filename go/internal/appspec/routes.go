@@ -17,8 +17,12 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
-// cockpitSocket leads to a root session without a password.
-const cockpitSocket = "/run/nas-cockpit-sso"
+const cockpitSocketRoot = "/run/nas-cockpit-sso"
+
+var applianceSocketRoots = []string{
+	cockpitSocketRoot, "/run/caddy", "/run/nas-mcp.sock", "/run/nas-unlock", "/run/nas-setup-api",
+	"/run/nas-application-api", "/run/podman", "/run/libvirt", "/run/postgresql", "/run/systemd",
+}
 
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
@@ -60,23 +64,35 @@ func checkAppliancePath(canonical, location string, mainSite bool) error {
 	return nil
 }
 
-func cockpitTarget(target object, location string) (bool, error) {
-	if target["type"] != "unix-http" {
-		return false, nil
+// CheckUnixHTTPRoute applies the same socket policy during validation and rendering.
+func CheckUnixHTTPRoute(runtime, socket, location string) error {
+	// Check the spelling first, even if the socket or an ancestor does not exist.
+	if beneath(cockpitSocketRoot, filepath.Clean(socket)) {
+		return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
 	}
-	socket := target["socket"].(string)
-	if strings.HasPrefix(socket, "/") && beneath(cockpitSocket, filepath.Clean(socket)) {
-		return true, nil
+	if _, err := absolutePath(socket, location); err != nil {
+		return err
 	}
-	lexical, err := absolutePath(socket, location)
+	resolved, err := ResolveExisting(socket)
 	if err != nil {
-		return false, err
+		return documentError("unsafe-path", location, err)
 	}
-	resolved, err := ResolveExisting(lexical)
-	if err != nil {
-		return false, documentError("unsafe-path", location, err)
+	for _, root := range applianceSocketRoots {
+		resolvedRoot, err := ResolveExisting(root)
+		if err != nil {
+			return documentError("unsafe-path", location, err)
+		}
+		if beneath(root, socket) || beneath(root, resolved) || beneath(resolvedRoot, resolved) {
+			if root == cockpitSocketRoot {
+				return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
+			}
+			return policyError("route-target", location, "the Unix HTTP socket belongs to the appliance")
+		}
 	}
-	return beneath(cockpitSocket, resolved), nil
+	if runtime != "systemd" {
+		return policyError("route-target", location, "only an adopted systemd unit may route to a Unix HTTP socket")
+	}
+	return nil
 }
 
 func registerRoute(paths map[string]string, canonical, owner, location string) error {
@@ -110,7 +126,7 @@ type routeRegistry struct {
 	hostnames map[string]map[string]string
 }
 
-func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string, enabled bool) error {
+func (registry routeRegistry) add(serviceID, routeID, runtime string, route object, capabilities []string, enabled bool) error {
 	location := "$.services." + serviceID + ".routes." + routeID
 	auth := route["auth"].(object)
 	mode, _ := auth["mode"].(string)
@@ -125,12 +141,10 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 		return policyError("route-auth", location+".auth.capability", "only identity-protected routes may name a capability")
 	}
 	target := route["target"].(object)
-	cockpit, err := cockpitTarget(target, location+".target.socket")
-	if err != nil {
-		return err
-	}
-	if cockpit {
-		return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
+	if target["type"] == "unix-http" {
+		if err := CheckUnixHTTPRoute(runtime, target["socket"].(string), location+".target.socket"); err != nil {
+			return err
+		}
 	}
 	exposure := route["exposure"].(object)
 	paths := items(exposure, "paths")
@@ -249,7 +263,7 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		}
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
-			if err := registry.add(id, routeID, exposures[routeID].(object), capabilities, enabled); err != nil {
+			if err := registry.add(id, routeID, service["runtime"].(object)["type"].(string), exposures[routeID].(object), capabilities, enabled); err != nil {
 				return err
 			}
 		}

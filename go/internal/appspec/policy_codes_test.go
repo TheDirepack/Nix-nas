@@ -327,11 +327,13 @@ func loadTestSchema(t *testing.T) *Schema {
 
 func TestWorkloadPathAdmitsOnlyDumpDirectoriesOfTheBackup(t *testing.T) {
 	for path, admitted := range map[string]bool{
-		"/srv/photos": true, "/var/lib/nas-backup/staging/photos-dump": true,
+		"/srv/photos": true, "/var/lib/nas-backup/staging/photos": true,
+		"/var/lib/nas-backup/staging/photos/dump": true, "/var/lib/nas-backup/staging/photos-dump": false,
+		"/var/lib/nas-backup/staging/other": false, "/var/lib/unlisted": false, "/var/log/workload": false,
 		"/var/lib/nas-backup/staging": false, "/var/lib/nas-backup": false, "/var/lib/nas-backup/repository-password": false,
 		"/var/lib/nas-backup/staging/../repository-password": false, "/var/lib": false,
 	} {
-		if err := CheckWorkloadPath(path); (err == nil) != admitted {
+		if err := CheckWorkloadPath("photos", path); (err == nil) != admitted {
 			t.Errorf("%s: %v", path, err)
 		}
 	}

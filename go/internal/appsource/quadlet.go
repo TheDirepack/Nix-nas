@@ -163,8 +163,12 @@ func CheckQuadlet(text string, strict bool) error {
 				return errors.New("Quadlet source Image is not an image reference")
 			}
 		case "Volume":
-			if _, named := inputrule.NamedVolume(entry.value); !named {
+			colon, named := inputrule.NamedVolume(entry.value)
+			if !named {
 				return fmt.Errorf("Quadlet source volume %q is not a named volume; attach host paths as V2 storage", entry.value)
+			}
+			if _, options, _ := strings.Cut(entry.value[colon+1:], ":"); options != "" && options != "ro" && options != "rw" {
+				return fmt.Errorf("Quadlet source volume option %q is not supported", options)
 			}
 		}
 	}

@@ -196,12 +196,40 @@ pure func hasExact(registry []string, h string) bool {
 	return exists j int :: { registry[j] } 0 <= j && j < len(registry) && registry[j] == h
 }
 
+ghost
+decreases
+pure func headerByteSpec(c byte) byte { return c == '_' ? '-' : lowerSpec(c) }
+
+ghost
+decreases
+pure func headerPrefixSpec(name, prefix string) bool {
+	return len(name) >= len(prefix) && forall i int :: { prefix[i] } 0 <= i && i < len(prefix) ==>
+		headerByteSpec(name[i]) == headerByteSpec(prefix[i])
+}
+
+ghost
+requires acc(registry, _)
+decreases
+pure func hasHeaderAlias(registry []string, name string) bool {
+	return exists j int :: { registry[j] } 0 <= j && j < len(registry) &&
+		len(registry[j]) == len(name) && headerPrefixSpec(name, registry[j])
+}
+
+ghost
+decreases
+pure func forwardingHeader(name string) bool {
+	return headerPrefixSpec(name, "Remote-") || headerPrefixSpec(name, "X-Authentik-") ||
+		(len(name) == len("Forwarded") && headerPrefixSpec(name, "Forwarded")) ||
+		headerPrefixSpec(name, "X-Forwarded-") || headerPrefixSpec(name, "X-Original-")
+}
+
 // staticSpec holds for a request header a route may set itself.
 ghost
 requires acc(registry, _)
 decreases
 pure func staticSpec(name string, registry []string) bool {
-	return len(name) > 0 && name[0] != '+' && name[0] != '-' && name[0] != '?' && !hasFold(registry, name)
+	return len(name) > 0 && name[0] != '+' && name[0] != '-' && name[0] != '?' &&
+		!hasHeaderAlias(registry, name) && !forwardingHeader(name)
 }
 
 ghost
@@ -403,6 +431,54 @@ func foldEqual(a, b string) (res bool) {
 	return true
 }
 
+// @ ensures res == headerByteSpec(c)
+// @ decreases
+func headerByte(c byte) (res byte) {
+	if c == '_' {
+		return '-'
+	}
+	return lower(c)
+}
+
+// @ ensures res == headerPrefixSpec(name, prefix)
+// @ decreases
+func headerPrefix(name, prefix string) (res bool) {
+	if len(name) < len(prefix) {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(prefix) && len(prefix) <= len(name)
+	// @ invariant forall j int :: { prefix[j] } 0 <= j && j < i ==> headerByteSpec(name[j]) == headerByteSpec(prefix[j])
+	// @ decreases len(prefix) - i
+	for i := 0; i < len(prefix); i++ {
+		if headerByte(name[i]) != headerByte(prefix[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// @ requires acc(registry, 1/4)
+// @ ensures acc(registry, 1/4)
+// @ ensures !res ==> !hasHeaderAlias(registry, name) && !forwardingHeader(name)
+// @ decreases
+func reservedStaticHeader(registry []string, name string) (res bool) {
+	if headerPrefix(name, "Remote-") || headerPrefix(name, "X-Authentik-") ||
+		len(name) == len("Forwarded") && headerPrefix(name, "Forwarded") ||
+		headerPrefix(name, "X-Forwarded-") || headerPrefix(name, "X-Original-") {
+		return true
+	}
+	// @ invariant acc(registry, 1/4)
+	// @ invariant !forwardingHeader(name) && 0 <= i && i <= len(registry)
+	// @ invariant forall j int :: { registry[j] } 0 <= j && j < i ==> len(registry[j]) != len(name) || !headerPrefixSpec(name, registry[j])
+	// @ decreases len(registry) - i
+	for i := 0; i < len(registry); i++ {
+		if len(registry[i]) == len(name) && headerPrefix(name, registry[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // Admit refuses every route a registry-aware policy must not render: an
 // unknown auth mode, an on-demand route that authenticates upstream, a static
 // request header that could overwrite or spoof a registered identity header,
@@ -437,7 +513,7 @@ func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequi
 		if len(name) == 0 || name[0] == '+' || name[0] == '-' || name[0] == '?' {
 			return Shape{}, FaultStaticLead, i
 		}
-		if FindFold(registry, name) >= 0 {
+		if reservedStaticHeader(registry, name) {
 			return Shape{}, FaultStaticIdentity, i
 		}
 		if auth == ProxyBasic && foldEqual(name, "Authorization") {

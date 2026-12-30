@@ -18,8 +18,10 @@ func TestVMSourceAdmission(t *testing.T) {
 			<tpm model="tpm-crb"><backend type="emulator" version="2.0"/></tpm>
 			<rng model="virtio"><backend model="random">/dev/urandom</backend></rng></devices></domain>`, ""},
 		"libvirt directories": {`<domain type="kvm"><name>app</name><os><nvram>/var/lib/libvirt/qemu/nvram/app_VARS.fd</nvram></os>
-			<devices><disk type="file"><source file="/var/lib/libvirt/images/app.qcow2"/></disk></devices></domain>`, ""},
-		"libvirt state":    {devices(`<disk type="file"><source file="/var/lib/libvirt/qemu/nvram/x"/></disk>`), "gives access to /var/lib/libvirt"},
+			<devices><disk type="file"><source file="/var/lib/libvirt/images/app/os.qcow2"/></disk></devices></domain>`, ""},
+		"libvirt state":    {devices(`<disk type="file"><source file="/var/lib/libvirt/qemu/nvram/x"/></disk>`), "gives access to /var/lib"},
+		"foreign image":    {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other/os.qcow2"/></disk>`), "gives access to /var/lib"},
+		"shared image":     {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other.qcow2"/></disk>`), "gives access to /var/lib"},
 		"foreign name":     {`<domain type="kvm"><name>other</name></domain>`, "another owner"},
 		"container domain": {`<domain type="lxc"><name>app</name></domain>`, "must be kvm or qemu"},
 		"host device":      {devices(`<hostdev mode="subsystem" type="pci"/>`), "<hostdev>"},

@@ -36,9 +36,14 @@ const (
 	sessionSnippet = "nas_strip_session"
 )
 
+type serviceState struct {
+	Enabled bool
+	Runtime struct{ Type string }
+}
+
 // State is the part of the compiled state that the routes need.
 type State struct {
-	Services map[string]struct{ Enabled bool }
+	Services map[string]serviceState
 	Derived  struct {
 		Routes   []appmodel.Route
 		Networks map[string]firewallrule.Network
@@ -57,6 +62,7 @@ type Policy struct {
 type routePlacement struct {
 	route          appmodel.Route
 	hostname, path string
+	runtime        string
 	// doors are the ports of Caddy on which the route answers, or nil when the
 	// LAN is the only network.
 	doors []int
@@ -141,7 +147,12 @@ func (tokens *quoteTokens) quote(value string) string {
 	return string(token)
 }
 
-func caddyRouteUpstream(route appmodel.Route) (string, error) {
+func caddyRouteUpstream(route appmodel.Route, runtime string) (string, error) {
+	if route.Target.Type == "unix-http" {
+		if err := appspec.CheckUnixHTTPRoute(runtime, route.Target.Socket, "target.socket"); err != nil {
+			return "", err
+		}
+	}
 	if route.OnDemandWake {
 		name, err := appmodel.ActivationName(route.Service, route.Route)
 		if err != nil {
@@ -233,7 +244,7 @@ func routeFaultError(route appmodel.Route, fault routerule.Fault, static, truste
 	case routerule.FaultStaticLead:
 		return fmt.Errorf("unsafe Caddy request header name %q", static[at])
 	case routerule.FaultStaticIdentity:
-		return fmt.Errorf("static request header may not overwrite trusted identity header %s", static[at])
+		return fmt.Errorf("static request header may not overwrite identity or forwarding header %s", static[at])
 	case routerule.FaultTrustedAuth:
 		return errors.New("trustedIdentityHeaders requires identity route authentication")
 	case routerule.FaultTrustedUnknown:
@@ -289,7 +300,7 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 			return errors.New("addPrefix must be a plain path without a slash at its end")
 		}
 	}
-	upstream, err := caddyRouteUpstream(route)
+	upstream, err := caddyRouteUpstream(route, placement.runtime)
 	if err != nil {
 		return err
 	}
@@ -433,7 +444,8 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 	}
 	var locations []routePlacement
 	for _, route := range state.Derived.Routes {
-		if !state.Services[route.Service].Enabled {
+		service := state.Services[route.Service]
+		if !service.Enabled {
 			continue
 		}
 		if !routerule.ValidID(route.Service) || !routerule.ValidID(route.Route) {
@@ -449,7 +461,7 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 		switch route.Exposure.Type {
 		case "path":
 			for _, path := range route.Exposure.Paths {
-				locations = append(locations, routePlacement{route: route, path: path, doors: doors})
+				locations = append(locations, routePlacement{route: route, runtime: service.Runtime.Type, path: path, doors: doors})
 			}
 		case "hostname":
 			// The embedded sign-in outpost answers only on the appliance site.
@@ -468,7 +480,7 @@ func locateCaddyRoutes(state State, lanHost string) ([]routePlacement, error) {
 				if strings.EqualFold(lanHost, hostname) {
 					return nil, fmt.Errorf("route hostname %q collides with the appliance site", hostname)
 				}
-				locations = append(locations, routePlacement{route: route, hostname: hostname, path: route.Exposure.Path, doors: doors, basic: isBasic})
+				locations = append(locations, routePlacement{route: route, runtime: service.Runtime.Type, hostname: hostname, path: route.Exposure.Path, doors: doors, basic: isBasic})
 			}
 		default:
 			return nil, fmt.Errorf("unsupported route exposure type %q", route.Exposure.Type)
@@ -535,7 +547,7 @@ func (policy Policy) writeScimSite(out *strings.Builder, state State) error {
 			return fmt.Errorf("the SCIM route of %q is missing", service)
 		}
 		route := state.Derived.Routes[index]
-		upstream, err := caddyRouteUpstream(route)
+		upstream, err := caddyRouteUpstream(route, state.Services[service].Runtime.Type)
 		if err != nil {
 			return err
 		}

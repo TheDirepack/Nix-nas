@@ -11,7 +11,7 @@ func TestQuadletSourceAdmission(t *testing.T) {
 		text, want string
 		strict     bool
 	}{
-		"ordinary source":     {text: "# app\n[Unit]\nDescription=App\n\n" + head + "Exec=serve \\\n  --port 80 \\\n  /data\nVolume=data:/data:Z\n[Service]\nRestart=always\n"},
+		"ordinary source":     {text: "# app\n[Unit]\nDescription=App\n\n" + head + "Exec=serve \\\n  --port 80 \\\n  /data\nVolume=data:/data:ro\n[Service]\nRestart=always\n"},
 		"strict source":       {text: head + "User=10\nEnvironment=A=b\n", strict: true},
 		"host command":        {text: head + "[Service]\nExecStartPre=/bin/sh -c id\n", want: "ExecStartPre in [Service]"},
 		"service user":        {text: head + "[Service]\nUser=root\n", want: "User in [Service]"},
@@ -21,6 +21,9 @@ func TestQuadletSourceAdmission(t *testing.T) {
 		"foreign pod":         {text: head + "Pod=host.pod\n", want: "Pod in"},
 		"spaced key":          {text: head + " \tPodmanArgs \t= --privileged\n", want: "PodmanArgs"},
 		"host volume":         {text: head + "Volume=/:/host\n", want: "not a named volume"},
+		"local directory":     {text: head + "Volume=.:/host\n", want: "not a named volume"},
+		"reserved volume":     {text: head + "Volume=nas-v2-app:/data\n", want: "not a named volume"},
+		"volume options":      {text: head + "Volume=data:/data:rw,dev\n", want: "volume option"},
 		"specifier volume":    {text: head + "Volume=%h/x:/host\n", want: "not a named volume"},
 		"quoted volume":       {text: head + "Volume=\"/:/host\"\n", want: "not a named volume"},
 		"device":              {text: head + "AddDevice=/dev/sda\n", want: "AddDevice"},

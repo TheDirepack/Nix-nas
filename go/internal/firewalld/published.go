@@ -70,7 +70,7 @@ func Published(effective appmodel.Network) ([]byte, error) {
     type filter hook forward priority filter; policy accept;
     ct state != new accept
     ct status & dnat != dnat accept
-    iifname "nv2vrf*" accept
+    iifname "nv2vrf*" meta iifkind "vrf" accept
 ` + rules.String() + `    counter drop
   }
 }

@@ -147,14 +147,39 @@ services:
 		_, err = schema.Compile(document, nil)
 		return err
 	}
-	if err := compile("[443, 80, 8443]"); err != nil {
+	if err := compile("[443, 80, 8443, 1001, 1019]"); err != nil {
 		t.Fatalf("an isolated workload reaching Caddy was refused: %v", err)
 	}
-	for _, ports := range []string{"[22]", "[8443, 5353]"} {
+	for _, ports := range []string{"[22]", "[8443, 5353]", "[1002]", "[1018]"} {
 		var documentErr *DocumentError
 		if err := compile(ports); !errors.As(err, &documentErr) || documentErr.Code != "network-policy" ||
 			!strings.Contains(documentErr.Path, "allowedHostPorts") {
 			t.Errorf("allowedHostPorts %s returned %v", ports, err)
+		}
+	}
+}
+
+func TestUnixHTTPRouteRequiresAdoptedUnit(t *testing.T) {
+	schema := loadTestSchema(t)
+	for _, test := range []struct{ runtime, network, socket, code string }{
+		{"type: systemd, unit: copyparty.service", "host", "/run/copyparty/http.sock", ""},
+		{"type: systemd, unit: example.service", "host", "/run/caddy/admin.sock", "route-target"},
+		{"type: systemd, unit: example.service", "host", "/run/nas-mcp.sock", "route-target"},
+		{"type: oci, image: example", "host", "/run/grafana/grafana.sock", "route-target"},
+		{"type: oci, image: example", "none", "/run/copyparty/http.sock", "route-target"},
+		{"type: compose, source: /var/lib/nas-control/apps/demo/compose.yaml", "host", "/run/copyparty/http.sock", "route-target"},
+		{"type: vm, source: /var/lib/nas-control/apps/demo/domain.xml", "host", "/run/copyparty/http.sock", "route-target"},
+	} {
+		doc, err := Parse([]byte("schemaVersion: 3\nservices:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {" + test.runtime +
+			"}\n    network: {mode: " + test.network + "}\n    routes: {web: {target: {type: unix-http, socket: " + test.socket +
+			"}, exposure: {type: path, paths: [/demo]}, auth: {mode: public}}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = schema.Compile(doc, nil)
+		var documentErr *DocumentError
+		if test.code == "" && err != nil || test.code != "" && (!errors.As(err, &documentErr) || documentErr.Code != test.code) {
+			t.Errorf("%+v: %v", test, err)
 		}
 	}
 }

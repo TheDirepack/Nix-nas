@@ -38,6 +38,10 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	var sources bool
 	var appRoot string
 	if command == "validate" {
+		flags.Usage = func() {
+			fmt.Fprintln(stderr, "Validate the desired document against the schema and semantic rules. A platform inventory also enables unit projection checks.")
+			flags.PrintDefaults()
+		}
 		flags.BoolVar(&sources, "sources", false, "also check the Quadlet, Compose and VM sources")
 		flags.StringVar(&appRoot, "app-root", appspec.AppRoot, "root of per-service source directories")
 	}
@@ -55,8 +59,12 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		})
 		options.Platform = ""
 	}
-	if conflicting || flags.NArg() != 0 {
+	if conflicting {
 		fmt.Fprintln(stderr, "invalid arguments: --platform and --no-platform are mutually exclusive")
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "invalid arguments: unexpected positional arguments %q\n", flags.Args())
 		return 2
 	}
 	var document map[string]any

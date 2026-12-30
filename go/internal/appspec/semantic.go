@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -97,9 +98,11 @@ func checkHostPath(root, value, location string) error {
 // the control plane. A workload that can write there is root.
 var protectedRoots = []string{
 	"/boot", "/dev", "/etc", "/nix", "/proc", "/root", "/run", "/sys", "/usr", "/bin",
-	"/var/lib/authentik", "/var/lib/caddy", "/var/lib/containers", "/var/lib/libvirt", "/var/lib/nixos",
+	"/var/lib", "/var/log", "/var/lib/authentik", "/var/lib/caddy", "/var/lib/containers", "/var/lib/libvirt", "/var/lib/nixos",
 	"/var/lib/nas-backup", "/var/lib/nas-control", "/var/lib/nas-control-plane", "/var/lib/nas-secrets",
 	"/var/lib/nas-setup", "/var/lib/nas-update", "/var/lib/postgresql", "/var/lib/systemd",
+	"/var/lib/nas-storage", "/var/lib/nas-audit", "/var/lib/nas-updates", "/var/lib/nas-firewall",
+	"/var/lib/NetworkManager", "/var/lib/firewalld", "/var/lib/nas-identity-sync", "/var/lib/nas-lan-management",
 }
 
 // dumpRoot is the default nas.backup.stagingPath. An application writes the dump
@@ -108,12 +111,16 @@ const dumpRoot = "/var/lib/nas-backup/staging"
 
 // CheckWorkloadPath refuses a host path that lies in a protected directory or
 // contains one, by its spelling and after symbolic links are followed.
-func CheckWorkloadPath(path string) error {
+func CheckWorkloadPath(serviceID, path string) error {
+	if _, err := syspath.NewAbs(path); err != nil {
+		return err
+	}
 	resolved, err := ResolveExisting(path)
 	if err != nil {
 		return err
 	}
-	if resolved != dumpRoot && beneath(dumpRoot, resolved) {
+	ownedDump := filepath.Join(dumpRoot, serviceID)
+	if routerule.ValidID(serviceID) && beneath(ownedDump, path) && beneath(ownedDump, resolved) {
 		return nil
 	}
 	roots := slices.Clone(protectedRoots)
@@ -257,7 +264,7 @@ func validateServicePolicy(location string, service, profiles object) error {
 	for i, value := range hostPorts {
 		port := portNumber(value)
 		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
-			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
+			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host or connect to Caddy private doors")
 		}
 	}
 	mode, _ := policy["mode"].(string)
@@ -294,7 +301,7 @@ func validateServicePolicy(location string, service, profiles object) error {
 	return nil
 }
 
-func validateAttachments(location string, service, resources, credentials object) error {
+func validateAttachments(serviceID, location string, service, resources, credentials object) error {
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	resourceIDs, credentialIDs := slices.Collect(maps.Keys(resources)), slices.Collect(maps.Keys(credentials))
 	var mounts []string
@@ -308,7 +315,7 @@ func validateAttachments(location string, service, resources, credentials object
 		// them for backups.
 		if runtime != "systemd" {
 			host := resources[attachment["resource"].(string)].(object)["path"].(string)
-			if err := CheckWorkloadPath(host); err != nil {
+			if err := CheckWorkloadPath(serviceID, host); err != nil {
 				return documentError("storage-protected", path+".resource", err)
 			}
 		}
@@ -485,7 +492,7 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateServicePolicy(location, service, profiles); err != nil {
 			return err
 		}
-		if err := validateAttachments(location, service, resources, credentials); err != nil {
+		if err := validateAttachments(id, location, service, resources, credentials); err != nil {
 			return err
 		}
 		if err := validateIdentity(location, service, profiles); err != nil {

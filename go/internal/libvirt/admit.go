@@ -3,6 +3,7 @@ package libvirt
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -34,10 +35,10 @@ func admitDomain(domain *domainElement, id, name string) error {
 	if kind := domain.attribute("type"); kind != "kvm" && kind != "qemu" {
 		return errors.New("VM domain type must be kvm or qemu")
 	}
-	return admitElement(domain, "")
+	return admitElement(domain, "", id)
 }
 
-func admitElement(element *domainElement, parent string) error {
+func admitElement(element *domainElement, parent, id string) error {
 	name := element.tag.Name.Local
 	switch {
 	case parent == "domain" && slices.Contains([]string{"description", "metadata", "title"}, name) && element.tag.Name.Space == "":
@@ -66,20 +67,20 @@ func admitElement(element *domainElement, parent string) error {
 	}
 	if name != "cmdline" {
 		for _, value := range values {
-			if err := admitPath(name, value); err != nil {
+			if err := admitPath(name, id, value); err != nil {
 				return err
 			}
 		}
 	}
 	for _, child := range element.children {
-		if err := admitElement(child, name); err != nil {
+		if err := admitElement(child, name, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func admitPath(element, value string) error {
+func admitPath(element, id, value string) error {
 	if !strings.HasPrefix(value, "/") {
 		return nil
 	}
@@ -97,10 +98,17 @@ func admitPath(element, value string) error {
 			return nil
 		}
 	}
-	if claimrule.Beneath("/var/lib/libvirt/images", value) {
-		return nil
+	images := filepath.Join("/var/lib/libvirt/images", id)
+	if value != images && claimrule.Beneath(images, value) {
+		resolved, err := appspec.ResolveExisting(value)
+		if err != nil {
+			return err
+		}
+		if resolved != images && claimrule.Beneath(images, resolved) {
+			return nil
+		}
 	}
-	if err := appspec.CheckWorkloadPath(value); err != nil {
+	if err := appspec.CheckWorkloadPath(id, value); err != nil {
 		return fmt.Errorf("VM domain XML: %w", err)
 	}
 	return nil
