@@ -50,7 +50,6 @@ BLACKBOX_SUITES = (
     "tests.test_setup_application_retirement",
 )
 FLOORS = {
-    "cmd/nas-alertmanager-ntfy-config": 70.0,
     "cmd/nas-backup-secrets": 40.0,
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-cockpit-gate": 60.0,

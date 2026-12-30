@@ -26,7 +26,7 @@
     ./config/reverse-proxy.nix
     ./config/caddy-select.nix
     ./config/observability.nix
-    ./config/alertmanager-ntfy.nix
+    ./config/alertmanager.nix
     ./config/storage-monitoring.nix
     ./config/backup.nix
     ./config/cloud-sync.nix

@@ -19,7 +19,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
 | Cloud sync | `config/cloud-sync.nix` |
 | Page with previous versions | `config/old-versions.nix` |
-| Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
+| Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager.nix` |
 | Sign-in of an application that supports OIDC | `appspec/identity.go`, `authentik/signin.go` |
 | Packages of the commands | `internal/*-tools.nix` |
 
@@ -52,7 +52,6 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal`, `audit` | The lock and the journal of privileged operations, and the record of who started them |
-| `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | see below | Managed Services V2 |
 
 `storage` asks the storage backend (ZFS or Btrfs with optional per-disk LUKS2 encryption) about pools, datasets/subvolumes, snapshots, and LUKS2 header backups, and asks the kernel about disk zone models. `nas-setup`, `nas-doctor`, `nas-update`, `oldversions`, `preset`, and the backup of `nas-v2` use it instead of direct backend commands ([ADR-0006](adr-0006-storage-backends.md)). `nas-setup-storage` and `nas-storage` execute storage creation and lifecycle operations for both ZFS and Btrfs. `disks` replaces, adds, grows, and tests disks for the Cockpit Disks page; `diskcheck` reads a disk again directly before it is erased.

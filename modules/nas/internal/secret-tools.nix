@@ -32,7 +32,6 @@ let
   nasKeepass = buildNasGoModule {
     pname = "nas-keepass";
     subPackages = [
-      "cmd/nas-alertmanager-ntfy-config"
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"

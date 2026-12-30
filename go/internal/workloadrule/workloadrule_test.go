@@ -345,7 +345,7 @@ func TestUnit(t *testing.T) {
 		"nas-setup-api.service": false, "nas-bootstrap-runtime-select.service": false, "nas-first-start.service": false,
 		"nas-caddy-bootstrap.service": false, "nas-firewall-baseline.service": false, "nas-management-network-guard.service": false,
 		"nas-installation-input-validation.service": false, "nas-containers-storage-check.service": false,
-		"nas-copyparty-share-root.service": false, "nas-alertmanager-ntfy-config.service": false, "nas-operation-probe.service": false,
+		"nas-copyparty-share-root.service": false, "nas-operation-probe.service": false,
 		"nas-identity-bootstrap.service": false, "nas-storage-unlock.service": false, "nas-secrets-activate.service": false,
 		"nas-setup.service": false, "zfs-import.target": false, "user@1000.service": false, "init.scope": false,
 		"nas-v2-demo.service": false, "nas-v2-timer-demo-0.timer": false,

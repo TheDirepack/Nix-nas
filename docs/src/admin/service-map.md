@@ -20,7 +20,7 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Dashboards | Grafana | `/metrics/` | `/var/lib/grafana/data/grafana.db` |
 | Alert evaluation | vmalert | declarative rules | VictoriaMetrics alert state |
 | Alert routing, deduplication and inhibition | Alertmanager | `/alerts/` with `nas.observability.diagnosticsWeb.enable`, otherwise loopback only | Silences and sent notifications in `/var/lib/alertmanager`; native events in `/var/lib/nas-alert` |
-| Push notification delivery | alertmanager-ntfy + ntfy | Port 2443, also from `/notifications/` | `/var/lib/ntfy-sh` plus runtime bridge credentials |
+| Push notification delivery | ntfy | Port 2443, also from `/notifications/` | `/var/lib/ntfy-sh` plus runtime credentials |
 | Host network profiles | NetworkManager | Cockpit Networking | NetworkManager profiles |
 | Per-application isolated network/VLAN/egress policy | Managed Services V2 | V2 desired state / schema-driven editor | `network` or `networkProfiles` in V2 desired state |
 | Firewall policy | firewalld/nftables + V2 projection | Cockpit Networking / `firewall-cmd` for host policy; V2 for application listeners/egress | `/var/lib/nas-firewall` + V2 desired state |

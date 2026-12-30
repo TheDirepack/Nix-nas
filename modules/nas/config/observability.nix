@@ -52,7 +52,6 @@ let
     ++ lib.optional cfg.backup.enable "hangar-*"
     ++ lib.optionals cfg.observability.enable [ "victoriametrics.service" "telegraf.service" ]
     ++ lib.optionals (cfg.observability.enable && cfg.alerting.enable) [ "vmalert-nas.service" "alertmanager.service" ]
-    ++ lib.optional (cfg.observability.enable && cfg.alerting.enable && cfg.observability.ntfy.enable) "alertmanager-ntfy.service"
     ++ lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) "grafana.service"
     ++ lib.optional cfg.observability.ntfy.enable "ntfy-sh.service"
   );
@@ -433,10 +432,15 @@ in
         configuration = let
           ntfyReceiver = name: sendResolved: {
             inherit name;
-            webhook_configs = [{
-              url = "http://127.0.0.1:${toString obs.alertNtfyBridgePort}/hook";
+            webhook_configs = lib.optional obs.ntfy.enable {
+              # config/alertmanager.nix makes both files.
+              url_file = "/tmp/ntfy-url";
+              http_config.basic_auth = {
+                username = "admin";
+                password_file = "/run/credentials/alertmanager.service/ntfy-password";
+              };
               send_resolved = sendResolved;
-            }];
+            };
           };
         in {
           route = {
@@ -450,8 +454,8 @@ in
             routes = [{
               matchers = [ ''alertname="NasEvent"'' ];
               receiver = "nas-events";
-              # One-shot events expire after a day, with time for the bridge
-              # to recover from an ntfy outage. nas-alert submits them again
+              # One-shot events expire after a day, with time for ntfy
+              # to recover from an outage. nas-alert submits them again
               # after a restart. Until Alertmanager forgets what it sent, which
               # is after 120 hours, that causes no second notification.
               repeat_interval = "120h";
@@ -481,17 +485,6 @@ in
             (ntfyReceiver "ntfy" true)
             (ntfyReceiver "nas-events" false)
           ];
-        };
-      };
-
-      services.prometheus.alertmanager-ntfy = lib.mkIf cfg.alerting.enable {
-        enable = true;
-        settings = {
-          http.addr = "127.0.0.1:${toString obs.alertNtfyBridgePort}";
-          ntfy = {
-            baseurl = "http://127.0.0.1:${toString obs.ntfy.port}";
-            notification.topic = "";
-          };
         };
       };
 

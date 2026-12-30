@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Alertmanager sends alerts to ntfy itself. The bridge between them, `alertmanager-ntfy`, is gone with its port, its service and about 18 MB of memory, and so is the option `nas.observability.alertNtfyBridgePort`. Critical alerts are urgent on the phone, and resolved ones are quiet.
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.
 - In a browser, the addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
 - Cockpit keeps its connection while an application is installed, changed or removed, so it shows the result.

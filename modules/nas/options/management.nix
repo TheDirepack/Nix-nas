@@ -140,11 +140,6 @@
         default = 9093;
         description = "Loopback Alertmanager web/API port.";
       };
-      alertNtfyBridgePort = lib.mkOption {
-        type = lib.types.port;
-        default = 9094;
-        description = "Loopback alertmanager-ntfy webhook bridge port.";
-      };
       diagnosticsWeb.enable = lib.mkEnableOption "the administrator pages and launcher entries for VictoriaMetrics and Alertmanager";
       grafana = {
         enable = lib.mkOption {

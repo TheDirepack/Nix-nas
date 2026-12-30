@@ -60,7 +60,6 @@ let
     ++ lib.optionals (obs.enable && cfg.alerting.enable) [
       { port = obs.vmalertPort; users = [ ]; }
       { port = obs.alertmanagerPort; users = [ caddyUser "vmalert-nas" ]; }
-      { port = obs.alertNtfyBridgePort; users = [ "alertmanager" ]; }
     ]
     ++ lib.optional (cfg.power.ups.enable && upsWeb.enable) { port = upsWeb.port; users = [ caddyUser ]; };
   loopbackGuardRule = guard: ''

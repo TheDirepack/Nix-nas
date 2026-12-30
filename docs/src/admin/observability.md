@@ -3,7 +3,7 @@
 The observability path is:
 
 ```text
-Telegraf -> VictoriaMetrics -> vmalert -> Alertmanager -> optional alertmanager-ntfy -> ntfy
+Telegraf -> VictoriaMetrics -> vmalert -> Alertmanager -> optional ntfy
                          \-> optional Grafana
 ```
 
@@ -29,7 +29,7 @@ Alertmanager groups by the complete label set and waits 30 seconds to collect re
 
 The metric rule for failed units skips units that report their own failures. A daily check warns when the managed pool is 80% full. The filesystem rules warn about the other mounts, and report critically low space on all of them, the managed storage root included. When smartd is enabled, it reports SMART failures and self-test results, and its own failure is an alert.
 
-When ntfy is enabled, Alertmanager sends its webhook notifications to `alertmanager-ntfy`. The bridge authenticates to the loopback ntfy service with runtime-only credentials rendered from the activated NAS secrets.
+When ntfy is enabled, Alertmanager sends its notifications to it over the loopback interface, and signs in with the activated NAS secrets. A template of the NAS makes the title, the text and the priority: critical alerts are urgent, and resolved ones are quiet.
 
 `ntfy-sh.service` waits for its loopback health endpoint before completing startup,
 so health-failure notifications ordered after it do not race the HTTP listener.
@@ -44,7 +44,7 @@ The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUr
 
 Native events go through `/var/lib/nas-alert`:
 
-- While `alertmanager.service` or `alertmanager-ntfy.service` does not run, `nas-alert` sends new events directly to ntfy. It always does so for failures of these two units and of `nas-alertmanager-ntfy-config.service`.
+- While `alertmanager.service` does not run, `nas-alert` sends new events directly to ntfy. It always does so for failures of that unit, and for the test alert.
 - While the NAS is locked, events wait there for delivery after unlock.
 - Alertmanager keeps alerts only in memory. Each submitted event therefore stays on disk until it expires, and Alertmanager gets it again after a restart. After a power loss it can repeat a notification of the last minutes.
 - A submission without an answer is repeated with the same alert identity, so a delayed response does not trigger a second delivery path.
@@ -83,6 +83,6 @@ The NAS requests this address every five minutes while it is unlocked. The reque
 2. Inspect `telegraf.service`, `victoriametrics.service`, `vmalert-nas.service`, and `alertmanager.service` when alerting is enabled.
 3. Use VictoriaMetrics VMUI or the loopback query endpoint to confirm recent `system_uptime` samples exist.
 4. Check `/alerts/` when the diagnostics pages are enabled, or query Alertmanager on loopback as root.
-5. If only push notifications are missing, inspect `alertmanager-ntfy.service` and `ntfy-sh.service` separately from metric ingestion and rule evaluation.
+5. If only push notifications are missing, inspect `alertmanager.service` and `ntfy-sh.service` separately from metric ingestion and rule evaluation.
 
 The external observability drill writes a synthetic metric, queries it back, checks vmalert and Alertmanager, and verifies ntfy delivery when notifications are enabled.

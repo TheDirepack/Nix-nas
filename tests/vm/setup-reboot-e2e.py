@@ -38,7 +38,6 @@ REQUIRED_UNITS = (
     "victoriametrics.service",
     "telegraf.service",
     "alertmanager.service",
-    "alertmanager-ntfy.service",
     "vmalert-nas.service",
     "grafana.service",
     "ntfy-sh.service",
