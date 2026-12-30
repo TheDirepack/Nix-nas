@@ -166,22 +166,36 @@ func secretField(name string) bool {
 }
 
 // redact replaces the values of fields that hold a secret.
-func redact(value any) any {
+func redact(value any) any { return redactValue(value, false) }
+
+func redactValue(value any, sensitive bool) any {
 	switch value := value.(type) {
 	case object:
 		for name, inner := range value {
-			switch inner.(type) {
-			case object, []any, nil, bool:
-				value[name] = redact(inner)
-			default:
-				if secretField(name) {
-					value[name] = naslog.Redacted
+			switch field := inner.(type) {
+			case object, nil, bool:
+				value[name] = redactValue(field, sensitive)
+			case []any:
+				if name == "credentials" && !sensitive {
+					// V2 credential attachment objects contain references, while a scalar can be a secret.
+					for i, item := range field {
+						_, attachment := item.(object)
+						field[i] = redactValue(item, !attachment)
+					}
+				} else {
+					value[name] = redactValue(field, sensitive || secretField(name) || secretField(strings.TrimSuffix(name, "s")))
 				}
+			default:
+				value[name] = redactValue(inner, sensitive || secretField(name))
 			}
 		}
 	case []any:
 		for i := range value {
-			value[i] = redact(value[i])
+			value[i] = redactValue(value[i], sensitive)
+		}
+	default:
+		if sensitive {
+			return naslog.Redacted
 		}
 	}
 	return value

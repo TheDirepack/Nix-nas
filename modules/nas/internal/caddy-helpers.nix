@@ -2,7 +2,7 @@ args:
 let
   inherit (args) authentikPort authentikOutpostPort authentikOutpostPath caddyLoopbackAddress cfg;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
-  caddyForwardAuth = ''
+  caddyForwardAuth = { cockpitJwt ? false }: ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}
     forward_auth 127.0.0.1:${toString authentikOutpostPort} {
       uri ${authentikOutpostPath}
@@ -14,7 +14,7 @@ let
       header_up X-Forwarded-Host {http.request.hostport}
       header_up X-Forwarded-Uri {uri}
       header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
-      copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Name X-Authentik-Email X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+      copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid${args.lib.optionalString cockpitJwt " X-Authentik-Jwt"}
     }
     @missingAuthentikIdentity not header X-Authentik-Username *
     respond @missingAuthentikIdentity 403
@@ -102,12 +102,12 @@ let
     respond @page_${name}_closed "The administration of this NAS is closed on this network." 403
   '';
   # A page of the appliance at /NAME that only administrators may open.
-  adminPage = { name, upstream, directives ? "", proxy ? "" }: ''
+  adminPage = { name, upstream, directives ? "", proxy ? "", cockpitJwt ? false }: ''
     @page_${name} path /${name} /${name}/*
     handle @page_${name} {
       route {
         ${refuseClosed name}
-        ${caddyForwardAuth}
+        ${caddyForwardAuth { inherit cockpitJwt; }}
         @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
         respond @page_${name}_denied "This page requires a NAS administrator account." 403
         ${directives}

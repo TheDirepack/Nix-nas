@@ -291,17 +291,19 @@ func TestCapabilityRequestsAreDecidedFromTheirHead(t *testing.T) {
 	}
 	defer release()
 	for name, test := range map[string]struct{ socket, request, status string }{
-		"no capability":        {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n{", "401"},
-		"chunked, none":        {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", "401"},
-		"poll, none":           {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "401"},
-		"body":                 {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 2\r\n\r\n", "400"},
-		"chunked body":         {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Transfer-Encoding: chunked\r\n\r\n", "400"},
-		"foreign origin":       {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n" + valid + "\r\n", "403"},
-		"method":               {public, "PUT /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 9\r\n\r\n", "405"},
-		"guarded submission":   {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "409"},
-		"route of the other":   {public, "POST /setup/api/first-start/run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
-		"reboot on the other":  {socket, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
-		"polling on the other": {socket, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
+		"no capability":          {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n{", "401"},
+		"chunked, none":          {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", "401"},
+		"poll, none":             {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "401"},
+		"body":                   {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 2\r\n\r\n", "400"},
+		"chunked body":           {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Transfer-Encoding: chunked\r\n\r\n", "400"},
+		"duplicate empty length": {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 0\r\nContent-Length: 1\r\n\r\n", "400"},
+		"poll length":            {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 0\r\n\r\n", "400"},
+		"foreign origin":         {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n" + valid + "\r\n", "403"},
+		"method":                 {public, "PUT /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 9\r\n\r\n", "405"},
+		"guarded submission":     {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "409"},
+		"route of the other":     {public, "POST /setup/api/first-start/run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
+		"reboot on the other":    {socket, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
+		"polling on the other":   {socket, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// rawExchange returns once the server closed the connection, although

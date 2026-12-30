@@ -43,9 +43,11 @@ type Server struct {
 	App               *cockpitapi.App
 	Now               func() time.Time
 
-	mu sync.Mutex
+	settings agents.PolicyCache
+	mu       sync.Mutex
 	// calls and changes hold the times of the last ones, by agent.
 	calls, changes map[string][]time.Time
+	pendingChanges map[string]int
 }
 
 // caller is an agent that works for a person, as the token says.
@@ -76,7 +78,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The settings are read for each request, so a change counts at once.
-	policy, _, err := agents.Read(s.Settings)
+	policy, err := s.settings.Read(s.Settings)
 	if err != nil {
 		log.Printf("the settings are not readable: %q", err.Error())
 		http.Error(writer, "the settings of the agents are not readable", http.StatusServiceUnavailable)
@@ -120,8 +122,12 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
 // authenticate finds the person behind the token. Only the client of this agent
 // gives tokens with its name, so a token for anything else is refused.
 func (s *Server) authenticate(r *http.Request, name string, agent agents.Agent) (caller, int) {
-	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+	values := r.Header.Values("Authorization")
+	if len(values) != 1 {
+		return caller{}, http.StatusUnauthorized
+	}
+	scheme, token, ok := strings.Cut(values[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || strings.ContainsAny(token, ", \t") {
 		return caller{}, http.StatusUnauthorized
 	}
 	var claims struct {

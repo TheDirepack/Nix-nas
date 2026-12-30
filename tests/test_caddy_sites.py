@@ -108,6 +108,26 @@ class LockedSiteTests(CaddyTestCase):
         response, _body = self.fetch("/unlock/api/activate", method="POST", body=b"x")
         self.assertEqual(response.status, 200)
         self.assertEqual(self.stub_requests[-1][0], "/unlock/api/activate")
+        headers = {name.lower(): value for name, value in self.stub_requests[-1][1]}
+        self.assertEqual(headers.get("remote-user"), "test-user")
+        self.assertNotIn("x-authentik-jwt", headers)
+        self.assertNotIn("x-authentik-entitlements", headers)
+
+    def test_locked_routes_strip_identity_headers_and_keep_authentik_csrf(self) -> None:
+        self.serve()
+        response, _body = self.fetch(
+            "/identity/api/v3/root/config/",
+            headers=[
+                ("Remote-User", "spoofed"),
+                ("X-Authentik-Jwt", "spoofed"),
+                ("X-Authentik-Csrf", "csrf-value"),
+            ],
+        )
+        self.assertEqual(response.status, 200)
+        headers = {name.lower(): value for name, value in self.stub_requests[-1][1]}
+        self.assertEqual(headers.get("x-authentik-csrf"), "csrf-value")
+        self.assertNotIn("remote-user", headers)
+        self.assertNotIn("x-authentik-jwt", headers)
 
     def test_the_static_notice_replaces_an_unavailable_sign_in(self) -> None:
         self.serve(auth_port=free_ports(1)[0])
@@ -131,6 +151,9 @@ class FirstStartSiteTests(CaddyTestCase):
         self.assertEqual(response.getheader("Location"), "/setup/")
         response, _body = self.fetch("/cockpit/")
         self.assertEqual(response.status, 200)
+        headers = {name.lower(): value for name, value in self.stub_requests[-1][1]}
+        self.assertEqual(headers.get("x-authentik-jwt"), "test-token")
+        self.assertNotIn("x-authentik-entitlements", headers)
         (root / "closed").touch()
         self.stub_requests.clear()
         for path in ("/cockpit", "/cockpit/", "/cockpit/socket", "/%63ockpit/"):

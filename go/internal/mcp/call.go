@@ -25,6 +25,7 @@ func (s *Server) countCall(from caller, now time.Time) bool {
 	defer s.mu.Unlock()
 	if s.calls == nil {
 		s.calls, s.changes = map[string][]time.Time{}, map[string][]time.Time{}
+		s.pendingChanges = map[string]int{}
 	}
 	times := recent(s.calls[from.name], now, time.Minute)
 	left := len(times) < from.agent.CallsPerMinute
@@ -38,23 +39,40 @@ func (s *Server) countCall(from caller, now time.Time) bool {
 // decide answers a call, and counts and spends what an admitted call uses.
 func (s *Server) decide(from caller, facts agentrule.Call, waiting agents.Waiting, now time.Time) (agentrule.Verdict, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	changes := recent(s.changes[from.name], now, time.Hour)
-	if facts.Effect == agentrule.Changes {
-		facts.InTime = facts.InTime && len(changes) < from.agent.ChangesPerHour
+	mutates := facts.Effect == agentrule.Changes
+	if mutates {
+		facts.InTime = facts.InTime && len(changes)+s.pendingChanges[from.name] < from.agent.ChangesPerHour
 	}
 	verdict := agentrule.Decide(facts)
-	if verdict == agentrule.Wait {
-		var err error
-		if facts.Approved, err = agents.Spend(s.Waiting, waiting, now); err != nil {
-			return agentrule.Refused, err
-		}
-		verdict = agentrule.Decide(facts)
-	}
-	if verdict == agentrule.Run && facts.Effect == agentrule.Changes {
+	if verdict == agentrule.Run && mutates {
 		changes = append(changes, now)
 	}
 	s.changes[from.name] = changes
+	if verdict != agentrule.Wait {
+		s.mu.Unlock()
+		return verdict, nil
+	}
+
+	// Reserve a slot until the approval check finishes, without holding the rate-limit lock during disk I/O.
+	if mutates {
+		s.pendingChanges[from.name]++
+	}
+	s.mu.Unlock()
+	approved, err := agents.Spend(s.Waiting, waiting, now)
+	facts.Approved = approved
+	verdict = agentrule.Decide(facts)
+	if mutates {
+		s.mu.Lock()
+		s.pendingChanges[from.name]--
+		if verdict == agentrule.Run && err == nil {
+			s.changes[from.name] = append(s.changes[from.name], now)
+		}
+		s.mu.Unlock()
+	}
+	if err != nil {
+		return agentrule.Refused, err
+	}
 	return verdict, nil
 }
 

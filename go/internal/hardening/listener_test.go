@@ -1,12 +1,15 @@
 package hardening
 
 import (
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestInheritedListenerNeedsTheSocketOfSystemd(t *testing.T) {
@@ -47,4 +50,59 @@ func TestListenerOfServesTheGivenSocket(t *testing.T) {
 	if listener.Addr().String() != path {
 		t.Errorf("it listens at %q", listener.Addr())
 	}
+}
+
+func TestLimitListenerRejectsExcessConnectionsAndReusesSlots(t *testing.T) {
+	socket, err := net.Listen("unix", filepath.Join(t.TempDir(), "socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := LimitListener(socket, 1, nil)
+	defer listener.Close()
+	accepted := make(chan net.Conn, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := net.DialTimeout("unix", socket.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	dial()
+	receive := func() net.Conn {
+		t.Helper()
+		select {
+		case conn := <-accepted:
+			return conn
+		case <-time.After(time.Second):
+			t.Fatal("listener did not admit a connection")
+			return nil
+		}
+	}
+	active := receive()
+	excess := dial()
+	if err := excess.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := excess.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("over-limit connection was not closed: %v", err)
+	}
+	_ = active.Close()
+	_ = active.Close()
+	dial()
+	_ = receive().Close()
+	_ = listener.Close()
+	<-stopped
 }

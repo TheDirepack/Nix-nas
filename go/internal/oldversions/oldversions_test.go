@@ -290,3 +290,38 @@ func TestBtrfsOldVersionsReadsSnapshotsDirectly(t *testing.T) {
 		t.Fatalf("backup snapshot leaked on Btrfs: status %d", status)
 	}
 }
+
+func TestVersionsRequiresOneRemoteUser(t *testing.T) {
+	n := newNAS(t)
+	request := httptest.NewRequest("GET", "/versions/", nil)
+	request.Header.Add("Remote-User", "alice")
+	request.Header.Add("Remote-User", "bob")
+	reply := httptest.NewRecorder()
+	n.handler.ServeHTTP(reply, request)
+	if reply.Code != http.StatusForbidden {
+		t.Fatalf("got %d", reply.Code)
+	}
+}
+
+func TestZipBoundsTheSnapshotWalk(t *testing.T) {
+	n := newNAS(t)
+	past := history{backend: storage.Open(storageplanrule.ZFS, nil), mount: n.root, place: "shares/docs"}
+	now := folder{disk: n.place("", "docs"), entries: map[string]entry{"same.txt": {}}}
+	request := httptest.NewRequest("GET", "/versions/zip", nil)
+	var s server
+	for _, test := range []struct {
+		depth     int
+		remaining zipBudget
+		want      string
+	}{
+		{maxZipDepth + 1, zipBudget{100, 100}, "levels of folders"},
+		{0, zipBudget{0, 100}, "too many entries"},
+		{0, zipBudget{100, 0}, "too many bytes"},
+	} {
+		archive := zip.NewWriter(io.Discard)
+		err := s.pack(request, archive, past, target{path: "docs", snapshot: "old"}, "", now, test.depth, &test.remaining)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("pack: %v, want %q", err, test.want)
+		}
+	}
+}

@@ -200,6 +200,9 @@ func TestOnlyATokenOfThisAgentFromAnAdministratorIsGood(t *testing.T) {
 			t.Errorf("%q: %d %v", header, w.Code, w.Header())
 		}
 	}
+	if w := n.post(list, func(h http.Header) { h.Add("Authorization", "Bearer other") }); w.Code != 401 {
+		t.Errorf("duplicate authorization: %d", w.Code)
+	}
 	for claims, want := range map[string]int{
 		`{"nas_agent":"other","preferred_username":"ada","nas_administrator":true}`:   401,
 		`{"nas_agent":"helper","preferred_username":"ada","nas_administrator":false}`: 401,
@@ -279,6 +282,8 @@ func TestProtocol(t *testing.T) {
 		{"other tool in the header", `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"x",` + meta + `}}`, headers(revision, "tools/call", "y"), 400, `-32020`},
 		{"no header", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{` + meta + `}}`, nil, 400, `-32020`},
 		{"no meta", `{"jsonrpc":"2.0","id":"a","method":"tools/list"}`, headers(revision, "tools/list", ""), 400, `-32602`},
+		{"malformed version", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":12}}}`, nil, 400, `-32602`},
+		{"null version", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":null}}}`, nil, 400, `-32602`},
 		{"unknown version", `{"jsonrpc":"2.0","id":"a","method":"tools/list"}`, headers("2030-01-01", "tools/list", ""), 400, `"requested":"2030-01-01"`},
 		{"older handshake", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, nil, 200, `"protocolVersion":"2025-06-18"`},
 		{"unknown handshake", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-01-01"}}`, nil, 200, `"protocolVersion":"2025-11-25"`},
@@ -494,5 +499,13 @@ func TestStatusTools(t *testing.T) {
 	}
 	if text, failed := n.call("updates_preview", `{}`); !failed || !strings.Contains(text, "Configuration directory") {
 		t.Error(text)
+	}
+}
+
+func TestRedactSensitiveArrayValues(t *testing.T) {
+	input := object{"tokens": []any{"password", []any{"nested"}, object{"value": "another"}}, "items": []any{"visible"}}
+	data, err := json.Marshal(redact(input))
+	if err != nil || string(data) != `{"items":["visible"],"tokens":["[redacted]",["[redacted]"],{"value":"[redacted]"}]}` {
+		t.Fatalf("%s, %v", data, err)
 	}
 }

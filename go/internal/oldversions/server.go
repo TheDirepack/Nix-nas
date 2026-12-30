@@ -30,7 +30,14 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
-const base = "/versions/"
+const (
+	base                  = "/versions/"
+	maxRequests           = 8
+	maxZipDepth           = 32
+	maxZipEntries         = 100_000
+	maxZipBytes     int64 = 64 << 30
+	downloadTimeout       = 15 * time.Minute
+)
 
 //go:embed page.html style.css
 var assets embed.FS
@@ -71,8 +78,10 @@ func Main(arguments []string, stderr io.Writer) int {
 		mounts:    func() []backupstatus.Mount { return backupstatus.ReadMountinfo(backupstatus.DefaultMountinfoPath) },
 		log:       log.New(stderr, "nas-old-versions: ", 0),
 	}
-	// A download may take as long as it needs.
-	web := &http.Server{Handler: s.handler(), ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, ErrorLog: s.log}
+	web := &http.Server{
+		Handler: s.handler(), ReadTimeout: 30 * time.Second, WriteTimeout: downloadTimeout,
+		IdleTimeout: time.Minute, ErrorLog: s.log,
+	}
 	fmt.Fprintf(stderr, "nas-old-versions: %v\n", web.Serve(listener))
 	return 1
 }
@@ -102,11 +111,19 @@ func (s *server) handler() http.Handler {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
 	mux.Handle("GET "+strings.TrimSuffix(base, "/"), http.RedirectHandler(base, http.StatusPermanentRedirect))
+	slots := make(chan struct{}, maxRequests)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
 		header.Set("Cache-Control", "no-store")
 		header.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		header.Set("X-Content-Type-Options", "nosniff")
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			http.Error(w, "Too many requests for previous versions", http.StatusServiceUnavailable)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -140,7 +157,7 @@ type row struct {
 
 func (s *server) answer(handle func(http.ResponseWriter, *http.Request, target) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Remote-User") == "" {
+		if _, ok := remoteUser(r); !ok {
 			http.Error(w, "sign in first", http.StatusForbidden)
 			return
 		}
@@ -331,67 +348,107 @@ func (s *server) zip(w http.ResponseWriter, r *http.Request, t target) error {
 	}
 	attach(w, path.Base(t.path)+".zip", "application/zip")
 	archive := zip.NewWriter(w)
-	if err := errors.Join(s.pack(r, archive, past, t, ""), archive.Close()); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), downloadTimeout)
+	defer cancel()
+	remaining := zipBudget{entries: maxZipEntries, bytes: maxZipBytes}
+	err = s.pack(r.WithContext(ctx), archive, past, t, "", now, 0, &remaining)
+	if err == nil {
+		err = archive.Close()
+	}
+	if err != nil {
 		s.log.Print(err)
-		// The client must not take a part for the whole.
+		// A partial download must have no ZIP directory or complete HTTP response.
 		panic(http.ErrAbortHandler)
 	}
 	return nil
 }
 
-func (s *server) pack(r *http.Request, archive *zip.Writer, past history, t target, below string) error {
-	now, err := s.folder(r, path.Join(t.path, below))
-	if errors.Is(err, errHidden) {
-		return nil
-	}
-	if err != nil {
-		return err
+type zipBudget struct {
+	entries int
+	bytes   int64
+}
+
+func (s *server) pack(r *http.Request, archive *zip.Writer, past history, t target, below string, now folder, depth int, remaining *zipBudget) error {
+	if depth > maxZipDepth {
+		return errors.New("the archive has too many levels of folders")
 	}
 	disk, _, err := past.open(t.snapshot, below)
 	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(disk)
+	dir, err := os.Open(disk) // #nosec G304 G703 -- a checked path in a snapshot
 	if err != nil {
 		return err
 	}
-	for _, found := range entries {
-		info, err := found.Info()
+	defer dir.Close()
+	for {
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(128)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if !now.shows(found.Name()) {
-			continue
+		remaining.entries -= len(entries)
+		if remaining.entries < 0 {
+			return errors.New("the archive has too many entries")
 		}
-		name := path.Join(below, found.Name())
-		if info.IsDir() {
-			if err := s.pack(r, archive, past, t, name); err != nil {
+		for _, found := range entries {
+			if !now.shows(found.Name()) {
+				continue
+			}
+			info, err := found.Info()
+			if err != nil {
 				return err
 			}
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		if err := add(archive, filepath.Join(disk, found.Name()), path.Join(path.Base(t.path), name), info.ModTime()); err != nil {
-			return err
+			name := path.Join(below, found.Name())
+			switch {
+			case info.IsDir():
+				child, err := s.folder(r, path.Join(t.path, name))
+				if errors.Is(err, errHidden) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if err := s.pack(r, archive, past, t, name, child, depth+1, remaining); err != nil {
+					return err
+				}
+			case info.Mode().IsRegular():
+				remaining.bytes -= info.Size()
+				if remaining.bytes < 0 {
+					return errors.New("the archive has too many bytes")
+				}
+				if err := add(archive, filepath.Join(disk, found.Name()), path.Join(path.Base(t.path), name), info); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	return nil
 }
 
-func add(archive *zip.Writer, disk, name string, modified time.Time) error {
+func add(archive *zip.Writer, disk, name string, info os.FileInfo) error {
 	content, err := os.Open(disk) // #nosec G304 G703 -- a checked path in a snapshot
 	if err != nil {
 		return err
 	}
 	defer content.Close()
 	// Most large files are compressed already.
-	output, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: modified})
+	output, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: info.ModTime()})
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(output, content)
+	return copySnapshot(output, content, info.Size())
+}
+
+func copySnapshot(output io.Writer, content io.Reader, size int64) error {
+	n, err := io.Copy(output, io.LimitReader(content, size+1))
+	if err == nil && n != size {
+		return errors.New("a file in the snapshot changed size")
+	}
 	return err
 }
 

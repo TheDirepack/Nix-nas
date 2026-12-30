@@ -70,10 +70,22 @@ func cleanPath(name string) (string, error) {
 	return name, nil
 }
 
+func remoteUser(request *http.Request) (string, bool) {
+	users := request.Header.Values("Remote-User")
+	if len(users) != 1 || users[0] == "" || strings.Contains(users[0], ",") {
+		return "", false
+	}
+	return users[0], true
+}
+
 // folder asks CopyParty as the user of the request. A folder that is gone counts
 // as readable when CopyParty would let the user read it if it were there.
 func (s *server) folder(request *http.Request, name string) (folder, error) {
 	found := folder{disk: filepath.Join(s.shares, name), entries: map[string]entry{}}
+	user, ok := remoteUser(request)
+	if !ok {
+		return found, errHidden
+	}
 	if info, err := os.Lstat(found.disk); err == nil && !info.IsDir() {
 		return found, errHidden // CopyParty would send the content of a file.
 	}
@@ -84,9 +96,10 @@ func (s *server) folder(request *http.Request, name string) (folder, error) {
 	}
 	// The address of the client matters: CopyParty shuts out an address that asks
 	// for too many forbidden folders.
-	for _, header := range []string{"Remote-User", "Remote-Groups", "X-Forwarded-For"} {
+	for _, header := range []string{"Remote-Groups", "X-Forwarded-For"} {
 		question.Header[header] = request.Header[header]
 	}
+	question.Header.Set("Remote-User", user)
 	question.Header.Set("User-Agent", "fetch nas-old-versions") // gets errors as plain text
 	response, err := s.copyparty.Do(question)
 	if err != nil {
@@ -102,7 +115,7 @@ func (s *server) folder(request *http.Request, name string) (folder, error) {
 		return found, errors.New("this folder has too many files")
 	case response.StatusCode == http.StatusOK:
 		return found, found.read(body)
-	case response.StatusCode == http.StatusNotFound && string(body) == missing(request.Header.Get("Remote-User")):
+	case response.StatusCode == http.StatusNotFound && string(body) == missing(user):
 		return found, nil
 	case response.StatusCode < http.StatusInternalServerError:
 		return found, errHidden

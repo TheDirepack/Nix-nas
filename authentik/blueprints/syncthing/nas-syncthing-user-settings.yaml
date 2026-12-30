@@ -120,7 +120,7 @@ entries:
             seen.add(identifier)
 
             name = device.get("name")
-            if name and not valid_text(name, 128):
+            if name is not None and not valid_text(name, 128):
                 ak_message("Device names must be printable text no longer than 128 characters.")
                 return False
 

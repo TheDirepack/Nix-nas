@@ -76,7 +76,7 @@ let
         # A page that lost its capability asks for a new one here.
         handle /setup/api/first-start/resume {
           route {
-            ${caddyForwardAuth}
+            ${caddyForwardAuth { }}
             @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
             respond @missingSetupResumeAdmin "This page requires a NAS administrator account." 403
             ${setupApi.submissionProxy}
@@ -85,7 +85,7 @@ let
       ''}
       handle /settings/syncthing {
         route {
-          ${caddyForwardAuth}
+          ${caddyForwardAuth { }}
           @missingSyncthingSettingsAccess {
             not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
           }
