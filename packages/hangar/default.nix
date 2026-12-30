@@ -21,17 +21,17 @@
 let
   # The release of upstream that the fork starts from.
   base = final: lib.head (lib.splitString "-" final.version);
-  revision = "adc616f3abccf1afa90201613dbd013e336aeca6";
+  revision = "586caf77a71b3514dbaf9c99d560928634585c98";
 in
 stdenvNoCC.mkDerivation (final: {
   pname = "hangar";
-  version = "1.1.0-nas.3";
+  version = "1.1.1-nas.1";
 
   src = fetchFromGitHub {
     owner = "TheDirepack";
     repo = "hangar";
     rev = revision;
-    hash = "sha256-Z6NfMbQgKwJOhkAOaUY6latcp/5/6lSCMK584uVxo/I=";
+    hash = "sha256-/960bEERieI7FtuUhc+EWfGgUBFfJ8/eo2W6D+xlL9I=";
   };
 
   # The runner has the shebang of the store.

@@ -18,11 +18,12 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.1.0 from the branch `nix-nas-1.1.0-2` of our fork,
+ship version 1.1.1 from the branch `nix-nas-1.1.1` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
-upstream; [#5](https://github.com/ismetozalp/hangar/pull/5) and
-[#6](https://github.com/ismetozalp/hangar/pull/6) are in version 1.0.11. The build runs the unit and
+upstream; the last ones, [#9](https://github.com/ismetozalp/hangar/pull/9) to
+[#11](https://github.com/ismetozalp/hangar/pull/11), are in version 1.1.1. The fork
+adds only Buddy Backup and what the NAS needs. The build runs the unit and
 integration tests of upstream and of the fork. This is an exception to the rule that
 [upstream packages stay unmodified](dependencies.md#upstream-packages-stay-unmodified).
 
@@ -42,10 +43,12 @@ ZFS snapshots and replication stay separate. They answer other failures.
 
 ### Buddy Backup
 
-Buddy Backup is ours, in the fork, until upstream takes
-[#12](https://github.com/ismetozalp/hangar/pull/12); then upstream owns it. The
-workflow is Hangar's: adding and managing peers, configuring what each peer backs up,
-and browsing and restoring backups.
+Buddy Backup is ours and stays in the fork. Upstream declined it in
+[#12](https://github.com/ismetozalp/hangar/pull/12), because it is outside the scope
+of Hangar and too much to maintain there. So we own its security and its tests, and
+merge each new version of Hangar into the fork. The workflow is Hangar's: adding and
+managing peers, configuring what each peer backs up, and browsing and restoring
+backups.
 Build it on Hangar's existing Restic repositories, jobs, schedules, retention,
 run history, and restore UI. Submit shared behavior upstream. Keep any
 Hangar changes for the Nix-nas KeePass integration in our Hangar fork, with
@@ -60,12 +63,8 @@ Restic repositories hold the backup data, and Hangar keeps its usual run records
 
 Nix-nas supplies the prepared backup tree and verifies appliance restores.
 
-Until upstream answers, our fork carries the open pull requests
-[#9](https://github.com/ismetozalp/hangar/pull/9),
-[#10](https://github.com/ismetozalp/hangar/pull/10),
-[#11](https://github.com/ismetozalp/hangar/pull/11) and
-[#12](https://github.com/ismetozalp/hangar/pull/12). Upstream has Buddy Backup off by
-default. The package switches it on: without a buddy it is a page and no more.
+The fork has Buddy Backup off by default. The package switches it on: without a buddy
+it is a page and no more.
 `nas-buddy-backup.service` lets `hangar-buddy` write and start its units after the
 unlock and stops them before the lock, because systemd cannot enable units here. If
 that fails, there is an alert, the timer of `hangar-buddy` tries again, and the units
