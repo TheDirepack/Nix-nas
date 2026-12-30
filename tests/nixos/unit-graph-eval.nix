@@ -84,6 +84,10 @@ let
     earlyClient = finds "nas-dump.service may start before its database exists" {
       services.nas-dump = needs [ "postgresql.service" ];
     };
+    strayTimer = finds "nas-hourly.timer can start its service while nas-protected-services.target is stopped" {
+      services.nas-hourly = unit // { partOf = [ "nas-protected-services.target" ]; };
+      timers.nas-hourly = unit // { timerConfig.OnCalendar = "hourly"; };
+    };
     blindWatch = finds "nas-follow.path cannot notice that /run/nas-control/settled" {
       paths.nas-follow = unit // { pathConfig.PathChanged = "/run/nas-control/settled"; };
     };

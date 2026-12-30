@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.
 - In a browser, the addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
 - Cockpit keeps its connection while an application is installed, changed or removed, so it shows the result.
+- An unlock no longer fails when it meets the start of the hourly snapshots. Their timer now stops and starts with the other services of the NAS, and an hour that was missed while the NAS was locked is made up.
 - An unlock no longer reports that `caddy.service` failed. CopyParty and ntfy start again after a crash.
 - `nas-doctor` rates a pool that is 90% full as critical and warns from 80%.
 - Files shuts out an address for ten minutes after 60 refused folders in two minutes, and no longer for a day after ten.
