@@ -35,6 +35,10 @@
   margin: var(--pf-t--global--spacer--md) 0;
 }
 
+.nas-section-warning {
+  margin-block: var(--pf-t--global--spacer--sm);
+}
+
 .nas-field {
   display: grid;
   gap: var(--pf-t--global--spacer--xs);
@@ -54,16 +58,21 @@
   padding: 0;
 }
 
-.nas-actions {
+/* A section header has its own class, because the browser tests find the
+   maintenance actions by nas-actions. */
+.nas-actions,
+.nas-header-actions {
   display: flex;
   gap: var(--pf-t--global--spacer--sm);
 }
 
-.nas-actions--wrap {
+.nas-actions--wrap,
+.nas-header-actions {
   flex-wrap: wrap;
 }
 
-.nas-actions--wrap > button {
+.nas-actions--wrap > button,
+.nas-header-actions > button {
   max-width: 100%;
   white-space: normal;
 }

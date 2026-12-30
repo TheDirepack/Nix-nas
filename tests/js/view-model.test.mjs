@@ -95,6 +95,25 @@ test("managed service and application link models follow V2 state", () => {
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });
 
+test("pages that bypass Managed services stand apart, and Cockpit Storage is not offered", () => {
+  const links = {
+    storage: "/cockpit/storage",
+    network: "/cockpit/network",
+    containers: "/cockpit/podman",
+    virtualMachines: "/cockpit/@localhost/machines",
+    scheduler: "/cockpit/system/services#/?type=timer",
+  };
+  assert.deepEqual(
+    staticLinks({links}).map((entry) => [entry.key, entry.direct]),
+    [
+      ["network", false],
+      ["containers", true],
+      ["virtualMachines", true],
+      ["scheduler", true],
+    ],
+  );
+});
+
 test("the storage card names the pool, its file system and its space", () => {
   const storage = {
     backend: "zfs",

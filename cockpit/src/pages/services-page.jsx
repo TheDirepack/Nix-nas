@@ -26,6 +26,7 @@ import {
   splitManagedServices,
 } from "../api.js";
 import {SchemaEditor} from "../schema-editor.jsx";
+import {PresetDialog} from "../components/preset-dialog.jsx";
 import {ServiceCard} from "../components/service-card.jsx";
 import {SectionHeader} from "../components/section-header.jsx";
 import {useConfirm} from "../hooks/use-confirm.jsx";
@@ -55,6 +56,7 @@ export function ServicesPage({data, mutate, busy}) {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const [adding, setAdding] = useState(false);
   const {ask, dialog} = useConfirm(serviceBusy);
   const editorRequest = useRef(false);
 
@@ -239,14 +241,32 @@ export function ServicesPage({data, mutate, busy}) {
         actionLabel="Edit services"
         onAction={loadDocument}
         actionDisabled={saving || document !== null}
-      />
+      >
+        <Button
+          variant="secondary"
+          onClick={() => setAdding(true)}
+          isDisabled={!data?.protectedReady || document !== null}
+        >
+          Add from a preset
+        </Button>
+      </SectionHeader>
+      {adding ? (
+        <PresetDialog
+          installed={services.map((service) => service.id)}
+          busy={busy}
+          mutate={mutate}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {dialog}
       {data?.managedServices?.error ? (
         <Alert variant="danger" isInline title="Some application settings cannot be read">
           {data.managedServices.error}
         </Alert>
       ) : null}
-      {document ? <p className="nas-muted">Close the editor to change modes here.</p> : null}
+      {document ? (
+        <p className="nas-muted">Close the editor to change modes or add a preset here.</p>
+      ) : null}
       {!document && editorError ? <Alert variant="danger" isInline title={editorError} /> : null}
       <Gallery hasGutter>
         {services.map((service) => (

@@ -362,3 +362,66 @@ test("a chosen pool layout survives a disk selection, and an empty pool says so"
   await disk(2).check();
   await expect(layout).toHaveValue("stripe");
 });
+
+test("First start is listed until setup is complete, and its address keeps working", async ({
+  page,
+}) => {
+  const complete = {protectedReady: true, setup: {firstStart: {status: "complete"}}};
+  await openPage(page, "overview", {overview: [complete]});
+  const nav = page.getByRole("navigation", {name: "NAS sections"});
+  const tab = nav.getByRole("link", {name: "First start"});
+  await expect(page.getByText("First start: complete")).toBeVisible();
+  await expect(tab).toHaveCount(0);
+  await page.evaluate(() => (window.location.hash = "#/setup"));
+  await expect(page.getByRole("heading", {name: "First start"})).toBeVisible();
+  await expect(tab).toBeVisible();
+});
+
+test("First start stays listed while a journal asks for a recovery", async ({page}) => {
+  await openPage(page, "overview", {
+    overview: [
+      {
+        setup: {
+          firstStart: {status: "complete"},
+          setupJournal: {status: "manual-recovery-required"},
+        },
+      },
+    ],
+  });
+  await expect(page.getByRole("link", {name: "First start"})).toBeVisible();
+});
+
+test("pages that bypass Managed services carry a warning", async ({page}) => {
+  await openPage(page, "applications", {
+    overview: [
+      {
+        protectedReady: true,
+        links: {
+          storage: "/cockpit/storage",
+          network: "/cockpit/network",
+          containers: "/cockpit/podman",
+        },
+      },
+    ],
+  });
+  const section = (name) =>
+    page.locator(".nas-section").filter({has: page.getByRole("heading", {name})});
+  await expect(section("Platform tools").getByRole("link")).toHaveCount(1);
+  await expect(section("Direct system tools").getByRole("link")).toHaveAttribute(
+    "href",
+    "/cockpit/podman",
+  );
+  await expect(page.getByText("Changes here bypass Managed services")).toBeVisible();
+  await expect(page.locator('a[href="/cockpit/storage"]')).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Add from a preset"})).toHaveCount(0);
+});
+
+test("no preset is installed under an open editor", async ({page}) => {
+  await openPage(page, "services", {"services-document": [DOCUMENT]});
+  const add = page.getByRole("button", {name: "Add from a preset"});
+  await expect(add).toBeEnabled();
+  await page.getByRole("button", {name: "Edit services"}).click();
+  await expect(add).toBeDisabled();
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(add).toBeEnabled();
+});
