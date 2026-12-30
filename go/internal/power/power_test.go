@@ -117,6 +117,7 @@ func TestSomeDisksStayAwake(t *testing.T) {
 		"without SMART":     {answer: storage.Result{Stdout: `{"device":{"protocol":"ATA"}}`}, asks: 1},
 		"sleeps already":    {answer: storage.Result{Code: asleepExit, Stdout: "{}"}, asks: 1, asleep: true},
 		"refuses":           {answer: storage.Result{Stdout: quiet}, stop: storage.Result{Code: 4}, stops: 1, asks: 1},
+		"old failures":      {answer: storage.Result{Stdout: quiet}, stop: storage.Result{Code: 64}, stops: 1, asks: 1, asleep: true},
 		"unreadable answer": {answer: storage.Result{Code: 1, Stdout: "no"}, asks: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
