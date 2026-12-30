@@ -329,6 +329,30 @@ func TestStaticLinksAreSameOriginPaths(t *testing.T) {
 	}
 }
 
+func TestOverviewReportsWhetherTheDiagnosticsPagesAreServed(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		set   bool
+		want  bool
+	}{{"1", true, true}, {"0", true, false}, {"", false, false}} {
+		env := newTestEnv(t)
+		env.app.Cfg.DiagnosticsWeb = ConfigFromLookup(func(key string) (string, bool) {
+			return tc.value, tc.set && key == "NAS_DIAGNOSTICS_WEB"
+		}).DiagnosticsWeb
+		view, err := env.app.overview()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(mustMarshal(view), &document); err != nil {
+			t.Fatal(err)
+		}
+		if document["diagnosticsWeb"] != tc.want {
+			t.Fatalf("NAS_DIAGNOSTICS_WEB=%q (set %v): diagnosticsWeb is %v", tc.value, tc.set, document["diagnosticsWeb"])
+		}
+	}
+}
+
 func TestOperationStateExposesLifecycleConflicts(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.OperationState = func() (oplock.State, error) {

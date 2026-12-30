@@ -333,6 +333,7 @@ let
       export NAS_STORAGE_ROOT=${lib.escapeShellArg cfg.storageRoot}
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_IDENTITY_URL=${lib.escapeShellArg cfg.identity.authentikPath}
+      export NAS_DIAGNOSTICS_WEB=${if cfg.observability.diagnosticsWeb.enable then "1" else "0"}
       export NAS_FIRST_START_CONFIG=${lib.escapeShellArg cfg.firstStart.configFile}
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
       export NAS_PUBLIC_HOST=${lib.escapeShellArg cfg.identity.publicHost}
