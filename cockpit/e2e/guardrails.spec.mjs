@@ -285,18 +285,37 @@ test("the recovery notice of setup stands above the steps", async ({page}) => {
   expect(wizard.y + wizard.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
 });
 
-test("a resumed setup takes the repetitive password that it began with", async ({page}) => {
+test("only the passwords of a resumed setup may be repetitive", async ({page}) => {
   const plan = {status: "ready", planDigest: "a".repeat(64), storage: {devices: []}};
-  await mockSetup(page, plan, {}, "abababababab");
   const next = page.getByRole("button", {name: "Next"});
+  // A journal without a verifier and without a step binds no passwords.
+  const journal = {status: "failed", step: null};
+  await mockSetup(
+    page,
+    {...plan, passwordMode: "fresh", setupJournal: journal},
+    {},
+    "abababababab",
+  );
+  await expect(page.getByText("Running setup resumes it.")).toBeVisible();
   await expect(next).toBeDisabled();
   await mockSetup(
     page,
-    {...plan, setupJournal: {status: "failed", step: "identity-accounts"}},
+    {
+      ...plan,
+      passwordMode: "resume",
+      setupJournal: {status: "failed", step: "identity-accounts"},
+    },
     {},
     "abababababab",
   );
   await expect(next).toBeEnabled();
+});
+
+test("a setup that no password resumes takes none", async ({page}) => {
+  const message = "It cannot be resumed. To start over, run `sudo nas-setup abandon-first-start`.";
+  await mockSetup(page, {status: "journal-invalid", passwordMode: "blocked", message});
+  await expect(page.getByText(message)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
 });
 
 test("the wipe warning is shown for the review and gone during the run", async ({page}) => {

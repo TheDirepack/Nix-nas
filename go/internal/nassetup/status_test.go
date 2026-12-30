@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
@@ -99,6 +100,40 @@ func TestInterruptedAndAcknowledgedJournalsRemainResumable(t *testing.T) {
 		status, _, _ := statusFixture(t, journal, true)
 		if status.Status != "ready" || status.SetupJournal != nil {
 			t.Errorf("%v: %+v", journal, status)
+		}
+	}
+}
+
+func TestPrepareStatusSaysWhichPasswordsAreTaken(t *testing.T) {
+	unverified := func(document map[string]any) { delete(document, "passwordVerifier") }
+	beforeAnyStep := func(document map[string]any) {
+		document["passwordVerifier"] = map[string]any{"salt": "x"}
+	}
+	for _, tc := range []struct {
+		name       string
+		journal    any
+		withConfig bool
+		status     string
+		mode       firststartrule.PasswordMode
+	}{
+		{"no run", nil, true, "ready", firststartrule.FreshPasswords},
+		{"completed journal", journalDocument("complete", ""), true, "ready", firststartrule.FreshPasswords},
+		{"abandoned run", journalDocument("cancelled", ""), true, "ready", firststartrule.FreshPasswords},
+		{"no verifier and no step", journalDocument("failed", ""), true, "ready", firststartrule.FreshPasswords},
+		{"verifier before any step", journalDocument("failed", "", beforeAnyStep), true, "ready", firststartrule.ResumePasswords},
+		{"verifier and steps", journalDocument("failed", "identity-accounts"), true, "ready", firststartrule.ResumePasswords},
+		{"manual recovery", journalDocument("manual-recovery-required", "identity-accounts"), true, "manual-recovery-required", firststartrule.ResumePasswords},
+		{"no plan yet", journalDocument("failed", "identity-accounts"), false, "configuration-missing", firststartrule.ResumePasswords},
+		{"steps without verifier", journalDocument("failed", "identity-accounts", unverified), true, "journal-invalid", firststartrule.BlockedPasswords},
+		{"manual recovery without verifier", journalDocument("manual-recovery-required", "storage", unverified), true, "journal-invalid", firststartrule.BlockedPasswords},
+	} {
+		status, _, _ := statusFixture(t, tc.journal, tc.withConfig)
+		if status.Status != tc.status || status.PasswordMode != tc.mode {
+			t.Errorf("%s: %s with %q passwords: %s", tc.name, status.Status, status.PasswordMode, status.Message)
+		}
+		if tc.mode == firststartrule.BlockedPasswords && (status.PlanDigest != "" || status.SetupJournal == nil ||
+			!strings.Contains(status.Message, "abandon-first-start")) {
+			t.Errorf("%s: a run that cannot resume must not be confirmable and names the way out: %+v", tc.name, status)
 		}
 	}
 }

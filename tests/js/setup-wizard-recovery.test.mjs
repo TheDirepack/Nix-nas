@@ -124,13 +124,18 @@ test("confirmation cannot start setup while the CLI reports manual recovery", as
 });
 
 test("interrupted but resumable journals are explained; clean plans render nothing", async () => {
-  const resumable = {...READY, setupJournal: {status: "failed", step: "identity-accounts"}};
+  const resumable = {
+    ...READY,
+    passwordMode: "resume",
+    setupJournal: {status: "failed", step: "identity-accounts"},
+  };
   const {html} = await render([
     ["notice", {plan: resumable, idle: true}],
     ["notice", {plan: READY, idle: true}],
     ["notice", {plan: {...READY, setupJournal: {status: "running", step: "storage"}}}],
     ["notice", {plan: {status: "journal-invalid", message: "Invalid operation journal"}}],
     ["notice", {plan: {...READY, setupJournal: {status: "running", step: "storage"}}, idle: true}],
+    ["notice", {plan: {...resumable, passwordMode: "fresh"}, idle: true}],
   ]);
   assert.match(html[0], /id="wizard-setup-resume"/);
   assert.match(html[0], /stopped at identity-accounts/);
@@ -138,6 +143,8 @@ test("interrupted but resumable journals are explained; clean plans render nothi
   assert.equal(html[1], "");
   assert.equal(html[2], "", "an active worker's journal is reported by resume, not as interrupted");
   assert.match(html[3], /Setup journal needs repair/);
+  assert.match(html[5], /Running setup resumes it\./);
+  assert.doesNotMatch(html[5], /same administrator/);
   assert.match(html[4], /stopped at storage/, "no job is left after a power loss");
 });
 

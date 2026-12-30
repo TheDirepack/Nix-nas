@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -48,9 +50,12 @@ func completionStatus(state stateStatus, configSource string) firstStartStatus {
 }
 
 func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) {
+	// Set once the journal has been read.
+	var passwords firststartrule.PasswordMode
 	problem := func(status, message string) (firstStartStatus, error) {
 		result := baseStatus(status, configSource)
 		result.Message = message
+		result.PasswordMode = passwords
 		return result, nil
 	}
 	state, err := s.readStateStatus()
@@ -86,11 +91,19 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	}
 	journal := summarize(view)
 	storageStarted := view.storageStarted()
-	if blocker := setupJournalBlocker(journal); blocker != "" {
-		result := baseStatus("manual-recovery-required", configSource)
+	passwords = view.passwordMode()
+	// Ahead of manual recovery: acknowledging it would not let this run resume.
+	// A journal of another version or status keeps its own diagnosis.
+	if passwords == firststartrule.BlockedPasswords && journal.firstStart() && view.state() != opjournalrule.Unknown {
+		result, err := problem("journal-invalid", unverifiedJournal+". To start over, run `sudo nas-setup abandon-first-start` "+
+			"on the console; it refuses once storage or accounts were created.")
 		result.SetupJournal = journal
-		result.Message = blocker + " " + RecoveryGuidance
-		return result, nil
+		return result, err
+	}
+	if blocker := setupJournalBlocker(journal); blocker != "" {
+		result, err := problem("manual-recovery-required", blocker+" "+RecoveryGuidance)
+		result.SetupJournal = journal
+		return result, err
 	}
 	if _, err := os.Stat(configSource); err != nil {
 		return problem("configuration-missing", "Create the storage plan in the first-start wizard, or supply a reviewed first-start JSON file.")
@@ -118,6 +131,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	result.Message = "Setup is ready to run. Open the setup wizard to continue."
 	result.PlanDigest = planDigest.String()
 	result.SetupJournal = journal
+	result.PasswordMode = passwords
 	result.RequiresPassword = true
 	result.RequiresDestructiveConfirmation = &destructive
 	result.Storage = &statusStorage{

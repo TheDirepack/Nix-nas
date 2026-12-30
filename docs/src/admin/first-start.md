@@ -13,7 +13,9 @@ states in `nas-setup status`:
 - `configuration-invalid`: correct the reported schema or policy error;
 - `state-invalid`: `/var/lib/nas-setup/state.json` is damaged; restore it;
 - `journal-invalid` or `journal-unreadable`: the setup journal is damaged or
-  could not be read; repair it from the console;
+  could not be read; repair it from the console. `journal-invalid` also reports
+  an interrupted run that recorded no password verifier, so no password can
+  resume it; start over with `sudo nas-setup abandon-first-start`;
 - `manual-recovery-required`: a step stopped where only an operator can decide;
 - `ready`: review the exact non-secret storage and account plan and the plan
   digest, then enter the KeePassXC database password;

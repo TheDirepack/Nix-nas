@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -114,6 +115,8 @@ type firstStartStatus struct {
 	CompletedAt          *int64          `json:"completedAt,omitempty"`
 	ProvisioningComplete bool            `json:"provisioningComplete,omitempty"`
 	SetupJournal         *journalSummary `json:"setupJournal,omitempty"`
+	// PasswordMode is what the journal asks of the passwords of the next run.
+	PasswordMode firststartrule.PasswordMode `json:"passwordMode,omitempty"`
 	// PlanReplaceable reports that no run has started from the plan yet.
 	PlanReplaceable                 bool           `json:"planReplaceable,omitempty"`
 	RequiresPassword                bool           `json:"requiresPassword,omitempty"`
