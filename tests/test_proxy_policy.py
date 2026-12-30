@@ -58,7 +58,7 @@ class ProxyPolicyTests(CaddyTestCase):
     def test_a_client_cannot_describe_the_original_request(self) -> None:
         self.serve("public")
         names = ("X-Original-URL", "X-Original-Method", "X-Forwarded-Prefix", "X-Forwarded-Port", "Forwarded")
-        names += ("X-Rewrite-URL", "X_Forwarded_For", "x_real_ip", "Remote_User", "X_Authentik_Groups")
+        names += ("X-Rewrite-URL", "X_Rewrite_Url", "X_Forwarded_For", "x_real_ip", "Remote_User", "X_Authentik_Groups")
         forged = [(name, "forged") for name in names]
         for name in ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "x-real-ip"):
             forged.append((name, "forged"))

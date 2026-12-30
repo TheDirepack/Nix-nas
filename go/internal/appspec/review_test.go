@@ -2,6 +2,7 @@ package appspec
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,55 @@ func TestReviewNamesExposureAndPrivilegeOfEveryRuntime(t *testing.T) {
 				t.Fatalf("got %v, want %v", kinds, test.kinds)
 			}
 		})
+	}
+}
+
+func TestReviewShowsSocketHeadersAndWritableStorage(t *testing.T) {
+	doc, err := Parse([]byte(`
+schemaVersion: 3
+storageResources:
+  data: {path: /srv/data, stateClass: authoritative, capabilities: [read, write]}
+services:
+  unit:
+    name: Unit
+    workload: {kind: daemon}
+    runtime: {type: systemd, unit: copyparty.service}
+    routes:
+      web:
+        target: {type: unix-http, socket: /run/copyparty/http.sock}
+        exposure: {type: path, paths: [/files]}
+        auth: {mode: upstream}
+        proxy:
+          requestHeaders: {Authorization: secret-value}
+          responseHeaders: {X-Custom: another-secret-value}
+  container:
+    name: Container
+    workload: {kind: daemon}
+    runtime: {type: oci, image: example}
+    sandbox: {readOnlyRoot: false}
+    storage: [{resource: data, mountPath: /data, access: write}]
+    updates: {automatic: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := loadTestSchema(t).Compile(doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string]string{}
+	for _, fact := range Review(effective) {
+		facts[fact["kind"]] = fact["text"]
+		if strings.Contains(fact["text"], "secret-value") {
+			t.Fatalf("review exposed a header value: %v", fact)
+		}
+	}
+	for kind, want := range map[string]string{
+		"unix-http": "/run/copyparty/http.sock", "request-headers": "Authorization", "response-headers": "X-Custom",
+		"writable-root": "root filesystem", "writable-storage": "/data", "automatic-updates": "automatically",
+	} {
+		if !strings.Contains(facts[kind], want) {
+			t.Errorf("%s: got %q, want %q", kind, facts[kind], want)
+		}
 	}
 }

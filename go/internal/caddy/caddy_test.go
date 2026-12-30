@@ -74,7 +74,7 @@ func TestCaddyPathPatternsReenforceRoutePolicy(t *testing.T) {
 func TestScimSiteAnswersOnLoopbackForTheRouteThatTheDocumentNames(t *testing.T) {
 	state := func(path, route string) State {
 		var state State
-		state.Services = map[string]struct{ Enabled bool }{"demo": {Enabled: true}}
+		state.Services = map[string]serviceState{"demo": {Enabled: true}}
 		state.Derived.Routes = []appmodel.Route{{Service: "demo", Route: "web", AuthMode: "identity", RequiredCapability: "application.demo.access"}}
 		state.Derived.Routes[0].Target.Type, state.Derived.Routes[0].Target.Host, state.Derived.Routes[0].Target.Port = "http", "127.0.0.1", 8080
 		state.Derived.Routes[0].Exposure = appmodel.Exposure{Type: "path", Paths: []string{"/demo"}}
@@ -111,7 +111,7 @@ func TestScimSiteAnswersOnLoopbackForTheRouteThatTheDocumentNames(t *testing.T) 
 
 func TestProxyBasicSiteForwardsAuthAndEnforcesBasicHeader(t *testing.T) {
 	var state State
-	state.Services = map[string]struct{ Enabled bool }{"demo": {Enabled: true}}
+	state.Services = map[string]serviceState{"demo": {Enabled: true}}
 	state.Derived.Routes = []appmodel.Route{{
 		Service: "demo", Route: "web", AuthMode: "upstream",
 		Networks: []string{appmodel.LAN},

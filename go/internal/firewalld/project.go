@@ -299,6 +299,9 @@ func (projection *Projection) serveIsolated(id, lanZone string, service appmodel
 		if port < 1 || port > 65535 {
 			return errors.New("allowedHostPorts values are invalid")
 		}
+		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
+			return errors.New("allowedHostPorts may not include ssh, mDNS or Caddy private doors")
+		}
 		host.Ports = append(host.Ports, [2]string{strconv.Itoa(port), "tcp"}, [2]string{strconv.Itoa(port), "udp"})
 	}
 	reach := firewallrule.Reach(policy.DefaultEgress() == "allow", policy.LanAccess)

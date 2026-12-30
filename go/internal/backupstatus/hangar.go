@@ -207,7 +207,8 @@ type destination struct {
 	// repository cannot be read.
 	identity string
 	// hidden is true while nothing can be read, such as on a locked NAS.
-	hidden bool
+	hidden    bool
+	accessErr error
 }
 
 func (policy *Policy) destination(id string, mounts []Mount) destination {
@@ -221,17 +222,23 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		unknown.location, unknown.problem = backuprule.Invalid, "The job names an invalid repository."
 		return unknown
 	case !secretsShown(directory):
+		if _, err := os.Stat(directory); errors.Is(err, fs.ErrPermission) {
+			return inaccessibleRepository(unknown, err)
+		}
 		unknown.hidden = true
 		unknown.problem = "The repositories can be read only while the NAS is unlocked and nas-backup-secrets.service runs."
 		return unknown
 	}
-	raw, ok := readBounded(filepath.Join(directory, id+".json"), maxRecordBytes)
-	if !ok {
+	raw, err := readBoundedFile(filepath.Join(directory, id+".json"), maxRecordBytes)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return inaccessibleRepository(unknown, err)
+	case errors.Is(err, fs.ErrNotExist):
 		unknown.location, unknown.problem = backuprule.Invalid, "The repository "+id+" does not exist. Choose another one in Hangar."
 		return unknown
 	}
 	var file repositoryFile
-	if json.Unmarshal(raw, &file) != nil {
+	if err != nil || json.Unmarshal(raw, &file) != nil {
 		unknown.problem = "The definition of the repository " + id + " cannot be read."
 		return unknown
 	}
@@ -247,9 +254,22 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		result.location = backuprule.ThisHost
 	}
 	if _, err := os.Stat(filepath.Join(directory, id+".key")); err != nil {
-		result.location, result.problem = backuprule.Invalid, "The password of the repository "+id+" is missing. Enter it again in Hangar."
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			return inaccessibleRepository(unknown, err)
+		case errors.Is(err, fs.ErrNotExist):
+			result.location, result.problem = backuprule.Invalid, "The password of the repository "+id+" is missing. Enter it again in Hangar."
+		default:
+			result.location, result.problem = backuprule.Unavailable, "The password file of the repository "+id+" cannot be inspected."
+		}
 	}
 	return result
+}
+
+func inaccessibleRepository(place destination, err error) destination {
+	place.problem = "Permission denied reading the repository configuration."
+	place.accessErr = err
+	return place
 }
 
 // remoteIsHere reports whether rclone keeps the files of a remote on this

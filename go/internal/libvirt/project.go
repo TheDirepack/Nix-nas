@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
@@ -21,6 +22,7 @@ import (
 type State struct {
 	Services         map[string]service
 	StorageResources map[string]struct{ Path string }
+	Derived          struct{ StoragePaths appspec.StoragePaths }
 }
 
 type service struct {
@@ -280,6 +282,9 @@ func Project(effective State, id, appRoot string) (Domain, error) {
 	if service.Sandbox.Mode != "inherit" {
 		return Domain{}, errors.New("VM must use runtime-native sandbox inheritance")
 	}
+	if err := effective.Derived.StoragePaths.Validate(); err != nil {
+		return Domain{}, err
+	}
 	source, raw, err := readDomain(appRoot, id, service.Runtime.Source)
 	if err != nil {
 		return Domain{}, err
@@ -293,7 +298,7 @@ func Project(effective State, id, appRoot string) (Domain, error) {
 		return Domain{}, errors.New("VM domain XML must contain exactly one non-empty <name>")
 	}
 	name := strings.TrimSpace(names[0].text.String())
-	if err := admitDomain(vmDomain, id, name); err != nil {
+	if err := admitDomain(vmDomain, id, name, effective.Derived.StoragePaths); err != nil {
 		return Domain{}, err
 	}
 	deviceElements := vmDomain.named("devices")

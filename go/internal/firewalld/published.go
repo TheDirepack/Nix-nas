@@ -65,12 +65,12 @@ func Published(effective appmodel.Network) ([]byte, error) {
 		sets.WriteString(nftSet(set, kind, open[name]))
 		admit(id, "@"+set)
 	}
-	// A VLAN device comes in through the VRF of its applications.
+	// The VRF aggregates VLAN traffic, so this exception still covers every port of an application VRF.
 	return []byte(table + "\ndelete " + table + "\n" + table + " {\n" + sets.String() + `  chain forward {
     type filter hook forward priority filter; policy accept;
     ct state != new accept
     ct status & dnat != dnat accept
-    iifname "nv2vrf*" accept
+    iifname "nv2vrf*" meta iifkind "vrf" accept
 ` + rules.String() + `    counter drop
   }
 }

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/agentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/agents"
 	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
@@ -27,7 +28,8 @@ var revisionText = strings.Repeat("a", 64)
 
 const files = `{"revision":"REV","split":true,"files":[` +
 	`{"application":"photos","document":{"services":{"photos":{"runtime":{"environment":{"DB_PASSWORD":"hunter2","PORT":"1"}},"credentials":[{"credential":"photos-db"}]}}}},` +
-	`{"application":"shared","document":{"services":{"photos-2":{},"mail":{}}}}]}`
+	`{"application":"shared","document":{"services":{"photos-2":{},"mail":{}}}},` +
+	`{"application":"editable","document":{"credentials":{"db":{"path":"/run/nas-secrets/db","required":false}},"services":{"editable":{"name":"Before","credentials":[{"credential":"db"}]}}}}]}`
 
 const status = `{"ok":true,"services":[{"id":"photos","units":[{"unit":"nas-v2-photos.target","role":"owner"}]},{"id":"mail","units":[]}]}`
 
@@ -200,6 +202,9 @@ func TestOnlyATokenOfThisAgentFromAnAdministratorIsGood(t *testing.T) {
 			t.Errorf("%q: %d %v", header, w.Code, w.Header())
 		}
 	}
+	if w := n.post(list, func(h http.Header) { h.Add("Authorization", "Bearer other") }); w.Code != 401 {
+		t.Errorf("duplicate authorization: %d", w.Code)
+	}
 	for claims, want := range map[string]int{
 		`{"nas_agent":"other","preferred_username":"ada","nas_administrator":true}`:   401,
 		`{"nas_agent":"helper","preferred_username":"ada","nas_administrator":false}`: 401,
@@ -279,6 +284,8 @@ func TestProtocol(t *testing.T) {
 		{"other tool in the header", `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"x",` + meta + `}}`, headers(revision, "tools/call", "y"), 400, `-32020`},
 		{"no header", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{` + meta + `}}`, nil, 400, `-32020`},
 		{"no meta", `{"jsonrpc":"2.0","id":"a","method":"tools/list"}`, headers(revision, "tools/list", ""), 400, `-32602`},
+		{"malformed version", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":12}}}`, nil, 400, `-32602`},
+		{"null version", `{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":null}}}`, nil, 400, `-32602`},
 		{"unknown version", `{"jsonrpc":"2.0","id":"a","method":"tools/list"}`, headers("2030-01-01", "tools/list", ""), 400, `"requested":"2030-01-01"`},
 		{"older handshake", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, nil, 200, `"protocolVersion":"2025-06-18"`},
 		{"unknown handshake", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-01-01"}}`, nil, 200, `"protocolVersion":"2025-11-25"`},
@@ -494,5 +501,75 @@ func TestStatusTools(t *testing.T) {
 	}
 	if text, failed := n.call("updates_preview", `{}`); !failed || !strings.Contains(text, "Configuration directory") {
 		t.Error(text)
+	}
+}
+
+func TestRedactSensitiveArrayValues(t *testing.T) {
+	input := object{"tokens": []any{"password", []any{"nested"}, object{"value": "another"}}, "items": []any{"visible"}}
+	data, err := json.Marshal(redact(input))
+	if err != nil || string(data) != `{"items":["visible"],"tokens":["[redacted]",["[redacted]"],{"value":"[redacted]"}]}` {
+		t.Fatalf("%s, %v", data, err)
+	}
+}
+
+func TestRedactSensitiveObjects(t *testing.T) {
+	input := object{"secret": object{"raw": "private"}, "tokens": object{"admin": "another"}, "public": object{"raw": "visible"}}
+	data, err := json.Marshal(redact(input))
+	if err != nil || string(data) != `{"public":{"raw":"visible"},"secret":{"raw":"[redacted]"},"tokens":{"admin":"[redacted]"}}` {
+		t.Fatalf("%s, %v", data, err)
+	}
+}
+
+func TestDecideOnFreshServer(t *testing.T) {
+	server := Server{Waiting: t.TempDir()}
+	facts := agentrule.Call{
+		Mode: agentrule.ModeApply, Effect: agentrule.Changes, Granted: true, InTarget: true, InTime: true, Asks: true,
+	}
+	from := caller{name: "helper", agent: agents.Agent{ChangesPerHour: 1}}
+	verdict, err := server.decide(from, facts, agents.Waiting{}, time.Now())
+	if err != nil || verdict != agentrule.Wait {
+		t.Fatalf("got verdict %v, error %v", verdict, err)
+	}
+}
+
+func TestCredentialReferencesSurviveDocumentEdit(t *testing.T) {
+	n := start(t, func(agent *agents.Agent) { agent.Applications = []string{"editable"} })
+	var result struct {
+		Revision string
+		Document json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(n.works("applications_document", `{"application":"editable"}`)), &result); err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(result.Document), `"name":"Before"`, `"name":"After"`, 1)
+	if !strings.Contains(edited, `"path":"/run/nas-secrets/db"`) || !strings.Contains(edited, `"required":false`) ||
+		strings.Contains(edited, "[redacted]") {
+		t.Fatalf("credential reference changed: %s", edited)
+	}
+	arguments := fmt.Sprintf(`{"application":"editable","revision":%q,"document":%s}`, result.Revision, edited)
+	if text, failed := n.call("applications_apply", arguments); !failed || !strings.Contains(text, "waits for an administrator") {
+		t.Fatalf("approval: %s", text)
+	}
+	waiting, err := agents.List(n.server.Waiting, n.now)
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("approval: %+v, %v", waiting, err)
+	}
+	if _, err := agents.Decide(n.server.Waiting, waiting[0].ID, true, n.now); err != nil {
+		t.Fatal(err)
+	}
+	n.works("applications_apply", arguments)
+	for i, command := range n.ran {
+		if strings.HasPrefix(command, "nas-managed-services-control replace-json-document") &&
+			strings.Contains(n.inputs[i], `"name":"After"`) && strings.Contains(n.inputs[i], `"path":"/run/nas-secrets/db"`) {
+			return
+		}
+	}
+	t.Fatal("the edited document did not reach the application controller")
+}
+
+func TestRedactKeepsBooleansAndNull(t *testing.T) {
+	raw, err := json.Marshal(redact(object{"secret": object{"allow": true, "missing": nil}, "token": false}))
+	if err != nil || string(raw) != `{"secret":{"allow":true,"missing":null},"token":false}` {
+		t.Fatalf("%s, %v", raw, err)
 	}
 }

@@ -20,9 +20,10 @@ import (
 
 // docs/development/invariants.md states the delays that follow from these.
 const (
-	checkInterval = 20 * time.Second
-	checkTimeout  = 5 * time.Second
-	outageGrace   = 10 * time.Minute
+	checkInterval  = 20 * time.Second
+	checkTimeout   = 5 * time.Second
+	outageGrace    = 10 * time.Minute
+	maxConnections = 64
 )
 
 func main() {
@@ -66,6 +67,6 @@ func run(args []string) error {
 		Grace:     outageGrace,
 		SignIns:   audit.SignIns,
 	})
-	server := &http.Server{Handler: gate, ReadHeaderTimeout: 10 * time.Second}
-	return server.Serve(listener)
+	server := &http.Server{Handler: gate, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+	return server.Serve(hardening.LimitListener(listener, maxConnections, nil))
 }

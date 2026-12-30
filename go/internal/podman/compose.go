@@ -168,9 +168,15 @@ func (project ComposeProject) policy(name string) (requirements, lines []string,
 
 func (project ComposeProject) container(name string) (string, error) {
 	source := project.Model.Services[name]
-	if project.State.Services[project.ID].Sandbox.Mode == "strict" &&
-		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
-		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
+	if project.State.Services[project.ID].Sandbox.Mode == "strict" {
+		if source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0 {
+			return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
+		}
+		for _, volume := range source.Volumes {
+			if volume.Tmpfs {
+				return "", errors.New("the source sets a tmpfs volume, which the strict sandbox sets itself")
+			}
+		}
 	}
 	if signIn, target := project.Network.ContainerSignIn(project.ID, name); target && signIn.Isolated && signIn.SSO != "ldap" {
 		if host, _, err := signIn.Address(); err == nil {

@@ -78,16 +78,24 @@ type policyFile struct {
 
 // readBounded reads at most limit bytes of valid UTF-8 from path.
 func readBounded(path string, limit int64) ([]byte, bool) {
+	raw, err := readBoundedFile(path, limit)
+	return raw, err == nil
+}
+
+func readBoundedFile(path string, limit int64) ([]byte, error) {
 	file, err := os.Open(path) // #nosec G304 -- the policy, mount table or record path is root-selected
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || int64(len(raw)) > limit || !utf8.Valid(raw) {
-		return nil, false
+	if err != nil {
+		return nil, err
 	}
-	return raw, true
+	if int64(len(raw)) > limit || !utf8.Valid(raw) {
+		return nil, errors.New("file is too large or is not UTF-8")
+	}
+	return raw, nil
 }
 
 // decodeStrict decodes exactly one JSON value, rejecting unknown fields.

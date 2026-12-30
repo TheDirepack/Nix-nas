@@ -98,7 +98,7 @@ let
   publishedPortRules = ''
     chain published-ports {
       type filter hook forward priority filter; policy accept;
-      iifname "nv2vrf*" accept
+      iifname "nv2vrf*" meta iifkind "vrf" accept
       iifname "nv2*" ct state new ct status dnat drop
       iifname "podman*" ct state new ct status dnat drop
     }

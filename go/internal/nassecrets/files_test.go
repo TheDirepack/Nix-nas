@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
@@ -115,5 +117,68 @@ func TestDirectOutpostInstallRefusesAnUnavailableDestination(t *testing.T) {
 	}
 	if data, err := os.ReadFile(source.String()); err != nil || string(data) != "fixture" {
 		t.Fatal("a failed token install changed the source")
+	}
+}
+
+func TestStatusReportsAnUnreadableDatabase(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the database regardless of file mode")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "database.kdbx")
+	if err := os.WriteFile(path, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	app := App{S: &config.Settings{Database: syspath.MustAbs(path), SecretRoot: syspath.MustAbs(root)}, Out: &out, Err: &diag}
+	if code := app.Run(t.Context(), CmdStatus); code != ExitFailure || !strings.Contains(diag.String(), "permission denied") ||
+		strings.Contains(out.String(), "database: missing") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+}
+
+func TestStatusReportsDatabaseStatFailure(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "loop")
+	if err := os.Symlink("loop", path); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	app := App{S: &config.Settings{Database: syspath.MustAbs(path), SecretRoot: syspath.MustAbs(root)}, Out: &out, Err: &diag}
+	if code := app.Run(t.Context(), CmdStatus); code != ExitFailure || !strings.Contains(diag.String(), "Unable to inspect KeePassXC database") ||
+		strings.Contains(out.String(), "database: missing") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+}
+
+func TestStatusLabelsActiveAndInactiveUnits(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	systemctl := "#!" + sh + "\n" + `
+case "$*" in
+	'is-active authentik.service') printf 'active\n';;
+	'is-active nas-identity-sync.timer') printf 'inactive\n'; exit 3;;
+	*) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "systemctl"), []byte(systemctl), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	var out, diag bytes.Buffer
+	app := App{
+		S: &config.Settings{Database: syspath.MustAbs(filepath.Join(root, "database.kdbx")), SecretRoot: syspath.MustAbs(root)},
+		R: cmdexec.NewOS(), Out: &out, Err: &diag,
+	}
+	if exit := app.Run(t.Context(), CmdStatus); exit != ExitOK {
+		t.Fatalf("status %d: %s", exit, &diag)
+	}
+	for _, line := range []string{"authentik.service: active", "nas-identity-sync.timer: inactive"} {
+		if !strings.Contains(out.String(), line+"\n") {
+			t.Errorf("missing %q in %s", line, &out)
+		}
 	}
 }

@@ -149,6 +149,8 @@ func TestComposePolicyRefusals(t *testing.T) {
 	}{
 		"strict conflict": {composeWeb + "read_only: true\n", "strict sandbox sets itself",
 			service(func(value *appmodel.Service) { value.Sandbox.Mode = "strict" })},
+		"strict tmpfs volume": {composeWeb + "volumes: [{type: tmpfs, target: /tmp}]\n", "strict sandbox sets itself",
+			service(func(value *appmodel.Service) { value.Sandbox.Mode = "strict" })},
 		"storage target": {pair, `storage of Compose application "app" names container "x"`,
 			service(func(value *appmodel.Service) {
 				value.Storage = []struct{ Resource, MountPath, Access, Target string }{{Target: "x"}}

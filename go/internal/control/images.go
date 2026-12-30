@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/updaterule"
 )
@@ -52,11 +53,12 @@ func (control Control) skopeoJSON(ctx context.Context, result any, args ...strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, tool.String(), args...).Output() // #nosec G204 G702 -- pinned executable; the image is checked by parseReference
+	cmd := exec.CommandContext(ctx, tool.String(), args...) // #nosec G204 G702 -- pinned executable; the image is checked by parseReference
+	output, diagnostic, err := nativetool.Capture(cmd, 16<<20)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && ctx.Err() == nil {
-			return fmt.Errorf("the registry gave no answer: %.500s", strings.TrimSpace(string(exit.Stderr)))
+			return fmt.Errorf("the registry gave no answer: %.500s", strings.TrimSpace(diagnostic))
 		}
 		return fmt.Errorf("the registry gave no answer: %w", errors.Join(err, ctx.Err()))
 	}

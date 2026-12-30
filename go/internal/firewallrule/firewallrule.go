@@ -63,11 +63,12 @@ decreases
 pure func claimsPort(p Port) bool { return ClaimsSpec(p.First, p.Last, p.Protocol) }
 
 // SensitiveSpec is the part of the management set that is not the
-// authenticated web front door: ssh and mDNS.
+// authenticated web front door: ssh, mDNS and the private proxy doors.
 ghost
 decreases
 pure func SensitiveSpec(first, last int, protocol string) bool {
-	return (protocol == "tcp" && inRange(first, last, 22)) || (protocol == "udp" && inRange(first, last, 5353))
+	return (protocol == "tcp" && inRange(first, last, 22)) || (protocol == "udp" && inRange(first, last, 5353)) ||
+		((protocol == "tcp" || protocol == "udp") && first <= 1018 && 1002 <= last)
 }
 
 ghost
@@ -75,7 +76,7 @@ decreases
 pure func sensitivePort(p Port) bool { return SensitiveSpec(p.First, p.Last, p.Protocol) }
 
 // hostSafe is what a non-management policy may open toward the host: nothing
-// of the management set from a LAN ingress, and neither ssh nor mDNS from an
+// of the management set from a LAN ingress, and neither ssh, mDNS nor the private proxy doors from an
 // isolated V2 zone, which may still reach Caddy on the web ports.
 ghost
 decreases
@@ -106,12 +107,13 @@ pure func digitSpec(c byte) bool { return '0' <= c && c <= '9' }
 
 @*/
 
-// ClaimsSensitive reports whether first..last on protocol includes ssh or mDNS.
+// ClaimsSensitive reports whether a host port range includes SSH, mDNS or a private proxy door.
 //
 // @ ensures res == SensitiveSpec(first, last, protocol)
 // @ decreases
 func ClaimsSensitive(first, last int, protocol string) (res bool) {
-	return (protocol == "tcp" && first <= 22 && 22 <= last) || (protocol == "udp" && first <= 5353 && 5353 <= last)
+	return (protocol == "tcp" && first <= 22 && 22 <= last) || (protocol == "udp" && first <= 5353 && 5353 <= last) ||
+		((protocol == "tcp" || protocol == "udp") && first <= 1018 && 1002 <= last)
 }
 
 // ClaimsManagement reports whether the inclusive range first..last on protocol
@@ -232,7 +234,7 @@ func AdmitAdmin(p Policy, lan string, ports []Port, forwards []Port, richRules i
 // port. A policy into the host must come from the zone of a network of the
 // appliance unless its ingress is a V2 zone. What it opens toward the host (ordinary ports,
 // forward targets, rich-rule ports) must be hostSafe: an isolated workload
-// may reach Caddy for single sign-on, never ssh or mDNS.
+// may reach Caddy on the public web ports for single sign-on.
 //
 // @ requires acc(zones, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
 // @ ensures acc(zones, 1/2) && acc(forwards, 1/2) && acc(toHost, 1/2)
@@ -271,7 +273,7 @@ func AdmitOther(zones []string, p Policy, forwards []Port, toHost []Port) (err e
 	for k := 0; k < len(toHost); k++ {
 		t := toHost[k]
 		if isolated && ClaimsSensitive(t.First, t.Last, t.Protocol) {
-			return errors.New("an isolated workload cannot reach ssh or mDNS on the host")
+			return errors.New("an isolated workload cannot reach ssh or mDNS on the host or connect to Caddy private doors")
 		}
 		if !isolated && ClaimsManagement(t.First, t.Last, t.Protocol) {
 			return errors.New("policy opens an appliance management port to the host")

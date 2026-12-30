@@ -73,9 +73,12 @@ ${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}
 ${caddyGlobalOptions}
 https://${siteHost} {
 ${caddySiteHeaders}
+  vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+  request_header -Remote-*
+  request_header -X-Authentik-*
   header Cache-Control "no-store"
 
-  ${authentikRoutes { matcher = signInMatcher; }}
+  ${authentikRoutes { matcher = signInMatcher; csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
@@ -88,7 +91,7 @@ ${caddySiteHeaders}
   }
   handle /unlock/api/* {
     route {
-      ${caddyForwardAuth}
+      ${caddyForwardAuth { }}
       @missingUnlockApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingUnlockApiAdmin 403
       reverse_proxy unix//run/nas-unlock/unlock.sock
@@ -96,7 +99,7 @@ ${caddySiteHeaders}
   }
   handle /unlock/* {
     route {
-      ${caddyForwardAuth}
+      ${caddyForwardAuth { }}
       @missingUnlockPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       error @missingUnlockPageAdmin 403
       header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -133,6 +136,9 @@ ${caddySiteHeaders}
 ${caddyGlobalOptions}
 https://${siteHost} {
 ${caddySiteHeaders}
+  vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+  request_header -Remote-*
+  request_header -X-Authentik-*
 
   handle / {
     redir * /setup/ 303
@@ -146,7 +152,7 @@ ${caddySiteHeaders}
   # The wizard's submission API. Authentik-gated like the page itself.
   handle /setup/api/* {
     route {
-      ${caddyForwardAuth}
+      ${caddyForwardAuth { }}
       @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
       ${setupApi.submissionProxy}
@@ -154,7 +160,7 @@ ${caddySiteHeaders}
   }
   handle /setup/* {
     route {
-      ${caddyForwardAuth}
+      ${caddyForwardAuth { }}
       @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupPageAdmin "This page requires a NAS administrator account." 403
       header Content-Security-Policy ${builtins.toJSON wizardCsp}
@@ -168,7 +174,7 @@ ${caddySiteHeaders}
     }
   }
 
-  ${authentikRoutes { }}
+  ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {

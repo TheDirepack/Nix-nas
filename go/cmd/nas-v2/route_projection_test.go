@@ -34,7 +34,7 @@ func projectionOutput(t *testing.T, status int, input string, args ...string) st
 }
 
 const routeFixture = `{
- "schemaVersion":3,"services":{"demo":{"enabled":true,"name":"Demo"},"off":{"enabled":false}},
+ "schemaVersion":3,"services":{"demo":{"enabled":true,"name":"Demo","runtime":{"type":"systemd","unit":"demo.service"}},"off":{"enabled":false}},
  "derived":{"routes":[
  {"service":"demo","route":"web","authMode":"identity","requiredCapability":"application.demo.access",
  "networks":["lan"],"exposure":{"type":"path","paths":["/demo","/demo/admin/"]},"target":{"type":"https","host":"::1","port":8443},
@@ -62,6 +62,15 @@ func TestRouteProjections(t *testing.T) {
 	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", `"authMode":"upstream"`: `"authMode":"identity","requiredCapability":"application.demo.access"`, "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`, `"trustedIdentityHeaders":["Remote-User"]`: `"addPrefix":"/a?b"`} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
 	}
+	for _, header := range []string{"X-Real-IP", "X_Real_IP", "X-Rewrite-Url", "X_Rewrite_Url"} {
+		projectionOutput(t, 1, strings.Replace(routeFixture, "X-Origin", header, 1), args...)
+	}
+
+	for _, socket := range []string{"/run/caddy/admin.sock", "/run/nas-mcp.sock", "/run/nas-setup-api/control.sock"} {
+		projectionOutput(t, 1, strings.Replace(routeFixture, "/run/demo.sock", socket, 1), args...)
+	}
+	projectionOutput(t, 1, strings.Replace(routeFixture, `"type":"systemd"`, `"type":"oci"`, 1), args...)
+
 	var portal projection.PortalProjection
 	raw := projectionOutput(t, 0, routeFixture, "portal-project")
 	if err := json.Unmarshal([]byte(raw), &portal); err != nil || len(portal.Entries) != 2 || portal.Entries[0].URL != "https://ui.example.test/" || portal.Entries[1].URL != "/demo" || !slices.Equal(portal.Entries[1].Access.Groups, []string{"application.demo.access", "nas_admin"}) {
@@ -213,5 +222,19 @@ func TestCaddyRoutesWriteOnlyRegisteredIdentityHeaders(t *testing.T) {
 				t.Errorf("%s is copied but not required in the registry", name)
 			}
 		}
+	}
+}
+
+func TestValidateArgumentsAndScope(t *testing.T) {
+	if message := projectionOutput(t, 2, "", "validate", "unexpected"); !strings.Contains(message, "unexpected positional arguments") {
+		t.Fatal(message)
+	}
+	if message := projectionOutput(t, 2, "", "validate", "--platform", "inventory.json", "--no-platform"); !strings.Contains(message, "mutually exclusive") {
+		t.Fatal(message)
+	}
+	var out, diag bytes.Buffer
+	if code := run(t.Context(), "nas-v2", []string{"validate", "--help"}, strings.NewReader(""), &out, &diag); code != 0 ||
+		!strings.Contains(diag.String(), "schema and semantic rules") {
+		t.Fatalf("validate help: %d, %s", code, &diag)
 	}
 }

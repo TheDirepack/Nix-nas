@@ -167,16 +167,22 @@ func (a *App) admitCapability(r *http.Request, decision verdict) (func(Authorize
 			return a.handleReboot(auth, authority)
 		}
 	}
-	if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+	lengths := r.Header.Values("Content-Length")
+	if r.ContentLength != 0 || hasTransferEncoding(r) || len(lengths) > 1 ||
+		len(lengths) == 1 && (r.Method == http.MethodGet || lengths[0] != "0") {
 		return nil, apiErrorf("This request takes no message body")
 	}
 	return action, nil
 }
 
+func hasTransferEncoding(r *http.Request) bool {
+	return len(r.TransferEncoding) > 0 || len(r.Header.Values("Transfer-Encoding")) > 0
+}
+
 // readBody enforces the request framing. GET requests may not carry a body;
 // POST requests need exactly one Content-Length and no Transfer-Encoding.
 func readBody(r *http.Request) ([]byte, error) {
-	chunked := len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != ""
+	chunked := hasTransferEncoding(r)
 	if r.Method == http.MethodGet {
 		if len(r.Header.Values("Content-Length")) > 0 || chunked {
 			return nil, apiErrorf("GET requests must not carry a message body")

@@ -211,3 +211,11 @@ func TestCreateDatasetUsesBtrfsSubvolumes(t *testing.T) {
 		t.Fatalf("cmds = %q, want %q", cmds, want)
 	}
 }
+
+func TestMalformedPresetDoesNotEchoItsContents(t *testing.T) {
+	const private = "private-first-line"
+	_, err := Parse([]byte(private + "\n"))
+	if err == nil || strings.Contains(err.Error(), private) {
+		t.Fatalf("got %v", err)
+	}
+}

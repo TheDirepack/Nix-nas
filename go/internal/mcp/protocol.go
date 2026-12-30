@@ -90,7 +90,11 @@ func headerValue(value string) string {
 // the body: a proxy in front may have decided by the headers.
 func (message request) admit(header http.Header) *failure {
 	var version string
-	_ = json.Unmarshal(message.Params.Meta[metaPrefix+"protocolVersion"], &version)
+	if raw, present := message.Params.Meta[metaPrefix+"protocolVersion"]; present {
+		if err := json.Unmarshal(raw, &version); err != nil || version == "" {
+			return &failure{status: http.StatusBadRequest, Code: codeParams, Message: "the protocol version in _meta must be a non-empty string"}
+		}
+	}
 	sent := header.Get("MCP-Protocol-Version")
 	if version == "" && (sent == "" || slices.Contains(legacyRevisions, sent)) {
 		return nil

@@ -493,7 +493,8 @@ func RenderQuadlet(state QuadletInput, network appmodel.Network, appRoot, id str
 		if err != nil {
 			return "", err
 		}
-		if err := appsource.CheckQuadlet(text, service.Sandbox.Mode == "strict"); err != nil {
+		text, err = appsource.NamespaceQuadletVolumes(text, id, service.Sandbox.Mode == "strict")
+		if err != nil {
 			return "", err
 		}
 		if !strings.HasSuffix(text, "\n") {

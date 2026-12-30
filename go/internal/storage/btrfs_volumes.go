@@ -276,6 +276,15 @@ func (b btrfs) DestroyVolume(volume string) error {
 	return err
 }
 
+func (b btrfs) DestroyVolumeOnly(volume string) error {
+	mp, err := b.Mountpoint(volume)
+	if err != nil {
+		return err
+	}
+	_, err = b.answer(b.btrfsBin(), "subvolume", "delete", mp)
+	return err
+}
+
 // SnapshotPath is where a read-only Btrfs snapshot appears below mountpoint.
 func (b btrfs) SnapshotPath(mountpoint, name string) string {
 	return filepath.Join(mountpoint, ".snapshots", name)

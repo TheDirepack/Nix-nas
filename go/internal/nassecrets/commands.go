@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -137,7 +140,7 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 	case CmdAdoptAuthentikBootstrapStdin:
 		err = a.cmdAdopt(ctx)
 	case CmdStatus:
-		a.cmdStatus(ctx)
+		err = a.cmdStatus(ctx)
 	case CmdStop:
 		err = a.cmdStop(ctx)
 	case CmdSetAuthentikToken:
@@ -392,18 +395,38 @@ func (a *App) cmdAdopt(ctx context.Context) error {
 // @ requires ctx != nil && acc(a.Inv(), _)
 func (a *App) showActive(ctx context.Context, unit syspath.Unit) {
 	// @ unfold acc(a.Inv(), _)
-	_, _ = a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), unit).Stdout(cmdexec.Inherit))
+	result, err := a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), unit).Stdout(cmdexec.Capture))
+	state := "unknown"
+	if err == nil && len(result.Stdout) != 0 {
+		state = strings.TrimSpace(string(result.Stdout))
+	}
+	a.say("%s: %s", unit.String(), state)
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
-func (a *App) cmdStatus(ctx context.Context) {
+func (a *App) cmdStatus(ctx context.Context) error {
 	// @ unfold acc(a.Inv(), _)
+	database := a.S.Database.String()
+	info, err := os.Stat(database)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail(ExitFailure, "Unable to inspect KeePassXC database: %v", err)
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		return fail(ExitFailure, "KeePassXC database is not a regular file: %s", database)
+	}
+	if info != nil {
+		file, err := os.OpenFile(database, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 G703 -- configured database, opened only to check access
+		if err != nil {
+			return fail(ExitFailure, "Unable to read KeePassXC database: %v", err)
+		}
+		_ = file.Close()
+	}
 	if isRegularFile(a.S.SecretRoot.Join(syspath.MustName("ready")).String()) {
 		a.say("Runtime secrets: active")
 	} else {
 		a.say("Runtime secrets: inactive")
 	}
-	if isRegularFile(a.S.Database.String()) {
+	if info != nil {
 		a.say("KeePassXC database: configured")
 	} else {
 		a.say("KeePassXC database: missing")
@@ -415,6 +438,7 @@ func (a *App) cmdStatus(ctx context.Context) {
 	} else {
 		a.say("Authentik API token: scoped-token warning not present")
 	}
+	return nil
 }
 
 // stopProtectedTarget stops the protected target and waits for every
