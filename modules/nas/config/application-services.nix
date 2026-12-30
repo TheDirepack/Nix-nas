@@ -7,7 +7,6 @@ let
     controlPlaneAuthentikDir
     controlPlanePostgresqlDir
     controlPlaneRoot
-    controlPlaneSecretsDir
     setupAdministrator
     authentikUnlockedEnvironmentFile
     authentikRuntimeEnvironmentFile
@@ -134,22 +133,10 @@ let
   authentikOutpostPrepare = pkgs.writeShellScript "nas-authentik-outpost-prepare" ''
     set -euo pipefail
     umask 0077
-    api="http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}api/v3"
     if [[ -s ${lib.escapeShellArg authentikOutpostTokenFile} ]]; then
       outpost_token="$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg authentikOutpostTokenFile})"
-    elif [[ -s ${lib.escapeShellArg authentikRuntimeOutpostTokenFile} ]]; then
-      outpost_token="$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg authentikRuntimeOutpostTokenFile})"
     else
-      token="$(${pkgs.coreutils}/bin/cat ${authentikRuntimeApiTokenFile})"
-      outpost="$(printf 'Authorization: Bearer %s\n' "$token" \
-        | ${pkgs.curl}/bin/curl --fail --silent --show-error -H @- \
-          "$api/outposts/instances/?page_size=100" \
-        | ${pkgs.jq}/bin/jq -er '.results[] | select(.managed == "goauthentik.io/outposts/embedded") | .pk')"
-      outpost_token="$(printf 'Authorization: Bearer %s\n' "$token" \
-        | ${pkgs.curl}/bin/curl --fail --silent --show-error -H @- \
-          "$api/core/tokens/ak-outpost-$outpost-api/view_key/" \
-        | ${pkgs.jq}/bin/jq -er '.key')"
-      unset token
+      outpost_token="$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg authentikRuntimeOutpostTokenFile})"
     fi
     # The value becomes one KEY=VALUE line; refuse anything that could add more.
     [[ "$outpost_token" =~ ^[A-Za-z0-9._~-]+$ ]]
@@ -363,12 +350,10 @@ in
       wantedBy = [ "multi-user.target" "nas-protected-services.target" ];
       requires = [ "authentik.service" ];
       after = [ "authentik.service" ];
-      # Locked boot has only the boot-side outpost token; the API token
-      # resolves through KeePass after activation.
+      # Setup makes the token. A locked boot has only the copy on the system disk.
       unitConfig.ConditionPathExists = [
         "|${authentikOutpostTokenFile}"
         "|${authentikRuntimeOutpostTokenFile}"
-        "|${authentikRuntimeApiTokenFile}"
       ];
       environment = {
         AUTHENTIK_HOST = "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}";
@@ -534,7 +519,6 @@ in
       "d ${controlPlaneAuthentikDir}/data 0750 authentik authentik -"
       "d ${authentikCredentialDir} 0700 root root -"
       "d ${controlPlanePostgresqlDir} 0700 postgres postgres -"
-      "d ${controlPlaneSecretsDir} 0700 root users -"
       "d ${syncthingDataDir} 0700 syncthing copyparty -"
       "d ${syncthingDataDir}/.config 0700 syncthing copyparty -"
       "d ${syncthingConfigDir} 0700 syncthing copyparty -"
@@ -855,6 +839,8 @@ in
         fi
         ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik "$target/authentik"
         ${pkgs.coreutils}/bin/install -d -m 0700 -o postgres -g postgres "$target/postgresql"
+        # No tmpfiles rule names this directory: setup applies those rules, and they
+        # would take the database away from its administrator.
         ${pkgs.coreutils}/bin/install -d -m 0700 -o "$secret_owner" -g users "$target/nas-secrets"
         link_root="''${NAS_CONTROL_PLANE_LINK_ROOT:-/var/lib}"
         # Check every destination before changing any of them. A real directory

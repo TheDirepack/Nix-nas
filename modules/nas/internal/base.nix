@@ -66,7 +66,6 @@ let
   # authentik-owned data directory, where that user could swap in symlinks.
   authentikCredentialDir = "${controlPlaneRoot}/authentik-credentials";
   controlPlanePostgresqlDir = "${controlPlaneRoot}/postgresql";
-  controlPlaneSecretsDir = "${controlPlaneRoot}/nas-secrets";
   # Stable compatibility paths always resolve to the boot-side control plane.
   authentikDataDir = "/var/lib/authentik";
   copypartyDataDir = "${cfg.storageRoot}/copyparty";
@@ -222,7 +221,7 @@ in
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
     authentikPort cockpitPort syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort
     authentikOutpostPort authentikOutpostPath caddyLoopbackAddress
-    controlPlaneRoot controlPlaneAuthentikDir authentikCredentialDir controlPlanePostgresqlDir controlPlaneSecretsDir
+    controlPlaneRoot controlPlaneAuthentikDir authentikCredentialDir controlPlanePostgresqlDir
     setupAdministrator
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir storageSecretDir observabilitySecretDir powerSecretDir
