@@ -1,4 +1,4 @@
-"""Exercise the alert outbox against loopback stand-ins for Alertmanager, its bridge and ntfy."""
+"""Exercise the alert outbox against loopback stand-ins for Alertmanager and ntfy."""
 
 import base64
 import contextlib
@@ -28,7 +28,6 @@ class NasAlertTests(unittest.TestCase):
         self.requests = []
         self.alertmanager_status = 200
         self.ntfy_status = 200
-        self.bridge_status = 200
         self.rejected_title = None
         outer = self
 
@@ -36,9 +35,7 @@ class NasAlertTests(unittest.TestCase):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 outer.requests.append((self.path, dict(self.headers), body))
-                status = {"/api/v2/alerts": outer.alertmanager_status, "/hook": outer.bridge_status}.get(
-                    self.path, outer.ntfy_status
-                )
+                status = {"/api/v2/alerts": outer.alertmanager_status}.get(self.path, outer.ntfy_status)
                 if outer.rejected_title and outer.rejected_title in (self.headers["Title"] or body.decode()):
                     status = 400
                 self.send_response(status)
@@ -60,10 +57,8 @@ class NasAlertTests(unittest.TestCase):
             "NAS_ALERT_QUEUE": str(self.root / "queue"),
             "NAS_ALERT_SECRETS": str(self.root / "secrets"),
             "NAS_ALERTMANAGER_URL": url + "/api/v2/alerts",
-            "NAS_ALERT_BRIDGE_URL": url + "/hook",
             "NAS_ALERT_NTFY_URL": url,
             "TEST_ALERTMANAGER_ACTIVE": "1",
-            "TEST_BRIDGE_ACTIVE": "1",
             "TEST_ALERTMANAGER_INSTANCE": "first",
         }
         stub = self.root / "systemctl"
@@ -71,7 +66,6 @@ class NasAlertTests(unittest.TestCase):
             """#!/bin/sh
 case "$*" in
   "is-active --quiet alertmanager.service") [ "$TEST_ALERTMANAGER_ACTIVE" = 1 ] ;;
-  "is-active --quiet alertmanager-ntfy.service") [ "$TEST_BRIDGE_ACTIVE" = 1 ] ;;
   "show --property=InvocationID --value alertmanager.service") echo "$TEST_ALERTMANAGER_INSTANCE" ;;
   *) exit 64 ;;
 esac
@@ -212,30 +206,25 @@ esac
         self.assertEqual(self.submitted(), [])
         self.assertEqual(len(self.requests), 2)
 
-    def test_stopped_bridge_uses_ntfy(self):
+    def test_stopped_alertmanager_uses_ntfy(self):
         self.unlock()
-        self.env["TEST_BRIDGE_ACTIVE"] = "0"
-        self.alert("Bridge alert", "Alertmanager could not deliver this.")
+        self.env["TEST_ALERTMANAGER_ACTIVE"] = "0"
+        self.alert("Direct alert", "Alertmanager does not run.")
         self.assertEqual(self.paths(), ["/test-topic"])
         self.assertEqual(self.pending() + self.submitted(), [])
 
     def test_failures_of_the_alert_pipeline_never_depend_on_it(self):
         self.unlock()
         self.ntfy_status = 503
-        units = ["alertmanager.service", "alertmanager-ntfy.service", "nas-alertmanager-ntfy-config.service"]
-        for unit in units:
-            self.alert("--unit-failed", unit)
+        self.alert("--unit-failed", "alertmanager.service")
         self.alert("--unit-failed", "nas-doctor.service")
         self.assertEqual(self.paths().count("/api/v2/alerts"), 1)
-        self.assertEqual(len(self.pending()), 3)
+        self.assertEqual(len(self.pending()), 1)
         self.requests.clear()
         self.ntfy_status = 200
         self.alert("--flush")
-        self.assertEqual(self.paths(), ["/test-topic"] * 3)
-        self.assertEqual(
-            [headers["Title"] for _, headers, _ in self.requests],
-            [f"NAS health check failed: {unit}" for unit in units],
-        )
+        self.assertEqual(self.paths(), ["/test-topic"])
+        self.assertEqual(self.requests[0][1]["Title"], "NAS health check failed: alertmanager.service")
 
     def test_permanently_rejected_alert_does_not_block_the_queue(self):
         self.rejected_title = "Poison"
@@ -283,19 +272,13 @@ esac
         self.assertEqual(len(self.submitted()), 1)
 
     def test_test_alert_reports_the_result_of_the_delivery(self):
-        result = self.alert("--test")
-        self.assertEqual(self.paths(), ["/hook"])
-        payload = json.loads(self.requests[0][2])
-        self.assertEqual(payload["alerts"][0]["annotations"]["summary"], "Test alert", result.stderr)
-        self.bridge_status = 502
-        self.alert("--test", status=1)
-        self.env["TEST_BRIDGE_ACTIVE"] = "0"
         self.alert("--test", status=1)
         self.unlock()
         self.alert("--test")
+        self.assertEqual(self.requests[0][1]["Title"], "Test alert")
         self.ntfy_status = 503
         self.alert("--test", status=1)
-        self.assertEqual(self.paths(), ["/hook"] * 2 + ["/test-topic"] * 2)
+        self.assertEqual(self.paths(), ["/test-topic"] * 2)
         self.assertEqual(self.pending() + self.submitted(), [])
 
     def test_titles_reject_header_injection(self):

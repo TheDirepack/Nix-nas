@@ -25,10 +25,8 @@ case "${1:-}" in
     title="NAS health check failed: $unit"
     title="${title:0:200}"
     body="The systemd unit $unit failed on $NAS_ALERT_HOST. Review it in Cockpit or with journalctl -u $unit."
-    # These units carry the alerts of all others. Their own cannot depend on them.
-    case "$unit" in
-      alertmanager.service | alertmanager-ntfy.service | nas-alertmanager-ntfy-config.service) suffix=direct.pending ;;
-    esac
+    # Alertmanager carries the alerts of all others. Its own cannot depend on it.
+    if [[ "$unit" == alertmanager.service ]]; then suffix=direct.pending; fi
     ;;
   *)
     title="${1:-NAS alert on $NAS_ALERT_HOST}"
@@ -71,14 +69,6 @@ post_alertmanager() {
   post --max-time 5 --header 'Content-Type: application/json' --data-binary @- "$NAS_ALERTMANAGER_URL" <<<"$payload"
 }
 
-# The bridge answers only after ntfy did, unlike Alertmanager.
-post_bridge() {
-  local payload
-  payload="$(alert_json "$@" | jq -c '{version: "4", status: "firing", receiver: "nas-events",
-    alerts: map(. + {status: "firing"})}')" || return 1
-  post --max-time 30 --header 'Content-Type: application/json' --data-binary @- "$NAS_ALERT_BRIDGE_URL" <<<"$payload"
-}
-
 have_ntfy_credentials() {
   [[ -r "$NAS_ALERT_SECRETS/ntfy-admin-password" && -r "$NAS_ALERT_SECRETS/ntfy-topic" ]]
 }
@@ -100,25 +90,20 @@ post_ntfy() {
     --header "Title: $title" --header "Tags: warning" --data-binary @- < <(tail -n +2)
 }
 
-# Alertmanager accepts alerts that it cannot deliver without the bridge.
-running=false
-routed=false
-if systemctl is-active --quiet alertmanager.service; then
-  running=true
-  if systemctl is-active --quiet alertmanager-ntfy.service; then routed=true; fi
-fi
-
+# Alertmanager answers before it delivers, and ntfy only afterwards.
 if [[ "$mode" == test ]]; then
-  if "$routed"; then
-    entry_text | post_bridge "$title" test "$(( $(date +%s) + lifetime ))" && exit 0
-  elif have_ntfy_credentials; then
+  if have_ntfy_credentials; then
     entry_text | post_ntfy "$title" && exit 0
   else
-    echo "Alertmanager and ntfy credentials are unavailable. Is the NAS locked?" >&2
+    echo "The ntfy credentials are unavailable. Is the NAS locked?" >&2
   fi
   echo "The test alert was not delivered." >&2
   exit 1
 fi
+
+running=false
+if systemctl is-active --quiet alertmanager.service; then running=true; fi
+routed=$running
 
 install -d -m 0700 "$queue"
 # Before the lock: a slow delivery holds it, and the caller may not live that long.

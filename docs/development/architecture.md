@@ -25,7 +25,7 @@ users ---> Authentik ---> Caddy authorization ---> application UIs
 
 KeePassXC ---> nas-secrets ---> /run/nas-secrets ---> protected services
 
-Telegraf ---> VictoriaMetrics ---> vmalert ---> Alertmanager ---> alertmanager-ntfy ---> ntfy
+Telegraf ---> VictoriaMetrics ---> vmalert ---> Alertmanager ---> ntfy
 ```
 
 The arrows describe authority or controlled data flow, not unrestricted write access.
@@ -185,7 +185,7 @@ Most long-running helpers run without privileges and are hardened with systemd. 
 
 ## Observability
 
-Telegraf is the single host collector and writes directly to single-node VictoriaMetrics. Grafana is optional. vmalert evaluates rules against VictoriaMetrics. Alertmanager owns grouping, deduplication, inhibition, and retries; alertmanager-ntfy bridges notifications to ntfy using systemd credentials rendered from activated secrets.
+Telegraf is the single host collector and writes directly to single-node VictoriaMetrics. Grafana is optional. vmalert evaluates rules against VictoriaMetrics. Alertmanager owns grouping, deduplication, inhibition, and retries, and sends to ntfy with systemd credentials from the activated secrets.
 
 The design does not require a Prometheus server, Loki, or a service mesh.
 

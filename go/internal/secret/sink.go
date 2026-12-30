@@ -210,16 +210,6 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 	return installPrivateReader(reader, dst, to, uid, gid, replace)
 }
 
-// ReplacePrivateFile writes a secret straight to the owner-read-only file that
-// atomically replaces name. An outcome.Error means that the file is in place.
-//
-// @ requires h != nil && acc(h.Inner().Mem(), 1/16)
-// @ ensures acc(h.Inner().Mem(), 1/16)
-// @ decreases
-func ReplacePrivateFile(dst *os.Root, name string, h Holder, uid, gid int) error {
-	return installPrivateReader(bytes.NewReader(h.secret().bytes()), dst, name, uid, gid, true)
-}
-
 // @ requires complete != nil && acc(complete, 1/2)
 // @ preserves acc(result)
 // @ decreases

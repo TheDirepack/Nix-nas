@@ -1165,7 +1165,6 @@ outage_preserved_units=(
   vaultwarden.service
   victoriametrics.service
   alertmanager.service
-  alertmanager-ntfy.service
 )
 systemctl stop --job-mode=ignore-dependencies authentik.service
 wait_inactive authentik.service
@@ -2784,7 +2783,7 @@ pass "every preset installs unchanged, and its application works"
 log "Observability and notifications"
 for unit in \
   victoriametrics.service telegraf.service vmalert-nas.service \
-  alertmanager.service alertmanager-ntfy.service grafana.service ntfy-sh.service; do
+  alertmanager.service grafana.service ntfy-sh.service; do
   systemctl cat "$unit" >/dev/null 2>&1 || fail "expected enabled unit is missing: $unit"
   wait_active "$unit"
 done
@@ -2810,15 +2809,10 @@ curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts | \
 systemctl start ntfy-sh.service
 wait_active ntfy-sh.service
 wait_http http://127.0.0.1:2586/v1/health
-systemctl restart alertmanager-ntfy.service
-wait_active alertmanager-ntfy.service
 ntfy_recovered_code="$(curl --silent --output /tmp/nas-alert-ntfy-recovered.json --write-out '%{http_code}' \
   -H 'Content-Type: application/json' --data-binary "$alert_payload" \
   http://127.0.0.1:9093/api/v2/alerts)"
 [[ "$ntfy_recovered_code" == 200 ]] || fail "Alertmanager did not accept an alert after ntfy restart (HTTP $ntfy_recovered_code)"
-[[ "$(systemctl show --property=ExecStart --value nas-alertmanager-ntfy-config.service)" == *bin/nas-alertmanager-ntfy-config* ]] || \
-  fail "alertmanager-ntfy credentials were not rendered by nas-alertmanager-ntfy-config"
-[[ "$(stat -c %a /run/nas-alertmanager-ntfy/config.yml)" == 400 ]] || fail "alertmanager-ntfy runtime config is not mode 0400"
 python3 - "$TEST_TIMEOUT" <<'VERIFY_NTFY'
 import base64
 import json
@@ -2828,11 +2822,11 @@ import time
 import urllib.error
 import urllib.request
 
-config = json.loads(pathlib.Path('/run/nas-alertmanager-ntfy/config.yml').read_text())['ntfy']
-auth = config['auth']['basic']
-authorization = base64.b64encode(f"{auth['username']}:{auth['password']}".encode()).decode()
+secrets = pathlib.Path('/run/nas-secrets/observability')
+password = (secrets / 'ntfy-admin-password').read_text().strip()
+authorization = base64.b64encode(f"admin:{password}".encode()).decode()
 request = urllib.request.Request(
-    'http://127.0.0.1:2586/' + config['notification']['topic'] + '/json?poll=1&since=all',
+    'http://127.0.0.1:2586/' + (secrets / 'ntfy-topic').read_text().strip() + '/json?poll=1&since=all',
     headers={'Authorization': 'Basic ' + authorization},
 )
 deadline = time.monotonic() + int(sys.argv[1])
@@ -2840,7 +2834,7 @@ while time.monotonic() < deadline:
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             messages = [json.loads(line) for line in response if line.strip()]
-        if any('alertname = QemuNtfyDependency' in message.get('tags', []) for message in messages):
+        if any(message.get('title') == 'ntfy outage test' for message in messages):
             break
     except (urllib.error.URLError, TimeoutError):
         pass
@@ -2848,7 +2842,7 @@ while time.monotonic() < deadline:
 else:
     raise SystemExit('FAIL: Alertmanager retry did not deliver the retained alert to ntfy')
 VERIFY_NTFY
-pass "Alertmanager remains available during ntfy outage and the ntfy bridge recovers cleanly"
+pass "Alertmanager remains available during ntfy outage and delivers the alert afterwards"
 ! nas-alert $'Injected title\r\nX-NAS-Test: injected' 'must not send' >/tmp/nas-alert-header-injection.log 2>&1 || \
   fail "nas-alert accepted a CRLF header-injection title"
 grep -q 'one line' /tmp/nas-alert-header-injection.log

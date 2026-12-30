@@ -760,7 +760,7 @@ in
 
     nas-alert-test = lib.mkIf cfg.alerting.enable {
       description = "Send a test alert";
-      after = [ "alertmanager.service" "alertmanager-ntfy.service" "ntfy-sh.service" ];
+      after = [ "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
         # Unlike an alert, this waits for ntfy and fails without its answer.
