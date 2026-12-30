@@ -4,6 +4,7 @@ import fs from "node:fs";
 import {
   defaultValue,
   migrateVariantValue,
+  parseNumberText,
   propertyNamePattern,
   resolveSchema,
   schemaType,
@@ -158,4 +159,23 @@ test("an edit keeps a __proto__ key as data", () => {
   const edited = withProperty(withProperty(start, "__proto__", {x: 2}), "c", 3);
   assert.equal(JSON.stringify(edited), '{"__proto__":{"x":2},"b":2,"c":3}');
   assert.equal(JSON.stringify(withProperty(edited, "__proto__", undefined)), '{"b":2,"c":3}');
+});
+
+test("the text of a number field is a number only when all of it is one", () => {
+  for (const [text, integer, expected] of [
+    ["12", true, 12],
+    ["-3", true, -3],
+    ["1.5", false, 1.5],
+    [".5", false, 0.5],
+    ["1e3", true, null],
+    ["1e3", false, null],
+    ["1.5", true, null],
+    ["12abc", true, null],
+    ["", true, null],
+    ["-", false, null],
+    ["Infinity", false, null],
+    ["9007199254740993", true, null],
+  ]) {
+    assert.equal(parseNumberText(text, integer), expected, `${text} integer=${integer}`);
+  }
 });

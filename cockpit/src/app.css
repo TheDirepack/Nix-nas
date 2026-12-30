@@ -22,6 +22,31 @@
   color: var(--pf-t--global--text--color--subtle);
 }
 
+.nas-section-header {
+  align-items: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-t--global--spacer--md);
+  justify-content: space-between;
+  margin-bottom: var(--pf-t--global--spacer--md);
+}
+
+.nas-section {
+  margin: var(--pf-t--global--spacer--md) 0;
+}
+
+.nas-field {
+  display: grid;
+  gap: var(--pf-t--global--spacer--xs);
+  margin: var(--pf-t--global--spacer--sm) 0;
+}
+
+.nas-unit-list {
+  font-size: var(--pf-t--global--font--size--sm);
+  margin-top: var(--pf-t--global--spacer--sm);
+  overflow-wrap: anywhere;
+}
+
 .nas-actions {
   display: flex;
   gap: var(--pf-t--global--spacer--sm);

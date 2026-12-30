@@ -106,6 +106,13 @@ export function choiceComplete(action, layout, disks) {
   return disks.length === 1;
 }
 
+// Says why the chosen disks cannot make a single disk, or "".
+export function choiceHint(action, layout, disks) {
+  return action === "add" && layout === "single" && disks.length > 1
+    ? `A single disk takes one disk, and ${disks.length} are chosen. Clear the others, or choose another layout.`
+    : "";
+}
+
 export function confirmed(plan, typed) {
   return plan.erases.every((disk, index) => (typed[index] || "").trim() === disk.name);
 }

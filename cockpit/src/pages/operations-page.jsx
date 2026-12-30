@@ -2,7 +2,7 @@ import React from "react";
 import {Button, Card, CardBody, CardHeader, CardTitle, Title} from "@patternfly/react-core";
 import {api} from "../api.js";
 import {useConfirm} from "../hooks/use-confirm.jsx";
-import {activeOperations, visibleOperations} from "../view-model.js";
+import {activeOperations, backupVerifiable, visibleOperations} from "../view-model.js";
 
 async function download(action) {
   const {name, content} = await api([action]);
@@ -16,8 +16,7 @@ async function download(action) {
 
 export function OperationsPage({data, mutate, busy}) {
   const operations = visibleOperations(data || {});
-  const evidence = data?.backup?.evidence;
-  const backupUnavailable = evidence?.configured === "no" || evidence?.successful === "no";
+  const backupUnavailable = !backupVerifiable(data || {});
   const active = activeOperations(data || {});
   const {ask, dialog} = useConfirm(busy);
   const run = (id, label) =>
@@ -38,11 +37,17 @@ export function OperationsPage({data, mutate, busy}) {
             onClick={() =>
               ask({
                 title: "Confirm maintenance action",
-                text: (
-                  <>
-                    Run <strong>{label}</strong>? This action can change appliance state.
-                  </>
-                ),
+                text:
+                  id === "protected-restart" ? (
+                    <>
+                      Run <strong>{label}</strong>? It ends the sessions of everyone, also yours.
+                      Files and applications stop until the services are back.
+                    </>
+                  ) : (
+                    <>
+                      Run <strong>{label}</strong>? This action can change appliance state.
+                    </>
+                  ),
                 action: () => run(id, label),
               })
             }

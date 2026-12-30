@@ -46,6 +46,9 @@ export function ServicesPage({data, mutate, busy}) {
   const [yaml, setYaml] = useState("");
   const [editorMode, setEditorMode] = useState("form");
   const [dirty, setDirty] = useState(false);
+  const [formValid, setFormValid] = useState(true);
+  // A new number gives the form new fields, without the drafts of the old ones.
+  const [formNumber, setFormNumber] = useState(0);
   const [editorError, setEditorError] = useState("");
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
@@ -70,6 +73,7 @@ export function ServicesPage({data, mutate, busy}) {
     setNewApplication("");
     setEditorError("");
     setDirty(false);
+    setFormNumber((current) => current + 1);
   };
 
   const discarding = (action) => {
@@ -153,7 +157,7 @@ export function ServicesPage({data, mutate, busy}) {
 
   // The compiler names the access that the change adds. Without any, it saves.
   const reviewDocument = async () => {
-    if (editorRequest.current || needsReload || serviceBusy) return;
+    if (editorRequest.current || needsReload || serviceBusy || !formValid) return;
     editorRequest.current = true;
     setSaving(true);
     setEditorError("");
@@ -298,7 +302,7 @@ export function ServicesPage({data, mutate, busy}) {
               </Alert>
             ) : null}
             {document.split ? (
-              <div className="nas-actions">
+              <div className="nas-actions nas-actions--wrap">
                 <FormSelect
                   aria-label="Application file"
                   value={application}
@@ -346,7 +350,7 @@ export function ServicesPage({data, mutate, busy}) {
                 </Button>
               </div>
             ) : (
-              <div className="nas-actions">
+              <div className="nas-actions nas-actions--wrap">
                 <Button
                   variant="secondary"
                   onClick={() => submit(() => splitManagedServices(document.revision))}
@@ -356,7 +360,7 @@ export function ServicesPage({data, mutate, busy}) {
                 </Button>
               </div>
             )}
-            <div className="nas-actions">
+            <div className="nas-actions nas-actions--wrap">
               <Button
                 variant={editorMode === "form" ? "primary" : "secondary"}
                 onClick={() => setEditorMode("form")}
@@ -377,6 +381,8 @@ export function ServicesPage({data, mutate, busy}) {
             </div>
             {editorMode === "form" && formValue ? (
               <SchemaEditor
+                key={formNumber}
+                onValidity={setFormValid}
                 schema={document.schema}
                 value={formValue}
                 onChange={edit(setFormValue)}
@@ -390,7 +396,10 @@ export function ServicesPage({data, mutate, busy}) {
                 resizeOrientation="vertical"
               />
             )}
-            <div className="nas-actions">
+            {formValid ? null : (
+              <p className="nas-schema-error">Correct the marked fields before you save.</p>
+            )}
+            <div className="nas-actions nas-actions--wrap">
               <Button
                 onClick={reviewDocument}
                 isLoading={saving}
@@ -398,6 +407,7 @@ export function ServicesPage({data, mutate, busy}) {
                   saving ||
                   serviceBusy ||
                   needsReload ||
+                  !formValid ||
                   (editorMode === "form" ? !formValue : !yaml)
                 }
               >
@@ -408,10 +418,10 @@ export function ServicesPage({data, mutate, busy}) {
                   Load current revision
                 </Button>
               ) : null}
-              {dirty ? (
+              {dirty || !formValid ? (
                 <Button
                   variant="secondary"
-                  onClick={() => showApplication(document, application)}
+                  onClick={() => discarding(() => showApplication(document, application))}
                   isDisabled={saving}
                 >
                   Discard edits

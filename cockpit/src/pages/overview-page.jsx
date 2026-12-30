@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  Button,
   Card,
   CardBody,
   CardHeader,
@@ -14,16 +13,19 @@ import {
   backupRows,
   healthAreas,
   managedServiceRows,
+  protectedBadge,
+  setupLevel,
   setupModel,
   storageModel,
 } from "../view-model.js";
 
-export function OverviewPage({data, refresh, busy}) {
+export function OverviewPage({data}) {
   const setup = setupModel(data || {});
   const services = managedServiceRows(data || {});
   const running = services.filter((service) => service.running).length;
   const storage = storageModel(data || {});
   const backup = backupRows(data || {});
+  const protection = protectedBadge(data?.protectedReady);
   const cards = [
     {
       title: "Health",
@@ -52,12 +54,10 @@ export function OverviewPage({data, refresh, busy}) {
           </p>
           <p>
             Protected services:{" "}
-            <StatusLabel ok={data?.protectedReady === true}>
-              {data?.protectedReady ? "ready" : "locked"}
-            </StatusLabel>
+            <StatusLabel level={protection.level}>{protection.text}</StatusLabel>
           </p>
           <p>
-            First start: <StatusLabel ok={setup.complete}>{setup.status}</StatusLabel>
+            First start: <StatusLabel level={setupLevel(setup.status)}>{setup.status}</StatusLabel>
           </p>
         </>
       ),
@@ -68,9 +68,6 @@ export function OverviewPage({data, refresh, busy}) {
         <>
           <p>{services.length} services in the current authority.</p>
           <p>{running} native owner units currently active.</p>
-          <Button variant="secondary" onClick={refresh} isDisabled={busy}>
-            Refresh
-          </Button>
         </>
       ),
     },
@@ -80,7 +77,7 @@ export function OverviewPage({data, refresh, busy}) {
         <>
           <p>
             {storage.pool ? `${storage.pool} (${storage.fileSystem}): ` : null}
-            <StatusLabel ok={storage.healthy}>{storage.state}</StatusLabel>
+            <StatusLabel level={storage.level}>{storage.state}</StatusLabel>
           </p>
           {storage.space ? <p>{storage.space}</p> : null}
           {storage.notice ? <OutputBlock>{storage.notice}</OutputBlock> : null}
@@ -93,7 +90,7 @@ export function OverviewPage({data, refresh, busy}) {
         <>
           {backup.map((row) => (
             <p key={row.id}>
-              {row.label}: <StatusLabel ok={row.state === "ok"}>{row.summary}</StatusLabel>
+              {row.label}: <StatusLabel level={row.level}>{row.summary}</StatusLabel>
               {row.detail ? (
                 <>
                   <br />

@@ -1,4 +1,13 @@
-import React, {useId, useMemo, useRef, useState} from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Button,
   Checkbox,
@@ -11,6 +20,7 @@ import {
 import {
   defaultValue,
   migrateVariantValue,
+  parseNumberText,
   propertyNamePattern,
   resolveSchema,
   schemaType,
@@ -40,25 +50,53 @@ function replaceObjectKey(value, oldKey, newKey) {
   );
 }
 
+// A field marks a draft that is not part of the value yet and cannot become part
+// of it. The owner of the value must not save while one exists.
+const InvalidDraft = createContext(() => undefined);
+
+function useInvalidDraft(invalid) {
+  const mark = useContext(InvalidDraft);
+  useEffect(() => (invalid ? mark() : undefined), [invalid, mark]);
+}
+
 function NumberInput({id, label, schema, integer, value, onChange}) {
   // The text is kept while it is not a number, so a field can be cleared and retyped.
   const [draft, setDraft] = useState(null);
+  const [left, setLeft] = useState(false);
+  const invalid = draft !== null && parseNumberText(draft, integer) === null;
+  const shown = invalid && (left || draft !== "");
+  useInvalidDraft(invalid);
   return (
-    <TextInput
-      id={id}
-      aria-label={label}
-      type="number"
-      value={draft ?? value ?? ""}
-      min={schema.minimum}
-      max={schema.maximum}
-      step={integer ? 1 : "any"}
-      onChange={(_event, next) => {
-        setDraft(next);
-        const parsed = integer ? Number.parseInt(next, 10) : Number(next);
-        if (next !== "" && Number.isFinite(parsed)) onChange(parsed);
-      }}
-      onBlur={() => setDraft(null)}
-    />
+    <>
+      <TextInput
+        id={id}
+        aria-label={label}
+        aria-describedby={shown ? `${id}-error` : undefined}
+        validated={shown ? "error" : "default"}
+        type="number"
+        value={draft ?? value ?? ""}
+        min={schema.minimum}
+        max={schema.maximum}
+        step={integer ? 1 : "any"}
+        onChange={(_event, next) => {
+          setDraft(next);
+          setLeft(false);
+          const parsed = parseNumberText(next, integer);
+          if (parsed !== null) onChange(parsed);
+        }}
+        onBlur={(event) => {
+          // The browser reports text that it cannot read as "".
+          if (event.target.validity.badInput) setDraft("");
+          else if (!invalid) setDraft(null);
+          setLeft(true);
+        }}
+      />
+      {shown ? (
+        <span id={`${id}-error`} className="nas-schema-error" role="alert">
+          Enter {integer ? "a whole number" : "a number"}, written without an exponent.
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -141,10 +179,15 @@ function ArrayEditor({root, schema, value, onChange, path}) {
   const resolved = resolveSchema(root, schema);
   const items = Array.isArray(value) ? value : [];
   const itemSchema = resolved.items || {};
+  // An item keeps the state of its fields when one before it is removed.
+  const itemIds = useRef([]);
+  const nextItemId = useRef(0);
+  while (itemIds.current.length < items.length) itemIds.current.push(nextItemId.current++);
+  itemIds.current.length = items.length;
   return (
     <div className="nas-schema-list">
       {items.map((entry, index) => (
-        <div className="nas-schema-list-item" key={`${path}-${index}`}>
+        <div className="nas-schema-list-item" key={itemIds.current[index]}>
           <SchemaNode
             root={root}
             schema={itemSchema}
@@ -161,7 +204,10 @@ function ArrayEditor({root, schema, value, onChange, path}) {
           <Button
             variant="danger"
             size="sm"
-            onClick={() => onChange(items.filter((_item, itemIndex) => itemIndex !== index))}
+            onClick={() => {
+              itemIds.current.splice(index, 1);
+              onChange(items.filter((_item, itemIndex) => itemIndex !== index));
+            }}
           >
             Remove item
           </Button>
@@ -178,19 +224,24 @@ function ArrayEditor({root, schema, value, onChange, path}) {
   );
 }
 
+function keyProblem(key, names, pattern) {
+  if (!key) return "A map key cannot be empty.";
+  if (hasOwn(names, key)) return "That key already exists.";
+  return pattern && !new RegExp(pattern).test(key) ? `Key must match ${pattern}.` : "";
+}
+
 function MapKeyInput({name, names, pattern, onRename}) {
   const [draft, setDraft] = useState(name);
-  const [error, setError] = useState("");
+  const [left, setLeft] = useState(false);
   const errorId = useId();
+  const next = draft.trim();
+  const problem = draft === name || next === name ? "" : keyProblem(next, names, pattern);
+  const error = left ? problem : "";
+  useInvalidDraft(Boolean(problem));
   const commit = () => {
     if (draft === name) return;
-    const next = draft.trim();
-    if (!next) return setError("A map key cannot be empty.");
-    if (next !== name && hasOwn(names, next)) return setError("That key already exists.");
-    if (pattern && !new RegExp(pattern).test(next)) {
-      return setError(`Key must match ${pattern}.`);
-    }
-    setError("");
+    setLeft(true);
+    if (problem) return;
     setDraft(next);
     if (next !== name) onRename(next);
   };
@@ -201,9 +252,9 @@ function MapKeyInput({name, names, pattern, onRename}) {
         aria-label={`Key for ${name}`}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
-        onChange={(_event, next) => {
-          setDraft(next);
-          setError("");
+        onChange={(_event, typed) => {
+          setDraft(typed);
+          setLeft(false);
         }}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -267,7 +318,7 @@ function ObjectEditor({root, schema, value, onChange, path}) {
         const present = hasOwn(object, name);
         if (!present && !required.has(name)) return null;
         return (
-          <div className="nas-schema-property" key={`${path}.${name}`}>
+          <div className="nas-schema-property" key={name}>
             <SchemaNode
               root={root}
               schema={childSchema}
@@ -320,7 +371,7 @@ function ObjectEditor({root, schema, value, onChange, path}) {
       ) : null}
 
       {dynamicEntries.map(([name, entry]) => (
-        <div className="nas-schema-map-entry" key={`${path}.${entryKey(name)}`}>
+        <div className="nas-schema-map-entry" key={entryKey(name)}>
           <div className="nas-schema-map-key">
             <MapKeyInput
               name={name}
@@ -436,22 +487,34 @@ function SchemaNode({
   );
 }
 
-export function SchemaEditor({schema, value, onChange}) {
+// onValidity(false) says that a field holds text that the value does not have.
+export function SchemaEditor({schema, value, onChange, onValidity}) {
   const root = useMemo(() => schema || {}, [schema]);
+  const drafts = useRef(0);
+  const report = useRef(onValidity);
+  report.current = onValidity;
+  const mark = useCallback(() => {
+    if (drafts.current++ === 0) report.current?.(false);
+    return () => {
+      if (--drafts.current === 0) report.current?.(true);
+    };
+  }, []);
   if (!schema || typeof schema !== "object") {
     return <div>Managed Services V2 schema is unavailable.</div>;
   }
   return (
-    <div className="nas-schema-editor">
-      <SchemaNode
-        root={root}
-        schema={root}
-        value={value}
-        onChange={onChange}
-        path="root"
-        label="Desired state"
-        required
-      />
-    </div>
+    <InvalidDraft.Provider value={mark}>
+      <div className="nas-schema-editor">
+        <SchemaNode
+          root={root}
+          schema={root}
+          value={value}
+          onChange={onChange}
+          path="root"
+          label="Desired state"
+          required
+        />
+      </div>
+    </InvalidDraft.Provider>
   );
 }

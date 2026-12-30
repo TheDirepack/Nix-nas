@@ -14,6 +14,7 @@ import {
 import {changeRejected, installPreset, listPresets, reviewPreset} from "../api.js";
 import {message} from "../lib/format.js";
 import {matchingPresets, presetFromLink} from "../presets-model.js";
+import {safeApplicationUrl} from "../view-model.js";
 
 const MAX_FILE = 1 << 20;
 
@@ -116,6 +117,7 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
       : `Install ${review.name}?`
     : "Add from a preset";
   const shown = matchingPresets(presets || [], search);
+  const address = done ? safeApplicationUrl(review.address) : null;
   return (
     <Modal
       isOpen
@@ -185,7 +187,7 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
               <Button
                 variant="secondary"
                 onClick={() => look(async () => presetFromLink(link))}
-                isDisabled={running || link === ""}
+                isDisabled={running || link.trim() === ""}
               >
                 Open link
               </Button>
@@ -202,10 +204,14 @@ export function PresetDialog({installed, busy, mutate, onClose}) {
         ) : null}
         {done ? (
           <>
-            <p>
-              <a href={review.address} target="_blank" rel="noopener noreferrer">
-                {review.address}
-              </a>
+            <p className="nas-break">
+              {address ? (
+                <a href={address} target="_blank" rel="noopener noreferrer">
+                  {review.address}
+                </a>
+              ) : (
+                review.address
+              )}
             </p>
             <p className="nas-after">{review.after}</p>
           </>

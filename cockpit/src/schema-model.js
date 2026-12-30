@@ -175,6 +175,14 @@ export function defaultValue(root, schema) {
   return "";
 }
 
+// The number that the text of a field spells, or null. parseInt and Number would
+// read "1e3" as 1 or as 1000.
+export function parseNumberText(text, integer) {
+  if (!(integer ? /^-?\d+$/ : /^-?(\d+(\.\d*)?|\.\d+)$/).test(text)) return null;
+  const number = Number(text);
+  return (integer ? Number.isSafeInteger(number) : Number.isFinite(number)) ? number : null;
+}
+
 export function propertyNamePattern(root, schema) {
   const resolved = resolveSchema(root, schema);
   const pattern = resolved.propertyNames?.pattern;

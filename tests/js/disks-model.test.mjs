@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   choiceComplete,
+  choiceHint,
   confirmed,
   diskCapabilities,
   diskLabel,
@@ -82,4 +83,15 @@ test("btrfs layouts have clear group titles and widen labels", () => {
   assert.equal(widenLabel({layout: "raidz1"}), "Add a disk for more space");
   assert.equal(widenLabel({layout: "single"}), "Add a mirrored disk");
   assert.equal(widenLabel({layout: "mirror"}), "Add a mirrored disk");
+});
+
+test("a single disk with two chosen says why the change cannot be checked", () => {
+  assert.match(choiceHint("add", "single", ["a", "b"]), /2 are chosen/);
+  for (const given of [
+    ["add", "single", ["a"]],
+    ["add", "mirror", ["a", "b"]],
+    ["replace", "single", ["a", "b"]],
+  ]) {
+    assert.equal(choiceHint(...given), "");
+  }
 });

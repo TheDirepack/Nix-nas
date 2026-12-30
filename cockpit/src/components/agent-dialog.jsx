@@ -15,8 +15,16 @@ import {
   TextArea,
   TextInput,
 } from "@patternfly/react-core";
-import {MODES, NUMBERS, effectText, fromForm, reachable, toForm, toggled} from "../agents-model.js";
-import {isApplicationName} from "../api.js";
+import {
+  MODES,
+  NUMBERS,
+  effectText,
+  formProblem,
+  fromForm,
+  reachable,
+  toForm,
+  toggled,
+} from "../agents-model.js";
 import {message} from "../lib/format.js";
 
 const LISTS = [
@@ -39,18 +47,12 @@ export function AgentDialog({name, agent, taken, tools, onSave, onClose}) {
   const title = name ? `Change ${name}` : "Add an agent";
 
   const save = async () => {
-    setError("");
-    if (!isApplicationName(id) || id.length > 40) {
-      setError("Name: use up to 40 lowercase letters, digits and dashes.");
-      return;
-    }
-    if (!name && taken.includes(id)) {
-      setError("An agent has this name already.");
-      return;
-    }
+    const problem = formProblem({id, added: !name, taken, form});
+    setError(problem);
+    if (problem) return;
     setRunning(true);
     try {
-      await onSave(id, fromForm(form));
+      await onSave(id, fromForm({...form, title: form.title.trim()}));
       onClose();
     } catch (reason) {
       setError(message(reason));
@@ -59,7 +61,12 @@ export function AgentDialog({name, agent, taken, tools, onSave, onClose}) {
   };
 
   return (
-    <Modal isOpen variant={ModalVariant.medium} aria-label={title} onClose={onClose}>
+    <Modal
+      isOpen
+      variant={ModalVariant.medium}
+      aria-label={title}
+      onClose={running ? undefined : onClose}
+    >
       <ModalHeader title={title} />
       <ModalBody>
         <Form onSubmit={(event) => event.preventDefault()}>

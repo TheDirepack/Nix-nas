@@ -4,8 +4,17 @@
 // (`shell:style`) and a `cockpit-style` window event into every iframe;
 // this module mirrors that choice onto PatternFly's pf-v6-theme-dark class.
 
+function storedStyle() {
+  try {
+    return localStorage.getItem("shell:style");
+  } catch (_error) {
+    // A browser can refuse storage to a page.
+    return null;
+  }
+}
+
 function setDarkMode(style) {
-  const preference = style || localStorage.getItem("shell:style") || "auto";
+  const preference = style || storedStyle() || "auto";
   const dark =
     preference === "dark" ||
     (preference === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
@@ -17,7 +26,7 @@ window.addEventListener("storage", (event) => {
 });
 
 window.addEventListener("cockpit-style", (event) => {
-  if (event instanceof CustomEvent) setDarkMode(event.detail.style);
+  if (event instanceof CustomEvent) setDarkMode(event.detail?.style);
 });
 
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => setDarkMode());

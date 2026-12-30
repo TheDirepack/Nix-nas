@@ -31,8 +31,8 @@ export function useConfirm(busy) {
         <p>{state.text}</p>
         {state.facts ? (
           <ul>
-            {state.facts.map((fact) => (
-              <li key={fact}>{fact}</li>
+            {state.facts.map((fact, index) => (
+              <li key={`${index}-${fact}`}>{fact}</li>
             ))}
           </ul>
         ) : null}

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from "react";
+import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {api} from "../api.js";
 import {message} from "../lib/format.js";
 import {overviewRefresh} from "../lib/overview-refresh.js";
@@ -26,11 +26,14 @@ export function useOverview() {
     [],
   );
   const refresh = useCallback(() => runRefresh(), [runRefresh]);
+  const settling = useRef();
   const refreshAfterMutation = useCallback(() => {
     // A started unit takes its lock a moment later.
-    window.setTimeout(() => void runRefresh(), SETTLE_DELAY);
+    window.clearTimeout(settling.current);
+    settling.current = window.setTimeout(() => void runRefresh(), SETTLE_DELAY);
     return runRefresh(true);
   }, [runRefresh]);
+  useEffect(() => () => window.clearTimeout(settling.current), []);
 
   useEffect(() => {
     void refresh();

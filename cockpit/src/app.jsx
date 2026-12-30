@@ -17,6 +17,7 @@ import {
   StackItem,
   Title,
 } from "@patternfly/react-core";
+import {ErrorBoundary} from "./components/error-boundary.jsx";
 import {useOverview} from "./hooks/use-overview.js";
 import {useMutation} from "./hooks/use-mutation.js";
 import {OverviewPage} from "./pages/overview-page.jsx";
@@ -165,11 +166,15 @@ export default function App() {
                 {/* The editor stays mounted, so changing pages keeps its unsaved edits. */}
                 {servicesOpened ? (
                   <div hidden={page !== "services"}>
-                    <ServicesPage data={data} mutate={mutate} busy={busy} />
+                    <ErrorBoundary>
+                      <ServicesPage data={data} mutate={mutate} busy={busy} />
+                    </ErrorBoundary>
                   </div>
                 ) : null}
                 {page === "services" ? null : (
-                  <ActivePage data={data} refresh={refresh} mutate={mutate} busy={busy} />
+                  <ErrorBoundary key={page}>
+                    <ActivePage data={data} mutate={mutate} busy={busy} />
+                  </ErrorBoundary>
                 )}
               </>
             )}
