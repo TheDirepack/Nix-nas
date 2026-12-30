@@ -27,10 +27,13 @@ func readKey(keyPath string) (res []byte, err error) {
 		return nil, fmt.Errorf("State bundle authentication key is unavailable: %w", err)
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, maxKeyBytes))
+	raw, err := io.ReadAll(io.LimitReader(file, maxKeyBytes+1))
 	defer clear(raw)
 	if err != nil {
 		return nil, fmt.Errorf("State bundle authentication key is unavailable: %w", err)
+	}
+	if len(raw) > maxKeyBytes {
+		return nil, fmt.Errorf("State bundle authentication key at %s is longer than %d bytes", keyPath, maxKeyBytes)
 	}
 	key, err := decodeKey(raw)
 	if err != nil {

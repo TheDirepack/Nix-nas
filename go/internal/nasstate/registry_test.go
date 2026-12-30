@@ -219,6 +219,7 @@ func TestSigningKeyFormatIsEnforced(t *testing.T) {
 	for name, content := range map[string]string{
 		"short": strings.Repeat("ab", 31), "non-hex": strings.Repeat("zz", 32), "zero": strings.Repeat("00", 32),
 		"long": strings.Repeat("ab", 129), "empty": "",
+		"trailing": strings.Repeat("ab", 32) + strings.Repeat(" ", 2048) + "cd",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.write("bad-key", content+"\n", 0o600)

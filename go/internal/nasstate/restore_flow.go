@@ -53,13 +53,6 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	// The expired rollbacks make room for the new one.
-	if err := m.pruneRollbacks(bundle); err != nil {
-		return RestoreResult{}, err
-	}
-	if err := m.fn.freeSpace(m.cfg.RollbackRoot, staterule.RestoreSpace(expanded, info.Size(), 128*1024*1024)); err != nil {
-		return RestoreResult{}, err
-	}
 	restoreID, err := NewRestoreID(randomHex(12))
 	if err != nil {
 		return RestoreResult{}, err
@@ -136,6 +129,15 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return RestoreResult{OK: true, RestoreID: restoreID, Skipped: true, Reason: "no drift",
 				Outcome: outcome.Result{Rollback: outcome.None, CleanupComplete: true}}, nil
 		}
+	}
+
+	// The expired rollbacks make room for the new one. A restore that is refused
+	// or changes nothing keeps them.
+	if err := m.pruneRollbacks(bundle); err != nil {
+		return RestoreResult{}, m.failEarly(err)
+	}
+	if err := m.fn.freeSpace(m.cfg.RollbackRoot, staterule.RestoreSpace(expanded, info.Size(), 128*1024*1024)); err != nil {
+		return RestoreResult{}, m.failEarly(err)
 	}
 
 	stateMutated := false
