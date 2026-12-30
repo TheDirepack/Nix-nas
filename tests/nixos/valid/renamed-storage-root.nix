@@ -16,6 +16,7 @@
         && scrub.unitConfig.AssertPathIsMountPoint == "/vault"
         && lib.hasSuffix "/bin/nas-storage scrub" scrub.serviceConfig.ExecStart
         && scrub.partOf == [ "nas-protected-services.target" ]
+        && lib.elem "nas-protected-services.target" scrub.after
         && timer.timerConfig.Persistent
         && timer.timerConfig.OnCalendar == "Sun *-*-1..7 03:00";
       message = "The protected NAS scrub timer must dispatch to the selected storage backend.";

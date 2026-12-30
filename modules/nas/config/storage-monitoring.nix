@@ -125,7 +125,7 @@ in
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
       requisite = [ "nas-protected-services.target" ];
-      after = [ "nas-storage-mount-guard.service" ];
+      after = [ "nas-storage-mount-guard.service" "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
       environment = nasInternal.storageDefaults;
