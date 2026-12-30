@@ -16,6 +16,22 @@ if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
   process.exit(2);
 }
 
+function verifyOutput() {
+  if (fs.readFileSync(path.join(OUTDIR, 'first-start-wizard.js'), 'utf8').includes('Dynamic require of')) {
+    throw new Error('Wizard bundle requires a module that the browser cannot load');
+  }
+  for (const name of fs.readdirSync(OUTDIR, { recursive: true }).filter((item) => item.endsWith('.css'))) {
+    const file = path.join(OUTDIR, name);
+    const css = fs.readFileSync(file, 'utf8');
+    for (const match of css.matchAll(/url\((?:["']?)([^"')]+)(?:["']?)\)/g)) {
+      const reference = match[1];
+      if (/^(?:data:|https?:|#)/.test(reference)) continue;
+      const resolved = path.resolve(file, '..', reference.split(/[?#]/, 1)[0]);
+      if (!fs.existsSync(resolved)) throw new Error(`Wizard CSS references missing asset ${reference}`);
+    }
+  }
+}
+
 function sourceCheck() {
   const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const required = {
@@ -31,8 +47,8 @@ function sourceCheck() {
   if (!index.includes('createRoot') || !index.includes('@patternfly/patternfly/patternfly.css')) {
     throw new Error('Wizard entry point is not a React/PatternFly entry point');
   }
-  // @patternfly/react-core 6.1.0 builds wizard steps exclusively from
-  // WizardStep children; the steps-array prop arrived in a later 6.x.
+  // The Wizard of @patternfly/react-core builds its steps from WizardStep
+  // children. Only the deprecated one takes a steps array.
   if (index.includes('steps={[')) throw new Error('Wizard entry point uses the unsupported steps-array prop');
   if (!index.includes('<WizardStep')) throw new Error('Wizard entry point does not declare WizardStep children');
 }
@@ -85,6 +101,7 @@ async function build() {
   }
   await esbuild.build(esbuildOptions());
   copyAssets();
+  verifyOutput();
 }
 
 async function main() {

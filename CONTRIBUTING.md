@@ -30,6 +30,7 @@ Useful commands:
 ```bash
 ./scripts/run-unit-tests.py --quiet
 node --test tests/js/*.test.mjs
+go -C go vet ./... && go -C go test ./...
 ./scripts/preflight.sh
 nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 ```
