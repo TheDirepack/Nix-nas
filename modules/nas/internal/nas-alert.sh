@@ -125,8 +125,9 @@ install -d -m 0700 "$queue"
 if [[ "$mode" == send ]]; then
   draft="$(mktemp "$queue/$(date +%s%N).XXXXXX")"
   entry_text > "$draft"
+  sync -- "$draft" || true
   mv -- "$draft" "$draft.$suffix"
-  sync -- "$draft.$suffix" "$queue" || true
+  sync -- "$queue" || true
 fi
 exec 9>"$queue/lock"
 flock 9
@@ -166,8 +167,12 @@ read_expiry() {
   local state=$1
   id="${entry##*/}"
   id="${id%."$state"}"
-  expiry="${id##*.}"
-  id="${id%.*}"
+  if [[ "$id" =~ ^(.+)\.([1-9][0-9]*)$ ]]; then
+    id="${BASH_REMATCH[1]}"
+    expiry="${BASH_REMATCH[2]}"
+  else
+    expiry=0
+  fi
   if (( expiry <= now )); then
     expiry=$(( now + lifetime ))
     rename_entry "$id.$expiry.$state"
@@ -184,7 +189,8 @@ if "$running"; then
   if [[ -n "$instance" && "$(cat "$queue/alertmanager-instance" 2>/dev/null)" == "$instance" ]]; then
     for entry in "${submitted[@]}"; do
       expiry="${entry%.submitted}"
-      if (( ${expiry##*.} <= now )); then rm -- "$entry"; fi
+      expiry="${expiry##*.}"
+      if [[ "$expiry" =~ ^[1-9][0-9]*$ ]] && (( expiry <= now )); then rm -- "$entry"; fi
     done
   else
     # Its log of notifications survives a restart, so it does not repeat what it

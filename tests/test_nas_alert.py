@@ -302,3 +302,17 @@ esac
         self.alert("Escape \x1b[2J", "Must not send.", status=2)
         self.assertEqual(self.pending(), [])
         self.assertEqual(self.requests, [])
+
+    def test_legacy_alertmanager_pending_entries_keep_their_id(self):
+        queue = self.root / "queue"
+        queue.mkdir()
+        for name in ("1740000000123456789.3aBcDe.alertmanager.pending", "1740000000123456790.aBcDeF.alertmanager.pending"):
+            (queue / name).write_text("Legacy alert\nFrom before upgrade.")
+        (queue / "1740000000123456791.badname.submitted").write_text("Malformed\nIgnored safely.")
+        result = self.alert("--flush")
+        ids = sorted(json.loads(body)[0]["labels"]["event_id"] for _, _, body in self.requests)
+        self.assertEqual(
+            ids, ["1740000000123456789.3aBcDe", "1740000000123456790.aBcDeF", "1740000000123456791.badname"]
+        )
+        self.assertNotIn("value too great", result.stderr)
+        self.assertEqual(self.pending(), [])
