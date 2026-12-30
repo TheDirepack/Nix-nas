@@ -88,9 +88,14 @@ sign_in_starts() {
 }
 wait_until "Immich cannot start the sign-in with the NAS" sign_in_starts
 
-account='{"email": "admin@example.com", "name": "Admin", "password": "vm-immich-password"}'
-immich --fail --header "$json" --data "$account" "$api/auth/admin-sign-up" >/dev/null
-immich --fail --header "$json" --data "$account" "$api/auth/login" |
+# administrator APP FILTER: the account that the NAS created there
+administrator() { nas-preset administrator --json "$1" | jq -c "$2"; }
+[[ "$(stat -c '%U %a' /var/lib/nas-control/apps/immich/administrator.json)" == "root 600" ]] ||
+  fail "others can read the password of the administrator"
+[[ "$(immich --header "$json" --data '{"email": "guest@example.com", "name": "Guest", "password": "vm-immich-password"}' \
+  --output /dev/null --write-out '%{http_code}' "$api/auth/admin-sign-up")" == 400 ]] ||
+  fail "somebody else can become the administrator of Immich"
+immich --fail --header "$json" --data "$(administrator immich '{email: .user, password}')" "$api/auth/login" |
   jq -er '"header = \"Authorization: Bearer \(.accessToken)\""' >"$work/session"
 python3 - "$work/photo.png" <<'PHOTO'
 import struct
@@ -122,8 +127,11 @@ wait_until "the name of a removed application is still announced" gone
 install -d -m 2770 -o copyparty -g copyparty /tank/shares/media/Films
 install -m 0660 -o copyparty -g copyparty "$work/photo.png" /tank/shares/media/Films/poster.png
 install_preset jellyfin
-jellyfin_served() { app_curl jellyfin --fail https://jellyfin.local/System/Info/Public 2>/dev/null | jq -e '.StartupWizardCompleted == false' >/dev/null; }
+jellyfin_served() { app_curl jellyfin --fail https://jellyfin.local/System/Info/Public 2>/dev/null | jq -e '.StartupWizardCompleted' >/dev/null; }
 wait_until "Caddy does not serve Jellyfin under its name" jellyfin_served
+app_curl jellyfin --fail --header "$json" --header 'Authorization: MediaBrowser Client="VM", Device="VM", DeviceId="vm", Version="1"' \
+  --data "$(administrator jellyfin '{Username: .user, Pw: .password}')" https://jellyfin.local/Users/AuthenticateByName |
+  jq -e .User.Policy.IsAdministrator >/dev/null || fail "the NAS did not create the administrator of Jellyfin"
 podman exec systemd-nas-v2-jellyfin cat /media/Films/poster.png | cmp - "$work/photo.png" ||
   fail "Jellyfin cannot read the media of the shares"
 ! podman exec systemd-nas-v2-jellyfin sh -c 'touch /media/Films/new || chown 1 /config' 2>/dev/null ||
@@ -134,12 +142,15 @@ remove_preset jellyfin
 rm -r /tank/shares/media
 
 install_preset home-assistant "$(sed -n "s|^export NAS_PRESET_CATALOGUE='\{0,1\}\(https:[^']*\).*|\1|p" "$(command -v nas-preset)")/presets/home-assistant.yaml"
-home_served() { app_curl home-assistant --fail https://home-assistant.local/api/onboarding 2>/dev/null | jq -e 'any(.[]; .step == "user" and .done == false)' >/dev/null; }
+home_served() { app_curl home-assistant --fail https://home-assistant.local/manifest.json >/dev/null 2>&1; }
 # Home Assistant refuses a request of a proxy that it does not trust.
 wait_until "Home Assistant does not accept requests through Caddy" home_served
-app_curl home-assistant --fail https://home-assistant.local/api/onboarding/users --header "$json" --data '{"client_id": "https://home-assistant.local/", "name": "Admin",
-  "username": "admin", "password": "vm-home-password", "language": "en"}' | jq -e .auth_code >/dev/null ||
-  fail "the first account of Home Assistant cannot be created"
-home_stored() { grep -qs admin /tank/apps/home-assistant/config/.storage/auth; }
+home=https://home-assistant.local
+flow="$(app_curl home-assistant --fail --header "$json" "$home/auth/login_flow" \
+  --data "{\"client_id\": \"$home/\", \"handler\": [\"homeassistant\", null], \"redirect_uri\": \"$home/\"}" | jq -er .flow_id)"
+app_curl home-assistant --fail --header "$json" "$home/auth/login_flow/$flow" \
+  --data "$(administrator home-assistant '{client_id: "https://home-assistant.local/", username: .user, password}')" | jq -e '.type == "create_entry"' >/dev/null ||
+  fail "the NAS did not create the administrator of Home Assistant"
+home_stored() { grep -qs nas-admin /tank/apps/home-assistant/config/.storage/auth; }
 wait_until "Home Assistant does not write into its dataset" home_stored
 remove_preset home-assistant

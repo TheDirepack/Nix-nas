@@ -58,6 +58,8 @@ export function PresetDialog({installed, active, busy, mutate, onClose}) {
   const [chosen, setChosen] = useState(null);
   const [review, setReview] = useState(null);
   const [done, setDone] = useState(false);
+  // The administrator that the installation created in the application.
+  const [account, setAccount] = useState(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [unknown, setUnknown] = useState(false);
@@ -114,9 +116,14 @@ export function PresetDialog({installed, active, busy, mutate, onClose}) {
   const install = () =>
     run(
       async () => {
-        await mutate(() => installPreset(chosen, review.digest), {
-          notice: `${review.name} is installed.`,
-        });
+        await mutate(
+          async () => {
+            const result = await installPreset(chosen, review.digest);
+            setAccount(result.administrator || null);
+            return result;
+          },
+          {notice: `${review.name} is installed.`},
+        );
         setDone(true);
       },
       (reason) => setUnknown(!changeRejected(reason)),
@@ -224,6 +231,14 @@ export function PresetDialog({installed, active, busy, mutate, onClose}) {
                 review.address
               )}
             </p>
+            {account ? (
+              <p>
+                The NAS created the administrator of this application. Sign in as{" "}
+                <strong className="nas-break">{account.user}</strong> with the password{" "}
+                <code className="nas-break">{account.password}</code>. To see it again, run{" "}
+                <code>sudo nas-preset administrator {review.id}</code> on the NAS.
+              </p>
+            ) : null}
             <p className="nas-after">{review.after}</p>
           </>
         ) : null}

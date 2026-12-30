@@ -48,7 +48,12 @@ async function open(page, answers) {
 
 test("an administrator sees what a preset asks for and installs it on a phone", async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});
-  await open(page, {});
+  await open(page, {
+    "preset-install": {
+      ...REVIEW,
+      administrator: {user: "nas-admin", password: "0123456789abcdef", ready: true},
+    },
+  });
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Search the presets").fill("notes");
   await expect(dialog.getByText("Immich")).toHaveCount(0);
@@ -66,6 +71,9 @@ test("an administrator sees what a preset asks for and installs it on a phone", 
   await dialog.getByRole("button", {name: "Install"}).click();
   await expect(dialog.getByText("Create the first account.")).toBeVisible();
   await expect(dialog.getByRole("link", {name: REVIEW.address})).toBeVisible();
+  for (const text of ["nas-admin", "0123456789abcdef", "sudo nas-preset administrator notes"]) {
+    await expect(dialog.getByText(text, {exact: true})).toBeVisible();
+  }
   expect(await page.evaluate(() => window.sent)).toEqual([
     ["preset-review", {source: "notes"}],
     ["preset-install", {source: "notes", reviewed: DIGEST}],

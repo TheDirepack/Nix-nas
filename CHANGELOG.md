@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An application can authenticate users through Authentik's LDAP outpost (`identity.sso: ldap`). Each application gets its own provider (`ldap.<service>`, base DN `dc=<service>,dc=nas`) bound only to `application.<service>.access` and `nas_admin` with direct live bind and search. The outpost listens only on `127.0.0.1:1018` (and `192.0.2.1:1018` over the internal sign-in bridge for isolated containers), never on the LAN, and stops when no enabled application uses LDAP.
 - An application can receive per-user HTTP Basic credentials from Authentik (`identity.sso: proxy-basic` with `basicRoute`). Each application binds one single-hostname route to a proxy provider (`proxy.<service>`) with explicit OAuth2/proxy scope mappings, per-service user attributes (`nas.basic.<service>.username` / `nas.basic.<service>.password`), and a dedicated loopback-only outpost on `127.0.0.1:1019` (guarded to `root` and `caddy`). Caddy fails closed with `403` when the password attribute is missing, strips Authentik headers and cookies, and stops the outpost when no enabled application uses `proxy-basic`.
 
+- A preset can let the NAS create the first administrator of an application, so that nobody else in the network can do it first. `nas-preset administrator NAME` shows the account.
+
 ### Changed
 
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.

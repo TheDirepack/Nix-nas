@@ -273,7 +273,7 @@ in
     remoteAccess.netbird = { enable = true; controlServer = "https://10.252.0.2:8443"; };
     mcp.enable = true;
     # tests/vm/presets.sh installs from this commit.
-    presets.catalogue = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/a08e0149f294059f81b11d2d11cda40631a230ab";
+    presets.catalogue = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/1c78da25158897482600062031b870addff76227";
     networking.overlays.netbird.management = [ "ssh" "console" ];
     # The encrypted guest test makes this dataset as another system would.
     existingDatasets.vm-media = { dataset = "tank/media"; snapshots = false; };
