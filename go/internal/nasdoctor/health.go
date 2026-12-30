@@ -56,11 +56,22 @@ func (d *Doctor) output(argv ...string) (string, error) {
 	return strings.TrimSpace(result.Stdout), nil
 }
 
+// poolText is how the operator of a storage backend calls its pools.
+type poolText struct{ kind, usable, remedy string }
+
+func (d *Doctor) poolText() poolText {
+	if d.cfg.StorageBackend == storageplanrule.Btrfs {
+		return poolText{"Btrfs", "present", "Run btrfs filesystem show and btrfs device stats on the mounted pool, and replace failing disks or free space"}
+	}
+	return poolText{"ZFS", "imported", "Run zpool status -x and replace failing disks or free space"}
+}
+
 func (d *Doctor) poolCheck() Check {
 	const id = "storage.pools"
+	text := d.poolText()
 	pools, err := d.storage().Pools()
 	if err != nil {
-		return check(id, Indeterminate, "ZFS pools cannot be inspected").detail(err.Error())
+		return check(id, Indeterminate, text.kind+" pools cannot be inspected").detail(err.Error())
 	}
 	status, problems, found := OK, []string{}, false
 	for _, pool := range pools {
@@ -84,23 +95,23 @@ func (d *Doctor) poolCheck() Check {
 	}
 	if d.cfg.Pool != "" && !found && d.setupAge() > 0 && d.lifecycle() != locked {
 		status = Critical
-		problems = append(problems, d.cfg.Pool+" is not imported")
+		problems = append(problems, d.cfg.Pool+" is not "+text.usable)
 	}
 	if status != OK {
-		return check(id, status, "A ZFS pool needs attention").detail(strings.Join(problems, "; ")).
-			remediation("Run zpool status -x and replace failing disks or free space")
+		return check(id, status, "A "+text.kind+" pool needs attention").detail(strings.Join(problems, "; ")).
+			remediation(text.remedy)
 	}
 	if d.cfg.Pool != "" && !found && d.lifecycle() == locked {
 		return check(id, Info, "The managed pool is checked after unlocking the NAS").observed(MissingObservation)
 	}
 	if len(pools) == 0 {
-		return check(id, Info, "No ZFS pool is imported")
+		return check(id, Info, "No "+text.kind+" pool is "+text.usable)
 	}
-	return check(id, OK, fmt.Sprintf("%d ZFS pool(s) are online with free space", len(pools)))
+	return check(id, OK, fmt.Sprintf("%d %s pool(s) are online with free space", len(pools), text.kind))
 }
 
 // encryptionCheck says what a stolen disk gives away. The system disk holds the
-// KeePass database, the identities and the logs, and ZFS never encrypts it.
+// KeePass database, the identities and the logs, and no pool encryption covers it.
 func (d *Doctor) encryptionCheck() Check {
 	const id = "storage.encryption"
 	cipher, err := d.storage().VolumeEncryption(d.cfg.Dataset)
