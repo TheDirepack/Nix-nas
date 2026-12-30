@@ -299,6 +299,35 @@ test("a resumed setup takes the repetitive password that it began with", async (
   await expect(next).toBeEnabled();
 });
 
+test("the wipe warning is shown for the review and gone during the run", async ({page}) => {
+  const plan = {
+    status: "ready",
+    planDigest: "a".repeat(64),
+    requiresDestructiveConfirmation: true,
+    storage: {pool: "tank", createPool: true, topology: "single", devices: ["/dev/vdb"]},
+  };
+  await mockSetup(page, plan);
+  let answer;
+  const answered = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/setup/api/first-start/run", async (route) => {
+    await answered;
+    await route.fulfill({json: {jobId: "b".repeat(24), status: "running", capability: "c"}});
+  });
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.locator("#wizard-destructive").check();
+  await page.getByRole("button", {name: "Next"}).click();
+  const warning = page.locator("#wizard-wipe-warning.pf-v6-c-alert.pf-m-danger");
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", {name: "Run setup"}).click();
+  await expect(page.getByRole("button", {name: "Starting setup"})).toBeVisible();
+  await expect(page.locator(".pf-v6-c-alert.pf-m-danger")).toHaveCount(0);
+  answer();
+  await expect(page.getByText("Setup is in progress")).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
 test("a chosen pool layout survives a disk selection, and an empty pool says so", async ({
   page,
 }) => {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
+import {initialSetup} from "../../setup/first-start-wizard/src/setup-machine.js";
 
 const wizardRoot = fileURLToPath(new URL("../../setup/first-start-wizard/", import.meta.url));
 const wizardRequire = createRequire(path.join(wizardRoot, "package.json"));
@@ -279,4 +280,18 @@ test("the review names the backend and layout and warns before disks are wiped",
   assert.match(wiped, /The listed devices will be wiped/);
   assert.match(kept, /Storage backend: Btrfs/);
   assert.doesNotMatch(kept, /Pool layout|will be wiped/);
+});
+
+test("the wipe warning is gone once the run is asked for", async () => {
+  const plan = {...READY, requiresDestructiveConfirmation: true};
+  const reviewing = {...confirmProps(plan), allowDestructive: true};
+  const asked = (state) => ({state: {...initialSetup, phase: "absent", ...state}});
+  const {html} = await render([
+    ["confirm", reviewing],
+    ["confirm", {...reviewing, setup: asked({request: "submit"})}],
+  ]);
+  const [before, submitting] = html;
+  assert.match(before, /id="wizard-wipe-warning"/);
+  assert.match(submitting, /Starting setup/);
+  assert.doesNotMatch(submitting, /wizard-wipe-warning|will be wiped/);
 });

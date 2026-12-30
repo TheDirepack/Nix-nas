@@ -76,8 +76,10 @@ const ConfirmStep = ({
               Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
             </li>
           </ul>
-          {plan.requiresDestructiveConfirmation && (
-            <Alert variant="danger" isInline title="The listed devices will be wiped">
+          {/* A warning to decide on: it goes once the run is asked for. The VM
+              browser test tells it from a failure by its id. */}
+          {plan.requiresDestructiveConfirmation && request !== 'submit' && (
+            <Alert variant="danger" isInline title="The listed devices will be wiped" id="wizard-wipe-warning">
               Running setup erases everything on them to create the pool. It cannot be undone.
             </Alert>
           )}
