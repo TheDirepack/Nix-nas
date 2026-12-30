@@ -18,10 +18,9 @@ type PolicyCache struct {
 }
 
 type policyStamp struct {
-	device, inode uint64
-	size          int64
-	changed       syscall.Timespec
-	modified      syscall.Timespec
+	device, inode                            uint64
+	size                                     int64
+	ctimeSec, ctimeNsec, mtimeSec, mtimeNsec int64
 }
 
 func (cache *PolicyCache) Read(path string) (Policy, error) {
@@ -44,11 +43,10 @@ func (cache *PolicyCache) Read(path string) (Policy, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxDocument {
 		return Policy{}, fmt.Errorf("agent settings must be a regular file of at most %d bytes", maxDocument)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return Policy{}, errors.New("agent settings file has no stat information")
+	stamp, err := settingsStamp(info)
+	if err != nil {
+		return Policy{}, err
 	}
-	stamp := policyStamp{uint64(stat.Dev), stat.Ino, stat.Size, stat.Ctim, stat.Mtim}
 	if cache.policy.Agents != nil && cache.stamp == stamp {
 		return cache.policy, nil
 	}
@@ -61,4 +59,17 @@ func (cache *PolicyCache) Read(path string) (Policy, error) {
 		cache.stamp, cache.policy = stamp, policy
 	}
 	return policy, err
+}
+
+// settingsStamp leaves the kernel-specific stat fields out of the cache type.
+func settingsStamp(info os.FileInfo) (policyStamp, error) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return policyStamp{}, errors.New("agent settings file has no stat information")
+	}
+	return policyStamp{
+		device: uint64(stat.Dev), inode: stat.Ino, size: stat.Size,
+		ctimeSec: int64(stat.Ctim.Sec), ctimeNsec: int64(stat.Ctim.Nsec),
+		mtimeSec: int64(stat.Mtim.Sec), mtimeNsec: int64(stat.Mtim.Nsec),
+	}, nil
 }

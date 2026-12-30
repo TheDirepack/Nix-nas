@@ -24,8 +24,7 @@ func (s *Server) countCall(from caller, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.calls == nil {
-		s.calls, s.changes = map[string][]time.Time{}, map[string][]time.Time{}
-		s.pendingChanges = map[string]int{}
+		s.calls = map[string][]time.Time{}
 	}
 	times := recent(s.calls[from.name], now, time.Minute)
 	left := len(times) < from.agent.CallsPerMinute
@@ -39,6 +38,9 @@ func (s *Server) countCall(from caller, now time.Time) bool {
 // decide answers a call, and counts and spends what an admitted call uses.
 func (s *Server) decide(from caller, facts agentrule.Call, waiting agents.Waiting, now time.Time) (agentrule.Verdict, error) {
 	s.mu.Lock()
+	if s.changes == nil {
+		s.changes = map[string][]time.Time{}
+	}
 	changes := recent(s.changes[from.name], now, time.Hour)
 	mutates := facts.Effect == agentrule.Changes
 	if mutates {
@@ -56,6 +58,9 @@ func (s *Server) decide(from caller, facts agentrule.Call, waiting agents.Waitin
 
 	// Reserve a slot until the approval check finishes, without holding the rate-limit lock during disk I/O.
 	if mutates {
+		if s.pendingChanges == nil {
+			s.pendingChanges = map[string]int{}
+		}
 		s.pendingChanges[from.name]++
 	}
 	s.mu.Unlock()

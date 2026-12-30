@@ -172,9 +172,8 @@ func redactValue(value any, sensitive bool) any {
 	switch value := value.(type) {
 	case object:
 		for name, inner := range value {
+			secret := sensitive || secretField(name) || secretField(strings.TrimSuffix(name, "s"))
 			switch field := inner.(type) {
-			case object, nil, bool:
-				value[name] = redactValue(field, sensitive)
 			case []any:
 				if name == "credentials" && !sensitive {
 					// V2 credential attachment objects contain references, while a scalar can be a secret.
@@ -183,10 +182,10 @@ func redactValue(value any, sensitive bool) any {
 						field[i] = redactValue(item, !attachment)
 					}
 				} else {
-					value[name] = redactValue(field, sensitive || secretField(name) || secretField(strings.TrimSuffix(name, "s")))
+					value[name] = redactValue(field, secret)
 				}
 			default:
-				value[name] = redactValue(inner, sensitive || secretField(name))
+				value[name] = redactValue(field, secret)
 			}
 		}
 	case []any:

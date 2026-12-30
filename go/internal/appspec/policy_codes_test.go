@@ -328,13 +328,51 @@ func loadTestSchema(t *testing.T) *Schema {
 func TestWorkloadPathAdmitsOnlyDumpDirectoriesOfTheBackup(t *testing.T) {
 	for path, admitted := range map[string]bool{
 		"/srv/photos": true, "/var/lib/nas-backup/staging/photos": true,
-		"/var/lib/nas-backup/staging/photos/dump": true, "/var/lib/nas-backup/staging/photos-dump": false,
+		"/var/lib/nas-backup/staging/photos/dump": false, "/var/lib/nas-backup/staging/photos-dump": false,
 		"/var/lib/nas-backup/staging/other": false, "/var/lib/unlisted": false, "/var/log/workload": false,
 		"/var/lib/nas-backup/staging": false, "/var/lib/nas-backup": false, "/var/lib/nas-backup/repository-password": false,
 		"/var/lib/nas-backup/staging/../repository-password": false, "/var/lib": false,
+		"/var/lib/nas-backup/staging/authentik-database": false, "/var/lib/nas-backup/staging/copyparty-databases": false,
+		"/var/lib/nas-backup/staging/vaultwarden-data": false, "/var/lib/nas-backup/staging/monitoring-databases": false,
+		"/var/lib/nas-backup/staging/applications.json": false, "/var/lib/nas-backup/staging/control-state.tar.gz": false,
+		"/var/lib/nas-backup/staging/recovery-set.json": false, "/var/lib/nas-backup/staging/failures": false,
 	} {
-		if err := CheckWorkloadPath("photos", path); (err == nil) != admitted {
+		if err := checkWorkloadPath(path, []string{"photos", "authentik-database", "vaultwarden-data", "failures"}); (err == nil) != admitted {
 			t.Errorf("%s: %v", path, err)
+		}
+	}
+}
+
+func TestNativeDumpStagingFollowsResourceNames(t *testing.T) {
+	const document = `
+schemaVersion: 3
+storageResources:
+  data:
+    path: /srv/db
+    stateClass: authoritative
+    backup: {enabled: true, consistency: native-dump}
+  exports:
+    path: /var/lib/nas-backup/staging/ARTIFACT
+    stateClass: derived
+    capabilities: [write]
+services:
+  prepare-db:
+    name: Prepare database
+    workload: {kind: job, schedules: [{calendar: daily}]}
+    runtime: {type: oci, image: example}
+    storage:
+      - {resource: data, mountPath: /data, access: read}
+      - {resource: exports, mountPath: /dump, access: write}
+`
+	schema := loadTestSchema(t)
+	for name, ok := range map[string]bool{"exports": true, "data": true, "prepare-db": false, "exports/subdir": false} {
+		doc, err := Parse([]byte(strings.Replace(document, "ARTIFACT", name, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = schema.Compile(doc, nil)
+		if (err == nil) != ok {
+			t.Errorf("artifact %s: %v", name, err)
 		}
 	}
 }

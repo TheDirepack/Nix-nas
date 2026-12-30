@@ -163,7 +163,12 @@ func TestUnixHTTPRouteRequiresAdoptedUnit(t *testing.T) {
 	schema := loadTestSchema(t)
 	for _, test := range []struct{ runtime, network, socket, code string }{
 		{"type: systemd, unit: copyparty.service", "host", "/run/copyparty/http.sock", ""},
+		{"type: systemd, unit: copyparty.service", "host", "/run/nas-old-versions/http.sock", ""},
 		{"type: systemd, unit: example.service", "host", "/run/caddy/admin.sock", "route-target"},
+		{"type: systemd, unit: example.service", "host", "/run/grafana/grafana.sock", "route-target"},
+		{"type: systemd, unit: example.service", "host", "/run/nas-control/activate/app-web.sock", "route-target"},
+		{"type: systemd, unit: example.service", "host", "/run/authentik-server/http.sock", "route-target"},
+		{"type: systemd, unit: example.service", "host", "/run/tailscale/tailscaled.sock", "route-target"},
 		{"type: systemd, unit: example.service", "host", "/run/nas-mcp.sock", "route-target"},
 		{"type: oci, image: example", "host", "/run/grafana/grafana.sock", "route-target"},
 		{"type: oci, image: example", "none", "/run/copyparty/http.sock", "route-target"},

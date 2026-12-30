@@ -17,13 +17,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
 
-const cockpitSocketRoot = "/run/nas-cockpit-sso"
-
-var applianceSocketRoots = []string{
-	cockpitSocketRoot, "/run/caddy", "/run/nas-mcp.sock", "/run/nas-unlock", "/run/nas-setup-api",
-	"/run/nas-application-api", "/run/podman", "/run/libvirt", "/run/postgresql", "/run/systemd",
-}
-
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
 	switch claimrule.Route(value, decoded, err == nil && utf8.ValidString(decoded)) {
@@ -67,7 +60,7 @@ func checkAppliancePath(canonical, location string, mainSite bool) error {
 // CheckUnixHTTPRoute applies the same socket policy during validation and rendering.
 func CheckUnixHTTPRoute(runtime, socket, location string) error {
 	// Check the spelling first, even if the socket or an ancestor does not exist.
-	if beneath(cockpitSocketRoot, filepath.Clean(socket)) {
+	if beneath(claimrule.CockpitSocketRoot, filepath.Clean(socket)) {
 		return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
 	}
 	if _, err := absolutePath(socket, location); err != nil {
@@ -77,13 +70,13 @@ func CheckUnixHTTPRoute(runtime, socket, location string) error {
 	if err != nil {
 		return documentError("unsafe-path", location, err)
 	}
-	for _, root := range applianceSocketRoots {
+	for _, root := range claimrule.ApplianceSocketRoots() {
 		resolvedRoot, err := ResolveExisting(root)
 		if err != nil {
 			return documentError("unsafe-path", location, err)
 		}
 		if beneath(root, socket) || beneath(root, resolved) || beneath(resolvedRoot, resolved) {
-			if root == cockpitSocketRoot {
+			if root == claimrule.CockpitSocketRoot {
 				return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
 			}
 			return policyError("route-target", location, "the Unix HTTP socket belongs to the appliance")

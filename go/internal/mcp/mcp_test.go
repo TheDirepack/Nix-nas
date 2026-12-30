@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/agentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/agents"
 	"github.com/TheDirepack/Nix-nas/go/internal/audit"
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
@@ -507,5 +508,25 @@ func TestRedactSensitiveArrayValues(t *testing.T) {
 	data, err := json.Marshal(redact(input))
 	if err != nil || string(data) != `{"items":["visible"],"tokens":["[redacted]",["[redacted]"],{"value":"[redacted]"}]}` {
 		t.Fatalf("%s, %v", data, err)
+	}
+}
+
+func TestRedactSensitiveObjects(t *testing.T) {
+	input := object{"secret": object{"raw": "private"}, "tokens": object{"admin": "another"}, "public": object{"raw": "visible"}}
+	data, err := json.Marshal(redact(input))
+	if err != nil || string(data) != `{"public":{"raw":"visible"},"secret":{"raw":"[redacted]"},"tokens":{"admin":"[redacted]"}}` {
+		t.Fatalf("%s, %v", data, err)
+	}
+}
+
+func TestDecideOnFreshServer(t *testing.T) {
+	server := Server{Waiting: t.TempDir()}
+	facts := agentrule.Call{
+		Mode: agentrule.ModeApply, Effect: agentrule.Changes, Granted: true, InTarget: true, InTime: true, Asks: true,
+	}
+	from := caller{name: "helper", agent: agents.Agent{ChangesPerHour: 1}}
+	verdict, err := server.decide(from, facts, agents.Waiting{}, time.Now())
+	if err != nil || verdict != agentrule.Wait {
+		t.Fatalf("got verdict %v, error %v", verdict, err)
 	}
 }

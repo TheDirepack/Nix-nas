@@ -108,7 +108,7 @@ func admitPath(element, id, value string) error {
 			return nil
 		}
 	}
-	if err := appspec.CheckWorkloadPath(id, value); err != nil {
+	if err := appspec.CheckWorkloadPath(value); err != nil {
 		return fmt.Errorf("VM domain XML: %w", err)
 	}
 	return nil

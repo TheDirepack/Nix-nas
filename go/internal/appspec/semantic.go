@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
@@ -111,7 +112,9 @@ const dumpRoot = "/var/lib/nas-backup/staging"
 
 // CheckWorkloadPath refuses a host path that lies in a protected directory or
 // contains one, by its spelling and after symbolic links are followed.
-func CheckWorkloadPath(serviceID, path string) error {
+func CheckWorkloadPath(path string) error { return checkWorkloadPath(path, nil) }
+
+func checkWorkloadPath(path string, dumpNames []string) error {
 	if _, err := syspath.NewAbs(path); err != nil {
 		return err
 	}
@@ -119,9 +122,11 @@ func CheckWorkloadPath(serviceID, path string) error {
 	if err != nil {
 		return err
 	}
-	ownedDump := filepath.Join(dumpRoot, serviceID)
-	if routerule.ValidID(serviceID) && beneath(ownedDump, path) && beneath(ownedDump, resolved) {
-		return nil
+	if path == resolved && filepath.Dir(path) == dumpRoot {
+		name := filepath.Base(path)
+		if routerule.ValidID(name) && !backuprule.ReservedStagingName(name) && slices.Contains(dumpNames, name) {
+			return nil
+		}
 	}
 	roots := slices.Clone(protectedRoots)
 	for _, root := range protectedRoots {
@@ -301,7 +306,33 @@ func validateServicePolicy(location string, service, profiles object) error {
 	return nil
 }
 
-func validateAttachments(serviceID, location string, service, resources, credentials object) error {
+func dumpAttachmentNames(service, resources, artifact object, artifactID string) []string {
+	if service["workload"].(object)["kind"] != "job" || artifact["stateClass"] != "derived" ||
+		artifact["scope"] != "system" || artifact["backup"].(object)["enabled"] == true {
+		return nil
+	}
+	var names []string
+	for _, value := range items(service, "storage") {
+		attachment := value.(object)
+		if attachment["access"] != "read" {
+			continue
+		}
+		id := attachment["resource"].(string)
+		source, _ := resources[id].(object)
+		if source["stateClass"] == "authoritative" {
+			backup := source["backup"].(object)
+			if backup["enabled"] == true && backup["consistency"] == "native-dump" {
+				names = append(names, id)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return append(names, artifactID)
+}
+
+func validateAttachments(location string, service, resources, credentials object) error {
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	resourceIDs, credentialIDs := slices.Collect(maps.Keys(resources)), slices.Collect(maps.Keys(credentials))
 	var mounts []string
@@ -314,8 +345,14 @@ func validateAttachments(serviceID, location string, service, resources, credent
 		// An appliance unit already has its paths; its attachments only declare
 		// them for backups.
 		if runtime != "systemd" {
-			host := resources[attachment["resource"].(string)].(object)["path"].(string)
-			if err := CheckWorkloadPath(serviceID, host); err != nil {
+			id := attachment["resource"].(string)
+			resource := resources[id].(object)
+			host := resource["path"].(string)
+			var dumpNames []string
+			if filepath.Dir(host) == dumpRoot && attachment["access"] == "write" {
+				dumpNames = dumpAttachmentNames(service, resources, resource, id)
+			}
+			if err := checkWorkloadPath(host, dumpNames); err != nil {
 				return documentError("storage-protected", path+".resource", err)
 			}
 		}
@@ -492,7 +529,7 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateServicePolicy(location, service, profiles); err != nil {
 			return err
 		}
-		if err := validateAttachments(id, location, service, resources, credentials); err != nil {
+		if err := validateAttachments(location, service, resources, credentials); err != nil {
 			return err
 		}
 		if err := validateIdentity(location, service, profiles); err != nil {

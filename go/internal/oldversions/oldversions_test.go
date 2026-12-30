@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -323,5 +324,57 @@ func TestZipBoundsTheSnapshotWalk(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("pack: %v, want %q", err, test.want)
 		}
+	}
+}
+
+type blockingListing struct {
+	started chan<- struct{}
+	release <-chan struct{}
+}
+
+func (listing blockingListing) RoundTrip(r *http.Request) (*http.Response, error) {
+	listing.started <- struct{}{}
+	<-listing.release
+	return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+}
+
+func TestTransfersShareSlotsWithoutBlockingBrowsing(t *testing.T) {
+	started, release := make(chan struct{}, maxTransfers+1), make(chan struct{})
+	s := server{shares: t.TempDir(), copyparty: &http.Client{Transport: blockingListing{started, release}}}
+	handler := s.handler()
+	var transfers sync.WaitGroup
+	defer func() {
+		close(release)
+		transfers.Wait()
+	}()
+	request := func(path string, signed bool) int {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if signed {
+			r.Header.Set("Remote-User", "alice")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	for range maxTransfers {
+		transfers.Go(func() {
+			request("/versions/zip?path=docs", true)
+		})
+	}
+	for range maxTransfers {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("the archive request did not reach CopyParty")
+		}
+	}
+	if code := request("/versions/download?path=docs/file", false); code != http.StatusServiceUnavailable {
+		t.Errorf("download at capacity: %d", code)
+	}
+	if code := request("/versions/", false); code != http.StatusForbidden {
+		t.Errorf("browse at capacity: %d", code)
+	}
+	if code := request("/versions/style.css", false); code != http.StatusOK {
+		t.Errorf("stylesheet at capacity: %d", code)
 	}
 }

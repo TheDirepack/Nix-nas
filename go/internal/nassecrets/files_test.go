@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
@@ -146,5 +148,37 @@ func TestStatusReportsDatabaseStatFailure(t *testing.T) {
 	if code := app.Run(t.Context(), CmdStatus); code != ExitFailure || !strings.Contains(diag.String(), "Unable to inspect KeePassXC database") ||
 		strings.Contains(out.String(), "database: missing") {
 		t.Fatalf("status %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+}
+
+func TestStatusLabelsActiveAndInactiveUnits(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	systemctl := "#!" + sh + "\n" + `
+case "$*" in
+	'is-active authentik.service') printf 'active\n';;
+	'is-active nas-identity-sync.timer') printf 'inactive\n'; exit 3;;
+	*) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "systemctl"), []byte(systemctl), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	var out, diag bytes.Buffer
+	app := App{
+		S: &config.Settings{Database: syspath.MustAbs(filepath.Join(root, "database.kdbx")), SecretRoot: syspath.MustAbs(root)},
+		R: cmdexec.NewOS(), Out: &out, Err: &diag,
+	}
+	if exit := app.Run(t.Context(), CmdStatus); exit != ExitOK {
+		t.Fatalf("status %d: %s", exit, &diag)
+	}
+	for _, line := range []string{"authentik.service: active", "nas-identity-sync.timer: inactive"} {
+		if !strings.Contains(out.String(), line+"\n") {
+			t.Errorf("missing %q in %s", line, &out)
+		}
 	}
 }

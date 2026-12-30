@@ -53,7 +53,7 @@ func TestListenerOfServesTheGivenSocket(t *testing.T) {
 }
 
 func TestLimitListenerRejectsExcessConnectionsAndReusesSlots(t *testing.T) {
-	socket, err := net.Listen("unix", filepath.Join(t.TempDir(), "socket"))
+	socket, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestLimitListenerRejectsExcessConnectionsAndReusesSlots(t *testing.T) {
 	}()
 	dial := func() net.Conn {
 		t.Helper()
-		conn, err := net.DialTimeout("unix", socket.Addr().String(), time.Second)
+		conn, err := net.DialTimeout("tcp", socket.Addr().String(), time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}

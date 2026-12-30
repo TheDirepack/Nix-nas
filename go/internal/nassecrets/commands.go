@@ -395,7 +395,7 @@ func (a *App) cmdAdopt(ctx context.Context) error {
 // @ requires ctx != nil && acc(a.Inv(), _)
 func (a *App) showActive(ctx context.Context, unit syspath.Unit) {
 	// @ unfold acc(a.Inv(), _)
-	result, err := a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), unit))
+	result, err := a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), unit).Stdout(cmdexec.Capture))
 	state := "unknown"
 	if err == nil && len(result.Stdout) != 0 {
 		state = strings.TrimSpace(string(result.Stdout))

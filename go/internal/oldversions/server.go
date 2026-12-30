@@ -31,12 +31,12 @@ import (
 )
 
 const (
-	base                  = "/versions/"
-	maxRequests           = 8
-	maxZipDepth           = 32
-	maxZipEntries         = 100_000
-	maxZipBytes     int64 = 64 << 30
-	downloadTimeout       = 15 * time.Minute
+	base                = "/versions/"
+	maxTransfers        = 8
+	maxZipDepth         = 32
+	maxZipEntries       = 100_000
+	maxZipBytes   int64 = 64 << 30
+	zipTimeout          = 15 * time.Minute
 )
 
 //go:embed page.html style.css
@@ -79,7 +79,7 @@ func Main(arguments []string, stderr io.Writer) int {
 		log:       log.New(stderr, "nas-old-versions: ", 0),
 	}
 	web := &http.Server{
-		Handler: s.handler(), ReadTimeout: 30 * time.Second, WriteTimeout: downloadTimeout,
+		Handler: s.handler(), ReadTimeout: 30 * time.Second,
 		IdleTimeout: time.Minute, ErrorLog: s.log,
 	}
 	fmt.Fprintf(stderr, "nas-old-versions: %v\n", web.Serve(listener))
@@ -105,25 +105,30 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+base+"{$}", s.answer(s.browse))
 	mux.HandleFunc("GET "+base+"file", s.answer(s.fileHistory))
-	mux.HandleFunc("GET "+base+"download", s.answer(s.download))
-	mux.HandleFunc("GET "+base+"zip", s.answer(s.zip))
+	slots := make(chan struct{}, maxTransfers)
+	transfer := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				http.Error(w, "Too many downloads of previous versions", http.StatusServiceUnavailable)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET "+base+"download", transfer(s.answer(s.download)))
+	mux.HandleFunc("GET "+base+"zip", transfer(s.answer(s.zip)))
 	mux.HandleFunc("GET "+base+"style.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
 	mux.Handle("GET "+strings.TrimSuffix(base, "/"), http.RedirectHandler(base, http.StatusPermanentRedirect))
-	slots := make(chan struct{}, maxRequests)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
 		header.Set("Cache-Control", "no-store")
 		header.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		header.Set("X-Content-Type-Options", "nosniff")
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			http.Error(w, "Too many requests for previous versions", http.StatusServiceUnavailable)
-			return
-		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -348,8 +353,10 @@ func (s *server) zip(w http.ResponseWriter, r *http.Request, t target) error {
 	}
 	attach(w, path.Base(t.path)+".zip", "application/zip")
 	archive := zip.NewWriter(w)
-	ctx, cancel := context.WithTimeout(r.Context(), downloadTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), zipTimeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	remaining := zipBudget{entries: maxZipEntries, bytes: maxZipBytes}
 	err = s.pack(r.WithContext(ctx), archive, past, t, "", now, 0, &remaining)
 	if err == nil {

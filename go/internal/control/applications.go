@@ -375,15 +375,28 @@ func (caller Caller) Create(ctx context.Context, request CreateRequest) (result 
 
 func (caller Caller) createInstance(ctx context.Context, state scene, instance *editor.Instance) (err error) {
 	keep := false
+	var finishers []func(bool) error
+	defer func() {
+		var cleanup error
+		for _, finish := range slices.Backward(finishers) {
+			cleanup = errors.Join(cleanup, finish(!keep))
+		}
+		if cleanup == nil {
+			return
+		}
+		switch {
+		case !keep:
+			err = errors.Join(err, fmt.Errorf("could not clean up storage: %w", cleanup))
+		case err == nil:
+			err = outcome.Committed("storage for "+instance.ID, cleanup)
+		default:
+			err = errors.Join(err, fmt.Errorf("could not finish storage preparation: %w", cleanup))
+		}
+	}()
 	for _, place := range instance.Storage {
 		finish, makeErr := caller.restore.MakeSibling(ctx, place.Previous, place.Next)
 		if finish != nil {
-			defer func() {
-				if cleanup := finish(!keep); cleanup != nil {
-					err = outcome.Committed("storage for "+instance.ID,
-						errors.Join(err, fmt.Errorf("could not finish storage preparation: %w", cleanup)))
-				}
-			}()
+			finishers = append(finishers, finish)
 		}
 		if makeErr != nil {
 			return fmt.Errorf("the storage of %s could not be made: %w", instance.ID, makeErr)
