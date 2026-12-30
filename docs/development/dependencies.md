@@ -40,6 +40,12 @@ fork, because upstream declined it.
 CI tests what this repository owns: our commands, the Cockpit page, the setup
 wizard, the generated configuration, and the routes and access rules of the proxy.
 
+## Licences
+
+Nix-nas is GPL-2.0-or-later. A library that is linked into our programs or bundled into our pages needs a licence that the GPL version 3 accepts, such as MIT, BSD, Apache-2.0, LGPL or MPL-2.0. Its licence text must reach `/etc/nix-nas/licenses`: the build takes it from the package, and [`licenses/`](../../licenses/README.md) holds those that a package lacks. A separate program may have any licence that allows its use here.
+
+Before an installer image is published in a release, offer the source of its GPL programs, and get advice on shipping OpenZFS (CDDL-1.0) together with Linux.
+
 ## Libraries of our own code
 
 Add a library only for a format or an algorithm that we should not write: YAML,

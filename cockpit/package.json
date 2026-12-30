@@ -1,6 +1,7 @@
 {
   "name": "nixos-nas-cockpit",
   "version": "0.1.27",
+  "license": "GPL-2.0-or-later",
   "description": "React and PatternFly Cockpit interface for NixOS NAS",
   "private": true,
   "type": "module",

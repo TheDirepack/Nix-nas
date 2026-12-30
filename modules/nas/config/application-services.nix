@@ -21,6 +21,7 @@ let
     proxyBasicDoor
     caddyLoopbackAddress
     nasAuthentikBlueprints
+    nasLicenses
     cockpitNasPlugin
     cockpitPort
     cockpitOauthPort
@@ -528,6 +529,7 @@ in
     };
 
     environment.etc."authentik/config.yml".source = authentikSettings;
+    environment.etc."nix-nas/licenses".source = nasLicenses;
     systemd.tmpfiles.rules = [
       # Not a RuntimeDirectory: systemd gives that to the group of the service, and Caddy
       # must always reach the socket, or nobody can unlock the NAS in a browser.

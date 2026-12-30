@@ -1,6 +1,7 @@
 {
   "name": "first-start-wizard",
   "version": "0.1.27",
+  "license": "GPL-2.0-or-later",
   "description": "Standalone React PatternFly wizard for Nix-nas first-start setup",
   "private": true,
   "scripts": {

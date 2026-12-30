@@ -77,3 +77,7 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 ```
 
 An install-ready release additionally requires the evidence in [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
+
+## License
+
+GPL-2.0-or-later: version 2 of the GNU General Public License, or any later version. [`licenses/`](licenses/README.md) has the details and the licences of the libraries.
