@@ -124,6 +124,23 @@ func Classify(reference, storagePool, storageRoot string, mounts []Mount, resolv
 	return Classification{"local", location}
 }
 
+// replicaLocation says where the target of the replication is. Only a path can
+// be on this machine without naming its pool: the target of Btrfs.
+func (policy *Policy) replicaLocation(mounts []Mount) backuprule.Location {
+	target := policy.ReplicationTarget
+	switch host, _, remote := strings.Cut(target, ":"); {
+	case target == "":
+		return backuprule.Invalid
+	case strings.HasPrefix(target, "/"):
+		return Classify("local:"+target, policy.StoragePool, policy.StorageRoot.String(), mounts, nil).Location
+	case remote && !strings.Contains(host, "/"):
+		return backuprule.NetworkLocation(targetsThisHost("", target))
+	case storageplanrule.InPool(target, policy.StoragePool):
+		return backuprule.SamePool
+	}
+	return backuprule.OffPool
+}
+
 // isThisHost reports whether a host name or address designates this machine;
 // tests replace it.
 var isThisHost = machineHost

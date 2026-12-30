@@ -1,6 +1,7 @@
 package backupstatus
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func TestAJobWithoutARepositoryNeedsAttention(t *testing.T) {
@@ -306,10 +308,50 @@ func TestUserFilesNeedARecentCopyElsewhere(t *testing.T) {
 }
 
 func TestAReplicaInThePoolIsNoIndependentCopy(t *testing.T) {
-	for target, want := range map[string]bool{"": false, "tank/copy": false, "backup/nas": true, "host:tank/nas": true} {
-		policy := &Policy{StoragePool: "tank", ReplicationTarget: target}
-		if got := BackupStatus(policy, nil).IndependentCopyConfigured; got != want {
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	mounts := ParseMountinfo(strings.Join([]string{
+		"22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/sda2 rw",
+		"40 22 0:40 /nas /tank rw shared:20 - btrfs /dev/vda rw,subvol=/nas",
+		"41 22 0:40 /replicas /srv/replicas rw shared:21 - btrfs /dev/vda rw,subvol=/replicas",
+		"42 22 0:41 / /mnt/usb rw shared:22 - btrfs /dev/sdd1 rw,subvol=/",
+	}, "\n"))
+	directory := t.TempDir()
+	pool, usb := filepath.Join(directory, "pool"), filepath.Join(directory, "usb")
+	if err := errors.Join(os.Symlink("/tank/replicas", pool), os.Symlink("/mnt/usb/nas", usb)); err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]bool{
+		"": false, "tank/copy": false, "backup/nas": true, "host:tank/nas": true, "root@host:/srv/nas": true, "localhost:/srv/nas": false,
+		"/tank/copy": false, "/srv/replicas/nas": false, pool: false, "/mnt/usb/nas": true, usb: true, "/mnt/unplugged/nas": false,
+	} {
+		root, err := syspath.NewAbs("/tank")
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := syspath.NewAbs(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy := &Policy{StoragePool: "tank", StorageRoot: root, ReplicationTarget: target, RecordDirectory: records}
+		if got := BackupStatus(policy, mounts).IndependentCopyConfigured; got != want {
 			t.Errorf("%q: %v", target, got)
+		}
+		if target == "" {
+			continue
+		}
+		// A replica that ran is no copy elsewhere when its place is not.
+		runs, err := policyRuns(policy, "replication")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runs.Start(time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runs.Finish(success(), time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := BackupStatus(policy, mounts).Evidence.Independent; (backuprule.Evidence(got) == backuprule.Yes) != want {
+			t.Errorf("%q after a run: independent = %v", target, got)
 		}
 	}
 }

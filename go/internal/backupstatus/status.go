@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 type locationText struct{ state, summary, detail string }
@@ -355,11 +354,12 @@ func userFilesRow(policy *Policy, mounts []Mount) Row {
 func BackupStatus(policy *Policy, mounts []Mount) Status {
 	status := Status{Enabled: policy.Enabled, Jobs: []JobReport{}}
 	system := status.jobStatus(policy, mounts)
-	replica := backuprule.No
+	replica, elsewhere := backuprule.No, backuprule.No
 	if policy.ReplicationTarget != "" {
 		var pending *Attempt
 		status.LastReplication, pending = runStatus(policy, "replication")
-		replica = Current(status.LastReplication, pending, now(), maxReplicationAge)
+		elsewhere = backuprule.OffAppliance(policy.replicaLocation(mounts))
+		replica = backuprule.Both(elsewhere, Current(status.LastReplication, pending, now(), maxReplicationAge))
 		row := runRow("replication", "ZFS replication", status.LastReplication,
 			"nas.zfsReplication copies the managed dataset to another ZFS target. The last copy completed at", "", pending)
 		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
@@ -367,9 +367,7 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	} else {
 		status.Rows = append(status.Rows, userFilesRow(policy, mounts))
 	}
-	// The replication refuses a target in the pool of the NAS.
-	status.IndependentCopyConfigured = system.independent == backuprule.Yes ||
-		policy.ReplicationTarget != "" && !storageplanrule.InPool(policy.ReplicationTarget, policy.StoragePool)
+	status.IndependentCopyConfigured = system.independent == backuprule.Yes || elsewhere == backuprule.Yes
 	independent := backuprule.Either(system.independent, replica)
 	status.Rows = append(status.Rows, independentRow(independent))
 	verified := backuprule.Unknown
