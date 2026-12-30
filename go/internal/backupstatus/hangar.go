@@ -189,13 +189,26 @@ func showsSecrets(directory string) bool {
 	return unix.Statfs(directory, &state) == nil && state.Type == unix.FUSE_SUPER_MAGIC
 }
 
-// withoutLogin is what hangar-run hashes of a reference.
+// withoutLogin is what hangar-run hashes of a reference. It follows LOGIN_RE there. The
+// login ends at the last @ before the path: a later one belongs to the path. Only when
+// the port is no number is that a password with a slash that was not escaped.
 func withoutLogin(reference string) string {
 	scheme, address, found := strings.Cut(reference, "://")
-	if !found {
+	if !found || strings.Contains(scheme, "/") {
 		return reference
 	}
-	return scheme + "://" + address[strings.LastIndex(address, "@")+1:]
+	authority := address
+	if end := strings.IndexAny(address, "/?#"); end >= 0 {
+		authority = address[:end]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		return scheme + "://" + address[at+1:]
+	}
+	user, port, hasPort := strings.Cut(authority, ":")
+	if hasPort && !strings.Contains(user, "[") && strings.Trim(port, "0123456789") != "" {
+		return scheme + "://" + address[strings.LastIndex(address, "@")+1:]
+	}
+	return reference
 }
 
 // destination is where a job stores its snapshots.

@@ -140,6 +140,21 @@ func TestIdentityIsTheOneOfHangar(t *testing.T) {
 	}
 }
 
+func TestAnAtSignInThePathDoesNotMakeTwoRepositoriesOne(t *testing.T) {
+	for reference, want := range map[string]string{
+		"rest:https://user:p@ss@one.example/nas@home":  "rest:https://one.example/nas@home",
+		"rest:https://two.example/nas@home":            "rest:https://two.example/nas@home",
+		"rest:https://two.example:8000/nas@home":       "rest:https://two.example:8000/nas@home",
+		"rest:https://[fd00::1]:8000/nas@home":         "rest:https://[fd00::1]:8000/nas@home",
+		"rest:https://user:pa/ss@one.example:8000/nas": "rest:https://one.example:8000/nas",
+		"sftp:user@host:/srv/nas":                      "sftp:user@host:/srv/nas",
+	} {
+		if got := withoutLogin(reference); got != want {
+			t.Errorf("%q = %q, not %q", reference, got, want)
+		}
+	}
+}
+
 func TestSeveralJobsMustAllSucceedAndOneMustBeElsewhere(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.setRepository("/tank/backups/restic")

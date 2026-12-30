@@ -217,6 +217,14 @@ buddy)
   buddy arrived
   (($(find "$buddy_place/hangar-buddy/held" -path '*/data/*' -type f | wc -l) >= held)) || fail "a sender can remove what is held"
   buddy_restic backup /etc/machine-id
+  # Without the place a start fails with an alert, and the timer still tries again.
+  systemctl stop nas-buddy-backup.service
+  mv "$buddy_place/hangar-buddy" "$buddy_place/unplugged"
+  ! systemctl start nas-buddy-backup.service 2>/dev/null || fail "a buddy without a place counts as a success"
+  systemctl is-active --quiet hangar-buddy-watch.timer || fail "nothing tries Buddy Backup again"
+  mv "$buddy_place/unplugged" "$buddy_place/hangar-buddy"
+  systemctl restart nas-buddy-backup.service
+  buddy_restic dump latest /etc/machine-id | cmp /etc/machine-id - || fail "the buddy is not back"
   no_secret_leaked
   ;;
 slow)
@@ -237,6 +245,7 @@ locked)
   done
   ! systemctl is-active --quiet nas-protected-services.target || fail "a backup unlocked the NAS"
   ! buddy_listens || fail "the NAS accepts backups of others while it is locked"
+  ! systemctl --quiet is-active 'hangar-buddy-*' || fail "a unit of Buddy Backup runs while the NAS is locked"
   [[ ! -e "$tree/etc" ]] || fail "the prepared data is readable while the NAS is locked"
   ;;
 stopped)
