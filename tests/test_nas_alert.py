@@ -233,7 +233,8 @@ esac
         self.alert("--flush")
         self.assertEqual(self.paths(), ["/test-topic"] * 3)
         self.assertEqual(
-            [headers["Title"] for _, headers, _ in self.requests], [f"NAS health check failed: {unit}" for unit in units]
+            [headers["Title"] for _, headers, _ in self.requests],
+            [f"NAS health check failed: {unit}" for unit in units],
         )
 
     def test_permanently_rejected_alert_does_not_block_the_queue(self):
@@ -306,7 +307,10 @@ esac
     def test_legacy_alertmanager_pending_entries_keep_their_id(self):
         queue = self.root / "queue"
         queue.mkdir()
-        for name in ("1740000000123456789.3aBcDe.alertmanager.pending", "1740000000123456790.aBcDeF.alertmanager.pending"):
+        for name in (
+            "1740000000123456789.3aBcDe.alertmanager.pending",
+            "1740000000123456790.aBcDeF.alertmanager.pending",
+        ):
             (queue / name).write_text("Legacy alert\nFrom before upgrade.")
         (queue / "1740000000123456791.badname.submitted").write_text("Malformed\nIgnored safely.")
         result = self.alert("--flush")
