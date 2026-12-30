@@ -216,6 +216,8 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    head -c 8 /etc/machine-id
    ```
 
+   The configuration refuses `00000000`, `8425e349` and `4b327644`, which are placeholders or examples that several computers could share.
+
    Write it down with your recovery material. It must never change after the pool is created or imported.
 
 2. **Set `nas.trustedInterfaces`** to the LAN interface from `ip -br link`, for example `[ "enp1s0" ]`. These are the only interfaces allowed to reach SSH, HTTPS and mDNS. The shipped empty list is fail-closed: the installed NAS would not answer on the network at all, so the wizard would be unreachable.

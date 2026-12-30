@@ -55,6 +55,7 @@ cases=(
   'tests/nixos/invalid/installation-ready-empty-trusted-interfaces.nix|Set nas.trustedInterfaces to the actual LAN interface before installation.'
   'tests/nixos/invalid/installation-ready-zero-host-id.nix|networking.hostId must be a unique stable value of eight lowercase hex digits.'
   'tests/nixos/invalid/installation-ready-uppercase-host-id.nix|networking.hostId must be a unique stable value of eight lowercase hex digits.'
+  'tests/nixos/invalid/installation-ready-second-example-host-id.nix|networking.hostId must be a unique stable value of eight lowercase hex digits.'
   'tests/nixos/invalid/installation-ready-example-host-id.nix|networking.hostId must be a unique stable value of eight lowercase hex digits.'
   'tests/nixos/invalid/installation-ready-no-recovery.nix|installationReady requires an administrator SSH key with OpenSSH enabled'
   'tests/nixos/invalid/installation-ready-ssh-group-denied.nix|installationReady requires an administrator SSH key with OpenSSH enabled'

@@ -344,7 +344,7 @@ func (i *Installer) gather(chosen disk) (plan, error) {
 	if answers.Key, err = i.askKey(); err != nil {
 		return plan{}, err
 	}
-	if answers.HostID, err = hostID(); err != nil {
+	if answers.HostID, err = hostID(rand.Reader); err != nil {
 		return plan{}, err
 	}
 	settings, refused := installrule.Accept(answers)
@@ -361,16 +361,19 @@ func (i *Installer) gather(chosen disk) (plan, error) {
 	return plan{disk: chosen, settings: settings, password: password, host: answers.Host, hostID: answers.HostID}, nil
 }
 
-func hostID() (string, error) {
+// hostID draws a host ID. installrule refuses three of all values, so a source
+// that gives one of them several times in a row is broken.
+func hostID(random io.Reader) (string, error) {
 	raw := make([]byte, 4)
-	for {
-		if _, err := rand.Read(raw); err != nil {
+	for range 8 {
+		if _, err := io.ReadFull(random, raw); err != nil {
 			return "", err
 		}
 		if id := hex.EncodeToString(raw); installrule.HostID(id) {
 			return id, nil
 		}
 	}
+	return "", errors.New("the random source of this computer gives no usable host ID")
 }
 
 func (i *Installer) askPassword() (secret.Secret, error) {
