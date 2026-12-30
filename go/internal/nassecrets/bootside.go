@@ -13,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
@@ -127,7 +128,15 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	boot := a.S.AuthentikCredentialDir
 	bootOutpost := boot.Join(syspath.MustName("outpost-token"))
 	liveOutpost := done.Root().Join(syspath.MustName("authentik")).Join(syspath.MustName("outpost-token"))
-	if v.outpost && a.installOutpost(ctx, liveOutpost, bootOutpost) == nil {
+	refreshed := false
+	if v.outpost {
+		err := a.installOutpost(ctx, liveOutpost, bootOutpost)
+		refreshed = err == nil || outcome.IsCommitted(err)
+		if refreshed && err != nil {
+			a.warn("WARNING: the boot-side Authentik outpost token is replaced, but a power loss now can still undo that: %v", err)
+		}
+	}
+	if refreshed {
 		// @ assert v.outpost
 		if err := a.removeFile(ctx, boot.Join(syspath.MustName("api-token"))); err != nil {
 			return err

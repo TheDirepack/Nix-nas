@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
 // Payload is the complete stdin a child process receives. It can only be
@@ -171,7 +173,8 @@ func DiscloseToStdout(prefix Lit, h Holder, suffix Lit) error {
 }
 
 // InstallPrivateFile keeps descriptor ownership and secret bytes inside this
-// sink. Replacement publishes a complete owner-read-only file atomically.
+// sink. Replacement publishes a complete owner-read-only file atomically. An
+// outcome.Error means that the file is in place.
 //
 // @ decreases
 func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid, gid int, replace bool) error {
@@ -216,6 +219,17 @@ func removeIncomplete(dst *os.Root, name string, complete *bool, result *error) 
 	}
 }
 
+// settlePublished marks what failed after the key replaced the destination.
+//
+// @ requires published != nil && acc(published, 1/2)
+// @ preserves acc(result)
+// @ decreases
+func settlePublished(name string, published *bool, result *error) {
+	if *published {
+		*result = outcome.Committed(name, *result)
+	}
+}
+
 // @ preserves acc(result)
 // @ decreases
 func removePrivateInto(root *os.Root, name string, result *error) {
@@ -224,6 +238,9 @@ func removePrivateInto(root *os.Root, name string, result *error) {
 	}
 }
 
+// installPrivateReader returns an outcome.Error when the file is in place and
+// only the sync of its directory failed.
+//
 // @ decreases
 func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid int, replace bool) (result error) {
 	// @ share result
@@ -259,7 +276,7 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 		}
 	}
 	complete = true
-	return syncDirectory(dst, filepath.Dir(to))
+	return outcome.Committed(to, syncDirectory(dst, filepath.Dir(to)))
 }
 
 // syncDirectory puts the names of a directory on the disk.
@@ -317,7 +334,8 @@ func ReadHexKey(reader io.Reader) (res HexKey, err error) {
 	return key, err
 }
 
-// PublishRecoveryKey stages a complete key before replacing the destination.
+// PublishRecoveryKey stages a complete key before replacing the destination. An
+// outcome.Error means that the new key is in place.
 //
 // @ requires acc(key.Inner().Mem(), 1/16)
 // @ ensures acc(key.Inner().Mem(), 1/16)
@@ -331,6 +349,8 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) (r
 	if err := root.Mkdir(staging, 0o700); err != nil {
 		return err
 	}
+	published /*@@@*/ := false
+	defer settlePublished(name, &published, &result)
 	defer removePrivateInto(root, staging, &result)
 	parent, err := root.Open(".")
 	if err != nil {
@@ -359,12 +379,14 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) (r
 		return err
 	}
 	defer private.Close()
-	if err := installPrivateReader(bytes.NewReader(key.s.bytes()), private, "key", uid, gid, false); err != nil {
-		return err
-	}
 	defer removePrivateInto(private, "key", &result)
+	if err := installPrivateReader(bytes.NewReader(key.s.bytes()), private, "key", uid, gid, false); err != nil {
+		// Also a committed staging file is no published key.
+		return fmt.Errorf("stage the recovery key: %w", err)
+	}
 	if err := unix.Renameat(stagingFD, "key", parentFD, name); err != nil {
 		return err
 	}
+	published = true
 	return parent.Sync()
 }

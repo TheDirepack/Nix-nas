@@ -32,6 +32,8 @@ func (e *Error) Error() string { return e.What + " is in place, but " + e.Err.Er
 func (e *Error) Unwrap() error { return e.Err }
 
 // Committed marks a failure after what was changed. No failure stays nil.
+//
+// @ decreases
 func Committed(what string, err error) error {
 	if err == nil {
 		return nil
@@ -41,6 +43,8 @@ func Committed(what string, err error) error {
 
 // IsCommitted looks only at err itself. A committed change joined with another
 // failure, or wrapped by one, is a failure.
+//
+// @ decreases
 func IsCommitted(err error) bool {
 	_, ok := err.(*Error)
 	return ok
