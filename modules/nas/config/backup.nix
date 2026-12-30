@@ -538,8 +538,9 @@ in
         onFailure = failureAlert;
         restartIfChanged = true;
         unitConfig.ConditionPathExists = "${secretRoot}/ready";
-        # A lasting fault alerts once, after the last attempt.
-        startLimitIntervalSec = 300;
+        # A lasting fault alerts once, after the last attempt. Each unlock counts as a
+        # start too, so the interval is only as long as the five attempts need.
+        startLimitIntervalSec = 120;
         startLimitBurst = 5;
         path = [ pkgs.keepassxc ];
         environment.HOME = "/run/nas-backup-secrets";
