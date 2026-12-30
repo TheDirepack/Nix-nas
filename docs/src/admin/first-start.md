@@ -74,7 +74,7 @@ Setup retires the bootstrap identity at the end.
 The separate **first Linux login** also uses username `akadmin`. Its
 password is random and appears only on the local console (monitor or serial
 line), above the login prompt. Linux requires a new password at that first
-login. Until you chose one, every start of the NAS replaces the random password,
+login. Until you choose one, every start of the NAS replaces the random password,
 so read it from the screen again after a restart. It is not in the release, the
 Nix store, the journal or a file on the disk; root can read it in
 `/run/issue.d/90-nas-first-login.issue`, which is in memory. Do not use the Linux

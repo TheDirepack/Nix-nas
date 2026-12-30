@@ -2,7 +2,7 @@
 
 An operator publishes a release with **Actions → Publish release → Run workflow** on `main`. Nothing else starts one.
 
-1. Raise `VERSION` and the metadata that `scripts/check-version.py` compares, name the version in `CHANGELOG.md`, and merge that change.
+1. Raise `VERSION` and the metadata files that `scripts/check-version.py` verifies (`README.md` heading and release-status banner, `cockpit/package.json`, `cockpit/package-lock.json`, `setup/first-start-wizard/package.json`, `flake.nix` description, and the top release heading in `CHANGELOG.md`), and merge that change.
 2. Wait for the CI run of the merge on `main`. The workflow refuses a commit without a successful run.
 3. Run the workflow. It packages the commit with `scripts/package-release.sh` and creates the tag `v<VERSION>` on the same commit, so the release holds exactly what CI tested.
 
@@ -10,7 +10,7 @@ If the tag already names another commit, the workflow stops. A repeated run for 
 
 No release contains a password. The console login of the first start gets a random one on the machine itself.
 
-Releases are **source-only development artifacts** until the evidence in [the checklist](release-checklist.md) exists.
+Releases publish the source archive alongside a CI-built, QEMU-tested installer ISO, and remain **development releases** (not yet hardware-qualified as install-ready appliance images) until the evidence in [the checklist](release-checklist.md) exists.
 
 ## Files
 
@@ -25,7 +25,7 @@ nixos-nas-0.1.27-installer.iso.sha256
 nixos-nas-0.1.27-installer.cdx.json
 ```
 
-The archive holds the committed files and `MANIFEST.sha256` below `nixos-nas-<VERSION>-source-only-unverified/`. The provenance names the commit, the tree and the hashes. `flake.lock` fixes every dependency.
+The archive holds the committed files and `MANIFEST.sha256` under `nixos-nas-<VERSION>-source-only-unverified/`. The provenance names the commit, the tree, and the hashes. `flake.lock` pins every dependency.
 
 The `.cdx.json` file is an SBOM in CycloneDX format. `scripts/lib/sbom.py` writes it from the lock files: Go modules, npm packages (`excluded` marks tools of the build) and flake inputs. The packages of the installed system are not in it, because the `nixpkgs` revision and the configuration of the host decide about them. For a host, ask Nix: `nix path-info --recursive /run/current-system`.
 

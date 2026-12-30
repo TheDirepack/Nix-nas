@@ -118,7 +118,7 @@ a test.
 ## rclone in cloud sync
 
 `nas.cloudSync` names a remote of the operator's own rclone configuration and
-adds no provider setting. `go/internal/cloudsync` relies on this behaviour of
+adds no provider setting. `go/internal/cloudsync` relies on this behavior of
 rclone, which the VM test exercises:
 
 - `lsjson` ends with status 3 when the directory does not exist, and `sync`
@@ -131,7 +131,7 @@ rclone, which the VM test exercises:
 ## Tailscale and NetBird
 
 The clients come from nixpkgs with their own modules. `config/remote-access.nix`
-relies on this behaviour, which `tests/vm/remote-access.sh` checks against Headscale
+relies on this behavior, which `tests/vm/remote-access.sh` checks against Headscale
 and a NetBird server inside the VM:
 
 - `tailscale up --auth-key file:PATH` reads the key from a file. The module puts the
