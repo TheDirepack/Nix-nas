@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const (
@@ -110,38 +110,16 @@ func (a *App) capabilityGuard(fn func()) error {
 
 // writePrivateReplace atomically replaces path with content through a
 // private temporary file in the same directory.
-func writePrivateReplace(path, content string) (err error) {
+func writePrivateReplace(path, content string) error {
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	// #nosec G302 -- this secures the directory containing capability records.
-	if err = os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(name)
-		}
-	}()
-	if _, err = tmp.WriteString(content); err == nil {
-		err = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(name, path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(dir)
+	return statefile.WritePrivate(path, []byte(content))
 }
 
 func (a *App) writeReplace(path, content string) error {

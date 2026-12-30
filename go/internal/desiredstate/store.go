@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"io/fs"
 	"maps"
 	"os"
@@ -294,7 +295,7 @@ func (snapshot Snapshot) swap(next Files, uid, gid int) error {
 // here as a failed change would be wrong: after a power cut either version is
 // complete.
 func syncPublished(directory string) {
-	if err := syncDirectory(directory); err != nil {
+	if err := nascommon.FsyncDirectory(directory); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: the desired authority is saved but not yet durable: %v\n", err)
 	}
 }
@@ -333,7 +334,7 @@ func stage(path string, files Files, mode os.FileMode, uid, gid int) (string, er
 		}
 	}
 	if err == nil {
-		err = errors.Join(os.Chown(staging, uid, gid), os.Chmod(staging, mode), syncDirectory(staging))
+		err = errors.Join(os.Chown(staging, uid, gid), os.Chmod(staging, mode), nascommon.FsyncDirectory(staging))
 	}
 	if err != nil {
 		return "", errors.Join(err, os.RemoveAll(staging))
@@ -390,12 +391,4 @@ func owner(info os.FileInfo) (uid, gid int) {
 		return int(stat.Uid), int(stat.Gid)
 	}
 	return os.Geteuid(), os.Getegid()
-}
-
-func syncDirectory(path string) error {
-	directory, err := os.Open(path) // #nosec G304 -- directory of the selected authority
-	if err != nil {
-		return err
-	}
-	return errors.Join(directory.Sync(), directory.Close())
 }

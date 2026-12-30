@@ -167,37 +167,9 @@ func publish(out string, doc secret.Secret) (err error) {
 	}
 	defer root.Close()
 	tmp := ".config." + rand.Text()
-	complete := false
-	defer func() {
-		if !complete {
-			_ = root.Remove(tmp)
-		}
-	}()
+	defer func() { _ = root.Remove(tmp) }()
 	if err := secret.WriteNewPrivateFile(root, tmp, doc); err != nil {
 		return err
 	}
-	if err := root.Chmod(tmp, 0o400); err != nil {
-		return err
-	}
-	f, err := root.Open(tmp)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := root.Rename(tmp, name); err != nil {
-		return err
-	}
-	complete = true
-	d, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return secret.InstallPrivateFile(root, tmp, root, name, os.Geteuid(), os.Getegid(), true)
 }
