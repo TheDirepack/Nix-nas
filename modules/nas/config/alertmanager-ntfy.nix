@@ -21,6 +21,7 @@ in
 
     systemd.services.nas-alertmanager-ntfy-config = lib.mkIf obs.ntfy.enable {
       description = "Render alertmanager-ntfy runtime credentials";
+      onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
       before = [ "alertmanager-ntfy.service" ];

@@ -20,6 +20,7 @@ let
       NAS_ALERT_QUEUE=/var/lib/nas-alert
       NAS_ALERT_SECRETS=${lib.escapeShellArg observabilitySecretDir}
       NAS_ALERTMANAGER_URL=http://127.0.0.1:${toString cfg.observability.alertmanagerPort}/api/v2/alerts
+      NAS_ALERT_BRIDGE_URL=http://127.0.0.1:${toString cfg.observability.alertNtfyBridgePort}/hook
       NAS_ALERT_NTFY_URL=http://127.0.0.1:${toString cfg.observability.ntfy.port}
       ${builtins.readFile ./nas-alert.sh}
     '';

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Test NetBird against a local control server and a peer in a network namespace.
+# No VM test runs Tailscale; docs/development/dependencies.md says what covers it.
 # usage: remote-access.sh servers | key | connected ORIGIN | management ORIGIN ZONE ADMINISTRATOR |
 #   locked | recovered
 set -Eeuo pipefail

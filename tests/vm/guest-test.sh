@@ -1804,7 +1804,7 @@ done
 ip netns del nas-net-test
 pass "a network beside the LAN reaches only what names it"
 remote_access_test connected "$PUBLIC_HOST"
-pass "both VPNs connect and open only what names them, and the administration only where it is enabled"
+pass "NetBird connects and opens only what names it, and the administration only where it is enabled"
 remote_access_test management "$PUBLIC_HOST" "$trusted_zone" "$(setup_administrator)"
 pass "the administration closes on the LAN and stays closed only after a login over the VPN"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
@@ -2856,6 +2856,13 @@ nas-alert 'QEMU integration test' 'NixOS NAS notification path is healthy.'
 curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
   jq -e 'any(.[]; .labels.alertname == "NasEvent" and .annotations.summary == "QEMU integration test")' >/dev/null ||
   fail "nas-alert did not submit a native event to Alertmanager"
+systemctl restart alertmanager.service
+wait_http http://127.0.0.1:9093/-/ready
+systemctl restart nas-alert-pending.service
+curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
+  jq -e 'any(.[]; .annotations.summary == "QEMU integration test")' >/dev/null ||
+  fail "Alertmanager lost a native event in a restart"
+systemctl start nas-alert-test.service || fail "the test alert was not delivered"
 find /nix/store -maxdepth 4 -type d -path '/nix/store/*-cockpit-zfs-*/share/cockpit/zfs' -print -quit | grep . >/dev/null
 find /nix/store -maxdepth 8 -type f \
   -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep . >/dev/null
@@ -3043,7 +3050,7 @@ retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
 hangar_test recovered
 remote_access_test recovered
-pass "both VPNs return with the unlock, and a removed device loses its access"
+pass "NetBird returns with the unlock, and a removed device loses its access"
 wait_active copyparty.service
 wait_active authentik.service
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered

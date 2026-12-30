@@ -27,7 +27,7 @@ Grafana is optional and runs while the NAS is unlocked. Its declarative Victoria
 
 Alertmanager groups by the complete label set and waits 30 seconds to collect related firings. Updates to a group can go out once a minute. Metric alerts repeat every four hours until resolved. Native events expire after a day and produce a single firing notification. Critical filesystem alerts suppress warnings for the same host and path. When SMART alerting uses metrics, a failed SMART status suppresses temperature warnings for the same host and disk.
 
-The metric rule for failed units skips units that report their own failures. The pool check monitors capacity at the managed storage root, while the filesystem rules cover other mounts. When smartd is enabled, it reports SMART failures and self-test results.
+The metric rule for failed units skips units that report their own failures. A daily check warns when the managed pool is 80% full. The filesystem rules warn about the other mounts, and report critically low space on all of them, the managed storage root included. When smartd is enabled, it reports SMART failures and self-test results, and its own failure is an alert.
 
 When ntfy is enabled, Alertmanager sends its webhook notifications to `alertmanager-ntfy`. The bridge authenticates to the loopback ntfy service with runtime-only credentials rendered from the activated NAS secrets.
 
@@ -42,7 +42,13 @@ Notifications use `https://<nas-hostname>.local:2443/`. The `/notifications/` pa
 
 The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUrl` names a public ntfy server, such as `https://ntfy.sh`, that wakes it. That server receives a hash of the topic and the message ID.
 
-When Alertmanager is offline and ntfy is available, `nas-alert` can send new events directly to ntfy. While the NAS is locked, events wait in `/var/lib/nas-alert` for delivery after unlock. An unacknowledged submission to Alertmanager retries with the same alert identity when it comes back, so a delayed response does not trigger a second delivery path.
+Native events go through `/var/lib/nas-alert`:
+
+- While `alertmanager.service` or `alertmanager-ntfy.service` does not run, `nas-alert` sends new events directly to ntfy. It always does so for failures of these two units and of `nas-alertmanager-ntfy-config.service`.
+- While the NAS is locked, events wait there for delivery after unlock.
+- Alertmanager keeps alerts only in memory. Each submitted event therefore stays on disk until it expires, and Alertmanager gets it again after a restart. After a power loss it can repeat a notification of the last minutes.
+- A submission without an answer is repeated with the same alert identity, so a delayed response does not trigger a second delivery path.
+- An event that a receiver refuses as invalid (HTTP 400, 413 or 422) is dropped, with a line in the journal, so that it does not hold up the others.
 
 ### Get alerts on your phone
 
@@ -57,7 +63,7 @@ Alerts are on with the `observability` profile, which the installer selects. The
    ```
 
 3. In the app add the user `admin` with this password for the server `https://<nas-hostname>.local:2443`, then subscribe to the topic on that server.
-4. Send a test: **Send a test alert** on the **Operations** page of Cockpit, or `sudo systemctl start nas-alert-test.service`.
+4. Send a test: **Send a test alert** on the **Operations** page of Cockpit, or `sudo systemctl start nas-alert-test.service`. It takes the way that alerts take at that moment and fails if ntfy does not accept the message. Alertmanager itself is not part of the test.
 
 `nas-doctor` and the overview warn while alerts are off (`nas.alerting.enable = false`).
 

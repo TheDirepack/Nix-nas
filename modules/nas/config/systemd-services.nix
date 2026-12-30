@@ -754,16 +754,17 @@ in
       after = [ "alertmanager.service" "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasAlert}/bin/nas-alert 'NAS health check failed: %i' 'The systemd unit %i failed on ${config.networking.hostName}. Review it in Cockpit or with journalctl -u %i.'";
+        ExecStart = "${nasAlert}/bin/nas-alert --unit-failed '%i'";
       };
     };
 
     nas-alert-test = lib.mkIf cfg.alerting.enable {
       description = "Send a test alert";
-      after = [ "alertmanager.service" "ntfy-sh.service" ];
+      after = [ "alertmanager.service" "alertmanager-ntfy.service" "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasAlert}/bin/nas-alert 'Test alert' 'Alerts of ${config.networking.hostName} reach this device.'";
+        # Unlike an alert, this waits for ntfy and fails without its answer.
+        ExecStart = "${nasAlert}/bin/nas-alert --test";
       };
     };
 
@@ -791,7 +792,8 @@ in
       wantedBy = [ "alertmanager.service" "ntfy-sh.service" ];
       after = [ "alertmanager.service" "ntfy-sh.service" ];
       startLimitIntervalSec = 0;
-      unitConfig.ConditionPathExistsGlob = "/var/lib/nas-alert/*.pending";
+      # Alertmanager gets the submitted alerts again after each start.
+      unitConfig.ConditionPathExistsGlob = [ "|/var/lib/nas-alert/*.pending" "|/var/lib/nas-alert/*.submitted" ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert --flush";

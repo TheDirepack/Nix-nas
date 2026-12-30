@@ -16,10 +16,10 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Storage pools, datasets/subvolumes, snapshots | ZFS (Sanoid/Syncoid) or Btrfs (`nas-storage` + optional LUKS2) | Cockpit ZFS/Disks + CLI | Pool metadata, `/var/lib/nas-storage` |
 | Boot/appliance backup | Hangar with Restic | Hangar page in Cockpit + native systemd timer | Restic repository |
 | Metrics collection | Telegraf | Declarative Nix configuration | systemd runtime state |
-| Metrics history/query | VictoriaMetrics | `/victoriametrics/` | `/var/lib/victoriametrics` |
+| Metrics history/query | VictoriaMetrics | `/victoriametrics/` with `nas.observability.diagnosticsWeb.enable`, otherwise loopback only | `/var/lib/victoriametrics` |
 | Dashboards | Grafana | `/metrics/` | `/var/lib/grafana/data/grafana.db` |
 | Alert evaluation | vmalert | declarative rules | VictoriaMetrics alert state |
-| Alert routing, deduplication and inhibition | Alertmanager | `/alerts/` | Alertmanager runtime state |
+| Alert routing, deduplication and inhibition | Alertmanager | `/alerts/` with `nas.observability.diagnosticsWeb.enable`, otherwise loopback only | Silences and sent notifications in `/var/lib/alertmanager`; native events in `/var/lib/nas-alert` |
 | Push notification delivery | alertmanager-ntfy + ntfy | Port 2443, also from `/notifications/` | `/var/lib/ntfy-sh` plus runtime bridge credentials |
 | Host network profiles | NetworkManager | Cockpit Networking | NetworkManager profiles |
 | Per-application isolated network/VLAN/egress policy | Managed Services V2 | V2 desired state / schema-driven editor | `network` or `networkProfiles` in V2 desired state |

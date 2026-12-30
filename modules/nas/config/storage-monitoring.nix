@@ -85,6 +85,11 @@ in
       defaults.monitored = "${lib.optionalString cfg.power.spinDown.enable "-n standby,336,q "}-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
     };
 
+    # Only smartd reports a failing disk, so its own end must not be silent.
+    systemd.services.smartd = lib.mkIf config.services.smartd.enable {
+      onFailure = nasInternal.failureAlert;
+    };
+
     # The instance is the name of the disk in /dev/disk/by-id. The program erases
     # the disk, so only nas-cockpit-api starts it, after a confirmation.
     systemd.services."nas-disk-test@" = {

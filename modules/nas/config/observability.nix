@@ -60,13 +60,12 @@ let
   eventUnits = lib.mapAttrsToList
     (name: _: "${lib.escapeRegex name}${lib.optionalString (lib.hasSuffix "@" name) ".+"}\\.service")
     (lib.filterAttrs (_: unit: lib.intersectLists failureAlert unit.onFailure != [ ]) config.systemd.services);
-  eventUnitPattern = builtins.toJSON (lib.concatStringsSep "|" (eventUnits ++ [
-    "nas-storage-pool-health\\.service"
-    "nas-alert-pending\\.service"
-  ]));
-  # The pool checker owns capacity for the managed root. Telegraf still
-  # watches the system disk and other mounts, including datasets with quotas.
-  filesystems = ''disk_used_percent{fstype!~"tmpfs|ramfs|overlay",path!=${builtins.toJSON cfg.storageRoot}}'';
+  # Alertmanager could not deliver an alert about a failed delivery either.
+  eventUnitPattern = builtins.toJSON (lib.concatStringsSep "|" (eventUnits ++ [ "nas-alert-pending\\.service" ]));
+  # The daily check of the pool warns about the managed root. The critical rule
+  # covers it as well, because a pool can fill up within a day.
+  filesystems = excluded: ''disk_used_percent{fstype!~"tmpfs|ramfs|overlay"${excluded}}'';
+  unmanagedFilesystems = filesystems '',path!=${builtins.toJSON cfg.storageRoot}'';
   smartctlReadOnly = pkgs.writeShellScript "nas-smartctl-readonly" ''
     set -euo pipefail
 
@@ -245,7 +244,7 @@ let
               summary: "A systemd unit failed"
               description: "{{ $labels.name }} is in the failed state on {{ $labels.host }}."
           - alert: NasFilesystemLowSpace
-            expr: 100 - ${filesystems} < ${toString obs.thresholds.filesystemWarningPercent}
+            expr: 100 - ${unmanagedFilesystems} < ${toString obs.thresholds.filesystemWarningPercent}
             for: 15m
             labels:
               severity: warning
@@ -253,7 +252,7 @@ let
               summary: "Filesystem space is low"
               description: "{{ $labels.path }} on {{ $labels.host }} has less than ${toString obs.thresholds.filesystemWarningPercent}% available."
           - alert: NasFilesystemCriticalSpace
-            expr: 100 - ${filesystems} < ${toString obs.thresholds.filesystemCriticalPercent}
+            expr: 100 - ${filesystems ""} < ${toString obs.thresholds.filesystemCriticalPercent}
             for: 5m
             labels:
               severity: critical
@@ -452,8 +451,10 @@ in
               matchers = [ ''alertname="NasEvent"'' ];
               receiver = "nas-events";
               # One-shot events expire after a day, with time for the bridge
-              # to recover from an ntfy outage.
-              repeat_interval = "48h";
+              # to recover from an ntfy outage. nas-alert submits them again
+              # after a restart. Until Alertmanager forgets what it sent, which
+              # is after 120 hours, that causes no second notification.
+              repeat_interval = "120h";
             }];
           };
           inhibit_rules = lib.optional (!config.services.smartd.enable) {

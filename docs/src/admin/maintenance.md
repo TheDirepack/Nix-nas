@@ -215,4 +215,6 @@ Common scheduled work includes:
 - the weekly removal of unused container images, and of system generations older than 30 days; and
 - optional update validation/application.
 
+The scheduled scrub checks only the pool that holds the data of the NAS (`nas.storageRoot`). A ZFS root pool and pools that you added yourself need a schedule of their own, for example a systemd timer that runs `zpool scrub <pool>` or `btrfs scrub start <path>`.
+
 Check the schedules in Cockpit or `systemctl list-timers` when troubleshooting missed work.
