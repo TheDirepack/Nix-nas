@@ -1,11 +1,11 @@
-"""The loader of the restore check never shows the login of a repository.
+"""The restore check gives Restic the login of a repository, and shows it to nobody.
 
-packages/hangar/contract.sh runs it with the real hangar-run and Restic in the build.
+packages/hangar/contract.sh runs the loader with the real hangar-run and Restic in the
+build, and the tests of Hangar cover how an address is taken apart.
 """
 
 from __future__ import annotations
 
-import json
 import pathlib
 import re
 import shutil
@@ -15,73 +15,38 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RUNNER = """
+RUNNER = r"""
+import sys
 def repo_url(repo):
-    return repo["path"] if repo["kind"] == "local" else repo["kind"] + ":" + repo["url"]
+    if "%zz" in repo["url"]:
+        sys.exit("the address of " + repo["id"] + " is not valid")
+    return "rest:" + repo["url"]
 def backend_env(repo):
-    return repo.get("env", {})
+    return {"RESTIC_REST_PASSWORD": "a b\udce4"}
 """
 
 
 class RepositoryEnvironmentTests(unittest.TestCase):
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.directory = pathlib.Path(temporary.name)
-        shutil.copy(ROOT / "packages/hangar/repository-environment.py", self.directory / "loader")
-        (self.directory / "hangar-run").write_text(RUNNER, encoding="utf-8")
+    def load(self, url: str) -> subprocess.CompletedProcess[bytes]:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = pathlib.Path(temporary)
+            shutil.copy(ROOT / "packages/hangar/repository-environment.py", directory / "loader")
+            (directory / "hangar-run").write_text(RUNNER, encoding="utf-8")
+            repository = directory / "cloud.json"
+            repository.write_text('{"kind": "rest", "id": "../x", "url": "%s"}' % url, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(directory / "loader"), str(repository)], capture_output=True, check=False
+            )
 
-    def load(self, **repository: object) -> subprocess.CompletedProcess[bytes]:
-        path = self.directory / "repository.json"
-        path.write_text(json.dumps(repository), encoding="utf-8")
-        return subprocess.run(
-            [sys.executable, str(self.directory / "loader"), str(path)], capture_output=True, check=False
-        )
-
-    def environment(self, **repository: object) -> dict[bytes, bytes]:
-        result = self.load(**repository)
+    def test_every_value_arrives_byte_for_byte(self) -> None:
+        result = self.load("https://host/")
         self.assertEqual((result.returncode, result.stderr), (0, b""))
-        return dict(entry.split(b"=", 1) for entry in result.stdout.split(b"\0")[:-1])
+        self.assertEqual(result.stdout, b"RESTIC_REPOSITORY=rest:https://host/\0RESTIC_REST_PASSWORD=a b\xe4\0")
 
-    def test_a_login_moves_from_the_address_into_the_fields_of_restic(self) -> None:
-        fields = {"RESTIC_REST_USERNAME": "field", "RESTIC_REST_PASSWORD": "field"}
-        for url, place, user, password in [
-            ("https://me:pa%40ss%2F+1@host:8000/nas@home/", "https://host:8000/nas@home/", b"me", b"pa@ss/+1"),
-            ("https://me@[fd00::1]:8000/", "https://[fd00::1]:8000/", b"me", b""),
-            ("http://:pass@host", "http://host", b"", b"pass"),
-            # Without a login in the address the fields count.
-            ("https://host/n%C3%A4s/", "https://host/n%C3%A4s/", b"field", b"field"),
-            ("HTTPS://host/my näs/", "HTTPS://host/my näs/", b"field", b"field"),
-        ]:
-            with self.subTest(url=url):
-                self.assertEqual(
-                    self.environment(kind="rest", url=url, env=fields),
-                    {
-                        b"RESTIC_REPOSITORY": b"rest:" + place.encode(),
-                        b"RESTIC_REST_USERNAME": user,
-                        b"RESTIC_REST_PASSWORD": password,
-                    },
-                )
-
-    def test_other_places_stay_as_they_are(self) -> None:
-        self.assertEqual(
-            self.environment(kind="local", path="/mnt/a b://x@y"), {b"RESTIC_REPOSITORY": b"/mnt/a b://x@y"}
-        )
-        self.assertEqual(self.environment(kind="s3", url="host/bucket"), {b"RESTIC_REPOSITORY": b"s3:host/bucket"})
-        # S3 has no login in its address, and Restic ignores one.
-        self.assertEqual(
-            self.environment(kind="s3", url="https://me:secret@host/bucket"),
-            {b"RESTIC_REPOSITORY": b"s3:https://host/bucket"},
-        )
-
-    def test_a_malformed_address_is_refused_and_never_shown(self) -> None:
-        for kind in ("rest", "s3"):
-            for part in ("%zz", "%", "%00", "/x", "?x", "#x", " x", "\n", "\t", "@x", "\\", "ä"):
-                with self.subTest(kind=kind, part=part):
-                    result = self.load(kind=kind, url=f"https://me:s3cret{part}@host/bucket")
-                    self.assertEqual((result.returncode, result.stdout), (1, b""))
-                    self.assertIn(b"not a valid URL", result.stderr)
-                    self.assertNotIn(b"s3cret", result.stderr)
+    def test_an_address_that_hangar_refuses_gives_restic_nothing(self) -> None:
+        result = self.load("https://me:s3cret%zz@host/")
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
+        self.assertEqual(result.stderr, b"the address of cloud is not valid\n")
 
     def test_the_restore_check_gives_restic_no_repository_on_its_command_line(self) -> None:
         source = (ROOT / "modules/nas/config/backup.nix").read_text(encoding="utf-8")

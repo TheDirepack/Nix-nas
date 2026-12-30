@@ -46,8 +46,9 @@ def load(url, **fields):
 
 
 for url, fields, login in [
-    ("http://user:s3cret%2F%40%25@" + place, {}, b"user:s3cret/@%"),
-    ("http://user:s3cret@" + place, {"restUser": "other", "restPassword": "other"}, b"user:s3cret"),
+    ("http://user:s3cret%2F%40%25%E4@" + place, {}, b"user:s3cret/@%\xe4"),
+    # What the form shows counts, and not what is left in the address.
+    ("http://user:old@" + place, {"restUser": "user", "restPassword": "s3cret"}, b"user:s3cret"),
     ("http://" + place, {"restUser": "user", "restPassword": "s3cret %zz/"}, b"user:s3cret %zz/"),
 ]:
     loaded = load(url, **fields)
@@ -64,7 +65,7 @@ for url, fields, login in [
 
 for url in ["https://user:s3cret%zz@host/", "https://user:s3cret/x@host/", "https://user:s3cret?x@host/",
             "https://user:s3cret#x@host/", "https://user:s3cret x@host/", "https://user:s3cret\n@host/",
-            "https://user:s3cret%00@host/", "https://user:s3cret@x@host/", "ftp://user:s3cret@host/"]:
+            "https://user:s3cret%00@host/", "ftp://user:s3cret@host/"]:
     refused = load(url)
     assert refused.returncode == 1 and not refused.stdout, url
     assert b"not a valid URL" in refused.stderr and b"s3cret" not in refused.stderr, url
