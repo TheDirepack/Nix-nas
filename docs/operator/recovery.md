@@ -1,6 +1,6 @@
 # Recovery runbook
 
-This runbook assumes the operator has the independent KeePassXC database password, the recorded `networking.hostId`, the repository or a verified release archive, and current backups. Never run a destructive disk command against unidentified drives.
+This runbook assumes the operator has the independent KeePassXC database password, the recorded `networking.hostId`, the repository or a verified release archive, and current backups. Never run a destructive disk command against unidentified drives. For a concise CLI cheat sheet covering routine console diagnostics and maintenance, see the [Operator command index](operations.md).
 
 ## Recovery records to keep offline
 
@@ -8,9 +8,10 @@ Record and update these after every storage or identity change:
 
 - `networking.hostId` and NAS hostname;
 - boot-disk and pool member `/dev/disk/by-id/...` paths;
-- exact pool topology, ashift, feature flags, dataset hierarchy, mountpoints, encryption roots, and key fingerprints;
-- a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. **Download a copy** on the Operations page of Cockpit gives you the file. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
-- the raw ZFS key as a second way in: `sudo nas-storage export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
+- exact pool backend (ZFS or Btrfs), topology, `ashift` (ZFS), feature flags, dataset or subvolume hierarchy, mountpoints, encryption roots or LUKS2 member UUIDs, and key fingerprints;
+- a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. **Download a copy** on the Operations page of Cockpit gives you the file. The file on the system disk is the only copy of the storage key: without another copy, losing the system disk loses the whole encrypted pool;
+- the raw storage key as a second way in: `sudo nas-storage export-recovery-key /root/storage-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
+- on encrypted Btrfs pools, an off-host copy of `/var/lib/nas-storage/layout.json` and the compressed LUKS2 headers under `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` (included in system backups; losing all LUKS2 headers makes an encrypted Btrfs member unreadable even with the storage key);
 - for each backup repository its address, its password, and how to sign in to the place where it is (access key, or name and password). They are in `NAS-backup.kdbx`, which you cannot get out of the backup without them;
 - latest successful backup snapshot IDs and repository access procedure;
 - Authentik hostname, bootstrap email, provider/application names, outpost assignment, and MFA recovery material;
@@ -22,12 +23,12 @@ The `installation/` directory contains a destructive fresh-install Disko example
 
 Four parts together rebuild the appliance. None of them replaces another:
 
-1. **The offline records** above: the KeePassXC database with its password, the raw ZFS key, `networking.hostId`, the pool layout, and the address, password and sign-in of the backup repository. No backup job makes these copies.
+1. **The offline records** above: the KeePassXC database with its password, the raw storage key (and LUKS2 header backups on encrypted Btrfs), `networking.hostId`, the pool layout, and the address, password and sign-in of the backup repository. No backup job makes these copies.
 2. **The backup of the job NAS** of Hangar in a repository that survives the failure: configuration, identities, the KeePassXC database, database dumps and the state of the applications that declare a backup.
 3. **The data pool or its replica**: shares, personal folders and all other application data. They are not in Restic.
 4. **The configuration repository or a verified release**, from which Nix builds the system again. The backup holds the configuration, not the packages, so the rebuild needs the network or a cache.
 
-Each Restic backup describes itself in two files below the staging directory (`/var/lib/nas-backup/staging`):
+Each Restic backup describes itself in two files under the staging directory (`/var/lib/nas-backup/staging`):
 
 - `recovery-set.json` names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application with the images that wrote it, and what is not included. The digests cover the state bundle, the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
 - `control-state.tar.gz` is a `nas-state` bundle of the control configuration, made and validated in the same run. It contains secrets.
@@ -38,15 +39,15 @@ The digests show that a restored file is the one that was backed up. They do not
 
 | Failure | Needed | Newest possible state | Tested by |
 |---|---|---|---|
-| A file was deleted or overwritten | A ZFS snapshot on the NAS | The last hourly snapshot | Automated test of a snapshot rollback |
+| A file was deleted or overwritten | A storage snapshot (ZFS or Btrfs) on the NAS | The last hourly snapshot | Automated test of a snapshot rollback |
 | A wrong setting | A `nas-state` bundle and the key that made it | The last export; `control-state.tar.gz` is as old as the backup | Automated tests on the same host |
 | Broken system generation | The previous generation | No loss, but a database that was migrated needs its dump | Automated test of a rollback to the previous generation |
 | One pool disk, with redundancy | A new disk | No loss | Not tested by the project |
-| System disk | Offline records and a Restic repository that opens without that disk; the pool keeps the files | System and identities: the last backup. Files on the pool: no loss | Not tested by the project; practise it |
-| The whole pool | The raw ZFS key and a replica | Files and application data: the last replication. Vaultwarden and the databases with a dump: the last backup outside the pool, if newer | Not tested by the project; practise it |
-| The whole machine | Everything above, away from the machine | The last backup and the last replication | Not tested by the project; practise it |
+| System disk | Offline records and a Restic repository that opens without that disk; the pool keeps the files | System and identities: the last backup. Files on the pool: no loss | Not tested by the project; practice it |
+| The whole pool | The raw storage key (if encrypted) and a replica | Files and application data: the last replication. Vaultwarden and the databases with a dump: the last backup outside the pool, if newer | Not tested by the project; practice it |
+| The whole machine | Everything above, away from the machine | The last backup and the last replication | Not tested by the project; practice it |
 | Lost KeePassXC database, NAS still unlocked | Its copy in the offline records or in Restic | The last copy; newer passwords are lost | Not tested by the project |
-| Password of the KeePassXC database lost | The raw ZFS key opens the pool; the other secrets must be made again | Files: no loss | Not tested by the project |
+| Password of the KeePassXC database lost | The raw storage key opens the pool; the other secrets must be made again | Files: no loss | Not tested by the project |
 | Intruder with `root` | An append-only repository and a replica that the NAS cannot delete | The last copy made before the intrusion | Not tested by the project |
 
 **How much can be lost.** With the default schedules, a backup and a replication each run once a day, so up to about a day of changes is lost, plus the delay of the timer and the run itself. This holds only while the runs succeed and the NAS is unlocked: a locked NAS makes neither. The card shows a backup as recent for three days and a replica as current for eight days, so an outage can cost that much before the card changes. Without replication there is no copy of the files at all, and losing the pool loses them.
@@ -81,7 +82,7 @@ the risk; it does not arm a timed connectivity rollback.
 ## Boot-device failure with an intact data pool
 
 1. Boot a NixOS installer matching the machine architecture.
-2. Clone the project to `/etc/nixos/nixos-nas` of the target root, as in the [manual installation](https://github.com/TheDirepack/Nix-nas/blob/main/docs/src/admin/installation.md#manual-installation-for-advanced-users).
+2. Clone the project to `/etc/nixos/nixos-nas` of the target root, as in the [manual installation](../src/admin/installation.md#manual-installation-for-advanced-users).
 3. Restore `/etc/nixos/machine` with `hardware-configuration.nix`, `local.nix`, and the exact recorded `networking.hostId`.
 4. Partition/format only the replacement boot disk. The example in `installation/disko-os-disk-example.nix` is destructive and must contain the exact replacement `/dev/disk/by-id/...` path before use.
 5. Import the existing pool without formatting or mounting any data disk:
@@ -136,7 +137,7 @@ The repository must be reachable without the old system. A repository inside the
 
 3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/var/lib/nas-storage`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
-4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
+4. The databases are dumps under the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
 After the first unlock, Hangar has its repositories, passwords, jobs and schedules back. Until the old machine is out of use, turn the jobs off on one of the two, so that they do not write to the same repository.
 
@@ -167,7 +168,7 @@ If the drive only lost its connection, reconnect it and run `sudo zpool online t
 3. Recreate only the operating-system disk from the installation specification.
 4. Import the existing data pool with `zpool import -N`, inspect it, then mount datasets.
 5. Restore the repository, KDBX, Authentik database/media, and critical-state backup.
-6. Build and activate the configuration with `installationReady = false` first. Run `./scripts/preflight.sh`, correct the target-specific values, then set it to true and build again.
+6. Build and activate the configuration with `nas.installationReady = false` first. Run `./scripts/preflight.sh`, correct the target-specific values, then set it to true and build again.
 7. Run the verification checklist at the end of this document before enabling scheduled jobs.
 
 ## Existing ZFS pool import
@@ -244,7 +245,7 @@ sudo -u postgres createdb --template template0 -O authentik authentik
 sudo cat /root/restore/files/var/lib/nas-backup/staging/authentik-database/database.pgdump | sudo -u postgres pg_restore --dbname=authentik --exit-on-error
 ```
 
-The dump is read by root and passed on, because the `postgres` user cannot open files below `/root`. Do not add `--no-owner`: every table would then belong to `postgres`, and Authentik could not use its database.
+The dump is read by root and passed on, because the `postgres` user cannot open files under `/root`. Do not add `--no-owner`: every table would then belong to `postgres`, and Authentik could not use its database.
 
 The exact database/user names must match the installed module configuration and backup metadata. Then run migrations before the worker/server:
 
@@ -298,10 +299,10 @@ The volume flags are in the `--help-flags` text of the CopyParty documentation.
 
 ## Grafana and ntfy recovery
 
-The restored files below `/var/lib/grafana` and `/var/lib/ntfy-sh` can hold a database that was being written during the backup. Replace it with the copy that SQLite made:
+The restored files under `/var/lib/grafana` and `/var/lib/ntfy-sh` can hold a database that was being written during the backup. Replace it with the copy that SQLite made:
 
 ```bash
-staging=/root/restore/tree/var/lib/nas-backup/staging/monitoring-databases   # where you restored the backup
+staging=/root/restore/files/var/lib/nas-backup/staging/monitoring-databases   # where you restored the backup
 sudo systemctl stop grafana.service ntfy-sh.service
 sudo rm -f /var/lib/grafana/data/grafana.db-{wal,shm} /var/lib/ntfy-sh/user.db-{wal,shm}
 sudo cp --no-preserve=mode,ownership "$staging/grafana.db" /var/lib/grafana/data/grafana.db
@@ -313,7 +314,7 @@ sudo systemctl start grafana.service ntfy-sh.service
 
 ## Vaultwarden recovery
 
-The Restic backup holds a consistent copy of the data directory in `/var/lib/nas-backup/staging/vaultwarden-data`: the database `db.sqlite3`, the keys, the attachments and the settings. Unlock the NAS first. The data directory is `vaultwarden` below the ZFS root, `/tank` by default (`sudo systemctl show -p ReadWritePaths vaultwarden.service` names it).
+The Restic backup holds a consistent copy of the data directory in `/var/lib/nas-backup/staging/vaultwarden-data`: the database `db.sqlite3`, the keys, the attachments and the settings. Unlock the NAS first. The data directory is `vaultwarden` under the storage root, `/tank` by default (`sudo systemctl show -p ReadWritePaths vaultwarden.service` names it).
 
 ```bash
 sudo systemctl stop vaultwarden.service
@@ -402,7 +403,134 @@ When the pool of the NAS is lost, restore the replica into a new pool. A raw rep
    sudo zfs list -r -o name,mountpoint,mounted,keystatus tank/nas
    ```
 
-Delete `/root/zfs-recovery-key` afterwards, and perform the full verification checklist below. The automated tests do not cover these steps: practise them in the restore drill, with a spare disk as the new pool.
+Delete `/root/zfs-recovery-key` afterwards, and perform the full verification checklist below. The automated tests do not cover these steps: practice them in the restore drill, with a spare disk as the new pool.
+
+## Btrfs recovery
+
+Use these procedures when `NAS_STORAGE_BACKEND=btrfs` in `/var/lib/nas-storage/choice.env`. Replace `tank`, `tank/nas`, and `/tank` with your configured pool name, volume name, and `nas.storageRoot`.
+
+### LUKS2 header restore
+
+On an encrypted Btrfs pool, each pool disk has its own LUKS2 header labeled with the pool name and subsystem `nas-btrfs`. Losing a member's LUKS2 header destroys access to that member even if the KeePassXC storage key survives. Compressed header backups live at `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` (mode `0600`) and are included in system backups alongside `/var/lib/nas-storage/layout.json`.
+
+1. Stop protected services and close the affected mapper if it is open:
+
+   ```bash
+   sudo systemctl stop nas-protected-services.target
+   sudo cryptsetup close -- "nas-<pool>-<uuid>" 2>/dev/null || true
+   ```
+
+2. Match the target disk's `/dev/disk/by-id/...` path and serial number against its recorded `luksUuid` in `/var/lib/nas-storage/layout.json`. Never restore a header onto the wrong disk: the wrong header overwrites the first megabytes of that device.
+
+3. Decompress the matching header backup into a root-only file on tmpfs, restore it, and remove the temporary file:
+
+   ```bash
+   umask 077
+   tmp_hdr=$(mktemp /run/luks-header-restore.XXXXXX)
+   sudo gzip -dc "/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz" > "$tmp_hdr"
+   sudo cryptsetup luksHeaderRestore /dev/disk/by-id/AFFECTED_DISK --header-backup-file "$tmp_hdr"
+   sudo rm -f -- "$tmp_hdr"
+   ```
+
+4. Verify the restored header and unlock normally:
+
+   ```bash
+   sudo cryptsetup luksDump /dev/disk/by-id/AFFECTED_DISK
+   sudo nas-secrets activate
+   sudo nas-doctor
+   ```
+
+### Degraded two-disk `raid1` (`degraded,ro`)
+
+When a Btrfs pool unlocks with a missing device, `nas-storage unlock` mounts it `degraded,ro` first, reads `btrfs filesystem df`, and remounts read-write only when enough devices remain to satisfy the pool's redundant data and metadata profiles (for example, a 3-disk `raid1` pool with 1 disk missing). A two-disk `raid1` pool missing one disk deliberately stays mounted **`degraded,ro`** so Btrfs cannot fall back to unredundant `single` chunks.
+
+1. Inspect the surviving devices and profiles:
+
+   ```bash
+   sudo btrfs filesystem show
+   sudo btrfs filesystem df /tank
+   sudo btrfs device stats /tank
+   ```
+
+2. While `degraded,ro`, you can still read and copy out files or verify backups.
+3. Replace the missing disk using Cockpit **Disks** (recommended) or the manual procedure below to return the pool to normal read-write operation. Do not manually remount `rw` without replacing the missing disk unless you accept unredundant `single` allocations and plan to rebalance immediately afterward.
+
+### Encrypted disk replacement
+
+Cockpit **Disks** ([Replace, add, and test disks](../src/admin/disks.md)) handles LUKS2 formatting, header backup, `btrfs replace`, resizing, and chunk rebalancing automatically after serial-number confirmation. Use the CLI sequence only when Cockpit is unavailable.
+
+1. Identify the failed or missing `devid` (`sudo btrfs filesystem show /tank`) and confirm the replacement disk's `/dev/disk/by-id/...` path is empty (`lsblk`). Note the pool's cipher (`sudo cryptsetup luksDump` on a surviving member; default `aes-xts-plain64`) and ensure `/run/nas-secret-runtime/live/storage/key` is staged (NAS unlocked).
+
+2. Wipe and LUKS2-format the replacement disk with the 64-byte pool key over stdin (never shell arguments or disk files), open its mapper, and back up the new header:
+
+   ```bash
+   NEW_DISK=/dev/disk/by-id/NEW_DISK
+   POOL=tank
+   sudo wipefs --all --force "$NEW_DISK"
+   sudo cryptsetup luksFormat --batch-mode --type luks2 \
+     --cipher aes-xts-plain64 --key-size 512 --hash sha256 --pbkdf argon2id \
+     --label "$POOL" --subsystem nas-btrfs \
+     --key-file - --keyfile-size 64 -- "$NEW_DISK" < /run/nas-secret-runtime/live/storage/key
+   UUID=$(sudo cryptsetup luksUUID -- "$NEW_DISK")
+   MAPPER="nas-${POOL}-${UUID}"
+   sudo cryptsetup open --type luks2 --key-file - --keyfile-size 64 \
+     -- "$NEW_DISK" "$MAPPER" < /run/nas-secret-runtime/live/storage/key
+   sudo nas-storage backup-luks-headers
+   ```
+
+3. If the pool was mounted `degraded,ro`, remount it read-write for the replace, run `btrfs replace`, resize to full device capacity, and rebalance any `single` chunks back to the redundant profile (replace `DEVID` with the numeric `devid` from `btrfs filesystem show`, and `raid1` with the pool's profile):
+
+   ```bash
+   sudo mount -o remount,rw /tank
+   sudo btrfs replace start -B -f DEVID "/dev/mapper/$MAPPER" /tank
+   sudo btrfs filesystem resize "DEVID:max" /tank
+   sudo btrfs balance start -dprofiles=single,convert=raid1 -mprofiles=single,convert=raid1 /tank
+   ```
+
+4. Close the old device's mapper (if still present), run a scrub, and verify health:
+
+   ```bash
+   sudo cryptsetup close -- "nas-${POOL}-<OLD_UUID>" 2>/dev/null || true
+   sudo systemctl start nas-storage-manual-scrub.service
+   sudo nas-doctor
+   ```
+
+For an unencrypted Btrfs pool, skip the `cryptsetup` and `backup-luks-headers` steps and pass `$NEW_DISK` directly to `btrfs replace start`.
+
+### `btrfs receive` replica recovery
+
+Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs receive` to another Btrfs filesystem (local or over SSH). When the NAS pool is lost, recreate the pool on replacement disks and receive the newest `sync-*` snapshot back.
+
+1. Prepare the replacement disks. For an encrypted pool, LUKS2-format and open each replacement disk with the offline raw storage recovery key (`/root/storage-recovery-key`) using the exact `cryptsetup luksFormat` and `cryptsetup open` flags above (`--label "$POOL" --subsystem nas-btrfs`, mapper `nas-${POOL}-${UUID}`). For an unencrypted pool, use the raw `/dev/disk/by-id/...` paths directly.
+
+2. Create the Btrfs filesystem with the intended profile (for example `raid1` across two devices) and mount its top-level subvolume temporarily:
+
+   ```bash
+   sudo mkfs.btrfs -L tank -d raid1 -m raid1 /dev/mapper/nas-tank-UUID1 /dev/mapper/nas-tank-UUID2
+   sudo mkdir -p /mnt/btrfs-top
+   sudo mount -t btrfs -o rw,noatime,compress=zstd,space_cache=v2,subvolid=5 /dev/mapper/nas-tank-UUID1 /mnt/btrfs-top
+   ```
+
+3. Stream the newest `sync-*` snapshot from the replica host (or local replica path) into the top-level subvolume, then create a writable `nas` subvolume from that received read-only snapshot:
+
+   ```bash
+   SNAP=$(ssh backup-nas 'ls -1 /srv/replicas/nas | grep "^sync-" | sort | tail -1')
+   ssh backup-nas "sudo btrfs send /srv/replicas/nas/$SNAP" | sudo btrfs receive /mnt/btrfs-top
+   sudo btrfs subvolume snapshot "/mnt/btrfs-top/$SNAP" /mnt/btrfs-top/nas
+   sudo umount /mnt/btrfs-top
+   ```
+
+   Keep the received read-only `sync-*` snapshot or move it under `/tank/.snapshots/` if you want the next replication run to resume incrementally.
+
+4. Save fresh LUKS2 header backups (if encrypted), delete `/root/storage-recovery-key`, unlock the appliance, and verify:
+
+   ```bash
+   sudo nas-storage backup-luks-headers
+   sudo rm -f -- /root/storage-recovery-key
+   sudo nas-secrets activate
+   sudo btrfs filesystem show /tank
+   sudo nas-doctor
+   ```
 
 ## Failed Nix generation or deployment
 
@@ -419,7 +547,7 @@ If the rollback fails, or if a power cut stops the update, `sudo nas-update --st
 
 Without a reboot the new system can still run although it is not persistent. `--apply` then refuses as well; reboot to return to the previous system.
 
-The journal names the previous system (`previousSystem`), the new one (`candidateSystem`) the captured settings (`stateSnapshot`) and the copy of the Authentik database (`databaseDump`, restored like a [backup](#authentik-postgresql-and-media-restore)). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
+The journal names the previous system (`previousSystem`), the new one (`candidateSystem`), the captured settings (`stateSnapshot`) and the copy of the Authentik database (`databaseDump`, restored like a [backup](#authentik-postgresql-and-media-restore)). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
 
 ```bash
 sudo nas-state diff /var/lib/nas-update/pre-activation-<...>.tar.gz
@@ -444,11 +572,16 @@ An older generation can also be selected in the bootloader. Do not garbage-colle
 
 ## Full restore verification checklist
 
-Before reenabling timers, backups, or external clients, verify:
+Before reenabling timers, backups, or external clients, verify storage health (ZFS or Btrfs) and appliance services:
 
 ```bash
+# ZFS pools:
 sudo zpool status -v
 sudo zfs list -o name,mountpoint,mounted -r tank
+# Btrfs pools:
+sudo btrfs filesystem show /tank
+sudo btrfs device stats /tank
+
 sudo systemctl --failed
 sudo nas-secrets status
 sudo nas-secrets check-authentik-token
@@ -457,6 +590,7 @@ sudo nas-identity-sync status
 sudo nas-managed-services-control status
 sudo nas-managed-services-control reconcile
 sudo nas-update --status --json
+sudo nas-doctor
 ```
 
 Then confirm:
@@ -470,7 +604,7 @@ Then confirm:
 - a small test file can be restored from backup;
 - alert delivery works; and
 - Cockpit **NAS Help** loads and search finds the command help;
-- the restore of the job NAS on a machine that has only your notes, and the Syncoid replica recovery, have both been tested.
+- restoring the job NAS on a machine that has only your offline records, and replica recovery (Syncoid or `btrfs receive`), have both been tested.
 
 Perform a quarterly restore drill against disposable media or a VM and record the date, backup snapshot, commands used, failures, and corrective actions.
 

@@ -1,10 +1,10 @@
 # Install and set up your NAS
 
-This guide leads from an empty machine to a working NAS. You write the installer image to a USB stick, answer a few questions on the machine, and finish the setup in a browser. You do not need to know NixOS or ZFS.
+This guide leads from an empty machine to a working NAS. You write the installer image to a USB stick, answer a few questions on the machine, and finish the setup in a browser. You do not need to know NixOS, ZFS, or Btrfs.
 
 ## What you will end up with
 
-A NAS that boots **locked** and stays that way until you enter a KeePass database password. Unlocking starts the protected stack (Cockpit for administration, Authentik for sign-in, CopyParty for files), reached through the browser over HTTPS. Your ZFS storage pool is created only during guided setup, so no data disk is formatted before you confirm it there.
+A NAS that boots **locked** and stays that way until you enter a KeePass database password. Unlocking starts the protected stack (Cockpit for administration, Authentik for sign-in, CopyParty for files), reached through the browser over HTTPS. Your storage pool (ZFS, or Btrfs with optional LUKS2 encryption) is created only during guided setup, so no data disk is formatted before you confirm it there.
 
 ## Before you begin
 
@@ -94,23 +94,23 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
 5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
 
-6. **Step 2, Storage.** The wizard proposes pools for the empty disks of the same size, with the space and the number of disks that may fail, and selects the recommended one. Open **Advanced** to choose other disks, another layout (single, mirror, raidz1/2/3, stripe), the name of the pool, the dataset or the cipher. A combination that cannot work is refused with the reason and the disk. Mounted, swap-backed and read-only disks are unavailable, and a disk that holds data is never part of a proposal. If the disks hold a pool already, see [Use an existing ZFS pool](existing-pool.md). Select **Review storage plan**, check the listed devices, keep **Encrypt the data** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
+6. **Step 2, Storage.** The wizard proposes ZFS or Btrfs pools for empty disks (including mixed-size Btrfs RAID1 presets), showing usable space and how many disks may fail, and selects the recommended one. Open **Advanced** to choose the backend (`zfs` or `btrfs`), other disks, another layout (`single`, `mirror`/`raid1`, `raidz1/2/3`, `raid1c3`, `raid1c4`, `raid10`, `stripe`), the pool name, the dataset or subvolume, or the cipher. A combination that cannot work is refused with the reason and the disk. Mounted, swap-backed, and read-only disks are unavailable, and a disk that holds data is never part of a proposal. If the disks hold a ZFS pool already, see [Use an existing ZFS pool](existing-pool.md). Select **Review storage plan**, check the listed devices, keep **Encrypt the data** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
 
 7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
 
 The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-start.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-start.example.json` (see [First start](first-start.md)). The wizard still collects the passwords.
 
-Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
+Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and data-pool-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
 
 ## Step 4: Reboot and unlock
 
-After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. The pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
+After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. The data pool is not imported or opened at boot; unlocking imports the ZFS pool (`zpool import -N`, never forced) or opens the Btrfs LUKS2 members before mounting the storage root.
 
 1. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
 
 2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
 
-3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Select **Download a copy** on the **Operations** page of Cockpit and keep the file on another computer or a USB stick. `nas-doctor` and the overview warn while there is no copy, and after every change of a secret until you download it again. Also export the raw key as a second way in with `sudo nas-storage export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there.
+3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, the encrypted pool cannot be read again. Select **Download a copy** on the **Operations** page of Cockpit and keep the file on another computer or a USB stick. `nas-doctor` and the overview warn while there is no copy, and after every change of a secret until you download it again. Also export the raw key as a second way in with `sudo nas-storage export-recovery-key /root/storage-recovery-key`; move that file off the NAS and delete it there. On encrypted Btrfs pools, also keep an off-host copy of `/var/lib/nas-storage/luks-headers/` (included in system backups).
 
 4. **Get alerts on your phone**, so that you hear about a failed disk or backup. See [Get alerts on your phone](observability.md#get-alerts-on-your-phone).
 
@@ -234,7 +234,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    boot.loader.grub.device = "/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID";
    ```
 
-4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password. Declare that password with `hashedPasswordFile`, never an inline `hashedPassword`: Nix store paths are world-readable, so an inline hash of a guessable recovery password can be copied out and cracked offline for `sudo`. Generate a strong, unique hash with `nix run nixpkgs#mkpasswd -- -m sha-512` and store it in the root-only file manual step 4 creates before installing:
+4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) data pool, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the managed data pool. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password. Declare that password with `hashedPasswordFile`, never an inline `hashedPassword`: Nix store paths are world-readable, so an inline hash of a guessable recovery password can be copied out and cracked offline for `sudo`. Generate a strong, unique hash with `nix run nixpkgs#mkpasswd -- -m sha-512` and store it in the root-only file manual step 4 creates before installing:
 
    ```nix
    users.users.recovery = {

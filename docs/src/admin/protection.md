@@ -2,16 +2,17 @@
 
 This page says what a stolen disk, an old backup or a retired account can give away, and where every credential lives.
 
-## What ZFS encryption covers
+## What storage encryption covers
 
-ZFS encryption covers the files on the data pool: shares, home directories, virtual machines and the data of the applications. Dataset names, sizes and snapshot names stay readable. It protects a pool that is **off or locked**. While the NAS is unlocked, the key is in memory and root can read everything.
+Storage encryption (native ZFS encryption, or per-disk LUKS2 beneath Btrfs) covers the files on the data pool: shares, home directories, virtual machines, and application data. On ZFS, dataset names, sizes, and snapshot names stay readable in pool metadata; on Btrfs with LUKS2, each member's LUKS2 header (including the pool label) stays readable. Encryption protects a pool that is **off or locked**. While the NAS is unlocked, the key is in memory and root can read everything.
 
 It covers **nothing on the system disk**. The appliance does not encrypt that disk. Whoever has it can read:
 
 | On the system disk | What it gives away |
 |---|---|
 | `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`, and every `NAS.kdbx.replaced-*` beside it | The encrypted password database. Its password is then the only protection, and guessing has no limit. |
-| PostgreSQL and `/var/lib/authentik` | Users, email addresses, groups, password hashes and MFA enrolments of Authentik |
+| `/var/lib/nas-storage/luks-headers/<pool>/<uuid>.hdr.gz` | Compressed LUKS2 header backups for encrypted Btrfs pool members (keyslots, cipher, pool label, UUID; encrypted by the pool key in `NAS.kdbx`) |
+| PostgreSQL and `/var/lib/authentik` | Users, email addresses, groups, password hashes, and MFA enrollments of Authentik |
 | `/var/lib/nas-control-plane/authentik-credentials/outpost-token` | A token that can only read the outpost configuration |
 | `/etc/ssh`, `/var/lib/caddy`, `/etc/shadow` | SSH host keys, the private key of the internal CA, the password hashes of the Linux accounts |
 | `/etc/NetworkManager/system-connections`, `/var/lib/syncthing` | Wi-Fi and VPN credentials, the Syncthing device key |
@@ -28,7 +29,7 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 | **Encrypted** (default) | Encryption on in the wizard | A lost or returned data disk; a stolen NAS whose KeePassXC password is strong | Reading the system disk, see above; root on the unlocked NAS |
 | **Hardened** | Encrypted, plus the [installation-ready gate](installation.md#step-5-harden-and-mark-the-installation-ready), an off-pool backup, an SSH key or a tested console for recovery, and MFA for every `nas_admin` | Also mistakes in the installation and the loss of one machine | The same limits as *Encrypted*: this profile does not encrypt the system disk |
 | **Development** | `nas.installationReady = false`, VM disks, test credentials | Nothing. Never put real data on it. | — |
-| **Recovery** | A NAS that is locked, or a host that you rebuild with `installationReady = false` | The pool stays locked until you enter the KeePassXC password | Someone at the console with the KDBX file and its password |
+| **Recovery** | A NAS that is locked, or a host that you rebuild with `nas.installationReady = false` | The pool stays locked until you enter the KeePassXC password | Someone at the console with the KDBX file and its password |
 
 `sudo nas-doctor` shows as `storage.encryption` whether the dataset is encrypted. The installation-ready gate checks the other settings of the hardened profile when you build the system. No command can check MFA, the strength of the KeePassXC password or a copy of the KDBX elsewhere; these stay with you.
 
@@ -40,7 +41,7 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 
 | Credential | Kept in | Used for | Change | Retired | Restore |
 |---|---|---|---|---|---|
-| KeePassXC database password | Your memory or an offline record only | Every unlock | Change it in KeePassXC. Old copies of the file still open with the old password. | Never | Impossible. Without it and without an exported ZFS key the pool is lost. |
+| KeePassXC database password | Your memory or an offline record only | Every unlock | Change it in KeePassXC. Old copies of the file still open with the old password. | Never | Impossible. Without it and without an exported storage recovery key the pool is lost. |
 | Optional KeePassXC key file | `nas.secrets.keepassKeyFile` | With the password | In KeePassXC, then replace the file | Never | From its own copy; the backup has one too |
 | Administrator password in Authentik | Authentik (hash) | Browser sign-in, Cockpit | In Authentik | Disable the account | Another `nas_admin`, or the Authentik database |
 | Administrator password in Linux | `/etc/shadow` (hash) | Console, `sudo` | `passwd` | With the account | From the recovery login |
@@ -50,7 +51,7 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 
 | Credential | Kept in | Used for | Retired |
 |---|---|---|---|
-| Linux password of `akadmin` | Shown on the local console, in memory only | One console login, which must replace it | Each start replaces it until you chose your own. Setup deletes the account. |
+| Linux password of `akadmin` | Shown on the local console, in memory only | One console login, which must replace it | Each start replaces it until you choose your own. Setup deletes the account. |
 | Authentik password, API token and secret key of the first start | `/var/lib/nas-control-plane/authentik-credentials/` | Sign-in to the wizard, creation of the identities | Setup replaces the password and retires the `akadmin` identity. The first activation after setup stores a new secret key in KeePassXC and deletes the files `environment` and `api-token`. Until that activation, the key of the first start is on the system disk. |
 | Setup capability | The open wizard page; the NAS stores only a hash | Progress and the final restart | After 30 minutes without use, with a newer one, or with the restart |
 | Password verifier of the setup journal | `/var/lib/nas-setup/first-start-journal.json` | Detects other passwords when setup resumes | When setup completes. It covers the KeePassXC and the administrator password together, so it does not help to guess one alone. |
@@ -61,13 +62,13 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 
 | KeePassXC entry | Used by | Change | Effect of a change or a loss |
 |---|---|---|---|
-| `storage-key` | ZFS, at each unlock | No supported command | A lost key means a lost pool. Export it with `sudo nas-storage export-recovery-key` and keep it offline. |
-| `storage-layout` | Nobody; it says how the pool is built, for a recovery | Automatic, at the first unlock after a change of the pool | None; the next unlock writes it again |
+| `storage-key` | ZFS or LUKS2 (for Btrfs), at each unlock | No supported command | A lost key means a lost pool. Export it with `sudo nas-storage export-recovery-key` and keep it offline. |
+| `storage-layout` | Operator recovery record describing how the pool is built | Automatic, at the first unlock after a pool change | None; the next unlock writes it again |
 | `authentik-secret-key` | Authentik | Automatic, once, after setup | All sessions end |
 | `authentik-api-token` | `nas-identity-sync` | `sudo nas-secrets set-authentik-token`; see [service token](authentik.md#service-token) | Revoke the old token in Authentik |
-| `authentik-outpost-token` | The sign-in check of Caddy, also while locked | Follow [service token](authentik.md#service-token) | Nobody can sign in until it matches Authentik again |
-| `backup-secrets-key` | The database with the passwords of the backups | Do not replace it; see [Backups](backups.md#where-the-passwords-are) | The repositories must be entered again in Hangar |
-| `state-bundle-signing-key` | `nas-state` | New entry | Bundles that the old key signed are refused |
+| `authentik-outpost-token` | Caddy's forward-auth check, including while locked | Follow [service token](authentik.md#service-token) | Sign-in stops working until it matches Authentik again |
+| `backup-secrets-key` | The database holding backup passwords | Do not replace it; see [Backups](backups.md#where-the-passwords-are) | Repositories must be entered again in Hangar |
+| `state-bundle-signing-key` | `nas-state` | New entry | Bundles authenticated with the old key are refused |
 | `grafana-secret-key` | Grafana | New entry | Passwords of data sources stored in Grafana must be entered again |
 | `ntfy-admin-password`, `ntfy-alert-topic` | ntfy and the alerts | New entry | Subscribe your devices again |
 | `nut-webgui-server-key` | The UPS page | New entry | Its sessions end |

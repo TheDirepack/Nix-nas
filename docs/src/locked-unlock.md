@@ -1,10 +1,10 @@
 # Locked-state unlock
 
-The NAS intentionally starts **locked** when the KeePass-backed runtime secret tree is absent. Cockpit, CopyParty, encrypted ZFS datasets, and protected services stay unavailable until it is unlocked.
+The NAS intentionally starts **locked** when the KeePass-backed runtime secret tree is absent. Cockpit, CopyParty, encrypted storage pools (ZFS datasets or Btrfs LUKS2 members), and protected services stay unavailable until it is unlocked.
 
-## The ZFS pool
+## The data pool
 
-The pool is not imported at boot. Unlocking imports it with `zpool import -N <pool>` before loading the dataset key. The import is never forced: if the pool was last used by another host, unlocking fails with the `zpool` error and you must decide whether to run `sudo zpool import -f <pool>` yourself. `/var/lib/nas-storage/choice.env` names the pool that setup chose.
+The pool is not imported or opened at boot. On ZFS, unlocking imports the pool with `zpool import -N <pool>` before loading the dataset key; the import is never forced, so if the pool was last used by another host, unlocking fails with the `zpool` error and you must decide whether to run `sudo zpool import -f <pool>` yourself. On Btrfs, unlocking opens any LUKS2 members (`nas-<pool>-<uuid>`) using the staged key over stdin, scans Btrfs devices, and mounts the managed subvolume (or mounts `degraded,ro` on a degraded two-disk `raid1` pool to avoid single-chunk fallback). `/var/lib/nas-storage/choice.env` names the backend and pool that setup chose.
 
 ## Unlock from the browser
 
@@ -41,7 +41,7 @@ Activation performs the following transaction:
 2. Materialize all configured service secrets into a private staging directory.
 3. Verify the staging directory is mode `0700` before writing secrets.
 4. Install a complete new `/run/nas-secrets` tree atomically.
-5. Load the ZFS encryption key when enabled.
+5. Load the ZFS encryption key or open the Btrfs LUKS2 devices when encryption is enabled.
 6. Restart Authentik with the KeePass environment and start the protected service target.
 7. Validate Authentik API readiness and the state of the sign-in services. The applications start afterwards; their page in Cockpit shows whether they run.
 8. Roll back to the previous secret tree and service state if validation fails.
