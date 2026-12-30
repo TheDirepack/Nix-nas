@@ -68,10 +68,6 @@ func TestLUKSHeaderBackupAndVerify(t *testing.T) {
 		t.Fatal("expected invalid magic error")
 	}
 
-	// UUID and mapper validation helpers.
-	if ValidUUID("") || ValidUUID("-bad") || ValidUUID("bad/uuid") || !ValidUUID(uuid) {
-		t.Fatal("ValidUUID edge cases failed")
-	}
 	if _, ok := ParseMapperUUID("tank", "/dev/vdb"); ok {
 		t.Fatal("ParseMapperUUID accepted raw device")
 	}

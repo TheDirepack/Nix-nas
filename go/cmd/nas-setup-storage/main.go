@@ -482,26 +482,6 @@ func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (out
 	return outcome, err
 }
 
-// validUUID checks an ASCII hex/hyphen LUKS2 UUID that cannot begin with '-'.
-//
-// @ ensures res ==> len(uuid) > 0 && len(uuid) <= 128 && uuid[0] != '-'
-// @ decreases
-func validUUID(uuid string) (res bool) {
-	if len(uuid) == 0 || len(uuid) > 128 || uuid[0] == '-' {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(uuid)
-	// @ decreases len(uuid) - i
-	for i := 0; i < len(uuid); i++ {
-		c := uuid[i]
-		isHex := ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
-		if !isHex && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
 // btrfsPoolPresent reports whether any block device already carries a Btrfs or
 // LUKS2 header labeled with pool.
 //
@@ -513,32 +493,13 @@ func btrfsPoolPresent(pool string, target host) (present bool, err error) {
 		// blkid exits 2 when no matching block devices exist yet.
 		return false, nil
 	}
-	lines := strings.Split(string(out), "\n")
-	fstype, label := "", ""
-	// @ invariant 0 <= i && i <= len(lines)+1
-	// @ invariant forall j int :: { &lines[j] } 0 <= j && j < len(lines) ==> acc(&lines[j])
-	// @ decreases len(lines) + 1 - i
-	for i := 0; i <= len(lines); i++ {
-		line := ""
-		if i < len(lines) {
-			line = strings.TrimSpace(lines[i])
-		}
-		if line == "" {
-			if (fstype == "btrfs" || fstype == "crypto_LUKS") && label == pool {
-				return true, nil
-			}
-			fstype, label = "", ""
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "TYPE":
-			fstype = val
-		case "LABEL":
-			label = val
+	entries := storageplanrule.ParseBlkid(string(out))
+	// @ invariant 0 <= i && i <= len(entries)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ decreases len(entries) - i
+	for i := 0; i < len(entries); i++ {
+		if (entries[i].Type == "btrfs" || entries[i].Type == "crypto_LUKS") && entries[i].Label == pool {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -605,7 +566,7 @@ func openLUKSDevices(devices []device, pool string, payload *secret.Payload, tar
 			return nil, nil, err
 		}
 		uuid := strings.TrimSpace(string(uuidOut))
-		if !validUUID(uuid) {
+		if !storageplanrule.ValidLUKSUUID(uuid) {
 			return nil, nil, fmt.Errorf("invalid LUKS2 UUID %q for %s", uuid, devPath)
 		}
 		mapper := "nas-" + pool + "-" + uuid

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // VolumePresent reports whether the Btrfs subvolume exists in its pool.
@@ -47,7 +49,7 @@ func (b btrfs) lockedMember(pool string) (bool, error) {
 	if res.Code != 0 && res.Code != 2 {
 		return false, fmt.Errorf("blkid: exit status %d: %s", res.Code, strings.TrimSpace(res.Stderr))
 	}
-	return slices.ContainsFunc(ParseBlkidExport(res.Stdout), func(e BlkidEntry) bool {
+	return slices.ContainsFunc(storageplanrule.ParseBlkid(res.Stdout), func(e storageplanrule.BlkidEntry) bool {
 		return e.Type == "crypto_LUKS" && e.Label == pool
 	}), nil
 }

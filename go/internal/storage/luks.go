@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // LUKSHeaderDir holds compressed LUKS2 header backups beside layout.json so
@@ -20,65 +21,6 @@ const LUKSHeaderDir = "/var/lib/nas-storage/luks-headers"
 
 // luksMagic is the 6-byte signature at the start of every LUKS1/LUKS2 header.
 var luksMagic = []byte{'L', 'U', 'K', 'S', 0xba, 0xbe}
-
-// BlkidEntry is one block device stanza from `blkid -o export`.
-type BlkidEntry struct {
-	Device string
-	Type   string
-	UUID   string
-	Label  string
-}
-
-// ParseBlkidExport parses `blkid -o export` output into device stanzas.
-func ParseBlkidExport(output string) []BlkidEntry {
-	var entries []BlkidEntry
-	var cur BlkidEntry
-	flush := func() {
-		if cur.Device != "" {
-			entries = append(entries, cur)
-			cur = BlkidEntry{}
-		}
-	}
-	for line := range strings.Lines(output) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			flush()
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "DEVNAME":
-			cur.Device = val
-		case "TYPE":
-			cur.Type = val
-		case "UUID":
-			cur.UUID = val
-		case "LABEL":
-			cur.Label = val
-		}
-	}
-	flush()
-	return entries
-}
-
-// ValidUUID checks that uuid is a safe filename/mapper component made only of
-// ASCII hex digits and hyphens, never starting with '-'.
-func ValidUUID(uuid string) bool {
-	if len(uuid) == 0 || len(uuid) > 128 || uuid[0] == '-' {
-		return false
-	}
-	for i := 0; i < len(uuid); i++ {
-		c := uuid[i]
-		isHex := ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
-		if !isHex && c != '-' {
-			return false
-		}
-	}
-	return true
-}
 
 // MapperName is the device-mapper name for one encrypted Btrfs pool member.
 func MapperName(pool, uuid string) string { return "nas-" + pool + "-" + uuid }
@@ -93,7 +35,7 @@ func ParseMapperUUID(pool, devPath string) (string, bool) {
 		return "", false
 	}
 	uuid := strings.TrimPrefix(devPath, prefix)
-	if !ValidUUID(uuid) {
+	if !storageplanrule.ValidLUKSUUID(uuid) {
 		return "", false
 	}
 	return uuid, true
@@ -113,7 +55,7 @@ func BackupLUKSHeader(run Run, cryptsetup, headerDir, pool, dev, uuid string) (s
 	if !setuprule.ValidPool(pool) {
 		return "", fmt.Errorf("invalid pool name %q", pool)
 	}
-	if !ValidUUID(uuid) {
+	if !storageplanrule.ValidLUKSUUID(uuid) {
 		return "", fmt.Errorf("invalid LUKS UUID %q", uuid)
 	}
 	if cryptsetup == "" {
@@ -188,7 +130,7 @@ func BackupPoolLUKSHeaders(run Run, cryptsetup, blkid, headerDir, pool string) (
 		return 0, fmt.Errorf("blkid: exit status %d: %s", res.Code, strings.TrimSpace(res.Stderr))
 	}
 	count := 0
-	for _, entry := range ParseBlkidExport(res.Stdout) {
+	for _, entry := range storageplanrule.ParseBlkid(res.Stdout) {
 		if entry.Type != "crypto_LUKS" || entry.Label != pool || entry.UUID == "" {
 			continue
 		}
