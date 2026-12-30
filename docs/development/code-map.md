@@ -31,14 +31,14 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 
 | Command | Packages | Purpose |
 |---|---|---|
-| `nas-installer` | `installer` | The dialogue of the installer image: choice of the system disk, partitions, `local.nix`, installation |
+| `nas-installer` | `installer` | The dialog of the installer image: system-disk selection, partitions, `local.nix`, installation |
 | `nas-setup`, `nas-setup-storage` | `nassetup`, `setupconfig`, `setupkp` | First start with its journal, pool creation, accounts, KeePass database |
 | `nas-secrets` | `nassecrets`, `txn`, `keepass`, `config` | Unlock, stop and replace the secrets, with rollback |
 | `nas-unlock-api` | `unlockapi` | Backend of the `/unlock/` page on a Unix socket |
 | `nas-storage` | `storagelife`, `storage`, `storageplanrule` | Lock and unlock, encrypted datasets, datasets of another system in the share tree, export of the recovery key (`storagelife`, proven); mount guard, manual and due snapshots, scrub, replication and the checks of health, capacity and snapshots, through `storage.Backend` |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
 | `nas-cockpit-gate` | `cockpitgate` | Stands between Caddy and the root session of Cockpit; ends connections whose sign-in lost its right |
-| `nas-preset` | `preset` | Installs ready applications from the catalogue, a link or a file. See [presets.md](presets.md). |
+| `nas-preset` | `preset` | Installs ready applications from the catalog, a link, or a file. See [presets.md](presets.md). |
 | `nas-mcp` | `mcp`, `agents` | Runs the operations of `cockpitapi` for agents over MCP, within the limits that `agents.json` sets for each |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |

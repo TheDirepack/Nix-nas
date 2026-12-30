@@ -3,7 +3,7 @@
 | Path | Purpose | Persistence/backup |
 |---|---|---|
 | `/run/nas-secrets` | Decrypted runtime service material | tmpfs/runtime only; rebuilt from KeePassXC |
-| `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` | Default boot-side KeePassXC source database | Back up independently; it must remain available before ZFS unlock |
+| `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` | Default boot-side KeePassXC source database | Back up independently; it must remain available before storage unlock |
 | `/var/lib/nas-control-plane/authentik-credentials/outpost-token` | Least-privilege embedded-outpost token used to gate `/unlock/` while locked | Root-only; refreshed from KeePass by each activation |
 | `/run/nas-authentik/environment` | Per-boot Authentik secret key for the locked sign-in layer | tmpfs; the KeePass environment overrides it after unlock |
 | `/run/nas-authentik-outpost/environment` | Outpost token for the forward-auth proxy, read by systemd and passed to the outpost's environment | tmpfs, root-only; rewritten on each outpost start |
@@ -14,7 +14,7 @@
 | PostgreSQL `authentik` DB | Identities, groups, flows, applications | Consistent database backup required |
 | `/var/lib/copyparty/user.d` | Authoritative mutable CopyParty configuration | Backup |
 | CopyParty databases | Shares, sessions, indexes where configured | SQLite-consistent dump in the backup |
-| `<storageRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; in a backup only with a job of your own |
+| `<storageRoot>/shares` | User and shared file data | Storage snapshots and replication (ZFS/Syncoid or Btrfs send/receive); in a Restic backup only with a job of your own |
 | `/var/lib/syncthing` | Syncthing identity and configuration | Backup |
 | `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Backup |
 | `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each backup of the NAS |
@@ -24,7 +24,7 @@
 | `/var/lib/hangar/state` | Results of the last backups | Not needed |
 | `/var/lib/hangar/buddy` | What the NAS knows about the copies of its buddies: size, last copy, warnings | Not needed |
 | `/run/nas-backup/tree` | Read-only view of all data of the running backup | Exists only during the run |
-| `<storageRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Not in a backup; the stored key registers the NAS again |
+| `<storageRoot>/remote-access` | Identity of the NAS in Tailscale and NetBird | Backed up when Tailscale or NetBird is enabled (a used setup key cannot re-enroll the NAS) |
 | `/var/lib/nas-lan-management/closed` | Exists while SSH and the administration pages stay closed on the LAN | Not needed; without it the LAN is open |
 | `/run/nas-application-api/<id>/applications.sock` | Socket on which one application asks for [changes of others](../admin/applications.md#let-an-application-create-other-applications) | Runtime only |
 | `/var/lib/nas-control/agents/agents.json` | [Agents](../admin/agents.md) and their limits; the page of the NAS in Cockpit writes it | In the state bundle, so in each backup |
@@ -35,10 +35,11 @@
 | `/var/lib/nas-updates` | The last answer of the image registries, and for each updated application the places of its data before and after | Not needed |
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
-| `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled |
+| `/var/lib/grafana/data/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled (consistent SQLite copy in staging) |
 | `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |
 | `/var/lib/ntfy-sh` | Notification state | Backup when enabled |
-| `<storageRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
+| `<storageRoot>/virtual-machines` | VM images | Storage snapshots and replication |
+| `/var/lib/nas-storage` | Selected pool/backend (`choice.env`), disk layout (`layout.json`), and compressed LUKS2 header backups (`luks-headers/`) | Backup |
 | `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | Backup |
 
-A backup repository on the same ZFS pool protects against accidental changes but not against loss of the pool. When the pool is encrypted it also needs the key from the KeePassXC database, so it helps after a failure of the system disk only if a copy of that file exists elsewhere. Syncoid or another independent off-pool copy is required for that failure mode.
+A backup repository on the same data pool protects against accidental changes, not against loss of the pool. When the pool is encrypted, it also needs the key from the KeePassXC database (and LUKS2 headers for encrypted Btrfs), so it helps after a system-disk failure only if an off-host copy of that recovery material exists. Replication or another independent off-pool copy is required for whole-pool loss.

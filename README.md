@@ -1,10 +1,10 @@
 # NixOS NAS 0.1.27
 
-NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, applications, and recovery paths explicit and independently understandable: each setting is owned by exactly one interface. The core stack is ZFS + CopyParty + Authentik + Cockpit + KeePassXC-backed secrets.
+NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, applications, and recovery paths explicit and independently understandable: each setting is owned by exactly one interface. The core stack is ZFS or Btrfs (+ optional LUKS2) + CopyParty + Authentik + Cockpit + KeePassXC-backed secrets.
 
 ## Features
 
-- ZFS pool management with snapshots and replication (Sanoid/Syncoid), plus backups with Hangar, a Cockpit page for Restic.
+- ZFS (with Sanoid/Syncoid) or Btrfs (+ optional per-disk LUKS2) pool management with snapshots and replication, plus backups with Hangar, a Cockpit page for Restic.
 - Single sign-on through Authentik, which supports MFA. Turn MFA on for administrators after setup.
 - File sharing with volumes, ACLs, quotas, share links, and WebDAV through CopyParty.
 - Web administration through Cockpit and guided browser first-start setup.
@@ -14,7 +14,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 ## Release status
 
-> **Release status:** 0.1.27 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
+> **Release status:** 0.1.27 is a development release. CI attaches a QEMU-tested installer ISO alongside the source archive, but the release is not yet hardware-qualified as an install-ready appliance image until the real-hardware and recovery drills pass; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
 
 An operator starts each release by hand for a `main` commit whose CI run succeeded. See [releases](docs/development/releases.md).
 
@@ -41,14 +41,14 @@ Use the interface that owns the setting instead of maintaining duplicate configu
 | File volumes, ACLs, quotas, share links, WebDAV policy | CopyParty |
 | Machine secrets and encrypted-storage unlock material | KeePassXC + `nas-secrets` |
 | Declarative installation and service wiring | NixOS |
-| Storage state across snapshot, replication, and backup layers | ZFS + Sanoid/Syncoid + Restic |
+| Storage state across snapshot, replication, and backup layers | ZFS (Sanoid/Syncoid) or Btrfs (`nas-storage` + LUKS2) + Restic |
 | Metrics collection, history, and alert evaluation | Telegraf + VictoriaMetrics (+ vmalert) |
 
 The complete authority map is in [`docs/src/admin/service-map.md`](docs/src/admin/service-map.md).
 
 ## Recovery model
 
-Protected services stay stopped until secrets and storage checks succeed. No browser management endpoint, including Cockpit, is exposed while locked. Keep local console, a provisioned SSH recovery key, or hardware KVM access for the local PAM administrator; Authentik membership does not grant host access. Mutable appliance state can be exported, validated, compared, and restored with `nas-state`, while ZFS snapshots/replication and Restic cover different recovery layers.
+Protected services stay stopped until secrets and storage checks succeed. No browser management endpoint, including Cockpit, is exposed while locked. Keep local console, a provisioned SSH recovery key, or hardware KVM access for the local PAM administrator; Authentik membership does not grant host access. Mutable appliance state can be exported, validated, compared, and restored with `nas-state`, while storage snapshots/replication (ZFS or Btrfs) and Restic cover different recovery layers.
 
 Keep an offline copy of the recovery material listed in [`docs/operator/recovery.md`](docs/operator/recovery.md).
 

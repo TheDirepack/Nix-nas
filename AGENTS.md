@@ -23,7 +23,7 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 
 The last command needs Linux, Nix, KVM and the network. [`docs/development/testing.md`](docs/development/testing.md) describes the focused checks and when to write a proof, a test or a fuzz target.
 
-> **Host without Nix:** the developer host has no usable Nix. Do not retry it. Use `scripts/vm-dev.sh` and `scripts/vm-pytest.sh`, which run Nix inside a VM, or a `nixos/nix` container for evaluation and builds.
+> **Host without Nix:** if your host has no usable Nix, do not retry it. Use `scripts/vm-dev.sh` and `scripts/vm-pytest.sh`, which run Nix inside a VM, or a `nixos/nix` container for evaluation and builds.
 
 ## Change rules
 
