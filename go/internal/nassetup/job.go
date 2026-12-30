@@ -15,10 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
-const (
-	maxJobRequestBytes  = 64 * 1024
-	maxJobPasswordBytes = 8192
-)
+const maxJobRequestBytes = 64 * 1024
 
 // jobDocument is the bounded, secret-free result of one first-start job.
 type jobDocument struct {
@@ -196,7 +193,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 		return nil, err
 	}
 	s.pruneFirstStartJobResults(resultRoot, resultPath)
-	passwordBytes, err := s.readSecureJobFile(passwordFile, "First-start password file", maxJobPasswordBytes)
+	passwordBytes, err := s.readSecureJobFile(passwordFile, "First-start password file", setupconfig.MaxFirstStartSecretBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +232,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 // ParseSecretPayloadLine validates the one bounded JSON line accepted by
 // `first-start --secret-payload-stdin`.
 func ParseSecretPayloadLine(reader io.Reader) (setupconfig.FirstStartSecrets, error) {
-	raw, err := io.ReadAll(io.LimitReader(reader, maxJobPasswordBytes+2))
+	raw, err := io.ReadAll(io.LimitReader(reader, setupconfig.MaxFirstStartSecretBytes+2))
 	if err != nil {
 		return setupconfig.FirstStartSecrets{}, setupErrorf("First-start secret input must be one bounded JSON line")
 	}
@@ -244,7 +241,7 @@ func ParseSecretPayloadLine(reader io.Reader) (setupconfig.FirstStartSecrets, er
 	if n := len(body); n > 0 && body[n-1] == '\n' {
 		body = body[:n-1]
 	}
-	if len(raw) > maxJobPasswordBytes || strings.ContainsAny(string(body), "\r\n") {
+	if len(raw) > setupconfig.MaxFirstStartSecretBytes || strings.ContainsAny(string(body), "\r\n") {
 		return setupconfig.FirstStartSecrets{}, setupErrorf("First-start secret input must be one bounded JSON line")
 	}
 	return setupconfig.ParseFirstStartSecrets(body)

@@ -124,6 +124,19 @@ type FirstStartSecrets struct {
 
 const administratorMinDistinct = secret.KeePassMinDistinct
 
+// The most characters of each field of the administrator.
+const (
+	usernameRunes = 64
+	nameRunes     = 256
+	emailRunes    = 320
+	passwordRunes = secret.MaxLineRunes
+)
+
+// MaxFirstStartSecretBytes holds every secret payload whose fields are within
+// their limits. In JSON a character takes at most 12 bytes, as two \u escapes;
+// the rest is for the keys and punctuation.
+const MaxFirstStartSecretBytes = 12*(secret.MaxLineRunes+usernameRunes+nameRunes+emailRunes+passwordRunes) + 1024
+
 func distinctRunes(s string) int {
 	seen := map[rune]struct{}{}
 	for _, r := range s {
@@ -135,7 +148,7 @@ func distinctRunes(s string) int {
 var administratorFields = []struct {
 	key   string
 	limit int
-}{{"username", 64}, {"name", 256}, {"email", 320}, {"password", 4096}}
+}{{"username", usernameRunes}, {"name", nameRunes}, {"email", emailRunes}, {"password", passwordRunes}}
 
 // validEmail also refuses the blanks outside ASCII.
 func validEmail(email string) bool {
@@ -189,6 +202,10 @@ func parseAdministrator(value any) (Administrator, error) {
 // text itself cannot be wiped by this function; callers should keep it as
 // short-lived as possible and zero their buffer.
 func ParseFirstStartSecrets(text []byte) (FirstStartSecrets, error) {
+	// The submission and the detached worker refuse at the same size.
+	if len(text) > MaxFirstStartSecretBytes {
+		return FirstStartSecrets{}, setupErrorf("First-start secret payload exceeds its size limit")
+	}
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(text, &payload); err != nil {
 		return FirstStartSecrets{}, setupErrorf("First-start secret payload is invalid")

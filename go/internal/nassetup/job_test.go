@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
 func validRequest() map[string]any {
@@ -81,6 +83,21 @@ func TestJobRunsFirstStartAndRecordsABoundedResult(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(f.jobPath()); strings.Contains(string(raw), "long-enough-password") || strings.Contains(string(raw), "valid keepass") {
 		t.Fatal("a secret reached the job document")
+	}
+}
+
+// The limit of the secret file holds every payload that the field rules accept.
+func TestJobTakesAKeePassPasswordOfManyBytes(t *testing.T) {
+	password := "abcdef" + strings.Repeat("\U0001F600", 2048)
+	secrets := strings.Replace(validSecrets, "valid keepass passphrase", password, 1)
+	if secrets == validSecrets || len(secrets) <= 8192 {
+		t.Fatalf("the payload is too small to test the limit: %d bytes", len(secrets))
+	}
+	f := newJobFixture(t, validRequest(), secrets)
+	_, err := f.s.RunFirstStartJob(f.request, f.password)
+	mustOK(t, err)
+	if f.ran == nil || f.ran.KeepassPassword == nil {
+		t.Fatal("setup did not get the password")
 	}
 }
 
@@ -244,7 +261,7 @@ func TestSecretPayloadLineIsOneBoundedJSONLine(t *testing.T) {
 		{`{"keepass":"valid keepass passphrase","administrator":{}}`, false},
 		{strings.Replace(good, "long-enough-password", "administrator:password", 1), false},
 		{good + "\nextra", false},
-		{"x" + strings.Repeat(" ", 8192), false},
+		{good + strings.Repeat(" ", setupconfig.MaxFirstStartSecretBytes), false},
 		{"", false},
 	} {
 		secrets, err := ParseSecretPayloadLine(strings.NewReader(tc.payload))

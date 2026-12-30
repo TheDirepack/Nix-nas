@@ -183,6 +183,25 @@ func TestSecretsAcceptValidPayloadAndWrapSecrets(t *testing.T) {
 	}
 }
 
+// The longest payload that the field rules accept, with every character of the
+// values written as two \u escapes, stays below the size limit.
+func TestSecretsSizeLimitHoldsTheLongestFields(t *testing.T) {
+	escaped := func(count int) string { return strings.Repeat(`\ud83d\ude00`, count) }
+	password := "abcdefghijkl" + escaped(4096-12)
+	payload := `{"keepass":"mnopqr` + escaped(4096-6) + `","administrator":{"username":"` + strings.Repeat(`\u0061`, 32) +
+		`","name":"` + escaped(256) + `","email":"a@b.` + escaped(320-4) + `","password":"` + password + `"}}`
+	got, err := ParseFirstStartSecrets([]byte(payload))
+	if err != nil {
+		t.Fatalf("%d bytes: %v", len(payload), err)
+	}
+	got.KeePass.Password().Destroy()
+	got.Administrator.Password.Destroy()
+
+	padded := payload + strings.Repeat(" ", MaxFirstStartSecretBytes-len(payload)+1)
+	_, err = ParseFirstStartSecrets([]byte(padded))
+	wantError(t, err, "exceeds its size limit")
+}
+
 func TestSecretsRejectShapeAndPasswordFailures(t *testing.T) {
 	admin := goodAdmin()
 	admin["username"] = "admin"
