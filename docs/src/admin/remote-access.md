@@ -3,8 +3,9 @@
 A VPN lets your own devices reach the NAS from anywhere. No port is open at your
 router, and nobody outside the VPN sees the NAS. The NAS supports
 [Tailscale](https://tailscale.com/) (also with your own
-[Headscale](https://headscale.net/) server) and [NetBird](https://netbird.io/). You
-can use one or both.
+[Headscale](https://headscale.net/) server) and [NetBird](https://netbird.io/).
+Choose one built-in client. To switch, disable the old client in the same
+configuration that enables the new one.
 
 ## Connect the NAS
 

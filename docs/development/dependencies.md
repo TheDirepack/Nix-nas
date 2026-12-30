@@ -131,8 +131,10 @@ rclone, which the VM test exercises:
 ## Tailscale and NetBird
 
 The clients come from nixpkgs with their own modules. `config/remote-access.nix`
-relies on this behavior, which `tests/vm/remote-access.sh` checks against Headscale
-and a NetBird server inside the VM:
+relies on the behavior below. `tests/vm/remote-access.sh` checks NetBird against a
+server inside the VM. Only one client can be enabled, so no VM test runs Tailscale:
+`tests/nixos/valid/remote-access.nix` checks its evaluated units and flags, and its
+login, firewall zone and locking need a manual check after an update of the package.
 
 - `tailscale up --auth-key file:PATH` reads the key from a file. The module puts the
   content of `authKeyFile` on the command line, so that file holds only the path.

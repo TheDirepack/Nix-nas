@@ -8,102 +8,21 @@ let
     config
     siteHost
     lib
+    observabilitySecretDir
     pkgs
     storageChoice
   ;
-  # Keep notification credentials out of process arguments.
   nasAlert = pkgs.writeShellApplication {
     name = "nas-alert";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.curl
-      pkgs.systemd
-      pkgs.util-linux
-    ];
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.systemd pkgs.util-linux ];
     text = ''
-      set -euo pipefail
-      title="''${1:-NAS alert on ${config.networking.hostName}}"
-      body="''${2:-See journalctl on ${config.networking.hostName}.}"
-      if [[ "$title" == *$'\r'* || "$title" == *$'\n'* || ''${#title} -gt 200 ]]; then
-        echo "Alert titles must be one line and at most 200 characters." >&2
-        exit 2
-      fi
-      password_file=/run/nas-secrets/observability/ntfy-admin-password
-      topic_file=/run/nas-secrets/observability/ntfy-topic
-
-      # Every alert waits in the queue until ntfy accepted it.
-      queue=/var/lib/nas-alert
-      install -d -m 0700 "$queue"
-      if [[ "''${1:-}" != --flush ]]; then
-        entry="$(mktemp "$queue/$(date +%s%N).XXXXXX")"
-        printf '%s\n%s (at %s)' "$title" "$body" "$(date '+%F %T')" > "$entry"
-        mv -- "$entry" "$entry.pending"
-      fi
-      exec 9>"$queue/lock"
-      flock 9
-      shopt -s nullglob
-      queued=("$queue"/*.pending)
-      # A NAS that nobody unlocks must not fill the system disk. The oldest
-      # alerts name the cause and the newest the current state.
-      excess=$(( ''${#queued[@]} - 500 ))
-      if (( excess > 0 )); then
-        echo "The alert queue is full; $excess alerts from its middle are dropped." >&2
-        rm -f -- "''${queued[@]:250:excess}"
-        queued=("''${queued[@]:0:250}" "''${queued[@]:250+excess}")
-      fi
-
-      if [[ ! -r "$password_file" || ! -r "$topic_file" ]]; then
-        # nas-alert-pending runs when ntfy starts after the unlock.
-        echo "The NAS is locked; the alert is sent after the unlock." >&2
-        exit 0
-      fi
-
-      password="$(cat "$password_file")"
-      topic="$(cat "$topic_file")"
-      [[ -n "$password" && -n "$topic" ]] || {
-        echo "ntfy runtime credentials are empty; alert was not sent." >&2
-        exit 1
-      }
-      # curl reads a quoted value with backslash escapes.
-      password="''${password//\\/\\\\}"
-      password="''${password//\"/\\\"}"
-
-      curl_config="$(mktemp /run/nas-alert-curl.XXXXXX)"
-      cleanup() {
-        rm -f -- "$curl_config"
-        unset password topic
-      }
-      trap cleanup EXIT HUP INT TERM
-      chmod 0600 "$curl_config"
-      cat > "$curl_config" <<CURL_CONFIG
-url = "http://127.0.0.1:${toString cfg.observability.ntfy.port}/$topic"
-user = "admin:$password"
-output = "/dev/null"
-write-out = "%{http_code}"
-silent
-show-error
-max-time = 15
-CURL_CONFIG
-      for pending in "''${queued[@]}"; do
-        IFS= read -r title < "$pending"
-        status="$(tail -n +2 "$pending" | curl --config "$curl_config" \
-          --header "Title: $title" \
-          --header "Tags: warning" \
-          --data-binary @-)" || status=000
-        case "$status" in
-          2??) ;;
-          400 | 413 | 422)
-            # ntfy never accepts this message, and it must not hold back the others.
-            echo "ntfy refused an alert (HTTP $status): $title" >&2
-            ;;
-          *)
-            echo "ntfy did not accept the alert (HTTP $status); it stays queued." >&2
-            [[ "''${1:-}" == --flush ]] || systemctl start --no-block nas-alert-pending.service
-            exit 1
-            ;;
-        esac
-        rm -f -- "$pending"
-      done
+      NAS_ALERT_HOST=${lib.escapeShellArg config.networking.hostName}
+      NAS_ALERT_QUEUE=/var/lib/nas-alert
+      NAS_ALERT_SECRETS=${lib.escapeShellArg observabilitySecretDir}
+      NAS_ALERTMANAGER_URL=http://127.0.0.1:${toString cfg.observability.alertmanagerPort}/api/v2/alerts
+      NAS_ALERT_BRIDGE_URL=http://127.0.0.1:${toString cfg.observability.alertNtfyBridgePort}/hook
+      NAS_ALERT_NTFY_URL=http://127.0.0.1:${toString cfg.observability.ntfy.port}
+      ${builtins.readFile ./nas-alert.sh}
     '';
   };
 

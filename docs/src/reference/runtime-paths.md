@@ -36,7 +36,7 @@
 | `/var/lib/nas-backup/data-restore.json` | The two places of the last `restore-data`, so that an interrupted one can be explained | Not needed |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
 | `/var/lib/grafana/data/grafana.db` | Mutable Grafana dashboard/UI state | Backup when enabled (consistent SQLite copy in staging) |
-| `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |
+| `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy, and those of the last day that Alertmanager gets again after a restart | Disposable |
 | `/var/lib/ntfy-sh` | Notification state | Backup when enabled |
 | `<storageRoot>/virtual-machines` | VM images | Storage snapshots and replication |
 | `/var/lib/nas-storage` | Selected pool/backend (`choice.env`), disk layout (`layout.json`), and compressed LUKS2 header backups (`luks-headers/`) | Backup |

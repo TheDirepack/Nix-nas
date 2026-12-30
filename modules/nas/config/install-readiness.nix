@@ -129,18 +129,6 @@ let
   '';
 in
 {
-  options.nas = {
-    hostPolicy.consoleRecoveryVerified = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Operator attestation that a tested local console or hardware-KVM path
-        can reach the configured Linux administrator if SSH key recovery is
-        unavailable. Set this only after exercising the recovery path.
-      '';
-    };
-  };
-
   config = {
     assertions = [
       {

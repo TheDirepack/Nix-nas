@@ -5,7 +5,7 @@
     alerting.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Continuously evaluate VictoriaMetrics rules with vmalert and deliver notifications through the hardened NAS alert router and optional native ntfy server.";
+      description = "Send VictoriaMetrics rules and native NAS events through Alertmanager and deliver notifications with ntfy.";
     };
     alerting.heartbeatUrl = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "https://[^[:space:]\"'%$\\]+");

@@ -39,6 +39,11 @@ in
     nas-podman-image-prune = calendar "weekly" "6h";
     nas-application-updates = calendar "*-*-* 04:00" "1h";
   }
+  // lib.optionalAttrs (cfg.alerting.enable && cfg.observability.ntfy.enable) {
+    # By the clock, so that the next run does not depend on how the last one ended.
+    # A missed run needs no catching up.
+    nas-alert-pending = whileUnlocked { OnCalendar = "minutely"; AccuracySec = "15s"; };
+  }
   // lib.optionalAttrs (cfg.alerting.heartbeatUrl != null) {
     nas-heartbeat = every "5min";
   }

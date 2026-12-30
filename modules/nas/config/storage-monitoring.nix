@@ -57,11 +57,6 @@ in
     };
 
     services.zfs = {
-      autoScrub = {
-        enable = true;
-        interval = "Sun *-*-1..7 03:00";
-        randomizedDelaySec = "2h";
-      };
       trim = {
         enable = cfg.zfsTrimEnable;
         interval = "Wed 03:00";
@@ -88,6 +83,11 @@ in
       # A short self-test each night and a long one on the first of the month. A
       # sleeping disk makes up for them when it runs, at the latest after a week.
       defaults.monitored = "${lib.optionalString cfg.power.spinDown.enable "-n standby,336,q "}-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
+    };
+
+    # Only smartd reports a failing disk, so its own end must not be silent.
+    systemd.services.smartd = lib.mkIf config.services.smartd.enable {
+      onFailure = nasInternal.failureAlert;
     };
 
     # The instance is the name of the disk in /dev/disk/by-id. The program erases
@@ -126,22 +126,18 @@ in
     };
 
     systemd.services.nas-storage-scrub = {
-      description = "Scheduled scrub for non-ZFS storage pools";
+      description = "Start the scheduled scrub of the NAS storage pool";
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
-      after = [ "nas-storage-mount-guard.service" ];
+      requisite = [ "nas-protected-services.target" ];
+      after = [ "nas-storage-mount-guard.service" "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
       environment = nasInternal.storageDefaults;
       serviceConfig = {
         Type = "oneshot";
         EnvironmentFile = "-${nasInternal.storageChoiceFile}";
-        ExecStart = pkgs.writeShellScript "nas-storage-scrub" ''
-          if [[ "''${NAS_STORAGE_BACKEND:-zfs}" != "btrfs" ]]; then
-            exit 0
-          fi
-          exec ${nasInternal.nasStorage}/bin/nas-storage scrub
-        '';
+        ExecStart = "${nasInternal.nasStorage}/bin/nas-storage scrub";
         Nice = 10;
         IOSchedulingClass = "idle";
       };

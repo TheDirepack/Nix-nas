@@ -270,10 +270,7 @@ in
     };
     # guest-test.sh makes the interface of this network.
     networking.overlays.vm-net.interface = "nasnet0";
-    remoteAccess = {
-      tailscale = { enable = true; controlServer = "https://10.252.0.2:8085"; };
-      netbird = { enable = true; controlServer = "https://10.252.0.2:8443"; };
-    };
+    remoteAccess.netbird = { enable = true; controlServer = "https://10.252.0.2:8443"; };
     mcp.enable = true;
     # tests/vm/presets.sh installs from this commit.
     presets.catalogue = "https://raw.githubusercontent.com/TheDirepack/Nix-nas-presets/a08e0149f294059f81b11d2d11cda40631a230ab";
@@ -286,6 +283,7 @@ in
     observability = {
       enable = lib.mkForce true;
       grafana.enable = lib.mkForce true;
+      diagnosticsWeb.enable = true;
       ntfy.enable = lib.mkForce true;
     };
     syncthing.enable = lib.mkForce true;
@@ -302,7 +300,6 @@ in
     pkgs.parted
     pkgs.e2fsprogs
     pkgs.expect
-    pkgs.headscale
     pkgs.netbird-combined
     pkgs.python3
   ];

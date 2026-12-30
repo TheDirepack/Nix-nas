@@ -206,7 +206,7 @@ The appliance's own jobs run from native systemd timers. They run only while the
 Common scheduled work includes:
 
 - Sanoid snapshots;
-- ZFS scrub and trim;
+- a scrub of the managed ZFS or Btrfs pool and optional ZFS trim;
 - Syncoid replication;
 - a backup with Hangar and the restore verification;
 - SMART monitoring of the disks;
@@ -214,5 +214,7 @@ Common scheduled work includes:
 - the daily check with `nas-doctor`;
 - the weekly removal of unused container images, and of system generations older than 30 days; and
 - optional update validation/application.
+
+The scheduled scrub checks only the pool that holds the data of the NAS (`nas.storageRoot`). A ZFS root pool and pools that you added yourself need a schedule of their own, for example a systemd timer that runs `zpool scrub <pool>` or `btrfs scrub start <path>`.
 
 Check the schedules in Cockpit or `systemctl list-timers` when troubleshooting missed work.

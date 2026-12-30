@@ -1380,9 +1380,8 @@ store_cloud_sync_config() {
 retry_when_operation_busy /tmp/nas-cloud-sync-config.log store_cloud_sync_config || fail "the cloud sync configuration was not stored"
 remote_access_test() { bash "$CONFIG_DIR/tests/vm/remote-access.sh" "$@" || fail "the VPN test failed in the step $1"; }
 remote_access_test servers
-{ read -r tailscale_key; read -r netbird_key; } < <(remote_access_test keys)
+netbird_key="$(remote_access_test key)"
 store_vpn_key() { printf '%s\n%s\n' "$KEEPASS_PASSWORD" "$2" | run_as_admin nas-secrets "$1"; }
-retry_when_operation_busy /tmp/nas-tailscale-key.log store_vpn_key set-tailscale-auth-key "$tailscale_key" || fail "the Tailscale key was not stored"
 retry_when_operation_busy /tmp/nas-netbird-key.log store_vpn_key set-netbird-setup-key "$netbird_key" || fail "the NetBird key was not stored"
 retry_when_operation_busy /tmp/nas-cloud-sync-activation.log activate_secrets || fail "activation with the secrets of other services failed"
 bash "$cloud_sync_test" check || fail "a cloud sync task does not behave as documented"
@@ -1669,7 +1668,7 @@ jq '.document
           "exposure": {"type": "path", "paths": ["/vm-oci-probe/"]},
           "proxy": {"stripPrefix": "/vm-oci-probe"},
           "auth": {"mode": "identity", "capability": "access"},
-          "networks": ["lan", "vm-net", "tailscale", "netbird"]
+          "networks": ["lan", "vm-net", "netbird"]
         }
       }
     }
@@ -1678,7 +1677,7 @@ jq '.document
       "workload": {"kind": "daemon"},
       "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
       "listeners": {
-        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net", "tailscale", "netbird"]},
+        "open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080, "networks": ["lan", "vm-net", "netbird"]},
         "home": {"protocol": "tcp", "exposure": {"port": 18998}, "targetPort": 8080}
       },
       "routes": {
@@ -1805,7 +1804,7 @@ done
 ip netns del nas-net-test
 pass "a network beside the LAN reaches only what names it"
 remote_access_test connected "$PUBLIC_HOST"
-pass "both VPNs connect and open only what names them, and the administration only where it is enabled"
+pass "NetBird connects and opens only what names it, and the administration only where it is enabled"
 remote_access_test management "$PUBLIC_HOST" "$trusted_zone" "$(setup_administrator)"
 pass "the administration closes on the LAN and stays closed only after a login over the VPN"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
@@ -2854,26 +2853,37 @@ pass "Alertmanager remains available during ntfy outage and the ntfy bridge reco
   fail "nas-alert accepted a CRLF header-injection title"
 grep -q 'one line' /tmp/nas-alert-header-injection.log
 nas-alert 'QEMU integration test' 'NixOS NAS notification path is healthy.'
+curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
+  jq -e 'any(.[]; .labels.alertname == "NasEvent" and .annotations.summary == "QEMU integration test")' >/dev/null ||
+  fail "nas-alert did not submit a native event to Alertmanager"
+systemctl restart alertmanager.service
+wait_http http://127.0.0.1:9093/-/ready
+systemctl restart nas-alert-pending.service
+curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
+  jq -e 'any(.[]; .annotations.summary == "QEMU integration test")' >/dev/null ||
+  fail "Alertmanager lost a native event in a restart"
+systemctl start nas-alert-test.service || fail "the test alert was not delivered"
 find /nix/store -maxdepth 4 -type d -path '/nix/store/*-cockpit-zfs-*/share/cockpit/zfs' -print -quit | grep . >/dev/null
 find /nix/store -maxdepth 8 -type f \
   -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep . >/dev/null
 pass "observability stack, notification delivery, and Cockpit assets are present"
 
-# ZED reports a failed disk itself; the hourly check of the pool only backs it up.
+# ZED reports a failed disk through Alertmanager.
 wait_active zfs-zed.service
 truncate -s 128M /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
 zpool create -f -m none vmzed mirror /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
 zpool offline -f vmzed /var/tmp/nas-vm-zed-b
 zed_topic="$(cat /run/nas-secrets/observability/ntfy-topic)"
-zed_deadline=$((SECONDS + 60))
+zed_deadline=$((SECONDS + 90))
 until curl --silent --config - "http://127.0.0.1:2586/$zed_topic/json?poll=1&since=all" \
   <<<"user = \"admin:$(cat /run/nas-secrets/observability/ntfy-admin-password)\"" |
-  jq -es 'any(.[]; ((.title // "") | contains("vmzed")) and ((.message // "") | contains("FAULTED") and contains("nas-vm-zed-b")))' >/dev/null; do
+  jq -es 'any(.[]; ([.title, .message] | map(. // "") | join("\n")) as $text |
+    ($text | contains("vmzed") and contains("FAULTED") and contains("nas-vm-zed-b")))' >/dev/null; do
   ((SECONDS < zed_deadline)) || {
     zpool status vmzed >&2 || true
     zpool events vmzed >&2 || true
     journalctl --boot --no-pager --lines=40 --unit=zfs-zed.service >&2 || true
-    fail "a failed disk sends no alert within a minute"
+    fail "a failed disk did not reach ntfy through Alertmanager"
   }
   sleep 1
 done
@@ -3040,7 +3050,7 @@ retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
 hangar_test recovered
 remote_access_test recovered
-pass "both VPNs return with the unlock, and a removed device loses its access"
+pass "NetBird returns with the unlock, and a removed device loses its access"
 wait_active copyparty.service
 wait_active authentik.service
 python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered
