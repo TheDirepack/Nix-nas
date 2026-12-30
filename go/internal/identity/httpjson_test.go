@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 )
 
 const testToken = "secret-token-0123456789"
@@ -64,6 +65,16 @@ func TestEndpointLabelAndErrorPayloadRedaction(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "[redacted]") || !strings.Contains(rendered, `"value":"ok"`) || strings.Contains(rendered, "11") {
 		t.Errorf("rendered = %s", rendered)
+	}
+	for _, field := range []string{
+		"authorization", "Cookie", "cookies", "passwd", "credential", "credentials", "Proxy-Authorization", "peer.credentials", "setCookie",
+		// Names of credentials that only an upstream uses.
+		"key", "signing_key", "tokenValue", "client_secret_hash", "password2",
+	} {
+		payload, _ := json.Marshal(map[string]any{"outer": []any{map[string]any{field: "leaked"}}})
+		if got := sanitizeErrorPayload(payload); strings.Contains(got, "leaked") || !strings.Contains(got, naslog.Redacted) {
+			t.Errorf("%s: %s", field, got)
+		}
 	}
 	if sanitizeErrorPayload([]byte("not-json")) != "non-JSON response" {
 		t.Error("non-JSON payload not reported")
