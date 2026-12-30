@@ -24,6 +24,9 @@ type Config struct {
 	IdentityURL      string
 	PublicHost       string
 	SetupBin         string
+	// DiagnosticsWeb says that Caddy serves the pages of VictoriaMetrics and
+	// Alertmanager.
+	DiagnosticsWeb bool
 
 	// V2Bin and V2Authority locate the nas-v2 apply-budget probe.
 	V2Bin       string
@@ -86,6 +89,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		PortalModel:       setting("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
 		FirstStartConfig:  setting("NAS_FIRST_START_CONFIG", "/var/lib/nas-first-start/first-start.json"),
 		IdentityURL:       setting("NAS_IDENTITY_URL", "/identity/if/user/"),
+		DiagnosticsWeb:    setting("NAS_DIAGNOSTICS_WEB", "") == "1",
 		PublicHost:        setting("NAS_PUBLIC_HOST", ""),
 		SetupBin:          setting("NAS_SETUP_BIN", "nas-setup"),
 		V2Bin:             setting("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),

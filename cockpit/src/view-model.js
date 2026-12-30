@@ -58,6 +58,8 @@ const HOST_JOBS = [
     "replication",
   ],
 ];
+// The units of the diagnostics pages also run while Caddy does not serve the pages.
+const DIAGNOSTICS_PAGES = new Set(["/victoriametrics/", "/alerts/"]);
 const HOST_PAGES = [
   ["Grafana", "/metrics/", "grafana.service"],
   ["VictoriaMetrics", "/victoriametrics/", "victoriametrics.service"],
@@ -185,9 +187,10 @@ export function safeApplicationUrl(value) {
 export function staticLinks(data = {}) {
   const links =
     data?.links && typeof data.links === "object" && !Array.isArray(data.links) ? data.links : {};
-  const pages = HOST_PAGES.filter(([, , unit]) => unitInstalled(data, unit)).map(
-    ([label, url, unit]) => ({key: unit, label, url}),
-  );
+  const pages = HOST_PAGES.filter(
+    ([, url, unit]) =>
+      unitInstalled(data, unit) && (data.diagnosticsWeb === true || !DIAGNOSTICS_PAGES.has(url)),
+  ).map(([label, url, unit]) => ({key: unit, label, url}));
   // Cockpit's Storage page knows neither the pools of the NAS nor their locks.
   // The Disks page does.
   return Object.entries(links)
