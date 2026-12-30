@@ -73,8 +73,8 @@ export function ServiceCard({service, onMode, onUpdate, disabled}) {
             </DescriptionListGroup>
           ))}
         </DescriptionList>
-        {managedServiceProblems(service).map((problem) => (
-          <p key={problem}>{problem}</p>
+        {managedServiceProblems(service).map((problem, index) => (
+          <p key={`${index}-${problem}`}>{problem}</p>
         ))}
         <p className="nas-muted">{managedServiceRuntimeText(service)}</p>
         {update ? <UpdateOffer update={update} onUpdate={onUpdate} disabled={disabled} /> : null}

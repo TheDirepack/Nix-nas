@@ -15,10 +15,13 @@ import {
 import {api, apiInput} from "../api.js";
 import {OutputBlock} from "../components/output-block.jsx";
 import {useConfirm} from "../hooks/use-confirm.jsx";
-import {pretty} from "../lib/format.js";
-import {failedUpdates, revisionModel, updateApplyModel} from "../view-model.js";
+import {commandOutput, failedUpdates, revisionModel, updateApplyModel} from "../view-model.js";
 
-const READ_ONLY = ["status", "diff", "log"];
+const READ_ONLY = [
+  {operation: "status", label: "Show changed files"},
+  {operation: "diff", label: "Show the size of the changes"},
+  {operation: "log", label: "Show history"},
+];
 const UPDATE_OPS = [
   {
     operation: "preview",
@@ -37,6 +40,26 @@ const UPDATE_OPS = [
 const APPLY_WARNING =
   "The NAS switches to the validated candidate and restarts its services. If a health check fails, it returns to the current system by itself. Without nas.update.externalProbeCommand you confirm on this page within 15 minutes that you reach the new system. The database of Authentik returns too. If the new version changed another database, restore that one from the last backup.";
 
+function CommandResult({label, result}) {
+  const {stdout, stderr, note, failed} = commandOutput(result);
+  return (
+    <Card>
+      <CardBody>
+        <CardTitle>Last result: {label}</CardTitle>
+        {failed === null ? null : <p>The command ended with status {failed}.</p>}
+        {stdout ? <OutputBlock>{stdout}</OutputBlock> : null}
+        {stderr ? (
+          <>
+            <p>Messages of the command:</p>
+            <OutputBlock>{stderr}</OutputBlock>
+          </>
+        ) : null}
+        {note ? <p>{note}</p> : null}
+      </CardBody>
+    </Card>
+  );
+}
+
 export function SourcePage({data, mutate, busy}) {
   const revision = revisionModel(data?.update || {});
   const applyModel = updateApplyModel(data?.update || {});
@@ -48,14 +71,18 @@ export function SourcePage({data, mutate, busy}) {
     : false;
   const [result, setResult] = useState(null);
   const {ask, dialog} = useConfirm(busy);
-  const run = async (command, operation, options) =>
-    setResult(await mutate(() => apiInput([command], {operation}), options));
+  const run = async (command, {operation, label}, options) => {
+    // An older result must not look like the answer to this operation.
+    setResult(null);
+    const answer = await mutate(() => apiInput([command], {operation}), options);
+    setResult({label, answer});
+  };
   // The shared mutation hook reports the error of an action without a dialog.
   const quietly = (action) => action.catch(() => {});
-  const runSource = (operation) => quietly(run("source-control", operation));
-  const runUpdate = ({operation, label}) =>
-    run("update-control", operation, {
-      notice: `Started: ${label}. This page reports a failure; details are in the system logs.`,
+  const runSource = (entry) => quietly(run("source-control", entry));
+  const runUpdate = (entry) =>
+    run("update-control", entry, {
+      notice: `Started: ${entry.label}. This page reports a failure; details are in the system logs.`,
     });
   const failed = failedUpdates(data || {});
   return (
@@ -138,7 +165,7 @@ export function SourcePage({data, mutate, busy}) {
             <Alert variant="info" isInline title="Update in progress">
               nas-update is running. Progress, health checks, and journal are available in system
               logs.
-              {busy ? <Spinner size="sm" aria-label="Update in progress" /> : null}
+              <Spinner size="sm" aria-label="Update in progress" />
             </Alert>
           ) : null}
           {update.authorVerified === false ? (
@@ -150,14 +177,14 @@ export function SourcePage({data, mutate, busy}) {
           <Title headingLevel="h3">Inspection (read-only)</Title>
           <p>These operations never mutate source or system state.</p>
           <div className="nas-actions nas-actions--wrap">
-            {READ_ONLY.map((operation) => (
+            {READ_ONLY.map((entry) => (
               <Button
-                key={operation}
+                key={entry.operation}
                 variant="secondary"
                 isDisabled={busy}
-                onClick={() => runSource(operation)}
+                onClick={() => runSource(entry)}
               >
-                {operation}
+                {entry.label}
               </Button>
             ))}
           </div>
@@ -198,14 +225,7 @@ export function SourcePage({data, mutate, busy}) {
           {dialog}
         </CardBody>
       </Card>
-      {result ? (
-        <Card>
-          <CardBody>
-            <CardTitle>Last result</CardTitle>
-            <OutputBlock>{pretty(result)}</OutputBlock>
-          </CardBody>
-        </Card>
-      ) : null}
+      {result ? <CommandResult label={result.label} result={result.answer} /> : null}
     </>
   );
 }

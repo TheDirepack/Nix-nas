@@ -15,7 +15,7 @@ import {
   TextInput,
 } from "@patternfly/react-core";
 import {changeRejected, reviewDisks} from "../api.js";
-import {NEW_GROUPS, choiceComplete, confirmed, diskLabel} from "../disks-model.js";
+import {NEW_GROUPS, choiceComplete, choiceHint, confirmed, diskLabel} from "../disks-model.js";
 import {message} from "../lib/format.js";
 
 // Chooses the new disks, shows what the change does, and asks for the serial
@@ -32,6 +32,7 @@ export function DiskChangeDialog({question, disks, onChange, onClose}) {
   const adds = request.action === "add";
   const grows = request.action === "grow";
   const full = {...request, disks: chosen, ...(adds ? {layout} : {})};
+  const hint = choiceHint(request.action, layout, chosen);
 
   const attempt = async (work) => {
     setRunning(true);
@@ -60,7 +61,12 @@ export function DiskChangeDialog({question, disks, onChange, onClose}) {
     setChosen(on ? [...chosen, path] : chosen.filter((other) => other !== path));
 
   return (
-    <Modal isOpen variant={ModalVariant.medium} aria-label={title} onClose={onClose}>
+    <Modal
+      isOpen
+      variant={ModalVariant.medium}
+      aria-label={title}
+      onClose={running ? undefined : onClose}
+    >
       <ModalHeader title={title} titleIconVariant={plan ? "warning" : undefined} />
       <ModalBody>
         <Form onSubmit={(event) => event.preventDefault()}>
@@ -133,6 +139,7 @@ export function DiskChangeDialog({question, disks, onChange, onClose}) {
                   )}
                 </FormGroup>
               ) : null}
+              {hint ? <p role="status">{hint}</p> : null}
             </>
           )}
           {error ? (

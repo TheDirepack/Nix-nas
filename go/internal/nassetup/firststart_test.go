@@ -314,6 +314,47 @@ func TestResumeWithDifferentPasswordsIsRefusedWithoutSuggestingDeletion(t *testi
 	}
 }
 
+// An earlier release accepted a password with few different characters, and the
+// journal of a run that it began accepts no other one.
+func TestResumeTakesThePasswordThatTheRunBeganWith(t *testing.T) {
+	const repetitive = `{"keepass":"correct horse battery staple","administrator":{"username":"nasadmin","name":"NAS Administrator","email":"admin@example.test","password":"abababababab"}}`
+	f := newFirstStartFixture(t)
+	submit := func() {
+		secrets, err := setupconfig.ParseFirstStartSecrets([]byte(repetitive))
+		mustOK(t, err)
+		f.secrets = secrets
+		f.args.KeepassPassword, f.args.Administrator = &f.secrets.KeePass, &f.secrets.Administrator
+	}
+	base := f.runner.handler
+	interrupted := true
+	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if interrupted && strings.Contains(strings.Join(argv, " "), "nas-identity-sync bootstrap-runtime-token") {
+			return exit(1, "power lost"), nil
+		}
+		return base(argv, opts, input)
+	}
+
+	submit()
+	_, err := f.s.FirstStart(f.args)
+	mustErr(t, err, "at least 6 different characters")
+	if _, err := os.Stat(f.s.Cfg.JournalPath); !errors.Is(err, os.ErrNotExist) || f.runner.findLine("nas-secrets") != nil {
+		t.Fatalf("a refused fresh run must leave nothing behind: %v", err)
+	}
+
+	submit()
+	f.secrets.Administrator.VariedPassword = true // the earlier release had no floor
+	_, err = f.s.FirstStart(f.args)
+	mustErr(t, err, "power lost")
+
+	interrupted = false
+	submit()
+	report, err := f.s.FirstStart(f.args)
+	mustOK(t, err)
+	if report.Status != "complete" {
+		t.Fatalf("%+v", report)
+	}
+}
+
 func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	pw := func(value string) *secret.Secret { s := newSecret(value); return &s }
 	plan := &accountPlan{Accounts: []*planAccount{

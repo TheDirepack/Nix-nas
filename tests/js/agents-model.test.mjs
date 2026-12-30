@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   effectText,
+  formProblem,
   fromForm,
+  modeBadge,
   newAgent,
   openCalls,
   reachable,
@@ -66,4 +68,22 @@ test("only calls without an answer are shown", () => {
     calls.map(({id, title, arguments: sent}) => [id, title, sent]),
     [["1", "Scrub", '{\n  "a": 1\n}']],
   );
+});
+
+test("the form is not saved without a valid name and a title", () => {
+  const form = toForm({...newAgent(TOOLS), title: "Desk"});
+  const given = {id: "desk", added: true, taken: ["helper"], form};
+  assert.equal(formProblem(given), "");
+  assert.match(formProblem({...given, id: "Desk"}), /^Name:/);
+  assert.match(formProblem({...given, id: "helper"}), /has this name already/);
+  assert.equal(formProblem({...given, id: "helper", added: false}), "");
+  assert.match(formProblem({...given, form: {...form, title: "  "}}), /^Title:/);
+});
+
+test("an agent that can change the NAS does not look harmless", () => {
+  assert.deepEqual(modeBadge({enabled: true, mode: "apply"}), ["warning", "Make changes"]);
+  assert.deepEqual(modeBadge({enabled: true, mode: "read"}), ["ok", "Only read"]);
+  assert.deepEqual(modeBadge({enabled: false, mode: "apply"}), ["neutral", "Off"]);
+  assert.deepEqual(modeBadge({enabled: true, mode: "root"}), ["neutral", "root"]);
+  assert.deepEqual(modeBadge({enabled: true}), ["neutral", "Unknown"]);
 });

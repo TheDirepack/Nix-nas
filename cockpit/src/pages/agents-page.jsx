@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from "react";
+import React, {useState} from "react";
 import {
   Alert,
   Button,
@@ -9,13 +9,16 @@ import {
   Spinner,
   Title,
 } from "@patternfly/react-core";
-import {MODES, agentAddress, newAgent, openCalls, withAgent} from "../agents-model.js";
+import {agentAddress, modeBadge, newAgent, openCalls, withAgent} from "../agents-model.js";
 import {answerAgent, api, setAgents} from "../api.js";
 import {AgentDialog} from "../components/agent-dialog.jsx";
+import {OutputBlock} from "../components/output-block.jsx";
 import {StatusLabel} from "../components/status-label.jsx";
-import {message} from "../lib/format.js";
+import {useConfirm} from "../hooks/use-confirm.jsx";
+import {usePoll} from "../hooks/use-poll.js";
 
 const REFRESH_MS = 10_000;
+const readAgents = () => api(["agents"]);
 
 function WaitingCall({call, busy, answer}) {
   return (
@@ -36,11 +39,9 @@ function WaitingCall({call, busy, answer}) {
             <li key={reason}>{reason}</li>
           ))}
         </ul>
-        <details>
+        <details open>
           <summary>Everything that it sent</summary>
-          <pre className="nas-pre" tabIndex={0}>
-            {call.arguments}
-          </pre>
+          <OutputBlock>{call.arguments}</OutputBlock>
         </details>
         <div className="nas-actions nas-actions--wrap">
           <Button isDisabled={busy} onClick={() => answer(call, true)}>
@@ -56,23 +57,9 @@ function WaitingCall({call, busy, answer}) {
 }
 
 export function AgentsPage({mutate, busy}) {
-  const [view, setView] = useState(null);
-  const [error, setError] = useState("");
+  const {data: view, error, refresh: load} = usePoll(readAgents, REFRESH_MS);
   const [edited, setEdited] = useState(null);
-
-  const load = useCallback(async () => {
-    try {
-      setView(await api(["agents"]));
-      setError("");
-    } catch (reason) {
-      setError(message(reason));
-    }
-  }, []);
-  useEffect(() => {
-    load();
-    const timer = window.setInterval(load, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  const {ask, dialog} = useConfirm(busy);
 
   const run = async (operation, notice) => {
     try {
@@ -140,9 +127,7 @@ export function AgentsPage({mutate, busy}) {
           <CardHeader>
             <CardTitle>
               {agent.title}{" "}
-              <StatusLabel level={agent.enabled ? "ok" : "neutral"}>
-                {agent.enabled ? MODES.find(([mode]) => mode === agent.mode)?.[1] : "Off"}
-              </StatusLabel>
+              <StatusLabel level={modeBadge(agent)[0]}>{modeBadge(agent)[1]}</StatusLabel>
             </CardTitle>
           </CardHeader>
           <CardBody>
@@ -180,7 +165,13 @@ export function AgentsPage({mutate, busy}) {
                   variant="danger"
                   isDisabled={busy}
                   aria-label={`Remove ${name}`}
-                  onClick={() => store(view, name, null, "The agent was removed.").catch(() => {})}
+                  onClick={() =>
+                    ask({
+                      title: `Remove ${name}?`,
+                      text: `${agent.title} and its settings are deleted. It cannot sign in any more.`,
+                      action: () => store(view, name, null, "The agent was removed."),
+                    })
+                  }
                 >
                   Remove
                 </Button>
@@ -192,10 +183,19 @@ export function AgentsPage({mutate, busy}) {
       {agents.length ? null : <p>No agent can use the NAS yet.</p>}
       <Button
         isDisabled={busy}
-        onClick={() => setEdited({name: "", agent: newAgent(view.tools), view})}
+        onClick={() => {
+          const add = () => setEdited({name: "", agent: newAgent(view.tools), view});
+          if (!view.error) return add();
+          ask({
+            title: "Replace the damaged settings?",
+            text: "Saving a new agent replaces all settings of the agents. What the damaged file holds is lost.",
+            action: add,
+          });
+        }}
       >
         Add an agent
       </Button>
+      {dialog}
       {edited ? (
         <AgentDialog
           key={edited.name}

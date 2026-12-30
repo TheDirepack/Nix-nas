@@ -102,12 +102,34 @@ type Administrator struct {
 	Name     string
 	Email    string
 	Password secret.Secret
+	// VariedPassword says that the password has enough different characters.
+	VariedPassword bool
+}
+
+// CheckFreshPassword refuses passwords such as one character repeated. Only a
+// fresh first start asks this: a resumed one must take the password that it
+// began with.
+func (a Administrator) CheckFreshPassword() error {
+	if a.VariedPassword {
+		return nil
+	}
+	return setupErrorf("Administrator password must contain at least %d different characters", administratorMinDistinct)
 }
 
 // FirstStartSecrets is the validated first-start secret payload.
 type FirstStartSecrets struct {
 	KeePass       secret.StrongKeePassPassword
 	Administrator Administrator
+}
+
+const administratorMinDistinct = secret.KeePassMinDistinct
+
+func distinctRunes(s string) int {
+	seen := map[rune]struct{}{}
+	for _, r := range s {
+		seen[r] = struct{}{}
+	}
+	return len(seen)
 }
 
 var administratorFields = []struct {
@@ -157,6 +179,8 @@ func parseAdministrator(value any) (Administrator, error) {
 		Name:     fields["name"],
 		Email:    fields["email"],
 		Password: secret.FromBytes([]byte(fields["password"])),
+
+		VariedPassword: distinctRunes(fields["password"]) >= administratorMinDistinct,
 	}, nil
 }
 

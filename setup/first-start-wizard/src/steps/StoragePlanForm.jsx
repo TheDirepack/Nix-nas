@@ -4,6 +4,7 @@ import {
 } from '@patternfly/react-core';
 import {
   BACKEND_NAMES, diskLabel, diskUsable, findLayout, layoutFits, layoutsFor, matchingPreset, presetLabel, recommendedLayout,
+  toggledDisk,
 } from '../disks.js';
 import { fetchJson } from '../http.js';
 import { freePoolName, importablePools } from '../pools.js';
@@ -34,15 +35,14 @@ const AdvancedSettings = ({ options, settings, busy, onChange }) => {
   const layouts = layoutsFor(backend);
   const algos = algorithmsFor(options, backend);
   const layoutOk = layoutFits(findLayout(topology, backend), devices.length);
-  const select = (device, checked) => {
-    const next = checked ? [...devices, device] : devices.filter((path) => path !== device);
-    onChange({ devices: next, topology: recommendedLayout(next.length, backend) });
-  };
+  const select = (device, checked) => onChange(toggledDisk(settings, device, checked));
   const changeBackend = (nextBackend) => {
     const nextAlgos = algorithmsFor(options, nextBackend);
     onChange({
       backend: nextBackend,
       topology: recommendedLayout(devices.length, nextBackend),
+      // The layouts of one backend are not those of the other.
+      manualLayout: false,
       algorithm: nextAlgos.includes(algorithm) ? algorithm : (nextAlgos[0] || algorithm),
     });
   };
@@ -66,7 +66,7 @@ const AdvancedSettings = ({ options, settings, busy, onChange }) => {
     </FormGroup>
     <FormGroup label="Pool layout" fieldId="wizard-pool-topology">
       <select id="wizard-pool-topology" value={topology} disabled={busy}
-        onChange={(event) => onChange({ topology: event.target.value })}>
+        onChange={(event) => onChange({ topology: event.target.value, manualLayout: true })}>
         {layouts.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
       </select>
       {devices.length > 0 && !layoutOk && <HelperText>
@@ -129,7 +129,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
     setBusy(true);
     setError('');
     try {
-      const { devices, topology, ...names } = settings;
+      const { devices, topology, manualLayout, ...names } = settings;
       const request = options.poolPresent
         ? { storage: { createPool: false } }
         : { storage: { createPool: true, devices, topology, wipeDevices: true }, ...names };
@@ -164,7 +164,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
       {presets.length > 0
         ? <FormGroup role="radiogroup" label="Proposed pools" fieldId="wizard-presets">
           <div id="wizard-presets">
-            {presets.map((preset, index) => <Radio key={`${preset.backend || 'zfs'}-${preset.topology}-${index}`} id={`wizard-preset-${preset.backend || 'zfs'}-${preset.topology}`}
+            {presets.map((preset, index) => <Radio key={`${preset.backend || 'zfs'}-${preset.topology}-${index}`} id={`wizard-preset-${preset.backend || 'zfs'}-${preset.topology}-${index}`}
               name="wizard-preset" isDisabled={busy}
               label={`${presetLabel(preset)}${index === 0 ? ' (recommended)' : ''}`}
               isChecked={matchingPreset(presets, settings) === index}
@@ -175,6 +175,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
                   backend: nextBackend,
                   devices: preset.devices,
                   topology: preset.topology,
+                  manualLayout: false,
                   algorithm: nextAlgos.includes(settings.algorithm) ? settings.algorithm : (nextAlgos[0] || settings.algorithm),
                 });
               }} />)}

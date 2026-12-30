@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from "react";
+import React, {useState} from "react";
 import {
   Alert,
   Button,
@@ -25,9 +25,10 @@ import {
   usableDisks,
   widenLabel,
 } from "../disks-model.js";
-import {message} from "../lib/format.js";
+import {usePoll} from "../hooks/use-poll.js";
 
 const REFRESH_MS = 30_000;
+const readDisks = () => api(["disks"]);
 
 function Rest({disk}) {
   const text = restText(disk);
@@ -101,23 +102,8 @@ function GroupTable({pool, group, capabilities, busy, ask}) {
 }
 
 export function DisksPage({mutate, busy}) {
-  const [overview, setOverview] = useState(null);
-  const [error, setError] = useState("");
+  const {data: overview, error, refresh: load} = usePoll(readDisks, REFRESH_MS);
   const [question, setQuestion] = useState(null);
-
-  const load = useCallback(async () => {
-    try {
-      setOverview(await api(["disks"]));
-      setError("");
-    } catch (reason) {
-      setError(message(reason));
-    }
-  }, []);
-  useEffect(() => {
-    load();
-    const timer = window.setInterval(load, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
 
   const run = async (operation, notice) => {
     try {

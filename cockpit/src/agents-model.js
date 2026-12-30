@@ -1,3 +1,5 @@
+import {isApplicationName} from "./api.js";
+
 export const MODES = [
   ["read", "Only read"],
   ["preview", "Read and check changes"],
@@ -64,6 +66,23 @@ export function fromForm(form) {
     agent[name] = value;
   }
   return agent;
+}
+
+// What keeps the form from being saved, or "". added marks a new agent.
+export function formProblem({id, added, taken, form}) {
+  if (!isApplicationName(id) || id.length > 40) {
+    return "Name: use up to 40 lowercase letters, digits and dashes.";
+  }
+  if (added && taken.includes(id)) return "An agent has this name already.";
+  return form.title.trim() ? "" : "Title: give the agent a title.";
+}
+
+// An agent that can change the NAS is marked apart from one that only looks.
+export function modeBadge({enabled, mode}) {
+  if (!enabled) return ["neutral", "Off"];
+  const label = MODES.find(([known]) => known === mode)?.[1];
+  if (!label) return ["neutral", mode || "Unknown"];
+  return [mode === "apply" ? "warning" : "ok", label];
 }
 
 export function toggled(list, name, on) {

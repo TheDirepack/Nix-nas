@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import {confirmationReducer} from "../../cockpit/src/lib/confirmation.js";
 import {
   backupRows,
+  backupVerifiable,
+  commandOutput,
+  protectedBadge,
+  safeApplicationUrl,
+  setupLevel,
   healthAreas,
   managedApplicationLinks,
   managedServiceFacts,
@@ -345,4 +350,73 @@ test("an offered update names what changes and keeps only web links", () => {
     failed: false,
     sources: ["https://example.com/app"],
   });
+});
+
+test("what was not observed is neither shown as good nor as broken", () => {
+  assert.deepEqual(protectedBadge(true), {level: "ok", text: "ready"});
+  assert.deepEqual(protectedBadge(false), {level: "warning", text: "locked"});
+  assert.deepEqual(protectedBadge(undefined), {level: "neutral", text: "unknown"});
+  assert.equal(storageModel({storage: {healthy: true}}).level, "ok");
+  assert.equal(storageModel({storage: {healthy: false}}).level, "failed");
+  assert.equal(storageModel({storage: {healthy: null}}).level, "neutral");
+  assert.equal(storageModel({}).level, "neutral");
+  assert.equal(backupRows({})[0].level, "neutral");
+  const rows = ["ok", "attention", "unavailable", "new-state"].map((state) => ({id: state, state}));
+  assert.deepEqual(
+    backupRows({backup: {rows}}).map((row) => row.level),
+    ["ok", "warning", "neutral", "neutral"],
+  );
+  assert.deepEqual(
+    ["complete", "ready", "unknown", "journal-invalid", "state-invalid"].map(setupLevel),
+    ["ok", "warning", "neutral", "failed", "failed"],
+  );
+});
+
+test("a restore test is refused only without a repository", () => {
+  const verifiable = (evidence) => backupVerifiable({backup: {evidence}});
+  assert.equal(verifiable({configured: "no", successful: "no"}), false);
+  for (const evidence of [
+    {configured: "yes", successful: "yes"},
+    {configured: "yes", successful: "no"},
+    {configured: "yes", successful: "unknown"},
+    {configured: "unknown", successful: "unknown"},
+    {},
+    undefined,
+  ]) {
+    assert.equal(verifiable(evidence), true, JSON.stringify(evidence));
+  }
+});
+
+test("the output of a command is its text, and a failure names its status", () => {
+  assert.deepEqual(commandOutput({returncode: 0, stdout: "## main\n M a\n", stderr: ""}), {
+    stdout: "## main\n M a",
+    stderr: "",
+    note: "",
+    failed: null,
+  });
+  assert.equal(commandOutput({returncode: 128, stderr: "fatal\n"}).failed, 128);
+  assert.deepEqual(commandOutput(undefined), {
+    stdout: "",
+    stderr: "",
+    note: "The command printed nothing.",
+    failed: null,
+  });
+  assert.equal(
+    commandOutput({unit: "nas-update-sync.service", stdout: "", stderr: ""}).note,
+    "Started nas-update-sync.service.",
+  );
+});
+
+test("only a path of the NAS or a web address without a password becomes a link", () => {
+  assert.equal(safeApplicationUrl("https://notes.local/"), "https://notes.local/");
+  assert.equal(safeApplicationUrl("/notes/"), "/notes/");
+  for (const value of [
+    "javascript:alert(1)",
+    "http://notes.local/",
+    "https://a:b@host/",
+    "",
+    null,
+  ]) {
+    assert.equal(safeApplicationUrl(value), null, String(value));
+  }
 });

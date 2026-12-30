@@ -42,7 +42,13 @@ const AdminStep = ({
         <FieldError value={administrator.username} error={errors.username} />
       </FormGroup>
       <FormGroup label="Full name" fieldId="wizard-admin-name" isRequired>
-        <TextInput id="wizard-admin-name" value={administrator.name} onChange={update('name')} maxLength={256} />
+        <TextInput
+          id="wizard-admin-name"
+          value={administrator.name}
+          onChange={update('name')}
+          autoComplete="name"
+          maxLength={256}
+        />
         <HelperText>
           <HelperTextItem>Shown in Authentik and in operator-facing audit messages.</HelperTextItem>
         </HelperText>
@@ -72,7 +78,7 @@ const AdminStep = ({
           minLength={12}
         />
         <HelperText>
-          <HelperTextItem>Use at least 12 characters without a colon, and avoid reusing a password from another service.</HelperTextItem>
+          <HelperTextItem>Use at least 12 characters, at least 6 of them different, without a colon, and avoid reusing a password from another service.</HelperTextItem>
         </HelperText>
         <FieldError value={administrator.password} error={errors.password} />
       </FormGroup>
@@ -113,6 +119,7 @@ const AdminStep = ({
           value={keePassPasswordConfirm}
           onChange={(_event, value) => onKeePassPasswordConfirm(value)}
           autoComplete="new-password"
+          minLength={16}
         />
         <FieldError value={keePassPasswordConfirm} error={errors.keePassConfirm} />
       </FormGroup>

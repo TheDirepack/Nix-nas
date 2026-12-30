@@ -124,3 +124,50 @@ test("btrfs presets label backend and mixed sizes, and layouts follow backend", 
   const btrfsValues = layoutsFor("btrfs").map((item) => item.value);
   assert.deepEqual(btrfsValues, ["single", "raid1", "raid1c3", "raid1c4", "raid10", "raid0"]);
 });
+
+test("a layout that the operator chose stays when disks change", async () => {
+  const {toggledDisk} = await import("../../setup/first-start-wizard/src/disks.js");
+  const settings = {backend: "zfs", devices: ["a", "b"], topology: "mirror"};
+  assert.deepEqual(toggledDisk(settings, "c", true), {
+    devices: ["a", "b", "c"],
+    topology: "raidz1",
+  });
+  assert.deepEqual(toggledDisk({...settings, manualLayout: true}, "c", true), {
+    devices: ["a", "b", "c"],
+    topology: "mirror",
+  });
+  assert.deepEqual(toggledDisk({...settings, manualLayout: true}, "b", false), {
+    devices: ["a"],
+    topology: "mirror",
+  });
+});
+
+test("plan states are named in words", async () => {
+  const {planStatusLabel} = await import("../../setup/first-start-wizard/src/setup-state.js");
+  assert.equal(planStatusLabel("manual-recovery-required"), "Manual recovery required");
+  assert.equal(planStatusLabel("journal-invalid"), "Setup journal is damaged");
+  assert.equal(planStatusLabel("something-new"), "something-new");
+});
+
+test("the wizard refuses the administrator passwords that setup refuses", async () => {
+  const {accountErrors} = await import("../../setup/first-start-wizard/src/validation.js");
+  const error = (password, options) =>
+    accountErrors(
+      {username: "nasadmin", name: "Admin", email: "a@b.test", password, confirm: password},
+      "a keepass passphrase",
+      "a keepass passphrase",
+      options,
+    ).password;
+  assert.match(error("abcdeabcdeabcde"), /6 different characters/);
+  assert.match(error("ééééééééééééé"), /6 different characters/);
+  assert.equal(error("abcdefabcdef"), "");
+  // A resumed setup takes the password that it began with.
+  assert.equal(error("abababababab", {resumed: true}), "");
+  assert.match(error("short", {resumed: true}), /at least 12/);
+});
+
+test("the wizard stacks the setup notice above the steps", async () => {
+  const css = await wizard("src/wizard.css");
+  assert.match(css, /\.nas-setup-main \{[^}]*flex-direction: column;/);
+  assert.match(css, /\.nas-setup-notice \{/);
+});

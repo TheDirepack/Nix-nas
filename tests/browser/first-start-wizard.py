@@ -21,6 +21,10 @@ from selenium.webdriver.support.ui import Select, WebDriverWait
 
 from authz import browser, browser_diagnostics, close_browser, first, login, read_secret, search_roots
 
+# The review warns about the wipe in red. The warning can still be on the page
+# right after "Run setup", and it is not a failure.
+WIPE_WARNING_ID = "wizard-wipe-warning"
+
 
 def open_setup_page(driver: webdriver.Chrome, origin: str) -> WebDriverWait:
     driver.get(origin.rstrip("/") + "/setup/")
@@ -113,7 +117,7 @@ def wait_for_completion(driver: webdriver.Chrome, timeout_seconds: int) -> None:
             shown = [
                 (alert.get_attribute("class") or "", alert.text.strip())
                 for alert in alerts
-                if alert.is_displayed() and alert.text.strip()
+                if alert.is_displayed() and alert.text.strip() and alert.get_attribute("id") != WIPE_WARNING_ID
             ]
         except StaleElementReferenceException:
             continue  # the page rendered again

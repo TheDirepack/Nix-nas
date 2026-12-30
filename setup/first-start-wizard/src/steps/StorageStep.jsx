@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert, Button, FormGroup, Checkbox, Label, HelperText, HelperTextItem } from '@patternfly/react-core';
 import { BACKEND_NAMES, findLayout, plannedDevice } from '../disks.js';
+import { planStatusLabel } from '../setup-state.js';
 import StoragePlanForm from './StoragePlanForm.jsx';
 
 const StorageStep = ({
@@ -84,7 +85,7 @@ const StorageStep = ({
         </div>
       </div>
       <FormGroup label="Status" fieldId="wizard-plan-status">
-        <Label color={plan.status === 'ready' ? 'green' : 'orange'}>{plan.status}</Label>
+        <Label color={plan.status === 'ready' ? 'green' : 'orange'}>{planStatusLabel(plan.status)}</Label>
         {plan.status !== 'ready' && plan.message && (
           <HelperText>
             <HelperTextItem variant="warning">{plan.message}</HelperTextItem>

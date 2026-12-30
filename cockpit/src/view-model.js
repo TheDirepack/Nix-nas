@@ -89,6 +89,8 @@ export function storageModel(data = {}) {
     fileSystem: FILE_SYSTEMS[storage.backend] || String(storage.backend || "unknown"),
     capabilities,
     healthy: storage.healthy === true,
+    // null means that the pool could not be read, not that it is unwell.
+    level: storage.healthy === true ? "ok" : storage.healthy === false ? "failed" : "neutral",
     state: storage.stateLabel || "Status unavailable",
     notice: storage.notice || "",
     space: known ? `${size(storage.used)} used, ${size(storage.free)} free` : "",
@@ -169,7 +171,7 @@ export function safeInternalPath(value) {
 }
 
 // An application can have its own hostname, which the portal links to directly.
-function safeApplicationUrl(value) {
+export function safeApplicationUrl(value) {
   const path = safeInternalPath(value);
   if (path || typeof value !== "string" || !value.startsWith("https://")) return path;
   try {
@@ -300,7 +302,7 @@ export function healthAreas(data = {}) {
   ];
 }
 
-const BACKUP_ROW_STATES = new Set(["ok", "attention", "unavailable"]);
+const BACKUP_ROW_LEVELS = {ok: "ok", attention: "warning", unavailable: "neutral"};
 
 export function backupRows(data = {}) {
   const backup = data?.backup;
@@ -310,6 +312,7 @@ export function backupRows(data = {}) {
         id: "unavailable",
         label: "Backup",
         state: "unavailable",
+        level: "neutral",
         summary: "Status unavailable",
         detail:
           typeof backup?.error === "string" && backup.error
@@ -320,13 +323,59 @@ export function backupRows(data = {}) {
   }
   return backup.rows
     .filter((row) => row && typeof row === "object" && typeof row.id === "string")
-    .map((row) => ({
-      id: row.id,
-      label: typeof row.label === "string" ? row.label : row.id,
-      state: BACKUP_ROW_STATES.has(row.state) ? row.state : "unavailable",
-      summary: typeof row.summary === "string" ? row.summary : "Status unavailable",
-      detail: typeof row.detail === "string" ? row.detail : "",
-    }));
+    .map((row) => {
+      const state = Object.hasOwn(BACKUP_ROW_LEVELS, row.state) ? row.state : "unavailable";
+      return {
+        id: row.id,
+        label: typeof row.label === "string" ? row.label : row.id,
+        state,
+        level: BACKUP_ROW_LEVELS[state],
+        summary: typeof row.summary === "string" ? row.summary : "Status unavailable",
+        detail: typeof row.detail === "string" ? row.detail : "",
+      };
+    });
+}
+
+// A restore test is useless without a repository. A configured one can hold
+// snapshots of runs that left no record here, so the test itself looks.
+export function backupVerifiable(data = {}) {
+  return data?.backup?.evidence?.configured !== "no";
+}
+
+export function protectedBadge(ready) {
+  if (ready === true) return {level: "ok", text: "ready"};
+  if (ready === false) return {level: "warning", text: "locked"};
+  return {level: "neutral", text: "unknown"};
+}
+
+const SETUP_FAILURES = new Set([
+  "manual-recovery-required",
+  "journal-invalid",
+  "journal-unreadable",
+  "state-invalid",
+  "configuration-invalid",
+]);
+
+export function setupLevel(status) {
+  if (status === "complete") return "ok";
+  if (status === "unknown") return "neutral";
+  return SETUP_FAILURES.has(status) ? "failed" : "warning";
+}
+
+// What a command of source-control or update-control printed.
+export function commandOutput(result) {
+  const text = (value) => (typeof value === "string" ? value.trimEnd() : "");
+  const stdout = text(result?.stdout);
+  const stderr = text(result?.stderr);
+  // Starting a unit prints nothing; an inspection with nothing to show neither.
+  const silent = result?.unit ? `Started ${result.unit}.` : "The command printed nothing.";
+  return {
+    stdout,
+    stderr,
+    note: stdout || stderr ? "" : silent,
+    failed:
+      Number.isInteger(result?.returncode) && result.returncode !== 0 ? result.returncode : null,
+  };
 }
 
 export function managedServiceUnitState(service = {}) {
