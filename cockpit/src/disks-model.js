@@ -1,8 +1,13 @@
 // Pure text and choices of the disks page.
 
+// Decimal units as on the label of the disk, written as the first-start wizard
+// writes them (setup/first-start-wizard/src/disks.js).
 export function diskSize(bytes) {
-  if (!bytes) return "unknown size";
-  return bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${(bytes / 1e9).toFixed(1)} GB`;
+  const size = Number(bytes);
+  if (!size) return "unknown size";
+  const units = ["B", "kB", "MB", "GB", "TB", "PB"];
+  const unit = Math.min(units.length - 1, Math.floor(Math.log10(size) / 3));
+  return `${Number((size / 1000 ** unit).toFixed(1))} ${units[unit]}`;
 }
 
 export function diskName(disk) {
@@ -13,8 +18,10 @@ export function diskLabel(disk) {
   return [diskName(disk), diskSize(disk.size), disk.model].filter(Boolean).join(", ");
 }
 
+// The names of the layouts of go/internal/setuprule/topology.go.
 const LAYOUTS = {
   single: "Single disk",
+  stripe: "Stripe",
   mirror: "Mirror",
   raidz1: "RAIDZ1",
   raidz2: "RAIDZ2",
@@ -89,7 +96,9 @@ export function usableDisks(overview) {
   return (overview?.unused || []).filter((disk) => !disk.refusal && disk.test?.state !== "running");
 }
 
-// How many disks a new group needs at least.
+// The layouts that a new group can have, and how many disks each needs at
+// least. Only a ZFS pool takes another group, and never a stripe (AllowGroup in
+// go/internal/storageplanrule).
 export const NEW_GROUPS = [
   ["mirror", "Mirror", 2],
   ["raidz1", "RAIDZ1", 3],

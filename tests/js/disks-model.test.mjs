@@ -17,8 +17,8 @@ import {
 } from "../../cockpit/src/disks-model.js";
 
 test("disks and groups are named by what is printed on them", () => {
-  assert.equal(diskLabel({serial: "SN1", size: 4e12, model: "X"}), "SN1, 4.0 TB, X");
-  assert.equal(diskLabel({path: "/dev/disk/by-id/usb-a", size: 5e11}), "usb-a, 500.0 GB");
+  assert.equal(diskLabel({serial: "SN1", size: 4e12, model: "X"}), "SN1, 4 TB, X");
+  assert.equal(diskLabel({path: "/dev/disk/by-id/usb-a", size: 5e11}), "usb-a, 500 GB");
   assert.equal(groupTitle({layout: "raidz2", role: "special"}), "RAIDZ2 for metadata");
   assert.equal(groupTitle({layout: "", name: "draid1-0", role: "normal"}), "draid1-0");
   assert.match(groupSafety({role: "normal", losses: 0}), /lost if one more/);
