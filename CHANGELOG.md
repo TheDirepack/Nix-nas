@@ -26,7 +26,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- An unlock no longer fails when it meets the start of the hourly snapshots. Their timer now stops and starts with the other services of the NAS, and an hour that was missed is made up.
 - Setup no longer needs a sign-in to Authentik. The browser asks for a setup code, which the NAS shows on its console. Authentik starts during setup and not before.
 - The unlock opens the KeePassXC database once instead of once for each secret, and no longer waits up to 25 seconds for Authentik to finish its tasks.
 - A change of applications that hangs is ended by the time limit of its unit and then rolled back. The second timer for this is gone.
