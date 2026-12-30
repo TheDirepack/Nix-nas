@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,7 +31,6 @@ func (b btrfs) cryptsetupBin() string { return cmp.Or(b.programs.Cryptsetup, "cr
 func (b btrfs) blkidBin() string      { return cmp.Or(b.programs.Blkid, "blkid") }
 func (b btrfs) findmntBin() string    { return cmp.Or(b.programs.Findmnt, "findmnt") }
 func (b btrfs) mountBin() string      { return cmp.Or(b.programs.Mount, "mount") }
-func (b btrfs) sshBin() string        { return cmp.Or(b.programs.SSH, "ssh") }
 func (b btrfs) headerDir() string     { return cmp.Or(b.programs.HeaderBackupDir, LUKSHeaderDir) }
 func (b btrfs) keyFile() string {
 	return cmp.Or(b.programs.KeyFile, "/run/nas-secret-runtime/live/storage/key")
@@ -69,50 +67,6 @@ func (b btrfs) runWithStdin(stdin *secret.Payload, argv ...string) (Result, erro
 	}
 	res, err := cmdexec.NewOS().Run(context.Background(), cmd)
 	return Result{Code: res.Code, Stdout: string(res.Stdout), Stderr: string(res.Stderr)}, err
-}
-
-func (b btrfs) streamPipe(sendArgv, recvArgv []string) error {
-	if b.programs.StreamPipe != nil {
-		return b.programs.StreamPipe(sendArgv, recvArgv)
-	}
-	if len(sendArgv) == 0 || len(recvArgv) == 0 {
-		return errors.New("empty send or receive command")
-	}
-	sendCmd := exec.Command(sendArgv[0], sendArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
-	recvCmd := exec.Command(recvArgv[0], recvArgv[1:]...) // #nosec G204 -- discrete btrfs/ssh arguments constructed from validated paths
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	sendCmd.Stdout, recvCmd.Stdin = writer, reader
-	var sendErrBuf, recvErrBuf strings.Builder
-	sendCmd.Stderr = &sendErrBuf
-	recvCmd.Stderr = &recvErrBuf
-	recvStart := recvCmd.Start()
-	var sendStart error
-	if recvStart == nil {
-		sendStart = sendCmd.Start()
-	}
-	// Only the two programs may hold the pipe. With a reader left here, a sender
-	// would wait forever after the receiver has ended.
-	closed := errors.Join(reader.Close(), writer.Close())
-	if recvStart != nil {
-		return fmt.Errorf("start %s: %w", recvArgv[0], recvStart)
-	}
-	if sendStart != nil {
-		_ = recvCmd.Process.Kill()
-		_ = recvCmd.Wait()
-		return fmt.Errorf("start %s: %w", sendArgv[0], sendStart)
-	}
-	sendErr, recvErr := sendCmd.Wait(), recvCmd.Wait()
-	if sendErr != nil {
-		sendErr = fmt.Errorf("btrfs send failed: %w: %s", sendErr, strings.TrimSpace(sendErrBuf.String()))
-	}
-	if recvErr != nil {
-		recvErr = fmt.Errorf("btrfs receive failed: %w: %s", recvErr, strings.TrimSpace(recvErrBuf.String()))
-	}
-	// A receiver that ends early also breaks the sender, so its reason is first.
-	return errors.Join(recvErr, sendErr, closed)
 }
 
 type btrfsDev struct {

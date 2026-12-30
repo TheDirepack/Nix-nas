@@ -153,6 +153,8 @@ in
       # A running copy holds the dataset, which would keep the NAS from locking.
       partOf = [ "nas-protected-services.target" ];
       unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
+      # The names of the snapshots on Btrfs hold the time.
+      environment.TZ = "UTC";
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = [ (recordBackupRun "start" "replication") ];

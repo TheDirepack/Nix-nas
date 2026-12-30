@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -370,12 +369,6 @@ func TestBtrfsVolumesSnapshotsAndDiskOps(t *testing.T) {
 	if err := b.DestroyVolume("tank/nas/app1"); err != nil {
 		t.Fatalf("DestroyVolume: %v", err)
 	}
-	if err := b.TakeDueSnapshots("tank/nas"); err != nil {
-		t.Fatalf("TakeDueSnapshots: %v", err)
-	}
-	if rep, err := b.CheckSnapshots("tank/nas"); err != nil || !rep.OK() {
-		t.Fatalf("CheckSnapshots = %+v, %v", rep, err)
-	}
 	if err := b.Replicate("tank/nas", "tank/backup"); err == nil {
 		t.Fatal("expected Replicate refusal for same-pool target")
 	}
@@ -559,125 +552,8 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 	}
 }
 
-func TestBtrfsScheduledSnapshotsCheck(t *testing.T) {
-	mnt := t.TempDir()
-	snapsDir := filepath.Join(mnt, ".snapshots")
-	if err := os.MkdirAll(snapsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	// Seed 24 older hourly snapshots plus protected manual/backup/sync snapshots.
-	for i := 1; i <= 24; i++ {
-		name := "autosnap_" + now.Add(-time.Duration(i)*time.Hour).Format(autosnapTimeLayout) + "_hourly"
-		if err := os.Mkdir(filepath.Join(snapsDir, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	protected := []string{
-		"manual-2026-06-14T10-00-00Z",
-		"nas-v2-restic-1700000000-1",
-		"sync-20260614T100000Z",
-	}
-	for _, name := range protected {
-		if err := os.Mkdir(filepath.Join(snapsDir, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	var deleted []string
-	run := func(argv ...string) (Result, error) {
-		line := strings.Join(argv, " ")
-		switch {
-		case strings.HasPrefix(line, "findmnt"):
-			return Result{Stdout: mnt + " /dev/vdb rw,subvolid=256,subvol=/nas\n"}, nil
-		case strings.HasPrefix(line, "btrfs filesystem show"):
-			return Result{Stdout: "Label: 'tank'  uuid: aaaa\n\tTotal devices 1 FS bytes used 100\n\tdevid 1 size 1000 used 100 path /dev/vdb\n"}, nil
-		case strings.HasPrefix(line, "btrfs subvolume list "):
-			return Result{Stdout: "ID 256 gen 10 top level 5 path nas\n"}, nil
-		case strings.HasPrefix(line, "btrfs subvolume snapshot -r"):
-			return Result{}, os.MkdirAll(argv[len(argv)-1], 0o755)
-		case strings.HasPrefix(line, "btrfs subvolume delete"):
-			target := argv[len(argv)-1]
-			deleted = append(deleted, filepath.Base(target))
-			return Result{}, os.RemoveAll(target)
-		}
-		return Result{}, nil
-	}
-	b := OpenWith(storageplanrule.Btrfs, run, Programs{
-		StorageRoot: mnt,
-		Now:         func() time.Time { return now },
-	})
-
-	// Before TakeDueSnapshots, daily/weekly/monthly/yearly are missing -> CheckSnapshots fails.
-	rep, err := b.CheckSnapshots("tank/nas")
-	if err != nil || rep.OK() || len(rep.Problems) < 4 {
-		t.Fatalf("expected missing cadences report, got %+v, %v", rep, err)
-	}
-
-	// TakeDueSnapshots creates all 5 cadences and prunes only the 25th oldest hourly snapshot.
-	if err := b.TakeDueSnapshots("tank/nas"); err != nil {
-		t.Fatalf("TakeDueSnapshots: %v", err)
-	}
-	oldestHourly := "autosnap_" + now.Add(-24*time.Hour).Format(autosnapTimeLayout) + "_hourly"
-	if !slices.Equal(deleted, []string{oldestHourly}) {
-		t.Fatalf("deleted = %q, want [%s]", deleted, oldestHourly)
-	}
-	for _, keep := range protected {
-		if _, err := os.Stat(filepath.Join(snapsDir, keep)); err != nil {
-			t.Fatalf("protected snapshot %s was deleted: %v", keep, err)
-		}
-	}
-
-	// CheckSnapshots now passes.
-	rep, err = b.CheckSnapshots("tank/nas")
-	if err != nil || !rep.OK() {
-		t.Fatalf("expected fresh snapshots report, got %+v, %v", rep, err)
-	}
-
-	// NewestSnapshots accepts a direct mountpoint path without invoking findmnt/btrfs.
-	direct, err := Open(storageplanrule.Btrfs, func(...string) (Result, error) {
-		return Result{}, errors.New("unexpected command")
-	}).NewestSnapshots(mnt)
-	if err != nil || len(direct) == 0 {
-		t.Fatalf("direct NewestSnapshots(%s) = %d, %v", mnt, len(direct), err)
-	}
-}
-
-func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
+func TestBtrfsStdinAndErrorPaths(t *testing.T) {
 	b := btrfs{tools: tools{name: storageplanrule.Btrfs}}
-	// Real OS streamPipe success and error paths.
-	if err := b.streamPipe([]string{"sh", "-c", "printf hello"}, []string{"sh", "-c", "cat >/dev/null"}); err != nil {
-		t.Fatalf("streamPipe ok: %v", err)
-	}
-	if err := b.streamPipe(nil, []string{"true"}); err == nil {
-		t.Fatal("expected empty sendArgv error")
-	}
-	if err := b.streamPipe([]string{"false"}, []string{"true"}); err == nil {
-		t.Fatal("expected send failure error")
-	}
-	if err := b.streamPipe([]string{"true"}, []string{"false"}); err == nil {
-		t.Fatal("expected recv failure error")
-	}
-	if err := b.streamPipe([]string{"true"}, []string{"/no/such/program"}); err == nil {
-		t.Fatal("expected recv start error")
-	}
-	if err := b.streamPipe([]string{"/no/such/program"}, []string{"cat"}); err == nil {
-		t.Fatal("expected send start error")
-	}
-	// The stream is far larger than a pipe, and the receiver ends at once.
-	ended := make(chan error, 1)
-	go func() {
-		ended <- b.streamPipe([]string{"head", "-c", "16777216", "/dev/zero"}, []string{"sh", "-c", "echo no space left >&2; exit 1"})
-	}()
-	select {
-	case err := <-ended:
-		if err == nil || !strings.Contains(err.Error(), "no space left") {
-			t.Fatalf("a receiver without space gave %v", err)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the sender still waits for a receiver that has ended")
-	}
-
 	// Real OS runWithStdin passes secret payload via stdin.
 	key, err := secret.NewHexKey(secret.FromBytes([]byte(strings.Repeat("b", 64))), 64, "test key")
 	if err != nil {

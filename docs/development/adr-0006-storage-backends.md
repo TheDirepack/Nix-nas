@@ -87,6 +87,6 @@ is an interface implemented by both ZFS and Btrfs (with optional per-disk LUKS2 
   scheduled snapshots/replication, and mixed-size wizard presets.
 - Cockpit gets the health, the notice and the space of the pool from `storage` and
   shows no output of a command. Sanoid and Syncoid remain ZFS-only tools; Btrfs uses
-  built-in `btrfs` snapshot scheduling, `btrfs send/receive`, and `nas-storage-scrub.service`.
+  btrbk for the snapshot schedule, the retention and the replication, and `nas-storage-scrub.service`.
 - The consistency `snapshot` of a V2 resource uses the chosen backend's snapshot
   mechanism (`storage.Backend`) and works on both ZFS and Btrfs.
