@@ -22,6 +22,8 @@ let
       </zone>
     '';
   }) overlayNetworks;
+  overlayZoneFiles = pkgs.linkFarm "nas-overlay-zones"
+    (map (overlay: { name = "${overlay.zone}.xml"; path = overlay.xml; }) overlayZones);
   zone = cfg.networking.firewall.zone;
   firewallCmd = "${config.services.firewalld.package}/bin/firewall-cmd";
   nmcli = "${pkgs.networkmanager}/bin/nmcli";
@@ -160,6 +162,7 @@ in
         ${pkgs.coreutils}/bin/install -d -m 0700 ${firewalldStateRoot} ${firewalldStateRoot}/zones
         ${pkgs.coreutils}/bin/install -m 0600 ${firewalldSeedConfig} ${firewalldStateRoot}/firewalld.conf
         ${pkgs.coreutils}/bin/install -m 0600 ${zoneXml} ${firewalldStateRoot}/zones/${zone}.xml
+        ${pkgs.runtimeShell} ${./drop-stale-network-policies.sh} ${firewalldStateRoot} ${overlayZoneFiles}
         ${pkgs.findutils}/bin/find ${firewalldStateRoot}/zones -maxdepth 1 -type f \
           \( -name '${zone}.xml.old' -o -name 'nas-net*.xml*' \) -delete
         ${lib.concatMapStrings (overlay: ''
