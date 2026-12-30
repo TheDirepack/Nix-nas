@@ -642,7 +642,6 @@ in
         RestrictSUIDSGID = true;
       };
     };
-    zfs-scrub.onFailure = failureAlert;
     zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
     nas-storage-manual-snapshot = {
@@ -751,9 +750,8 @@ in
 
     "nas-health-alert@" = lib.mkIf cfg.alerting.enable {
       description = "Send a NAS health failure notification for %i";
-      # Order after ntfy but never start it: a unit that fails during a protected
-      # stop must not restart it over secrets that are being replaced.
-      after = [ "ntfy-sh.service" ];
+      # Order after the receivers without starting either during a lock.
+      after = [ "alertmanager.service" "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert 'NAS health check failed: %i' 'The systemd unit %i failed on ${config.networking.hostName}. Review it in Cockpit or with journalctl -u %i.'";
@@ -762,7 +760,7 @@ in
 
     nas-alert-test = lib.mkIf cfg.alerting.enable {
       description = "Send a test alert";
-      after = [ "ntfy-sh.service" ];
+      after = [ "alertmanager.service" "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert 'Test alert' 'Alerts of ${config.networking.hostName} reach this device.'";
@@ -789,16 +787,14 @@ in
     };
 
     nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
-      description = "Send the alerts that ntfy did not get";
-      wantedBy = [ "ntfy-sh.service" ];
-      after = [ "ntfy-sh.service" ];
+      description = "Deliver pending NAS alerts";
+      wantedBy = [ "alertmanager.service" "ntfy-sh.service" ];
+      after = [ "alertmanager.service" "ntfy-sh.service" ];
       startLimitIntervalSec = 0;
       unitConfig.ConditionPathExistsGlob = "/var/lib/nas-alert/*.pending";
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert --flush";
-        Restart = "on-failure";
-        RestartSec = "1min";
       };
     };
 

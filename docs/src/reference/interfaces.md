@@ -21,8 +21,8 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/vault/` | Vaultwarden's own sign-in through Authentik, for `application.vaultwarden.access` or `nas_admin` | Vaultwarden web vault and the Bitwarden apps. `/vault/admin` needs `application.vaultwarden.admin` or `nas_admin` instead. |
 | `/ups/` | `application.ups-web.admin` or `nas_admin` | NUT web interface, when enabled. |
 | `/metrics/` | `nas_admin` | Grafana dashboards. |
-| `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |
-| `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences. |
+| `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs with `nas.observability.diagnosticsWeb.enable`. |
+| `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences with `nas.observability.diagnosticsWeb.enable`. |
 | `/notifications/` | Native ntfy credentials | Redirects to the ntfy UI and client API on port 2443. |
 | `/mcp/<name>` | Token of Authentik for this agent, from an administrator | [Agents](../admin/agents.md), with `nas.mcp.enable`. `/.well-known/oauth-protected-resource/mcp/<name>` names the sign-in and needs no token. |
 | `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |

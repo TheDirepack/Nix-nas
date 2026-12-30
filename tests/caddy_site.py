@@ -21,6 +21,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CADDY_SELECT_NIX = ROOT / "modules/nas/config/caddy-select.nix"
 HELPERS_NIX = ROOT / "modules/nas/internal/caddy-helpers.nix"
+BASE_NIX = ROOT / "modules/nas/internal/base.nix"
 SETUP_API_NIX = ROOT / "modules/nas/internal/setup-api-routes.nix"
 POLICY_DIR = ROOT / "services/nas_policy"
 IDENTITY_PATH = "/identity/"
@@ -70,6 +71,13 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     options = options.replace("admin ${caddyAdminAddress}", "admin off\n auto_https off")
     setup_api = SETUP_API_NIX.read_text()
     capability_routes = nix_string(setup_api, "capabilityRoutes =")
+    full_site_directives = re.compile(
+        r"^ *\$\{args\.lib\.optionalString full ''\n.*?^ *''\}\n", re.MULTILINE | re.DOTALL
+    )
+    shared_sites = {
+        name: full_site_directives.sub("", nix_string(helpers, f"{name} ="))
+        for name in ("caddySiteHeaders", "authentikOutpostRoute")
+    }
     policy_file = "${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}"
     substitutions = {
         "${setupApi.capabilityRoutes}": capability_routes.replace(
@@ -79,7 +87,8 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
         "${caddyGlobalOptions}": options.replace(policy_file, proxy_policy()),
         "https://${siteHost}": f"http://127.0.0.1:{port}",
-        "${caddySiteHeaders}": nix_string(source, "caddySiteHeaders =").replace("tls internal\n", ""),
+        "${caddySiteHeaders { }}": shared_sites["caddySiteHeaders"].replace("tls internal\n", ""),
+        "${authentikOutpostRoute { }}": shared_sites["authentikOutpostRoute"],
         "${caddyForwardAuth { }}": forward_auth.replace(jwt_option, ""),
         "${caddyForwardAuth { inherit cockpitJwt; }}": forward_auth.replace(jwt_option, " X-Authentik-Jwt"),
         '${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}': routes.replace(
@@ -100,6 +109,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${toString authentikOutpostPort}": str(auth_port),
         "${authentikOutpostPath}": "/outpost.goauthentik.io/auth/caddy",
         "${adminGroupPattern}": helpers.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
+        "${identityAdminGroup}": BASE_NIX.read_text().split('identityAdminGroup = "', 1)[1].split('";', 1)[0],
         "${firstStartWizardStatic}": str(root),
         "${unlockPage}": str(root),
         "${lockedNotice}": str(root),

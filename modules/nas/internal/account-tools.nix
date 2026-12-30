@@ -2,6 +2,7 @@ args:
 let
   inherit (args)
     appliancePages
+    identityAdminGroup
     authentikApiTokenFile
     authentikBootstrapTokenFile
     authentikPort
@@ -230,7 +231,7 @@ let
       labels:
         blueprints.goauthentik.io/instantiate: "true"
     entries:
-  '' + lib.concatMapStrings (page: ''
+  '' + lib.concatMapStrings (page: if page.enabled or true then ''
       - model: authentik_core.application
         identifiers:
           slug: nas-${page.name}
@@ -243,9 +244,14 @@ let
           target: !Find [authentik_core.application, [slug, nas-${page.name}]]
           order: 0
         attrs:
-          group: !Find [authentik_core.group, [name, nas_admin]]
+          group: !Find [authentik_core.group, [name, ${identityAdminGroup}]]
           enabled: true
           negate: false
+  '' else ''
+      - model: authentik_core.application
+        state: absent
+        identifiers:
+          slug: nas-${page.name}
   '') (lib.filter (page: page ? title) appliancePages));
 
   nasAuthentikBlueprints = pkgs.runCommand "nas-authentik-blueprints" { } ''

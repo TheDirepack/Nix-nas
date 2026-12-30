@@ -57,11 +57,6 @@ in
     };
 
     services.zfs = {
-      autoScrub = {
-        enable = true;
-        interval = "Sun *-*-1..7 03:00";
-        randomizedDelaySec = "2h";
-      };
       trim = {
         enable = cfg.zfsTrimEnable;
         interval = "Wed 03:00";
@@ -126,9 +121,10 @@ in
     };
 
     systemd.services.nas-storage-scrub = {
-      description = "Scheduled scrub for non-ZFS storage pools";
+      description = "Start the scheduled scrub of the NAS storage pool";
       restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
+      requisite = [ "nas-protected-services.target" ];
       after = [ "nas-storage-mount-guard.service" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.AssertPathIsMountPoint = cfg.storageRoot;
@@ -136,12 +132,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         EnvironmentFile = "-${nasInternal.storageChoiceFile}";
-        ExecStart = pkgs.writeShellScript "nas-storage-scrub" ''
-          if [[ "''${NAS_STORAGE_BACKEND:-zfs}" != "btrfs" ]]; then
-            exit 0
-          fi
-          exec ${nasInternal.nasStorage}/bin/nas-storage scrub
-        '';
+        ExecStart = "${nasInternal.nasStorage}/bin/nas-storage scrub";
         Nice = 10;
         IOSchedulingClass = "idle";
       };

@@ -38,9 +38,11 @@ in
     '';
   };
 }
-++ lib.optional obs.enable {
+++ [
+{
   name = "victoriametrics";
   title = "VictoriaMetrics";
+  enabled = obs.enable && obs.diagnosticsWeb.enable;
   handler = adminPage {
     name = "victoriametrics";
     upstream = loopback obs.victoriaMetricsPort;
@@ -52,15 +54,17 @@ in
     '';
   };
 }
-++ lib.optional (obs.enable && cfg.alerting.enable) {
+{
   name = "alerts";
   title = "Alerts";
+  enabled = obs.enable && cfg.alerting.enable && obs.diagnosticsWeb.enable;
   handler = adminPage {
     name = "alerts";
     upstream = loopback obs.alertmanagerPort;
     directives = "uri strip_prefix /alerts";
   };
 }
+]
 ++ lib.optional obs.ntfy.enable {
   name = "notifications";
   title = "Notifications";

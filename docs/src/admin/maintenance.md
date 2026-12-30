@@ -206,7 +206,7 @@ The appliance's own jobs run from native systemd timers. They run only while the
 Common scheduled work includes:
 
 - Sanoid snapshots;
-- ZFS scrub and trim;
+- a scrub of the managed ZFS or Btrfs pool and optional ZFS trim;
 - Syncoid replication;
 - a backup with Hangar and the restore verification;
 - SMART monitoring of the disks;

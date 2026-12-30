@@ -11,7 +11,7 @@ Telegraf -> VictoriaMetrics -> vmalert -> Alertmanager -> optional alertmanager-
 
 Telegraf collects host CPU, memory, filesystems, disk I/O, processes, kernel, systemd units, ZFS, SMART, and optional NUT UPS metrics. It writes directly to the loopback VictoriaMetrics endpoint.
 
-Single-node VictoriaMetrics stores the time-series data and provides the PromQL and MetricsQL query endpoint. Configure retention and ports with `nas.observability.*`. Use `/victoriametrics/` for VMUI and API inspection.
+Single-node VictoriaMetrics stores the time-series data and provides the PromQL and MetricsQL query endpoint. Configure retention and ports with `nas.observability.*`.
 
 VictoriaMetrics, vmalert and Alertmanager have no login. A firewall rule on the NAS itself admits only the services that need them and root, so `curl` to their local ports works only with `sudo`. Grafana has no local port; it listens on `/run/grafana/grafana.sock`.
 
@@ -23,9 +23,11 @@ Grafana is optional and runs while the NAS is unlocked. Its declarative Victoria
 
 ## Alerts
 
-`vmalert` evaluates NAS rules against VictoriaMetrics and sends firing and resolved alerts to Alertmanager. Alertmanager owns grouping, deduplication, inhibition, repeat timing, and the `/alerts/` status interface.
+`vmalert` evaluates NAS rules against VictoriaMetrics and sends firing and resolved alerts to Alertmanager. Alertmanager also receives native events from failed units, Hangar jobs, Buddy Backup, SMART and ZFS. It owns grouping, deduplication, inhibition, repeat timing and silences.
 
-The current routing policy groups by the complete alert label set, waits 30 seconds before sending a new group so related firings batch together, allows updates to a group once per minute, and repeats unresolved alerts every four hours. Inhibition is limited to documented pairs: `NasSmartHealthFailed` inhibits `NasDiskTemperatureHigh` for the same host and disk, and `NasFilesystemCriticalSpace` inhibits `NasFilesystemLowSpace` for the same host and path. Unrelated critical alerts do not silence unrelated warnings.
+Alertmanager groups by the complete label set and waits 30 seconds to collect related firings. Updates to a group can go out once a minute. Metric alerts repeat every four hours until resolved. Native events expire after a day and produce a single firing notification. Critical filesystem alerts suppress warnings for the same host and path. When SMART alerting uses metrics, a failed SMART status suppresses temperature warnings for the same host and disk.
+
+The metric rule for failed units skips units that report their own failures. The pool check monitors capacity at the managed storage root, while the filesystem rules cover other mounts. When smartd is enabled, it reports SMART failures and self-test results.
 
 When ntfy is enabled, Alertmanager sends its webhook notifications to `alertmanager-ntfy`. The bridge authenticates to the loopback ntfy service with runtime-only credentials rendered from the activated NAS secrets.
 
@@ -34,16 +36,13 @@ so health-failure notifications ordered after it do not race the HTTP listener.
 The readiness check is bounded to 15 seconds; failure remains visible in systemd.
 It does not clear failed units or retry notification publication.
 
-- **Alerts/status:** `/alerts/`
-- **Grafana:** `/metrics/`
-- **VictoriaMetrics:** `/victoriametrics/`
-- **Notifications:** `https://<nas-hostname>.local:2443/` (`/notifications/` redirects there). ntfy cannot run below a path, so it has its own port, `nas.observability.ntfy.publicPort`. Use this address as the server in the ntfy app.
+Enable `nas.observability.diagnosticsWeb.enable` to add the Alertmanager UI at `/alerts/` and VictoriaMetrics VMUI at `/victoriametrics/` to the administrator's Authentik launcher. Both backends also keep their loopback endpoints. Grafana dashboards are at `/metrics/` when Grafana is enabled.
 
-The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUrl` names a public ntfy server, such as `https://ntfy.sh`, that wakes it. That server gets a hash of the topic and the message ID, not the text.
+Notifications use `https://<nas-hostname>.local:2443/`. The `/notifications/` page redirects there. Set `nas.observability.ntfy.publicPort` to change the port. Use this origin as the server in the ntfy app.
 
-Some alerts do not come from metrics: failed units, SMART results (a short self-test every night and a long one each month), ZFS events (a disk that fails or disappears, damaged data, a scrub with errors, and the end of a repair), and critical findings of the daily `nas-doctor` run. They go to ntfy directly. While the NAS is locked they wait in `/var/lib/nas-alert` and are sent after the unlock.
+The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUrl` names a public ntfy server, such as `https://ntfy.sh`, that wakes it. That server receives a hash of the topic and the message ID.
 
-There is no separate NAS alert-router database or custom deduplication state. Alertmanager owns alert-routing state, and ntfy owns notification-server state.
+When Alertmanager is offline and ntfy is available, `nas-alert` can send new events directly to ntfy. While the NAS is locked, events wait in `/var/lib/nas-alert` for delivery after unlock. An unacknowledged submission to Alertmanager retries with the same alert identity when it comes back, so a delayed response does not trigger a second delivery path.
 
 ### Get alerts on your phone
 
@@ -76,8 +75,8 @@ The NAS requests this address every five minutes while it is unlocked. The reque
 
 1. Open **NAS Overview** and check failed services.
 2. Inspect `telegraf.service`, `victoriametrics.service`, `vmalert-nas.service`, and `alertmanager.service` when alerting is enabled.
-3. Use VictoriaMetrics VMUI to confirm recent `system_uptime` samples exist.
-4. Check `/alerts/` for Alertmanager state.
+3. Use VictoriaMetrics VMUI or the loopback query endpoint to confirm recent `system_uptime` samples exist.
+4. Check `/alerts/` when the diagnostics pages are enabled, or query Alertmanager on loopback as root.
 5. If only push notifications are missing, inspect `alertmanager-ntfy.service` and `ntfy-sh.service` separately from metric ingestion and rule evaluation.
 
 The external observability drill writes a synthetic metric, queries it back, checks vmalert and Alertmanager, and verifies ntfy delivery when notifications are enabled.

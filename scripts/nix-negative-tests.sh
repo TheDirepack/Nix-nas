@@ -47,6 +47,7 @@ cases=(
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
   'tests/nixos/invalid/account-in-application-ids.nix|User and group IDs from 889192448 to 1879048191 belong to the containers of applications.'
   'tests/nixos/invalid/overlay-on-trusted-interface.nix|Each of nas.networking.overlays needs an interface of its own'
+  'tests/nixos/invalid/remote-access-both.nix|Enable at most one built-in NAS VPN client'
   'tests/nixos/invalid/overlay-without-firewall.nix|nas.networking.overlays needs nas.networking.firewall.enable'
   'tests/nixos/invalid/existing-dataset-overlap.nix|A dataset in nas.existingDatasets is listed twice or lies below another one'
   'tests/nixos/invalid/existing-dataset-name.nix|A name in nas.existingDatasets is one folder of the share tree'
@@ -70,6 +71,7 @@ valid_cases=(
   tests/nixos/valid/existing-datasets.nix
   tests/nixos/valid/overlays.nix
   tests/nixos/valid/remote-access.nix
+  tests/nixos/valid/remote-access-netbird.nix
   tests/nixos/valid/renamed-storage-root.nix
 )
 

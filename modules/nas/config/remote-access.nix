@@ -65,6 +65,13 @@ let
 in
 {
   config = lib.mkMerge [
+    {
+      assertions = [{
+        assertion = !(tailscale.enable && netbird.enable);
+        message = "Enable at most one built-in NAS VPN client: nas.remoteAccess.tailscale.enable or nas.remoteAccess.netbird.enable.";
+      }];
+    }
+
     (lib.mkIf (tailscale.enable || netbird.enable) {
       boot.kernelModules = [ "tun" ];
       systemd.tmpfiles.rules = [ "d ${stateRoot} 0711 root root -" ];

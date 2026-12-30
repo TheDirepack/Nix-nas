@@ -1,7 +1,40 @@
 args:
 let
-  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath caddyLoopbackAddress cfg;
+  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath caddyLoopbackAddress cfg identityAdminGroup siteOrigin;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
+  caddySiteHeaders = { full ? false }: ''
+    tls internal
+    encode zstd gzip
+    import nas_site_policy
+    header {
+      -Server
+      ${args.lib.optionalString full ''
+        -X-Powered-By
+        # The certificate authority is new after a reinstallation. A browser that
+        # remembers this header then offers no way past the warning.
+        Strict-Transport-Security "max-age=86400"
+      ''}
+      X-Content-Type-Options "nosniff"
+      Referrer-Policy "no-referrer"
+      Permissions-Policy "camera=(), microphone=(), geolocation=()"
+      Cross-Origin-Embedder-Policy "require-corp"
+      Cross-Origin-Opener-Policy "same-origin"
+      Cross-Origin-Resource-Policy "same-origin"
+    }
+  '';
+  authentikOutpostRoute = { full ? false }: ''
+    @authentikOutpost path /outpost.goauthentik.io/*
+    handle @authentikOutpost {
+      reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
+        header_up Host {http.request.host}
+        header_up X-Forwarded-Proto https
+        ${args.lib.optionalString full ''
+          header_up X-Forwarded-For {remote_host}
+          header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
+        ''}
+      }
+    }
+  '';
   caddyForwardAuth = { cockpitJwt ? false }: ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}
     forward_auth 127.0.0.1:${toString authentikOutpostPort} {
@@ -89,7 +122,7 @@ let
     }
   '';
   # Authentik joins group names with "|" and nothing else.
-  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
+  adminGroupPattern = "(^|[|])${identityAdminGroup}([|]|$)";
   # Refuses a request while the administration is closed on the LAN.
   refuseClosed = name: ''
     @page_${name}_closed {
@@ -127,6 +160,8 @@ in
 {
   inherit
     caddyForwardAuth
+    caddySiteHeaders
+    authentikOutpostRoute
     caddyLog
     caddyLogFormat
     authentikProxy

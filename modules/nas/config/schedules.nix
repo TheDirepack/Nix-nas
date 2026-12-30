@@ -39,6 +39,9 @@ in
     nas-podman-image-prune = calendar "weekly" "6h";
     nas-application-updates = calendar "*-*-* 04:00" "1h";
   }
+  // lib.optionalAttrs cfg.alerting.enable {
+    nas-alert-pending = every "1min";
+  }
   // lib.optionalAttrs (cfg.alerting.heartbeatUrl != null) {
     nas-heartbeat = every "5min";
   }

@@ -3,6 +3,7 @@
 let
   inherit (nasInternal)
     cfg
+    failureAlert
     ntfyOrigin
     siteHost
     siteOrigin
@@ -48,12 +49,24 @@ let
     ++ lib.optional cfg.syncthing.enable "syncthing.service"
     ++ lib.optional cfg.vaultwarden.enable "vaultwarden.service"
     ++ lib.optional cfg.virtualization.enable "libvirtd.service"
+    ++ lib.optional cfg.backup.enable "hangar-*"
     ++ lib.optionals cfg.observability.enable [ "victoriametrics.service" "telegraf.service" ]
     ++ lib.optionals (cfg.observability.enable && cfg.alerting.enable) [ "vmalert-nas.service" "alertmanager.service" ]
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable && cfg.observability.ntfy.enable) "alertmanager-ntfy.service"
     ++ lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) "grafana.service"
     ++ lib.optional cfg.observability.ntfy.enable "ntfy-sh.service"
   );
+  # Units with OnFailure already report immediately, even without Telegraf.
+  eventUnits = lib.mapAttrsToList
+    (name: _: "${lib.escapeRegex name}${lib.optionalString (lib.hasSuffix "@" name) ".+"}\\.service")
+    (lib.filterAttrs (_: unit: lib.intersectLists failureAlert unit.onFailure != [ ]) config.systemd.services);
+  eventUnitPattern = builtins.toJSON (lib.concatStringsSep "|" (eventUnits ++ [
+    "nas-storage-pool-health\\.service"
+    "nas-alert-pending\\.service"
+  ]));
+  # The pool checker owns capacity for the managed root. Telegraf still
+  # watches the system disk and other mounts, including datasets with quotas.
+  filesystems = ''disk_used_percent{fstype!~"tmpfs|ramfs|overlay",path!=${builtins.toJSON cfg.storageRoot}}'';
   smartctlReadOnly = pkgs.writeShellScript "nas-smartctl-readonly" ''
     set -euo pipefail
 
@@ -224,7 +237,7 @@ let
               summary: "NAS telemetry is stale"
               description: "Telegraf has not delivered current host telemetry for more than three minutes."
           - alert: NasSystemdUnitFailed
-            expr: systemd_units_active_code == 3
+            expr: systemd_units_active_code{name!~${eventUnitPattern}} == 3
             for: 2m
             labels:
               severity: critical
@@ -232,7 +245,7 @@ let
               summary: "A systemd unit failed"
               description: "{{ $labels.name }} is in the failed state on {{ $labels.host }}."
           - alert: NasFilesystemLowSpace
-            expr: 100 - disk_used_percent{fstype!~"tmpfs|ramfs|overlay"} < ${toString obs.thresholds.filesystemWarningPercent}
+            expr: 100 - ${filesystems} < ${toString obs.thresholds.filesystemWarningPercent}
             for: 15m
             labels:
               severity: warning
@@ -240,21 +253,23 @@ let
               summary: "Filesystem space is low"
               description: "{{ $labels.path }} on {{ $labels.host }} has less than ${toString obs.thresholds.filesystemWarningPercent}% available."
           - alert: NasFilesystemCriticalSpace
-            expr: 100 - disk_used_percent{fstype!~"tmpfs|ramfs|overlay"} < ${toString obs.thresholds.filesystemCriticalPercent}
+            expr: 100 - ${filesystems} < ${toString obs.thresholds.filesystemCriticalPercent}
             for: 5m
             labels:
               severity: critical
             annotations:
               summary: "Filesystem space is critically low"
               description: "{{ $labels.path }} on {{ $labels.host }} has less than ${toString obs.thresholds.filesystemCriticalPercent}% available."
-          - alert: NasSmartHealthFailed
-            expr: smart_device_health_ok == 0
-            for: 2m
-            labels:
-              severity: critical
-            annotations:
-              summary: "SMART health check failed"
-              description: "{{ $labels.device }} on {{ $labels.host }} reports a failed SMART status."
+    ${lib.optionalString (!config.services.smartd.enable) (lib.concatLines [
+      "      - alert: NasSmartHealthFailed"
+      "        expr: smart_device_health_ok == 0"
+      "        for: 2m"
+      "        labels:"
+      "          severity: critical"
+      "        annotations:"
+      "          summary: \"SMART health check failed\""
+      "          description: \"{{ $labels.device }} on {{ $labels.host }} reports a failed SMART status.\""
+    ])}
           - alert: NasDiskTemperatureHigh
             expr: smart_device_temp_c > ${toString obs.thresholds.diskTemperatureCelsius}
             for: 10m
@@ -416,7 +431,15 @@ in
           "--cluster.listen-address="
           "--web.route-prefix=/"
         ];
-        configuration = {
+        configuration = let
+          ntfyReceiver = name: sendResolved: {
+            inherit name;
+            webhook_configs = [{
+              url = "http://127.0.0.1:${toString obs.alertNtfyBridgePort}/hook";
+              send_resolved = sendResolved;
+            }];
+          };
+        in {
           route = {
             receiver = "ntfy";
             group_by = [ "..." ];
@@ -425,18 +448,24 @@ in
             group_wait = "30s";
             group_interval = "1m";
             repeat_interval = "4h";
+            routes = [{
+              matchers = [ ''alertname="NasEvent"'' ];
+              receiver = "nas-events";
+              # One-shot events expire after a day, with time for the bridge
+              # to recover from an ntfy outage.
+              repeat_interval = "48h";
+            }];
           };
-          inhibit_rules = [
-            {
-              # SMART failure supersedes the temperature warning for the same
-              # disk on the same host.
-              source_matchers = [ ''alertname="NasSmartHealthFailed"'' ];
-              target_matchers = [ ''alertname="NasDiskTemperatureHigh"'' ];
-              equal = [
-                "host"
-                "device"
-              ];
-            }
+          inhibit_rules = lib.optional (!config.services.smartd.enable) {
+            # SMART failure supersedes the temperature warning for the same
+            # disk on the same host.
+            source_matchers = [ ''alertname="NasSmartHealthFailed"'' ];
+            target_matchers = [ ''alertname="NasDiskTemperatureHigh"'' ];
+            equal = [
+              "host"
+              "device"
+            ];
+          } ++ [
             {
               # Critical space supersedes the warning for the same filesystem.
               source_matchers = [ ''alertname="NasFilesystemCriticalSpace"'' ];
@@ -448,15 +477,8 @@ in
             }
           ];
           receivers = [
-            {
-              name = "ntfy";
-              webhook_configs = [
-                {
-                  url = "http://127.0.0.1:${toString obs.alertNtfyBridgePort}/hook";
-                  send_resolved = true;
-                }
-              ];
-            }
+            (ntfyReceiver "ntfy" true)
+            (ntfyReceiver "nas-events" false)
           ];
         };
       };

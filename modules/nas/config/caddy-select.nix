@@ -4,11 +4,11 @@ let
   inherit (nasInternal)
     adminGroupPattern
     appliancePages
-    authentikOutpostPort
-    authentikPort
+    authentikOutpostRoute
     authentikRoutes
     caddyForwardAuth
     caddyLog
+    caddySiteHeaders
     cfg
     firstStartWizardStatic
     siteHost
@@ -23,20 +23,6 @@ let
   ${caddyLog}
 }
 ${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}
-'';
-  caddySiteHeaders = ''
-  tls internal
-  encode zstd gzip
-  import nas_site_policy
-  header {
-    -Server
-    X-Content-Type-Options "nosniff"
-    Referrer-Policy "no-referrer"
-    Permissions-Policy "camera=(), microphone=(), geolocation=()"
-    Cross-Origin-Embedder-Policy "require-corp"
-    Cross-Origin-Opener-Policy "same-origin"
-    Cross-Origin-Resource-Policy "same-origin"
-  }
 '';
   # The setup page asks for the same password as the unlock page.
   wizardCsp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -72,20 +58,14 @@ ${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}
   lockedCaddyfile = pkgs.writeText "locked-caddyfile" ''
 ${caddyGlobalOptions}
 https://${siteHost} {
-${caddySiteHeaders}
+${caddySiteHeaders { }}
   vars authentik_csrf {http.request.header.X-Authentik-Csrf}
   request_header -Remote-*
   request_header -X-Authentik-*
   header Cache-Control "no-store"
 
   ${authentikRoutes { matcher = signInMatcher; csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
-  @authentikOutpost path /outpost.goauthentik.io/*
-  handle @authentikOutpost {
-    reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-    }
-  }
+  ${authentikOutpostRoute { }}
   handle /unlock {
     redir /unlock/ 308
   }
@@ -135,7 +115,7 @@ ${caddySiteHeaders}
     cat <<'EOCF'
 ${caddyGlobalOptions}
 https://${siteHost} {
-${caddySiteHeaders}
+${caddySiteHeaders { }}
   vars authentik_csrf {http.request.header.X-Authentik-Csrf}
   request_header -Remote-*
   request_header -X-Authentik-*
@@ -175,13 +155,7 @@ ${caddySiteHeaders}
   }
 
   ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
-  @authentikOutpost path /outpost.goauthentik.io/*
-  handle @authentikOutpost {
-    reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-    }
-  }
+  ${authentikOutpostRoute { }}
   ${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}
   handle {
     redir * ${cfg.identity.authentikPath}if/user/ 303
