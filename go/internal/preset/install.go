@@ -69,6 +69,8 @@ type Review struct {
 	Images      []string `json:"images"`
 	Storage     []string `json:"storage"`
 	After       string   `json:"after"`
+	// Administrator is the account that the installation created.
+	Administrator *Administrator `json:"administrator,omitempty"`
 }
 
 // plan is a preset with the names of this NAS.
@@ -78,6 +80,8 @@ type plan struct {
 	service, compose string
 	revision         string
 	storage          map[string]resource
+	// address is where the application takes the requests of its setup.
+	address string
 }
 
 func (i Installer) command(input string, argv ...string) (string, error) {
@@ -203,6 +207,9 @@ func (i Installer) prepare(preset Preset) (plan, error) {
 	for _, fact := range answer.Review {
 		p.Access = append(p.Access, fact.Text)
 	}
+	if preset.Setup != nil {
+		p.Access = append(p.Access, fmt.Sprintf("The NAS creates its administrator %q and keeps the password", preset.Setup.User))
+	}
 	return p, nil
 }
 
@@ -222,6 +229,9 @@ func (i Installer) compile(p *plan) (err error) {
 				}
 			} `json:"services"`
 			StorageResources map[string]resource `json:"storageResources"`
+			Derived          struct {
+				Routes []compiledRoute `json:"routes"`
+			} `json:"derived"`
 		} `json:"effective"`
 	}
 	if err := json.Unmarshal([]byte(out), &compiled); err != nil {
@@ -230,6 +240,11 @@ func (i Installer) compile(p *plan) (err error) {
 	service, found := compiled.Effective.Services[p.ID]
 	if !found || len(compiled.Effective.Services) != 1 {
 		return fmt.Errorf("a preset has one application with its own name, %s", p.ID)
+	}
+	if p.preset.Setup != nil {
+		if p.address, err = setupAddress(p.preset.Setup.Route, compiled.Effective.Derived.Routes); err != nil {
+			return err
+		}
 	}
 	p.storage = compiled.Effective.StorageResources
 	for _, name := range slices.Sorted(maps.Keys(p.storage)) {
@@ -277,7 +292,7 @@ func (i Installer) Review(preset Preset) (Review, error) {
 }
 
 // Install installs the preset whose review the administrator saw.
-func (i Installer) Install(preset Preset, source, reviewed string) (Review, error) {
+func (i Installer) Install(ctx context.Context, preset Preset, source, reviewed string) (Review, error) {
 	if preset.Digest() != reviewed {
 		return Review{}, errors.New("the preset changed since you looked at it; look at it again")
 	}
@@ -288,13 +303,28 @@ func (i Installer) Install(preset Preset, source, reviewed string) (Review, erro
 	if _, err := i.command("", "mountpoint", "--quiet", "--", i.Root); err != nil {
 		return p.Review, fmt.Errorf("%s is not mounted; unlock the NAS first", i.Root)
 	}
+	earlier, err := i.earlierData(p)
+	if err != nil {
+		return p.Review, err
+	}
 	if err := i.createStorage(p); err != nil {
 		return p.Review, err
 	}
 	if err := i.writeSources(p, source); err != nil {
 		return p.Review, err
 	}
-	return p.Review, i.save(p)
+	if preset.Setup == nil {
+		return p.Review, i.save(p)
+	}
+	account, err := i.prepareAdministrator(p, earlier)
+	if err != nil {
+		return p.Review, err
+	}
+	if err := i.save(p); err != nil {
+		return p.Review, err
+	}
+	err = i.setUp(ctx, &p, account)
+	return p.Review, err
 }
 
 // save hands the application to the control command, which refuses a change with

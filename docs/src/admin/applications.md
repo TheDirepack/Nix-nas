@@ -43,7 +43,13 @@ The copy is yours. Change it like every other application; a newer preset never 
 
 If the installation fails, correct the cause and try again. To remove the application, use Cockpit. Its storage and `/var/lib/nas-control/apps/<id>/` stay until you delete them.
 
-Create the first account of Immich, Jellyfin or Home Assistant right after the installation: until then, anyone in your network can do that and becomes its administrator.
+Some applications ask the first visitor to create the administrator. For these, a preset lets the NAS do that during the installation, with a random password. You see it at the end, and later with:
+
+```bash
+sudo nas-preset administrator jellyfin
+```
+
+If someone else in your network was faster, the installation fails and turns the application off. The NAS does not notice when you change the password in the application. If the text at the end asks you to create the first account yourself, do it at once: until then, anyone in your network can.
 
 These applications need a name of their own. A NAS with a name in `.local` announces it in the network, for example `https://immich.local/`. With another name, such as `nas.example.org`, the address is for example `https://immich.nas.example.org/`, and your DNS server must know it.
 

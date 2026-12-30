@@ -40,6 +40,8 @@ type Preset struct {
 	// Files holds service.yaml, compose.yaml for an application with several
 	// containers, and files/RESOURCE/PATH for the first files of its storage.
 	Files map[string]string `yaml:"files"`
+	// Setup creates the first administrator.
+	Setup *Setup `yaml:"setup"`
 	// After tells what only the administrator can do.
 	After string `yaml:"after"`
 
@@ -77,6 +79,9 @@ func Parse(raw []byte) (Preset, error) {
 		return Preset{}, errors.New("a preset needs a name and a description")
 	case preset.Files[serviceFile] == "":
 		return Preset{}, errors.New("a preset needs the file service.yaml")
+	}
+	if err := preset.Setup.validate(); err != nil {
+		return Preset{}, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(preset.Files)) {
 		if name == serviceFile || name == composeFile {

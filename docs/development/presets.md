@@ -13,6 +13,8 @@ The presets live in [Nix-nas-presets](https://github.com/TheDirepack/Nix-nas-pre
 3. `prepare` changes nothing. It compiles the application with `nas-v2`, reads its Compose file with the control-plane reader, and admits one application with the preset's name whose storage stays under `<root>/apps/<id>/` or `<root>/shares/`. The control-plane review lists the access the administrator must approve.
 4. `Install` works only with the digest of the text that was reviewed. It creates datasets and folders through `os.Root`, so a link in the shares leads nowhere else, then writes the sources and hands the application to `nas-managed-services-control`.
 
+5. `setup` in the preset creates the first administrator of the application. `Install` writes a random password to `administrator.json` beside the sources, waits until the application runs, and sends the requests of the preset to the loopback address of its route, never to another host. They must all succeed. If one fails, somebody else may have claimed the application, so it is turned off. The last request should sign in with the new account. An application whose datasets still have files, and whose administrator was ready, keeps that account.
+
 The Cockpit actions `presets`, `preset-review` and `preset-install` call the same command. They admit the name of a preset, an `https` link or a text, never a path on the NAS.
 
 `preset.json` beside the sources of an application remembers where it came from, for `nas-preset diff`.

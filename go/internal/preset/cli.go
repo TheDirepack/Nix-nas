@@ -20,6 +20,7 @@ const usage = `usage: nas-preset list [--json]
        nas-preset review [--json] PRESET
        nas-preset install [--json] [--yes | --reviewed DIGEST] PRESET
        nas-preset diff APPLICATION
+       nas-preset administrator [--json] APPLICATION
 
 PRESET is a name in the catalogue, an https link, a file, or - for the input.
 
@@ -27,6 +28,7 @@ list     shows the presets of the catalogue
 review   checks a preset and shows what it asks for
 install  shows the same, asks, and installs the application
 diff     shows how the present preset differs from an installed application
+administrator  shows the account that the NAS created in an application
 `
 
 type cli struct {
@@ -54,19 +56,21 @@ func Main(ctx context.Context, arguments []string, environment func(string) stri
 		return 64
 	}
 	_, _ = fmt.Fprintf(stderr, "nas-preset: %v\n", err)
-	if errors.Is(err, errUncertain) {
+	if errors.Is(err, errUncertain) || errors.Is(err, errNotSetUp) {
 		return exitUncertain
 	}
 	return 1
 }
 
-// exitUncertain says that the application may be installed. Every other
+// exitUncertain says that the application may be installed, or is without its
+// administrator. Every other
 // failure left the applications as they were.
 const exitUncertain = 3
 
 var (
 	errUsage     = errors.New("usage")
 	errUncertain = errors.New("it is unknown whether the application is installed")
+	errNotSetUp  = errors.New("the application is not ready")
 )
 
 func (c cli) run(ctx context.Context, arguments []string) error {
@@ -95,6 +99,15 @@ func (c cli) run(ctx context.Context, arguments []string) error {
 			_, err = io.WriteString(c.stdout, difference)
 		}
 		return err
+	case "administrator":
+		account, err := c.installer.Administrator(flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(c.stdout).Encode(account) // #nosec G117 -- this command shows the password to root.
+		}
+		return c.account(&account)
 	case "review", "install":
 	default:
 		return errUsage
@@ -124,14 +137,32 @@ func (c cli) run(ctx context.Context, arguments []string) error {
 	if !*asJSON {
 		_, _ = fmt.Fprintf(c.stdout, "Starting %s. The first start downloads its images.\n", preset.Name)
 	}
-	done, err := c.installer.Install(preset, source, digest)
+	done, err := c.installer.Install(ctx, preset, source, digest)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		return json.NewEncoder(c.stdout).Encode(done)
 	}
-	_, err = fmt.Fprintf(c.stdout, "%s is installed: %s\n\n%s", done.Name, done.Address, done.After)
+	if _, err := fmt.Fprintf(c.stdout, "%s is installed: %s\n", done.Name, done.Address); err != nil {
+		return err
+	}
+	if err := c.account(done.Administrator); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.stdout, "\n%s", done.After)
+	return err
+}
+
+// account shows an account that the NAS created, if there is one.
+func (c cli) account(account *Administrator) error {
+	if account == nil {
+		return nil
+	}
+	if !account.Ready {
+		return errors.New("the application did not accept the administrator of the NAS")
+	}
+	_, err := fmt.Fprintf(c.stdout, "Administrator: %s\nPassword: %s\n", account.User, account.Password)
 	return err
 }
 
