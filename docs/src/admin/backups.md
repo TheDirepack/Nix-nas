@@ -27,8 +27,8 @@ Nothing on the NAS deletes old snapshots on the target, so the target fills up u
 
 Open **Hangar** in Cockpit while the NAS is unlocked. `nas.backup.enable` (on by default in `local.nix`) installs it with a ready job named **NAS**.
 
-1. **Repositories → Add repository.** Choose where the backup goes: another server (SFTP, a REST server), a cloud (S3, B2, Azure, Google Cloud), any service that rclone knows, or a disk. For an rclone service use **Add a cloud destination** first. Use one repository for one NAS: the clean-up of old snapshots covers the whole repository, also the snapshots of other machines in it.
-2. Enter a password for the repository. **Write it down away from the NAS now.** Nobody can open the backup without it.
+1. **Repositories → Add repository.** Choose where the backup goes: another server (SFTP, a REST server), a cloud (S3, B2, Azure, Google Cloud), any service that rclone knows, or a disk. For an rclone service use **Add a cloud destination** first. Use one repository per NAS: pruning old snapshots covers the whole repository, including snapshots from other machines in it.
+2. Enter a password for the repository. **Write it down away from the NAS now.** Without it, the backup cannot be opened.
 3. **Jobs → NAS → Edit.** Choose the repository and the schedule, turn the job on and save it.
 4. Press **Back up now** and look at the result.
 
@@ -100,7 +100,7 @@ An intruder with `root` on the appliance can delete every backup that the applia
 2. Give the appliance credentials for that access only. Each run then stores its snapshot, and the status shows **Old backups: Not removed**, because the clean-up is refused. That is expected here.
 3. On the other machine, use separate credentials with full access, and run `restic forget --prune --group-by host,paths --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --keep-yearly 3` on a schedule. Look at the list of snapshots before you prune: an intruder can add snapshots, and `forget` keeps the newest ones.
 
-ZFS snapshots on the appliance do not replace this, because `root` can destroy them. For replication, let the target pull, or give the appliance `zfs allow` permissions without `destroy` on the target.
+Storage snapshots on the appliance do not replace this, because `root` can destroy them. For ZFS replication, let the target pull, or give the appliance `zfs allow` permissions without `destroy` on the target. For Btrfs replication, pull from the target or restrict the SSH target account so it can receive new snapshots without deleting older ones.
 
 ### Status in Cockpit
 
@@ -115,7 +115,7 @@ The **Backup** card on the Cockpit overview shows what `nas-backup-status status
 - **Restore verification**: the last isolated restore and validation, on this host, of the latest snapshot of each job that stores the NAS. The card says when later backups are not yet verified.
 - **User files**: whether a job of your own or a replication copies the shares and personal folders at all.
 - **Backup job …**: the last run of a job that you added for other data.
-- **ZFS replication**: the target and the result of the last run, when replication is configured.
+- **Replication**: the target and the result of the last run, when replication is configured.
 - **Restore on another host**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
 
 `nas-backup-status status` gives the same answers for scripts in `evidence`: `configured`, `successful`, `current`, `independent`, `restoreVerified` and `replacementHostVerified`, each `yes`, `no` or `unknown`. Nothing that was not observed is `yes`, and `replacementHostVerified` is always `unknown`.
@@ -149,7 +149,7 @@ You need a VPN that both machines are in, such as [NetBird or Tailscale](remote-
 What the other machine can and cannot do:
 
 - The data is encrypted before it leaves. Your buddy sees sizes and times, and no names or content.
-- Files that a sender removes are held for 30 days, so a sender that was taken over cannot destroy the older copies at once. A break-in that nobody notices for longer can.
+- Files that a sender removes are held for 30 days, so a compromised sender cannot destroy older copies immediately. An intrusion that goes unnoticed for longer can.
 - Your buddy can lose or delete the copy. Keep another backup that you control.
 
 Warnings, such as an unusual removal, a buddy who sends nothing any more, or a full space, arrive like the other [alerts](observability.md). The first copy can take days over the internet; make it while both machines are in one place.
@@ -233,7 +233,7 @@ The NAS copies the data of the backup to a new place beside the present data, an
      --include /var/lib/nas-backup/staging/recovery-set.json
    ```
 
-   `ID` is the ID of the repository in Hangar and `REPOSITORY` its address, as **Repositories** shows it. A repository of rclone also needs `RCLONE_CONFIG=/root/.config/rclone/rclone.conf` before `restic`. Hangar's **Logbook** can restore files as well. Choose a directory to restore into, not the original location: files of the job NAS come from `/run/nas-backup/tree`, so they are then below `run/nas-backup/tree` in your directory. Use that directory in the next steps.
+   `ID` is the repository ID in Hangar and `REPOSITORY` is its address, as shown under **Repositories**. An rclone repository also needs `RCLONE_CONFIG=/root/.config/rclone/rclone.conf` before `restic`. Restoring `latest:/run/nas-backup/tree` strips the `/run/nas-backup/tree` prefix, so files land directly under `/tank/restore` (for example `/tank/restore/tank/apps/example/state`). If you instead restore `latest` without `:/run/nas-backup/tree` (or restore through Hangar's **Logbook**), choose an empty target directory rather than the original location: files then land under `<target>/run/nas-backup/tree`, so pass that directory in the next steps.
 
 2. Compare it with the application. This changes nothing:
 
@@ -251,9 +251,9 @@ The NAS copies the data of the backup to a new place beside the present data, an
 
    If the image differs or is not known, the command stops before it copies anything. Then either set the application to the image of the backup first, or add `--accept-mismatch` when you know that the present version can read the older data. The NAS does not convert a database; that is the task of the application. The name of an image such as `app:latest` proves nothing, so the NAS compares the build too. For a service of `systemd` or a virtual machine it cannot know the version.
 
-4. Check the application. The answer of the command names the place of the previous data. Remove that dataset or directory yourself when you no longer need it. For a dataset look with `zfs list` first, then use `sudo zfs destroy -r DATASET`.
+4. Check the application. The command output names the previous data location. Remove that dataset, subvolume, or directory yourself once you no longer need it: on ZFS, check `zfs list` first and run `sudo zfs destroy -r DATASET`; on Btrfs, use `sudo btrfs subvolume delete SUBVOLUME`.
 
-Instead of a restored backup you can name a directory with the data itself, such as `/tank/apps/example/state/.zfs/snapshot/NAME`. Its version is not known, so `--accept-mismatch` is needed.
+Instead of a restored backup you can pass a snapshot directory directly, such as `/tank/apps/example/state/.zfs/snapshot/NAME` on ZFS or the corresponding read-only snapshot under `.snapshots/` on Btrfs. Its image version is unknown, so `--accept-mismatch` is needed.
 
 If the application does not start with the restored data, the NAS returns to the previous place by itself.
 
@@ -276,7 +276,7 @@ If you remove an application, its data and its credentials stay.
 `nas-state` migrates control configuration, not these application databases. A
 bundle restores only on a NAS with the same host name, the same application
 settings registry, the same major and minor version, and the key that made it. For a new or renamed NAS, restore the backup of the job NAS instead.
-Use Restic, ZFS replication or application-native recovery for bulk state; a
+Use Restic, storage replication (Syncoid or `btrfs send`/`receive`), or application-native recovery for bulk state; a
 same-pool snapshot is not independent disaster recovery.
 
 ## Manual checks

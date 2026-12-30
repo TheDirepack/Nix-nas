@@ -129,7 +129,7 @@ The machine can boot before KeePassXC is unlocked. Local console, SSH with a pro
 
 After setup, a locked boot runs Authentik in two stages:
 
-1. **Locked.** `nas-control-plane-prepare` writes a fresh `AUTHENTIK_SECRET_KEY` to `/run/nas-authentik/environment`. The proxy outpost starts from the boot-side outpost token. Caddy serves only Authentik sign-in plus `/unlock/` (a static page) and `/unlock/api/*` (`nas-unlock-api`), and both require forward-auth and `nas_admin`.
+1. **Locked.** `nas-control-plane-prepare` writes a fresh `AUTHENTIK_SECRET_KEY` to `/run/nas-authentik/environment`. The proxy outpost starts from the boot-side outpost token. Caddy serves only Authentik sign-in paths plus `/unlock/` (a static page) and `/unlock/api/*` (`nas-unlock-api`); `/unlock/` and `/unlock/api/*` both sit behind forward-auth and require `nas_admin` (Authentik sign-in itself does not sit behind forward-auth).
 2. **Unlocked.** `nas-unlock-api` passes the password to `nas-secrets activate-stdin`. Activation stages the KeePass tree, links `/run/nas-authentik/unlocked-environment` to its Authentik environment (read after the boot file), then `try-restart`s Authentik so that the KeePass key takes effect. The link is created only after setup; during first start the regenerated boot environment stays authoritative. It starts the protected target. The Caddy selector then loads the managed configuration. Pre-unlock sessions stop validating when the key changes.
 
 A rolled-back activation stops the protected target, and with it Authentik. `nas-unlock-api` then restarts the locked identity units so that browser unlock stays available.
@@ -145,7 +145,7 @@ moves them to ZFS. Permanent Linux homes and user/application data are ZFS-backe
 
 Mutable application state remains with the owning service, and each kind has one way back:
 
-- `nas-state` moves the small configuration that can be edited at run time: the desired state of the applications, the CopyParty configuration of the administrator, and the NetworkManager profiles. It signs the bundle, validates and compares it before a restore, and keeps rollback material. Databases, caches, secrets and VM disks do not belong in it. Changed network settings need `--allow-network-disconnect`.
+- `nas-state` moves the small configuration that can be edited at run time: the desired state of the applications, the CopyParty configuration of the administrator, and the NetworkManager profiles. It authenticates the bundle with a shared key, validates and compares it before a restore, and keeps rollback material. Databases, caches, secrets and VM disks do not belong in it. Changed network settings need `--allow-network-disconnect`.
 - The job NAS of Hangar saves the boot and recovery files and what V2 applications declare ([ADR-0007](adr-0007-hangar.md)).
 - Native dumps save the databases.
 - ZFS snapshots and replication save the datasets.
