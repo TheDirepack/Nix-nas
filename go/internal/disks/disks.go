@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -534,11 +535,12 @@ func (m *Manager) Change(request Request) error {
 	})
 }
 
-// bytes writes a size as it is printed on a disk.
+// bytes writes a size as it is printed on a disk and as the pages write it:
+// "4 TB", not "4.0 TB".
 func bytes(sectors int) string {
-	value := float64(sectors) * 512 / 1e9
+	value, unit := float64(sectors)*512/1e9, " GB"
 	if value >= 1000 {
-		return fmt.Sprintf("%.1f TB", value/1000)
+		value, unit = value/1000, " TB"
 	}
-	return fmt.Sprintf("%.1f GB", value)
+	return strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64) + unit
 }
