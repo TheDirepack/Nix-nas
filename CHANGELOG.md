@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 
 - Grafana, its option `nas.observability.grafana` and the address `/metrics/`. The new page of Cockpit replaces it.
-- VictoriaMetrics, Telegraf, vmalert and Alertmanager, with their ports, the pages `/victoriametrics/` and `/alerts/`, the options `nas.memoryProfile`, `nas.observability.retentionTime`, `victoriaMetricsPort`, `vmalertPort`, `alertmanagerPort`, `serviceUid`, `serviceGid` and `diagnosticsWeb`, and the `sudo` rule for `smartctl`. `nas-alert` measures the NAS once a minute, keeps 31 days, and sends alerts straight to ntfy. The page Monitoring lists the open alerts. Alerts can no longer be silenced one by one, and only the values of the charts are kept.
+- VictoriaMetrics, Telegraf, vmalert and Alertmanager, with their ports, the pages `/victoriametrics/` and `/alerts/`, the options `nas.memoryProfile`, `nas.observability.retentionTime`, `victoriaMetricsPort`, `vmalertPort`, `alertmanagerPort`, `serviceUid`, `serviceGid` and `diagnosticsWeb`, and the `sudo` rule for `smartctl`. `nas-alert` measures the NAS once a minute, keeps 31 days, and sends alerts straight to ntfy. The page Monitoring lists the open alerts. `nas-doctor` reports when alerts themselves fail, and the request to `nas.alerting.heartbeatUrl` then stops. Alerts can no longer be silenced one by one, and only the values of the charts are kept.
 - The command `nas-state` and the signed state bundles. An update now copies the settings before it starts and puts them back when it fails; the backups hold the same files as before.
 
 ### Changed

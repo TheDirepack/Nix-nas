@@ -425,6 +425,7 @@ pass "first-start oneshot remains active and republishes readiness across restar
 wait_active caddy.service
 ! systemctl is-active --quiet copyparty.service || fail "CopyParty must remain stopped while locked"
 ! systemctl start nas-cloud-sync-push.service 2>/dev/null || fail "a cloud sync task ran while the NAS was locked"
+nas-alert 'alert of the locked NAS' 'This alert waits for the unlock.' || fail "a locked NAS does not store an alert"
 for unit in authentik-migrate authentik-worker authentik nas-authentik-proxy-outpost; do
   [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]] || fail "$unit runs before setup"
 done
@@ -2716,20 +2717,25 @@ while time.monotonic() < deadline:
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             messages = [json.loads(line) for line in response if line.strip()]
-        if any(message.get('title') == 'ntfy outage test' for message in messages):
+        titles = [message.get('title') for message in messages]
+        counts = [titles.count(title) for title in ('ntfy outage test', 'alert of the locked NAS')]
+        if max(counts) > 1:
+            raise SystemExit('FAIL: an alert arrived twice')
+        if counts == [1, 1]:
             break
     except (urllib.error.URLError, TimeoutError):
         pass
     time.sleep(2)
 else:
-    raise SystemExit('FAIL: an alert from an outage of ntfy was not delivered')
+    raise SystemExit('FAIL: an alert from an outage of ntfy or from before the unlock was not delivered')
 VERIFY_NTFY
-pass "an alert waits for ntfy and arrives after its start"
+pass "an alert waits for the unlock and for ntfy, and arrives once"
 ! nas-alert $'Injected title\r\nX-NAS-Test: injected' 'must not send' >/tmp/nas-alert-header-injection.log 2>&1 || \
   fail "nas-alert accepted a CRLF header-injection title"
 grep -q 'one line' /tmp/nas-alert-header-injection.log
 systemctl start nas-alert-watch.service || fail "the rules for alerts were not checked"
 [[ "$(systemctl show nas-alert-watch.service --property=Result --value)" == success ]] || fail "a measurement failed"
+[[ -n "$(find /run/nas-alert/works -mmin -2)" ]] || fail "a success of nas-alert leaves no sign for nas-doctor and the heartbeat"
 jq -e --argjson now "$(date +%s)" '.checked > $now - 120' /var/lib/nas-alert/problems.json >/dev/null || fail "the measurements are not current"
 printf '%s' '{"operation":"6h"}' | nas-cockpit-api metrics |
   jq -e '.available and (.charts | map(select(.id != "temperature")) | length == 3 and all(.series | length > 0))' >/dev/null ||

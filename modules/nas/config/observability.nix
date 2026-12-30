@@ -70,6 +70,10 @@ in
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${nasInternal.nasAlert}/bin/nas-alert --watch";
+          # Runs only after a success. nas-doctor and the heartbeat look at the age.
+          ExecStartPost = "${pkgs.coreutils}/bin/touch /run/nas-alert/works";
+          RuntimeDirectory = "nas-alert";
+          RuntimeDirectoryPreserve = true;
           TimeoutStartSec = "5min";
           LockPersonality = true;
           MemoryDenyWriteExecute = true;

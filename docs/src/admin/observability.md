@@ -52,7 +52,7 @@ A NAS that is off, locked or without internet cannot send alerts. A service outs
 nas.alerting.heartbeatUrl = "https://hc-ping.com/<uuid>";
 ```
 
-The NAS requests this address every five minutes while it is unlocked. The request carries nothing about the NAS, but the service sees your public IP address. An update that restarts the NAS leaves it locked, so the message also reminds you to unlock it.
+The NAS requests this address every five minutes while it is unlocked and its alerts work: nothing on the NAS can send an alert that alerts fail. `nas-doctor` and the overview of Cockpit show that failure as well. The request carries nothing about the NAS, but the service sees your public IP address. An update that restarts the NAS leaves it locked, so the message also reminds you to unlock it.
 
 ## What to check when measurements or alerts are missing
 

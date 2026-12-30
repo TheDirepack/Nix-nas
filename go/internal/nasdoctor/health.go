@@ -251,6 +251,30 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	return check(id, OK, "The last backup and replication runs succeeded and are recent")
 }
 
+// alertsEvery is far above the minute after which nas-alert runs again.
+const alertsEvery = 15 * time.Minute
+
+// alertCheck finds out that nas-alert itself fails, which no alert can report. It says
+// nothing while the NAS is locked and right after the unlock.
+func (d *Doctor) alertCheck() []Check {
+	const id = "services.alerts"
+	age := func(path string) (time.Duration, bool) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return 0, false
+		}
+		return d.now().Sub(info.ModTime()), true
+	}
+	if success, found := age(d.cfg.AlertsWork); found && success < alertsEvery {
+		return []Check{check(id, OK, "The NAS is measured and can send alerts")}
+	}
+	if unlocked, ready := age(d.cfg.Ready); !ready || unlocked < alertsEvery {
+		return nil
+	}
+	return []Check{check(id, Critical, "The NAS cannot be measured or cannot send alerts").
+		remediation("Read journalctl -u nas-alert-watch.service and -u ntfy-sh.service, and repair the cause")}
+}
+
 // cloudSyncChecks reports the tasks of nas.cloudSync. They are not in the area
 // of the backup: a copy that follows every change is none.
 func (d *Doctor) cloudSyncChecks() []Check {

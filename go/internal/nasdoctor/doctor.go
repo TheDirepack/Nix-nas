@@ -74,6 +74,8 @@ type Config struct {
 	InheritedToken   bool
 	// AlertsOff says that no failure of this NAS is sent anywhere.
 	AlertsOff bool
+	// AlertsWork is a file that each successful run of nas-alert --watch touches.
+	AlertsWork string
 	// Database is the password database, and DatabaseCopy the record of its last
 	// copy outside the NAS.
 	Database     string
@@ -116,6 +118,7 @@ func ConfigFromEnv(getenv Getenv) Config {
 		CompilerPath:     pick("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
 		InheritedToken:   token != "",
 		AlertsOff:        alerting == "0",
+		AlertsWork:       "/run/nas-alert/works",
 		Database:         pick(backupstatus.DatabaseEnv, ""),
 		DatabaseCopy:     backupstatus.DatabaseCopyPath,
 	}
@@ -213,6 +216,8 @@ func (d *Doctor) Build(deep bool) Report {
 	if d.cfg.AlertsOff {
 		add("services", check("services.alerts", Warning, "Alerts are off, so a failure shows only here and in Cockpit").
 			remediation("Set nas.alerting.enable = true and run nas-rebuild switch"))
+	} else {
+		add("services", d.alertCheck()...)
 	}
 	add("identity", d.identitySyncCheck(seen), access)
 	add("backup", d.backupCheck(backup))

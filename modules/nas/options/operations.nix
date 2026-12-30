@@ -13,7 +13,7 @@
       example = "https://hc-ping.com/<uuid>";
       description = ''
         Address of a monitoring service outside the NAS. The NAS requests it
-        every five minutes while it is unlocked, and the service sends a message
+        every five minutes while it is unlocked and its alerts work, and the service sends a message
         when the requests stop. The address is readable in the Nix store.
       '';
     };

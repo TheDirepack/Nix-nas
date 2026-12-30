@@ -691,6 +691,10 @@ in
       # No alert: the monitoring service reports the missing request itself.
       serviceConfig = {
         Type = "oneshot";
+        # No request while alerts do not work, so the outside service reports that too.
+        ExecCondition = pkgs.writeShellScript "nas-alerts-work" ''
+          [[ -n "$(${pkgs.findutils}/bin/find /run/nas-alert/works -mmin -15 2>/dev/null)" ]]
+        '';
         ExecStart = lib.escapeShellArgs [
           "${pkgs.curl}/bin/curl" "--silent" "--show-error" "--fail" "--output" "/dev/null"
           "--max-time" "20" "--retry" "2" "--user-agent" "nas-heartbeat" cfg.alerting.heartbeatUrl
