@@ -166,6 +166,73 @@ test("the wizard refuses the administrator passwords that setup refuses", async 
   assert.match(error("short", {resumed: true}), /at least 12/);
 });
 
+const answers = async () => {
+  const {accountErrors} = await import("../../setup/first-start-wizard/src/validation.js");
+  const good = {
+    username: "nasadmin",
+    name: "Admin",
+    email: "a@b.test",
+    password: "administrator-password",
+  };
+  return (changes, keePass = "a keepass passphrase") => {
+    const administrator = {...good, ...changes};
+    return accountErrors({...administrator, confirm: administrator.password}, keePass, keePass);
+  };
+};
+
+// The cases below follow parseAdministrator in go/internal/setupconfig.
+test("the wizard takes a username only as setup takes it", async () => {
+  const of = await answers();
+  const refused = (username) => of({username}).username !== "";
+  for (const username of ["a", "max_1-x", "a".repeat(32)]) {
+    assert.equal(refused(username), false, username);
+  }
+  for (const username of ["_max", "1max", "-max", "Max", "a.b", "a".repeat(33), "akadmin"]) {
+    assert.equal(refused(username), true, username);
+  }
+});
+
+test("the wizard refuses control characters and lengths as setup does", async () => {
+  const of = await answers();
+  // Go refuses C0 and DEL in a line, and accepts C1.
+  for (const [field, value] of [
+    ["name", "Ad\u009fmin"],
+    ["email", "a\u0080@b.test"],
+    ["password", "administrator\u009dpassword"],
+  ]) {
+    assert.equal(of({[field]: value})[field], "", field);
+  }
+  for (const [field, value] of [
+    ["name", "Ad\u0007min"],
+    ["name", "Ad\u007fmin"],
+    ["email", "a\u0000@b.test"],
+    ["password", "administrator\tpassword"],
+    // White space only, in Go's sense of white space.
+    ["name", "\u0085\u00a0\u3000"],
+    ["email", "a\u0085@b.test"],
+    ["name", "é".repeat(257)],
+    ["email", `${"a".repeat(314)}@b.test`],
+    ["password", "abcdefgh".repeat(513)],
+  ]) {
+    assert.notEqual(of({[field]: value})[field], "", `${field}: ${JSON.stringify(value)}`);
+  }
+  assert.equal(of({name: "\ufeff"}).name, "");
+  // Characters count, not UTF-16 units.
+  assert.equal(of({name: "😀".repeat(256)}).name, "");
+  assert.equal(of({email: `${"a".repeat(313)}@b.test`}).email, "");
+});
+
+test("the KeePassXC password differs from the administrator password in more than case", async () => {
+  const of = await answers();
+  const same = (password, keePass) => /must differ/.test(of({password}, keePass).keePass);
+  assert.ok(same("Passphrase-(1)*[x]", "PASSPHRASE-(1)*[X]"));
+  // As bytes.EqualFold: a final sigma and a long s fold, a dotted capital I does not.
+  assert.ok(same("λόγος-and-some-more", "ΛΌΓΟΣ-AND-SOME-MORE"));
+  assert.ok(same("ſeven-and-some-more", "seven-and-some-more"));
+  assert.ok(!same("İstanbul-and-some-more", "i̇stanbul-and-some-more"));
+  assert.ok(!same("passphrase.of.words", "passphrase-of-words"));
+});
+
 test("the wizard stacks the setup notice above the steps", async () => {
   const css = await wizard("src/wizard.css");
   assert.match(css, /\.nas-setup-main \{[^}]*flex-direction: column;/);
