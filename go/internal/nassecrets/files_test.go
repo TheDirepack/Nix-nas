@@ -117,3 +117,34 @@ func TestDirectOutpostInstallRefusesAnUnavailableDestination(t *testing.T) {
 		t.Fatal("a failed token install changed the source")
 	}
 }
+
+func TestStatusReportsAnUnreadableDatabase(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the database regardless of file mode")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "database.kdbx")
+	if err := os.WriteFile(path, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	app := App{S: &config.Settings{Database: syspath.MustAbs(path), SecretRoot: syspath.MustAbs(root)}, Out: &out, Err: &diag}
+	if code := app.Run(t.Context(), CmdStatus); code != ExitFailure || !strings.Contains(diag.String(), "permission denied") ||
+		strings.Contains(out.String(), "database: missing") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+}
+
+func TestStatusReportsDatabaseStatFailure(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "loop")
+	if err := os.Symlink("loop", path); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	app := App{S: &config.Settings{Database: syspath.MustAbs(path), SecretRoot: syspath.MustAbs(root)}, Out: &out, Err: &diag}
+	if code := app.Run(t.Context(), CmdStatus); code != ExitFailure || !strings.Contains(diag.String(), "Unable to inspect KeePassXC database") ||
+		strings.Contains(out.String(), "database: missing") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+}

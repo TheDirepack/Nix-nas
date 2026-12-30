@@ -22,7 +22,8 @@ const (
 	maxRequests = 4
 	// apiIdle ends the program after a time without a request. Its socket
 	// starts it again.
-	apiIdle = 5 * time.Minute
+	apiIdle     = 5 * time.Minute
+	apiShutdown = 30 * time.Second
 )
 
 // requestStatus translates a refusal. Any other failure can name parts of the NAS
@@ -114,18 +115,24 @@ func (caller Caller) Serve(ctx context.Context, listener net.Listener) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var open atomic.Int64
-	idle := time.AfterFunc(apiIdle, stop)
+	idle := time.AfterFunc(apiIdle, func() {
+		if open.Load() == 0 {
+			stop()
+		}
+	})
+	defer idle.Stop()
 	inner := caller.Handler()
 	server := &http.Server{
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			count := open.Add(1)
 			idle.Stop()
 			defer func() {
 				if open.Add(-1) == 0 {
 					idle.Reset(apiIdle)
 				}
 			}()
-			if open.Add(1) > maxRequests {
+			if count > maxRequests {
 				http.Error(writer, `{"error":"too many requests at one time"}`, http.StatusTooManyRequests)
 				return
 			}
@@ -139,6 +146,7 @@ func (caller Caller) Serve(ctx context.Context, listener net.Listener) error {
 		return err
 	case <-ctx.Done():
 	}
-	// A running change may take as long as the unit allows.
-	return server.Shutdown(context.Background())
+	shutdown, cancel := context.WithTimeout(context.Background(), apiShutdown)
+	defer cancel()
+	return server.Shutdown(shutdown)
 }

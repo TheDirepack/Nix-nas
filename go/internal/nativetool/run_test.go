@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,5 +42,13 @@ func TestReconcileSystemctlHonorsCommandTimeout(t *testing.T) {
 	}
 	if err := systemctl.Checked(t.Context(), 5*time.Second, "restart", "dependent.service"); err != nil {
 		t.Fatalf("larger budget failed: %v", err)
+	}
+}
+
+func TestCaptureBoundsNativeOutput(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "printf abcde; printf diagnostic >&2")
+	out, detail, err := Capture(cmd, 4)
+	if string(out) != "abcd" || detail != "diagnostic" || err == nil || !strings.Contains(err.Error(), "exceeds 4 bytes") {
+		t.Fatalf("stdout %q, stderr %q, error %v", out, detail, err)
 	}
 }

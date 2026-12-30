@@ -83,6 +83,11 @@ func (z zfs) DestroyVolume(volume string) error {
 	return err
 }
 
+func (z zfs) DestroyVolumeOnly(volume string) error {
+	_, err := z.answer("zfs", "destroy", volume)
+	return err
+}
+
 // Clone makes a volume that starts with the content of a snapshot. Both share
 // their blocks until one of them changes.
 func (z zfs) Clone(volume, name, clone, mountpoint string, settings []string) error {

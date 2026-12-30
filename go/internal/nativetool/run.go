@@ -12,14 +12,36 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-type Output struct{ Buffer bytes.Buffer }
+type Output struct {
+	Buffer    bytes.Buffer
+	limit     int
+	truncated bool
+}
 
 func (out *Output) String() string { return out.Buffer.String() }
 
 func (out *Output) Write(data []byte) (int, error) {
-	n := min(len(data), max(0, 4000-out.Buffer.Len()))
+	limit := out.limit
+	if limit == 0 {
+		limit = 4000
+	}
+	n := min(len(data), max(0, limit-out.Buffer.Len()))
+	out.truncated = out.truncated || n != len(data)
 	_, _ = out.Buffer.Write(data[:n])
 	return len(data), nil
+}
+
+// Capture runs a prepared command with bounded diagnostics. It refuses to
+// return partial successful output to structured-data parsers.
+func Capture(cmd *exec.Cmd, limit int) (stdout []byte, stderr string, err error) {
+	output, diagnostic := Output{limit: limit}, Output{}
+	cmd.Stdout, cmd.Stderr = &output, &diagnostic
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	if err == nil && output.truncated {
+		err = fmt.Errorf("command output exceeds %d bytes", limit)
+	}
+	return output.Buffer.Bytes(), diagnostic.String(), err
 }
 
 func Validate(ctx context.Context, binary, label, dir string, env []string, args ...string) error {

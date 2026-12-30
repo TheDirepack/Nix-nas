@@ -27,6 +27,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
@@ -77,14 +78,14 @@ func (control Control) systemd(ctx context.Context, duration time.Duration, args
 	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, control.Systemctl, []string(args)...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
-	output, err := cmd.Output()
+	output, diagnostic, err := nativetool.Capture(cmd, 16<<20)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
-			return nil, fmt.Errorf("systemctl %s: %.2000s", args[0], strings.TrimSpace(string(exit.Stderr)))
+		if errors.As(err, &exit) && diagnostic != "" {
+			return nil, fmt.Errorf("systemctl %s: %.2000s", args[0], strings.TrimSpace(diagnostic))
 		}
 		return nil, fmt.Errorf("systemctl %s: %w", args[0], err)
 	}
@@ -155,16 +156,21 @@ func controlStateLabel(states []string, unavailable, running bool, mode, kind st
 	}
 }
 
-func enrichServiceStatus(row editor.Object, states map[string]map[string]string, at string) {
+func enrichServiceStatus(row editor.Object, states map[string]map[string]string, at string) error {
 	mode := editor.String(row["effectiveMode"], "")
 	kind := editor.String(row["workloadKind"], "")
-	unitsValue := row["units"]
-	units := unitsValue.([]editor.Object)
+	units, ok := row["units"].([]editor.Object)
+	if !ok {
+		return fmt.Errorf("status for %v has invalid units", row["id"])
+	}
 	var phases []string
 	var unavailable, running bool
 	for _, unit := range units {
-		unitValue := unit["unit"]
-		state := states[unitValue.(string)]
+		name, ok := unit["unit"].(string)
+		if !ok || name == "" {
+			return fmt.Errorf("status for %v has an invalid unit name", row["id"])
+		}
+		state := states[name]
 		load, phase, sub := state["LoadState"], state["ActiveState"], state["SubState"]
 		if load == "" {
 			load = "unknown"
@@ -198,6 +204,7 @@ func enrichServiceStatus(row editor.Object, states map[string]map[string]string,
 		row["stateLabel"], row["statusLevel"] = "Left out", "warning"
 	}
 	row["checkedAt"] = at
+	return nil
 }
 
 func (control Control) Status(ctx context.Context) (map[string]any, error) {
@@ -205,8 +212,10 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	servicesValue := result["services"]
-	rows := servicesValue.([]editor.Object)
+	rows, ok := result["services"].([]editor.Object)
+	if !ok {
+		return nil, errors.New("application status has invalid services")
+	}
 	var applied unitplan.State
 	if _, err := statefile.Decode(control.Reconciled, false, &applied); err != nil {
 		return nil, err
@@ -229,11 +238,15 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 	var units []string
 	seen := map[string]bool{}
 	for _, row := range rows {
-		unitsValue := row["units"]
-		rowUnits := unitsValue.([]editor.Object)
+		rowUnits, ok := row["units"].([]editor.Object)
+		if !ok {
+			return nil, fmt.Errorf("status for %v has invalid units", row["id"])
+		}
 		for _, unit := range rowUnits {
-			unitValue := unit["unit"]
-			name := unitValue.(string)
+			name, ok := unit["unit"].(string)
+			if !ok || name == "" {
+				return nil, fmt.Errorf("status for %v has an invalid unit name", row["id"])
+			}
 			if !seen[name] {
 				units = append(units, name)
 				seen[name] = true
@@ -252,14 +265,18 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	revisionsValue := result["revisions"]
-	revisions := revisionsValue.(map[string]any)
+	revisions, ok := result["revisions"].(map[string]any)
+	if !ok || revisions == nil {
+		return nil, errors.New("application status has invalid revisions")
+	}
 	appliedLink := filepath.Join(filepath.Dir(control.Effective), generation.AppliedLink)
 	_, appliedRevision := editor.ReadEffective(filepath.Join(appliedLink, filepath.Base(control.Effective)))
 	revisions["applied"] = history.NullRevision(appliedRevision)
 	checkTime := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, row := range rows {
-		enrichServiceStatus(row, states, checkTime)
+		if err := enrichServiceStatus(row, states, checkTime); err != nil {
+			return nil, err
+		}
 		observeMilestones(row, states, applied.StartUnits, appliedRevision == revisions["desired"])
 		control.observeCredentials(row)
 	}
@@ -291,7 +308,8 @@ func (control Control) failure(ctx context.Context) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, control.journalctl, "--output=cat", "--no-pager", "--lines=200", "_SYSTEMD_INVOCATION_ID="+id).Output() // #nosec G204 G702 -- installed launcher pins journalctl; the ID is checked above
+	cmd := exec.CommandContext(ctx, control.journalctl, "--output=cat", "--no-pager", "--lines=200", "_SYSTEMD_INVOCATION_ID="+id) // #nosec G204 G702 -- installed launcher pins journalctl; the ID is checked above
+	output, _, err := nativetool.Capture(cmd, 1<<20)
 	if err != nil {
 		return ""
 	}
@@ -392,8 +410,11 @@ func (control Control) Command(ctx context.Context, args []string, stdin io.Read
 		if err != nil {
 			return nil, err
 		}
-		effectiveModesValue := result["effectiveModes"]
-		mode := effectiveModesValue.(map[string]string)[args[1]]
+		modes, ok := result["effectiveModes"].(map[string]string)
+		if !ok || modes[args[1]] == "" {
+			return nil, errors.New("the change did not report an effective mode")
+		}
+		mode := modes[args[1]]
 		return control.complete(ctx, map[string]any{"ok": true, "authority": control.Options.Spec,
 			"service": args[1], "requestedMode": args[2], "effectiveMode": mode}, true)
 	}

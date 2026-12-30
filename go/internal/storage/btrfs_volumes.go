@@ -267,7 +267,9 @@ func (b btrfs) CreateVolume(_ string, mountpoint string, _ []string) error {
 }
 
 // DestroyVolume removes a Btrfs subvolume and its snapshots.
-func (b btrfs) DestroyVolume(volume string) error {
+func (b btrfs) DestroyVolume(volume string) error { return b.DestroyVolumeOnly(volume) }
+
+func (b btrfs) DestroyVolumeOnly(volume string) error {
 	mp, err := b.Mountpoint(volume)
 	if err != nil {
 		return err

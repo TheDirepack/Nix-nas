@@ -63,7 +63,7 @@ func Parse(raw []byte) (Preset, error) {
 	decoder.KnownFields(true)
 	preset := Preset{raw: raw}
 	if err := decoder.Decode(&preset); err != nil {
-		return Preset{}, fmt.Errorf("this is not a preset: %w", err)
+		return Preset{}, errors.New("the preset must be a YAML mapping with recognized fields and valid values")
 	}
 	if err := decoder.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return Preset{}, errors.New("a preset is a single YAML document")

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -227,5 +229,53 @@ func TestServeEndsWithItsUnit(t *testing.T) {
 	stop()
 	if err := <-done; err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCreateRollsBackOnlyNewStorage(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	base := filepath.Dir(fixture.log)
+	spec := filepath.Join(fixture.control.Options.Spec, "tool.yaml")
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.Replace(string(raw), "  models:", "  extra: {path: "+base+"/other/tool/data, stateClass: authoritative, capabilities: [read, write]}\n  models:", 1)
+	source = strings.Replace(source, "access: write}, {resource: models", "access: write}, {resource: extra, mountPath: /extra, access: write}, {resource: models", 1)
+	if err := os.WriteFile(spec, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(base, "other/desk--one/data")
+	if err := os.MkdirAll(filepath.Dir(blocked), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocked, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.ask("desk", "POST", "", `{"template":"tool","name":"one"}`, 500)
+	if _, err := os.Stat(filepath.Join(base, "apps/desk--one")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new sibling still exists: %v", err)
+	}
+	if got, err := os.ReadFile(blocked); err != nil || string(got) != "existing" {
+		t.Errorf("existing data changed: %q, %v", got, err)
+	}
+	if fixture.services()["desk--one"] != nil {
+		t.Fatal("an application with partial storage was published")
+	}
+}
+
+func TestApplicationMutationsReturnWhenOperationIsRunning(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	lock, err := os.OpenFile(filepath.Join(oplock.OperationRoot, oplock.LockPathName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	fixture.ask("desk", "POST", "", `{"template":"tool","name":"one"}`, http.StatusTooManyRequests)
+	if fixture.services()["desk--one"] != nil {
+		t.Fatal("a change ran while another operation held the lock")
 	}
 }

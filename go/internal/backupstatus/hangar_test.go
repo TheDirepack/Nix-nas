@@ -1,6 +1,7 @@
 package backupstatus
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,21 @@ func TestAJobWithoutARepositoryNeedsAttention(t *testing.T) {
 	value := disabled.status()
 	if rows := rowsOf(value); rows["repository"]["summary"] != "Not configured" || value["ok"] != false || rows["last-backup"] != nil {
 		t.Errorf("disabled: %v", value)
+	}
+}
+
+func TestStatusReportsAnUnreadableRepository(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the repository regardless of file mode")
+	}
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	if err := os.Chmod(filepath.Join(f.root, "hangar/repos/main.json"), 0); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := f.run(nil, "status")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "permission denied") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
 

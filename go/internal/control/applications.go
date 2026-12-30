@@ -9,12 +9,15 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/grantrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
@@ -249,7 +252,10 @@ func (caller Caller) view(ctx context.Context, state scene, ids []string) ([]App
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, _ := status["services"].([]editor.Object)
+	rows, ok := status["services"].([]editor.Object)
+	if !ok {
+		return nil, nil, errors.New("application status is missing its services")
+	}
 	for _, id := range ids {
 		service := state.services[id]
 		application := Application{ID: id, Title: service.Name, Template: service.Template,
@@ -263,7 +269,11 @@ func (caller Caller) view(ctx context.Context, state scene, ids []string) ([]App
 			application.State = editor.String(row["stateLabel"], application.State)
 			application.Level = editor.String(row["statusLevel"], application.Level)
 			units = nil
-			for _, unit := range row["units"].([]editor.Object) {
+			serviceUnits, ok := row["units"].([]editor.Object)
+			if !ok {
+				return nil, nil, fmt.Errorf("application status is missing the units of %s", id)
+			}
+			for _, unit := range serviceUnits {
 				if unit["role"] == editor.RoleOwner || unit["role"] == editor.RoleReadiness {
 					units = append(units, editor.String(unit["unit"], ""))
 				}
@@ -274,6 +284,9 @@ func (caller Caller) view(ctx context.Context, state scene, ids []string) ([]App
 	return result, units, nil
 }
 
+// oplock exports its token for child commands through the process environment.
+var applicationMutation sync.Mutex
+
 // request holds the operation lock during work, and reads the desired state
 // after it has the lock.
 func (caller Caller) request(target string, work func(scene) error) (err error) {
@@ -281,7 +294,11 @@ func (caller Caller) request(target string, work func(scene) error) (err error) 
 	if _, err := caller.scene(); err != nil {
 		return err
 	}
-	operation, err := acquire(runtime, caller.ID+": "+target, true)
+	if !applicationMutation.TryLock() {
+		return &oplock.OperationBusyError{Message: "another application request is changing the NAS"}
+	}
+	defer applicationMutation.Unlock()
+	operation, err := oplock.Acquire("managed-services", runtime, oplock.Options{Target: caller.ID + ": " + target, Record: true})
 	if err != nil {
 		return err
 	}
@@ -331,12 +348,7 @@ func (caller Caller) Create(ctx context.Context, request CreateRequest) (result 
 			if _, err := editor.Review(caller.Options, state.revision, instance.Instantiate); err != nil {
 				return refuse(ErrConflict, "%v", err)
 			}
-			for _, place := range instance.Storage {
-				if err := caller.restore.MakeSibling(ctx, place.Previous, place.Next); err != nil {
-					return fmt.Errorf("the storage of %s could not be made: %w", id, err)
-				}
-			}
-			if err := caller.save(ctx, state, instance.Instantiate); err != nil {
+			if err := caller.createInstance(ctx, state, instance); err != nil {
 				return err
 			}
 		case grantrule.CreateExisting:
@@ -359,6 +371,27 @@ func (caller Caller) Create(ctx context.Context, request CreateRequest) (result 
 		return err
 	})
 	return result, err
+}
+
+func (caller Caller) createInstance(ctx context.Context, state scene, instance *editor.Instance) (err error) {
+	keep := false
+	for _, place := range instance.Storage {
+		finish, makeErr := caller.restore.MakeSibling(ctx, place.Previous, place.Next)
+		if finish != nil {
+			defer func() {
+				if cleanup := finish(!keep); cleanup != nil {
+					err = outcome.Committed("storage for "+instance.ID,
+						errors.Join(err, fmt.Errorf("could not finish storage preparation: %w", cleanup)))
+				}
+			}()
+		}
+		if makeErr != nil {
+			return fmt.Errorf("the storage of %s could not be made: %w", instance.ID, makeErr)
+		}
+	}
+	err = caller.save(ctx, state, instance.Instantiate)
+	keep = err == nil || errors.As(err, new(editor.UncertainError))
+	return err
 }
 
 // settle applies the desired state if the last apply was not for it.
