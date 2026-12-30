@@ -56,14 +56,18 @@ func (d *Doctor) output(argv ...string) (string, error) {
 	return strings.TrimSpace(result.Stdout), nil
 }
 
-// poolText is how the operator of a storage backend calls its pools.
-type poolText struct{ kind, usable, remedy string }
+// poolText is how the operator of a storage backend calls its pools. repair is
+// for a pool that is there, find for the managed pool that is not.
+type poolText struct{ kind, usable, repair, find string }
 
 func (d *Doctor) poolText() poolText {
 	if d.cfg.StorageBackend == storageplanrule.Btrfs {
-		return poolText{"Btrfs", "present", "Run btrfs filesystem show and btrfs device stats on the mounted pool, and replace failing disks or free space"}
+		return poolText{"Btrfs", "present",
+			"Run btrfs filesystem show to find missing disks and, while the pool is mounted, btrfs device stats to find failing ones; replace them or free space",
+			"Run lsblk --fs and look for the label of the pool: reconnect its disks if they are missing, or run nas-secrets activate if they are locked (crypto_LUKS)"}
 	}
-	return poolText{"ZFS", "imported", "Run zpool status -x and replace failing disks or free space"}
+	return poolText{"ZFS", "imported", "Run zpool status -x and replace failing disks or free space",
+		"Run zpool import to see whether the pool is on the disks, reconnect missing disks, then run nas-secrets activate"}
 }
 
 func (d *Doctor) poolCheck() Check {
@@ -73,7 +77,7 @@ func (d *Doctor) poolCheck() Check {
 	if err != nil {
 		return check(id, Indeterminate, text.kind+" pools cannot be inspected").detail(err.Error())
 	}
-	status, problems, found := OK, []string{}, false
+	status, problems, remedies, found := OK, []string{}, []string{}, false
 	for _, pool := range pools {
 		found = found || pool.Name == d.cfg.Pool
 		if pool.Condition != storage.Online {
@@ -93,13 +97,16 @@ func (d *Doctor) poolCheck() Check {
 			problems = append(problems, fmt.Sprintf("%s is %d%% full", pool.Name, pool.UsedPercent))
 		}
 	}
+	if len(problems) != 0 {
+		remedies = append(remedies, text.repair)
+	}
 	if d.cfg.Pool != "" && !found && d.setupAge() > 0 && d.lifecycle() != locked {
-		status = Critical
+		status, remedies = Critical, append(remedies, text.find)
 		problems = append(problems, d.cfg.Pool+" is not "+text.usable)
 	}
 	if status != OK {
 		return check(id, status, "A "+text.kind+" pool needs attention").detail(strings.Join(problems, "; ")).
-			remediation(text.remedy)
+			remediation(strings.Join(remedies, ". "))
 	}
 	if d.cfg.Pool != "" && !found && d.lifecycle() == locked {
 		return check(id, Info, "The managed pool is checked after unlocking the NAS").observed(MissingObservation)

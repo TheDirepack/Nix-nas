@@ -109,7 +109,8 @@ func TestPoolCheckNamesTheBackend(t *testing.T) {
 	}{
 		{pool + "\tdevid    2 size 10 used 5 path /dev/vdb\n", 0, OK, "1 Btrfs pool(s) are online with free space", "", ""},
 		{pool + "\t*** Some devices missing\n", 0, Warning, "A Btrfs pool needs attention", "tank is DEGRADED", "btrfs device stats"},
-		{"", 0, Critical, "A Btrfs pool needs attention", "tank is not present", "btrfs filesystem show"},
+		{"", 0, Critical, "A Btrfs pool needs attention", "tank is not present", "nas-secrets activate"},
+		{strings.ReplaceAll(pool, "tank", "archive") + "\t*** Some devices missing\n", 0, Critical, "A Btrfs pool needs attention", "archive is DEGRADED; tank is not present", "replace them or free space. Run lsblk"},
 		{"", 3, Indeterminate, "Btrfs pools cannot be inspected", "failed", ""},
 	} {
 		poolsAre(test.show, test.code)
@@ -117,6 +118,9 @@ func TestPoolCheckNamesTheBackend(t *testing.T) {
 		if got.Status != test.status || got.Summary != test.summary || !strings.Contains(text(got.Detail), test.detail) ||
 			!strings.Contains(text(got.Remediation), test.remedied) || strings.Contains(text(got.Remediation), "zpool") {
 			t.Errorf("%q: %+v, %s, %s", test.show, got, text(got.Detail), text(got.Remediation))
+		}
+		if test.detail == "tank is not present" && strings.Contains(text(got.Remediation), "device stats") {
+			t.Errorf("a pool that is not there has no mount: %s", text(got.Remediation))
 		}
 	}
 	d.cfg.Pool = ""
