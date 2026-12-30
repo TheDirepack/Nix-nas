@@ -123,6 +123,24 @@ func Key(s string) (res bool) {
 	return strings.HasPrefix(s, "ssh-") || strings.HasPrefix(s, "ecdsa-sha2-") || strings.HasPrefix(s, "sk-")
 }
 
+/*@
+ghost
+decreases
+pure func HostIDSpec(s string) bool {
+	return inputrule.ExactSpec(s, inputrule.LowerHex, 8) && s != "00000000" && s != "8425e349" && s != "4b327644"
+}
+@*/
+
+// HostID accepts a networking.hostId that identifies one machine: no
+// placeholder and no value of a published example. The assertion in
+// modules/nas/config/validation.nix must accept exactly the same values.
+//
+// @ ensures res == HostIDSpec(s)
+// @ decreases
+func HostID(s string) (res bool) {
+	return s != "00000000" && s != "8425e349" && s != "4b327644" && inputrule.Exact(s, inputrule.LowerHex, 8)
+}
+
 // Answers are the values of one installation as text.
 type Answers struct {
 	Host          string
@@ -161,7 +179,7 @@ ghost
 decreases
 pure func AcceptedSpec(s Settings, a Answers) bool {
 	return HostSpec(a.Host) && s.host.Holds(a.Host) &&
-		inputrule.ExactSpec(a.HostID, inputrule.LowerHex, 8) && a.HostID != "00000000" && s.hostID.Holds(a.HostID) &&
+		HostIDSpec(a.HostID) && s.hostID.Holds(a.HostID) &&
 		a.Interface != "lo" && s.iface.Holds(a.Interface) &&
 		AdminSpec(a.Administrator) && s.administrator.Holds(a.Administrator) &&
 		(a.Key == "" || KeySpec(a.Key)) && s.key.Holds(a.Key) &&
@@ -180,7 +198,7 @@ func Accept(a Answers) (res Settings, refused Field) {
 		return Settings{}, HostField
 	}
 	hostID, ok := Quote(a.HostID)
-	if !ok || a.HostID == "00000000" || !inputrule.Exact(a.HostID, inputrule.LowerHex, 8) {
+	if !ok || !HostID(a.HostID) {
 		return Settings{}, HostIDField
 	}
 	iface, ok := Quote(a.Interface)

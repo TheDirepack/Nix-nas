@@ -210,7 +210,7 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
 
 `/root/machine/local.nix` holds the settings of this machine. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` for now.
 
-1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique eight-hex-digit value once:
+1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique value of eight lowercase hex digits once:
 
    ```console
    head -c 8 /etc/machine-id

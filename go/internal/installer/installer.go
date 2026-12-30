@@ -367,7 +367,7 @@ func hostID() (string, error) {
 		if _, err := rand.Read(raw); err != nil {
 			return "", err
 		}
-		if id := hex.EncodeToString(raw); id != "00000000" {
+		if id := hex.EncodeToString(raw); installrule.HostID(id) {
 			return id, nil
 		}
 	}
