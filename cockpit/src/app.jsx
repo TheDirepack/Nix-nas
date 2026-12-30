@@ -174,7 +174,12 @@ export default function App() {
                 {servicesOpened ? (
                   <div hidden={page !== "services"}>
                     <ErrorBoundary>
-                      <ServicesPage data={data} mutate={mutate} busy={busy} />
+                      <ServicesPage
+                        data={data}
+                        active={page === "services"}
+                        mutate={mutate}
+                        busy={busy}
+                      />
                     </ErrorBoundary>
                   </div>
                 ) : null}

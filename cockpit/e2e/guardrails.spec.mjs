@@ -425,3 +425,62 @@ test("no preset is installed under an open editor", async ({page}) => {
   await page.getByRole("button", {name: "Close", exact: true}).click();
   await expect(add).toBeEnabled();
 });
+
+test("the editor and the presets never open over each other", async ({page}) => {
+  await openPage(page, "services", {"services-document": [{held: DOCUMENT}]});
+  const add = page.getByRole("button", {name: "Add from a preset"});
+  const edit = page.getByRole("button", {name: "Edit services"});
+  await edit.click();
+  await expect(add).toBeDisabled();
+  await page.evaluate(() => window.answer());
+  await expect(page.getByRole("button", {name: "Close", exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await add.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  // The page behind an open dialog is hidden from assistive technology.
+  await expect(page.locator("button", {hasText: "Edit services"})).toBeDisabled();
+});
+
+const goTo = (page, hash) => page.evaluate((next) => (window.location.hash = next), hash);
+
+test("an idle preset dialog closes when the administrator leaves its page", async ({page}) => {
+  await openPage(page, "services", {presets: [{presets: []}]});
+  await page.getByRole("button", {name: "Add from a preset"}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await goTo(page, "#/operations");
+  await expect(page.getByRole("heading", {name: "Operations"})).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await goTo(page, "#/services");
+  await expect(page.getByRole("button", {name: "Add from a preset"})).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a running installation is hidden with its page and keeps its result", async ({page}) => {
+  const review = {
+    id: "notes",
+    name: "Notes",
+    description: "Notes",
+    digest: "a".repeat(64),
+    address: "https://notes.local/",
+    access: [],
+    images: [],
+    storage: [],
+    after: "Create the first account.",
+  };
+  await openPage(page, "services", {
+    presets: [{presets: [{id: "notes", name: "Notes", category: "Test"}]}],
+    "preset-review": [review],
+    "preset-install": [{held: review}],
+  });
+  await page.getByRole("button", {name: "Add from a preset"}).click();
+  await page.getByRole("button", {name: "Look at Notes"}).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", {name: "Install"}).click();
+  await expect(dialog.getByRole("status")).toBeVisible();
+  await goTo(page, "#/operations");
+  await expect(page.getByRole("heading", {name: "Operations"})).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => window.answer());
+  await goTo(page, "#/services");
+  await expect(dialog.getByText(review.after)).toBeVisible();
+});

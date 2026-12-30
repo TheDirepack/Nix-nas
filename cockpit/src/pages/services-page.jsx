@@ -37,7 +37,7 @@ const REJECTED = "The change was refused and nothing was saved.";
 const UNKNOWN =
   "The outcome of the save is unknown. Load the current revision before you save again.";
 
-export function ServicesPage({data, mutate, busy}) {
+export function ServicesPage({data, active, mutate, busy}) {
   const services = managedServiceRows(data || {});
   const serviceBusy = managedServiceOperationsBusy(data || {}) || busy;
   const [document, setDocument] = useState(null);
@@ -240,12 +240,12 @@ export function ServicesPage({data, mutate, busy}) {
         hint="/var/lib/nas-control/services is the sole mutable lifecycle authority. Each application has its own file."
         actionLabel="Edit services"
         onAction={loadDocument}
-        actionDisabled={saving || document !== null}
+        actionDisabled={saving || loading || adding || document !== null}
       >
         <Button
           variant="secondary"
           onClick={() => setAdding(true)}
-          isDisabled={!data?.protectedReady || document !== null}
+          isDisabled={!data?.protectedReady || loading || document !== null}
         >
           Add from a preset
         </Button>
@@ -253,7 +253,8 @@ export function ServicesPage({data, mutate, busy}) {
       {adding ? (
         <PresetDialog
           installed={services.map((service) => service.id)}
-          busy={busy}
+          active={active}
+          busy={serviceBusy}
           mutate={mutate}
           onClose={() => setAdding(false)}
         />
