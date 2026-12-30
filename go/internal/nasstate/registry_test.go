@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 )
 
@@ -175,6 +176,10 @@ func TestConfigFromEnv(t *testing.T) {
 	mustNotFail(t, err)
 	if defaults.RollbackRoot != "/var/lib/nas-state" || !defaults.ExportQuiesce || defaults.MaxArchiveBytes != 20<<30 || defaults.ProducerVersion != "unknown" {
 		t.Fatalf("defaults = %+v", defaults)
+	}
+	env["NAS_V2_EFFECTIVE"] = ""
+	if empty, err := ConfigFromEnv(lookup); err != nil || empty.EffectivePath != nascommon.DefaultEffectivePath || defaults.EffectivePath != empty.EffectivePath {
+		t.Fatalf("effective path = %q, %v", empty.EffectivePath, err)
 	}
 	env["NAS_STATE_MAX_ARCHIVE_BYTES"] = "lots"
 	_, err = ConfigFromEnv(lookup)
