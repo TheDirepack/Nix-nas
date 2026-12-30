@@ -97,11 +97,14 @@ the risk; it does not arm a timed connectivity rollback.
 
    **Btrfs:**
 
-   Intact LUKS2 members still carry their own headers; off-host copies in `/var/lib/nas-storage/luks-headers/` are needed only when a header is damaged. Inspect the pool without formatting or mounting:
+   While the pool is still locked, confirm every physical member by stable `/dev/disk/by-id/...` path and, for an encrypted pool, check each member's LUKS2 label and UUID against `/var/lib/nas-storage/layout.json` (intact LUKS2 members still carry their own headers; off-host copies in `/var/lib/nas-storage/luks-headers/` are needed only when a header is damaged):
 
    ```bash
-   sudo btrfs filesystem show
+   ls -l /dev/disk/by-id/
+   sudo blkid -t TYPE=crypto_LUKS
    ```
+
+   For an unencrypted Btrfs pool, you can inspect the pool immediately with `sudo btrfs filesystem show`. For an encrypted Btrfs pool, Btrfs superblocks are hidden until the LUKS2 mappings open; inspect the pool with `sudo btrfs filesystem show /tank` after `sudo nas-secrets activate` succeeds in step 10.
 
    Replace `tank` with the name of your pool, which is `NAS_STORAGE_POOL` in `/var/lib/nas-storage/choice.env` of the old system disk or of the backup (`NAS_STORAGE_BACKEND` records `zfs` or `btrfs`). The entry `storage-layout` of the KeePassXC database also names the pool, its dataset, and the model and serial number of each disk, so you can check that no disk is missing. For ZFS, omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
@@ -134,16 +137,19 @@ The repository must be reachable without the old system. A repository inside the
 
    An `rclone:` repository also needs its `rclone.conf`; name it in `RCLONE_CONFIG`.
 
-2. Inspect the snapshots and restore the recorded last successful snapshot to an empty directory (avoid `latest` if Hangar may have left a newer incomplete snapshot):
+2. Find the last complete snapshot and restore it to an empty directory. Because `restic snapshots` also lists incomplete snapshots from interrupted or partial runs, avoid `latest` unless you verify it is complete. When the Hangar run record is still accessible on the NAS (for example `/var/lib/hangar/state/nas.json`), read its `last_complete.snapshot` field first; otherwise inspect the snapshot list and verify `/root/restore/files/var/lib/nas-backup/staging/recovery-set.json` after restore:
 
    ```bash
+   # If the Hangar run record is still available:
+   sudo jq -r '.last_complete.snapshot' /var/lib/hangar/state/nas.json
+
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
      snapshots --path /run/nas-backup/tree
    restic --repository-file /root/restore/repository --password-file /root/restore/password \
      restore SNAPSHOT_ID:/run/nas-backup/tree --path /run/nas-backup/tree --target /root/restore/files
    ```
 
-   Replace `SNAPSHOT_ID` with the last completed snapshot ID from the listing above (or from the backup status record). This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
+   Replace `SNAPSHOT_ID` with `last_complete.snapshot` (or the verified complete snapshot ID from the listing above). This needs only Restic, not Hangar. When the repository holds more than one machine, add `--host NAME`.
 
 3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas/recovery-password-hash`, `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-control-plane/backup-secrets`, `/etc/hangar`, `/var/lib/nas-setup`, `/var/lib/nas-storage`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
@@ -178,7 +184,7 @@ If the drive only lost its connection, reconnect it and run `sudo zpool online t
 3. Recreate only the operating-system disk from the installation specification.
 4. Prepare the existing data pool without formatting it:
    - **ZFS:** import with `zpool import -N`, inspect it, then mount datasets.
-   - **Btrfs:** confirm all members appear with `btrfs filesystem show` (intact LUKS2 members carry their own headers; restore `/var/lib/nas-storage/luks-headers/` only if a header is damaged). Do not run `nas-secrets activate` until step 5 restores `/var/lib/nas-storage/choice.env` and the KeePassXC database.
+   - **Btrfs:** while still locked, verify every physical member by stable `/dev/disk/by-id/...` path and, for an encrypted pool, check its LUKS2 label and UUID (`sudo blkid -t TYPE=crypto_LUKS`) against `/var/lib/nas-storage/layout.json` (intact LUKS2 members carry their own headers; restore `/var/lib/nas-storage/luks-headers/` only if a header is damaged). Inspect an unencrypted pool immediately with `sudo btrfs filesystem show`; for an encrypted pool, do not run `nas-secrets activate` until step 5 restores `/var/lib/nas-storage/choice.env` and the KeePassXC database, then run `sudo btrfs filesystem show /tank` after unlock.
 5. Restore the repository, `/var/lib/nas-storage` (including `choice.env` and any LUKS2 header backups), KDBX, Authentik database/media, and critical-state backup.
 6. Build and activate the configuration with `nas.installationReady = false` first. Run `./scripts/preflight.sh`, correct the target-specific values, then set it to true and build again.
 7. Run the verification checklist at the end of this document before enabling scheduled jobs.
@@ -432,14 +438,14 @@ On an encrypted Btrfs pool, each pool disk has its own LUKS2 header labeled with
    sudo nas-storage lock
    ```
 
-   If `nas-storage lock` cannot run (for example, offline recovery from an installer USB), manually unmount the Btrfs mountpoint and close the affected mapper without ignoring errors:
+   `nas-storage lock` discovers LUKS2 members through `blkid`, so it can miss a disk whose LUKS2 header is already damaged. If `nas-storage lock` cannot run (for example, offline recovery from an installer USB) or leaves the affected mapper open, unmount `/tank` if still mounted and close the affected mapper explicitly without ignoring errors:
 
    ```bash
    sudo umount /tank
    sudo cryptsetup close -- "nas-<pool>-<uuid>"
    ```
 
-   Do not continue unless both checks confirm the filesystem is unmounted and the mapper is gone:
+   On **both** the `nas-storage lock` path and the manual/offline path, do not continue until both checks confirm the filesystem is unmounted and the target mapper is closed:
 
    ```bash
    findmnt /tank && echo "ERROR: still mounted" || echo "ok: unmounted"
@@ -521,9 +527,24 @@ For an unencrypted Btrfs pool, the same `disks-review` / `disks-change` workflow
 
 Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs receive` to another Btrfs filesystem (local or over SSH). When the NAS pool is lost, recreate the pool on replacement disks and receive the newest `sync-*` snapshot back.
 
-1. Prepare the replacement disks. For an encrypted pool, LUKS2-format and open each replacement disk with the offline raw storage recovery key (`/root/storage-recovery-key`) using the exact `cryptsetup luksFormat` and `cryptsetup open` flags above (`--label "$POOL" --subsystem nas-btrfs`, mapper `nas-${POOL}-${UUID}`). For an unencrypted pool, use the raw `/dev/disk/by-id/...` paths directly.
+1. Prepare the replacement disks (confirm every target `/dev/disk/by-id/...` path is empty with `lsblk` first). For an unencrypted pool, use the raw `/dev/disk/by-id/...` paths directly in step 2. For an encrypted pool, LUKS2-format and open each replacement disk with the offline 64-byte raw storage recovery key (`/root/storage-recovery-key`; replace `aes-xts-plain64` if your pool used a different cipher):
 
-2. Create the Btrfs filesystem with the intended profile (for example `raid1` across two devices) and mount its top-level subvolume temporarily:
+   ```bash
+   POOL=tank
+   for DEV in /dev/disk/by-id/DISK1 /dev/disk/by-id/DISK2; do
+     sudo cryptsetup luksFormat --batch-mode --type luks2 \
+       --cipher aes-xts-plain64 --key-size 512 \
+       --hash sha256 --pbkdf argon2id \
+       --label "$POOL" --subsystem nas-btrfs \
+       --key-file /root/storage-recovery-key --keyfile-size 64 -- "$DEV"
+     UUID=$(sudo cryptsetup luksUUID -- "$DEV")
+     sudo cryptsetup open --type luks2 \
+       --key-file /root/storage-recovery-key --keyfile-size 64 \
+       -- "$DEV" "nas-${POOL}-${UUID}"
+   done
+   ```
+
+2. Create the Btrfs filesystem with the intended profile (for example `raid1` across two devices) and mount its top-level subvolume temporarily (use the `/dev/mapper/nas-tank-<UUID>` paths created above, or raw `/dev/disk/by-id/...` paths for an unencrypted pool):
 
    ```bash
    sudo mkfs.btrfs -L tank -d raid1 -m raid1 /dev/mapper/nas-tank-UUID1 /dev/mapper/nas-tank-UUID2
@@ -531,16 +552,50 @@ Btrfs replication streams read-only `sync-*` snapshots via `btrfs send | btrfs r
    sudo mount -t btrfs -o rw,noatime,compress=zstd,space_cache=v2,subvolid=5 /dev/mapper/nas-tank-UUID1 /mnt/btrfs-top
    ```
 
-3. Stream the newest `sync-*` snapshot from the replica host (or local replica path) into the top-level subvolume, then create a writable `nas` subvolume from that received read-only snapshot:
+3. Stream the newest top-level `sync-*` snapshot from the replica host (or local replica path) into the top-level subvolume, create a writable `nas` subvolume from it, and restore every replicated child subvolume. Snapshot names end with the UTC timestamp (`sync-<time>` or `sync-<hash>-<time>`), so always sort on the final `-`-separated timestamp field rather than plain lexical order.
+
+   > **Child subvolume note:** Application child subvolumes under `nas/` are replicated into `<TARGET>/children/<path>/sync-*` together with PR #525 (before #525, `nas-storage replicate` copies only the top-level volume and does not replicate child subvolumes). With child replication active, restoring only the top-level snapshot leaves empty directories where child subvolumes lived; restore every child subvolume parents-first and verify all of them before treating recovery as complete.
 
    ```bash
-   SNAP=$(ssh backup-nas 'ls -1 /srv/replicas/nas | grep "^sync-" | sort | tail -1')
-   ssh backup-nas "sudo btrfs send /srv/replicas/nas/$SNAP" | sudo btrfs receive /mnt/btrfs-top
+   REPLICA_HOST="root@backup-nas"
+   REPLICA_DIR="/srv/replicas/nas"
+
+   # 1) Receive the newest top-level snapshot (sorted by trailing timestamp field)
+   SNAP=$(ssh "$REPLICA_HOST" "ls -1 '$REPLICA_DIR'" \
+     | grep '^sync-' \
+     | awk -F- '{print $NF, $0}' | sort | tail -1 | cut -d' ' -f2-)
+   ssh "$REPLICA_HOST" "btrfs send '$REPLICA_DIR/$SNAP'" | sudo btrfs receive /mnt/btrfs-top
    sudo btrfs subvolume snapshot "/mnt/btrfs-top/$SNAP" /mnt/btrfs-top/nas
+
+   # 2) Receive the newest snapshot of each child subvolume under children/, parents first
+   if ssh -n "$REPLICA_HOST" "test -d '$REPLICA_DIR/children'"; then
+     sudo mkdir -p /mnt/btrfs-top/.recv-children
+     ssh -n "$REPLICA_HOST" "find '$REPLICA_DIR/children' -mindepth 1 -maxdepth 8 -type d -name 'sync-*' -prune -printf '%h\n'" \
+       | sed "s|^$REPLICA_DIR/children/||" \
+       | LC_ALL=C sort -u \
+       | while IFS= read -r rel; do
+           CHILD_SNAP=$(ssh -n "$REPLICA_HOST" "ls -1 '$REPLICA_DIR/children/$rel'" \
+             | grep '^sync-' \
+             | awk -F- '{print $NF, $0}' | sort | tail -1 | cut -d' ' -f2-)
+           recv_dir="/mnt/btrfs-top/.recv-children/$rel"
+           dst="/mnt/btrfs-top/nas/$rel"
+           sudo mkdir -p -- "$recv_dir" "$(dirname -- "$dst")"
+           ssh -n "$REPLICA_HOST" "btrfs send '$REPLICA_DIR/children/$rel/$CHILD_SNAP'" \
+             | sudo btrfs receive -- "$recv_dir"
+           # Parent snapshots contain an empty directory stub at nested subvolume mountpoints.
+           if [ -d "$dst" ]; then
+             sudo rmdir -- "$dst"
+           fi
+           sudo btrfs subvolume snapshot "$recv_dir/$CHILD_SNAP" "$dst"
+         done
+   fi
+
+   # Verify top-level nas and every expected child subvolume before unmounting:
+   sudo btrfs subvolume list /mnt/btrfs-top
    sudo umount /mnt/btrfs-top
    ```
 
-   After recovery, run a fresh full replication (`sudo nas-storage replicate`) unless you have placed and verified the matching incremental parent snapshot under `/tank/.snapshots/` (a snapshot left at the top level is invisible to `nas-storage replicate`).
+   Do not treat recovery as complete until `btrfs subvolume list /mnt/btrfs-top` confirms every expected child subvolume under `nas/` is present and populated. After recovery, run a fresh full replication (`sudo systemctl start nas-storage-replication.service`, which uses the configured target and records the run) unless you have placed and verified the matching incremental parent snapshots under `/tank/.snapshots/` (snapshots left at the top level or under `.recv-children/` are invisible to `nas-storage replicate`).
 
 4. Save fresh LUKS2 header backups (if encrypted), delete `/root/storage-recovery-key`, unlock the appliance, and verify:
 

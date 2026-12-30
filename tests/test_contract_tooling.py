@@ -45,6 +45,33 @@ class ContractTests(unittest.TestCase):
                 self.assertIn(heading, destination.read_text())
                 self.assertEqual(anchor, heading.removeprefix("## ").lower().replace(" ", "-"))
 
+            def heading_anchors(markdown: str) -> set[str]:
+                anchors: set[str] = set()
+                for line in markdown.splitlines():
+                    m = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
+                    if not m:
+                        continue
+                    slug = re.sub(r"[^a-z0-9\s-]", "", m.group(1).lower())
+                    anchors.add(re.sub(r"\s+", "-", slug.strip()))
+                return anchors
+
+            # Every relative link in project-RECOVERY.md must resolve inside the installed manual.
+            recovery_text = recovery.read_text(encoding="utf-8")
+            links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", recovery_text)
+            self.assertTrue(links)
+            for raw_target in links:
+                if raw_target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if raw_target.startswith("#"):
+                    self.assertIn(raw_target[1:], heading_anchors(recovery_text), raw_target)
+                    continue
+                target_path, _, anchor = raw_target.partition("#")
+                destination = (recovery.parent / target_path).resolve()
+                self.assertTrue(destination.is_relative_to(work / "src"), raw_target)
+                self.assertTrue(destination.is_file(), f"missing manual target for {raw_target}: {destination}")
+                if anchor:
+                    self.assertIn(anchor, heading_anchors(destination.read_text(encoding="utf-8")), raw_target)
+
     def test_every_action_is_pinned_to_a_commit(self):
         uses = [
             item

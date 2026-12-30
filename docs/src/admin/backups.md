@@ -19,9 +19,10 @@ nas.zfsReplication = {
   target = "backup@backup-nas:tank/replicas/nas";
 };
 
-# Btrfs example (absolute local path on another filesystem, or SSH host:/abs/path):
+# Btrfs example (absolute local path on another filesystem, or SSH root@host:/abs/path;
+# create the target directory on the remote Btrfs filesystem first — plain btrfs receive over SSH requires root):
 # target = "/mnt/replica/nas";
-# target = "backup@backup-nas:/srv/replicas/nas";
+# target = "root@backup-nas:/srv/replicas/nas";
 ```
 
 When replication is enabled, the **Operations** page of Cockpit offers **Replicate the snapshots now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool or filesystem than the one of the NAS; the replication fails otherwise.
