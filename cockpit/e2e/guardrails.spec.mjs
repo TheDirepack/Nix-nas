@@ -318,6 +318,33 @@ test("a setup that no password resumes takes none", async ({page}) => {
   await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
 });
 
+test("names and addresses are limited in characters, not in UTF-16 units", async ({page}) => {
+  await mockSetup(page, {status: "configuration-missing"});
+  const next = page.getByRole("button", {name: "Next"});
+  const name = page.getByLabel("Full name");
+  const email = page.getByLabel("Email");
+  await name.fill("\u{1F600}".repeat(129));
+  await email.fill(`${"\u{1F600}".repeat(170)}@b.test`);
+  await expect(name).toHaveValue("\u{1F600}".repeat(129));
+  await expect(email).toHaveValue(`${"\u{1F600}".repeat(170)}@b.test`);
+  await expect(next).toBeEnabled();
+  await name.fill("\u{1F600}".repeat(257));
+  await expect(page.getByText("Enter a full name.")).toBeVisible();
+  await expect(next).toBeDisabled();
+});
+
+test("a password that only setup finds equal is refused in its words", async ({page}) => {
+  const error = "KeePass database password must differ from the administrator password";
+  await mockSetup(page, {status: "ready", planDigest: "a".repeat(64), storage: {devices: []}});
+  await page.route("**/setup/api/first-start/run", (route) =>
+    route.fulfill({status: 400, json: {error}}),
+  );
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.getByRole("button", {name: "Run setup"}).click();
+  await expect(page.getByText(error)).toBeVisible();
+});
+
 test("the wipe warning is shown for the review and gone during the run", async ({page}) => {
   const plan = {
     status: "ready",

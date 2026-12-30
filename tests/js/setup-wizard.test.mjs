@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {createRequire} from "node:module";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 
 const wizard = async (name) =>
   readFile(new URL(`../../setup/first-start-wizard/${name}`, import.meta.url), "utf8");
@@ -10,6 +13,21 @@ test("wizard shell references only relative, locally served assets", async () =>
   assert.match(html, /src="\.\/first-start-wizard\.js"/);
   assert.match(html, /href="\.\/first-start-wizard\.css"/);
   assert.doesNotMatch(html, /https?:\/\//, "wizard shell must not depend on CDN assets");
+});
+
+test("the wizard build refuses a page without its stylesheet", async (t) => {
+  const require = createRequire(import.meta.url);
+  const {verifyOutput} = require("../../setup/first-start-wizard/build.js");
+  const output = await mkdtemp(join(tmpdir(), "nas-wizard-"));
+  t.after(() => rm(output, {recursive: true, force: true}));
+  await writeFile(join(output, "index.html"), await wizard("index.html"));
+  await writeFile(join(output, "first-start-wizard.js"), "");
+  assert.throws(() => verifyOutput(output), /missing asset \.\/first-start-wizard\.css/);
+  const stylesheet = join(output, "first-start-wizard.css");
+  await writeFile(stylesheet, "a{background:url(assets/gone.svg)}");
+  assert.throws(() => verifyOutput(output), /missing asset assets\/gone\.svg/);
+  await writeFile(stylesheet, "a{color:red}");
+  verifyOutput(output);
 });
 
 test("wizard pins the same PatternFly generation as the cockpit plugin", async () => {

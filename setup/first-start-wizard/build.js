@@ -11,17 +11,20 @@ const OUTDIR = path.resolve(ROOT, 'dist');
 
 const MODE = process.argv[2] || 'build';
 const VALID_MODES = new Set(['build', '--watch', '--check-source']);
-if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
-  console.error('Usage: node build.js [build|--watch|--check-source]');
-  process.exit(2);
-}
 
-function verifyOutput() {
-  if (fs.readFileSync(path.join(OUTDIR, 'first-start-wizard.js'), 'utf8').includes('Dynamic require of')) {
+function verifyOutput(outdir) {
+  // A bundle that lost its stylesheet has no CSS to scan, so ask the page.
+  const page = fs.readFileSync(path.join(outdir, 'index.html'), 'utf8');
+  for (const [, reference] of page.matchAll(/(?:href|src)="(\.\/[^"]+)"/g)) {
+    if (!fs.existsSync(path.join(outdir, reference))) {
+      throw new Error(`Wizard page references missing asset ${reference}`);
+    }
+  }
+  if (fs.readFileSync(path.join(outdir, 'first-start-wizard.js'), 'utf8').includes('Dynamic require of')) {
     throw new Error('Wizard bundle requires a module that the browser cannot load');
   }
-  for (const name of fs.readdirSync(OUTDIR, { recursive: true }).filter((item) => item.endsWith('.css'))) {
-    const file = path.join(OUTDIR, name);
+  for (const name of fs.readdirSync(outdir, { recursive: true }).filter((item) => item.endsWith('.css'))) {
+    const file = path.join(outdir, name);
     const css = fs.readFileSync(file, 'utf8');
     for (const match of css.matchAll(/url\((?:["']?)([^"')]+)(?:["']?)\)/g)) {
       const reference = match[1];
@@ -101,10 +104,14 @@ async function build() {
   }
   await esbuild.build(esbuildOptions());
   copyAssets();
-  verifyOutput();
+  verifyOutput(OUTDIR);
 }
 
 async function main() {
+  if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
+    console.error('Usage: node build.js [build|--watch|--check-source]');
+    process.exit(2);
+  }
   try {
     if (MODE === '--check-source') sourceCheck();
     else await build();
@@ -114,4 +121,6 @@ async function main() {
   }
 }
 
-main();
+// The tests load the output check without building.
+if (require.main === module) main();
+module.exports = { verifyOutput };

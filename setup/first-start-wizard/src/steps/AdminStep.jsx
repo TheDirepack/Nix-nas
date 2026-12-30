@@ -34,7 +34,7 @@ const AdminStep = ({
           onChange={update('username')}
           autoComplete="username"
           maxLength={32}
-          pattern="[a-z_][a-z0-9_-]{0,31}"
+          pattern="[a-z][a-z0-9_-]{0,31}"
         />
         <HelperText>
           <HelperTextItem>Use lowercase letters, numbers, underscores, or hyphens. This name is used for sign-in.</HelperTextItem>
@@ -47,7 +47,6 @@ const AdminStep = ({
           value={administrator.name}
           onChange={update('name')}
           autoComplete="name"
-          maxLength={256}
         />
         <HelperText>
           <HelperTextItem>Shown in Authentik and in operator-facing audit messages.</HelperTextItem>
@@ -61,7 +60,6 @@ const AdminStep = ({
           value={administrator.email}
           onChange={update('email')}
           autoComplete="email"
-          maxLength={320}
         />
         <HelperText>
           <HelperTextItem>Used for account recovery and notifications; it is not displayed publicly.</HelperTextItem>

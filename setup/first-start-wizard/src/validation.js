@@ -46,7 +46,9 @@ const passwordError = (password, resumed) => {
 };
 
 // Equality under Unicode simple case folding, as bytes.EqualFold decides it.
-// toLowerCase() keeps apart for example "ς" and "σ".
+// toLowerCase() keeps apart for example "ς" and "σ". A browser with older
+// Unicode tables than Go misses newer pairs, such as U+16EA0 and U+16EBB of
+// Unicode 17; setup then refuses the pair and the wizard shows its message.
 const equalFold = (left, right) =>
   new RegExp(`^${left.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}$`, 'iu').test(right);
 
