@@ -1,4 +1,7 @@
-// Package statefile reads and replaces the files that hold the state of the control plane. A replaced file is complete and durable, or unchanged.
+// Package statefile reads and replaces the files that hold the state of the
+// control plane. A replaced file is complete and durable, or unchanged. When
+// only the sync of the directory failed, the change is in effect and the error
+// is an outcome.Error.
 package statefile
 
 import (
@@ -9,7 +12,11 @@ import (
 	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
+
+// Replaced by tests to fail after the change.
+var syncDirectory = nascommon.FsyncDirectory
 
 func Remove(path string) error {
 	err := os.Remove(path)
@@ -19,7 +26,7 @@ func Remove(path string) error {
 	if err != nil {
 		return err
 	}
-	return nascommon.FsyncDirectory(filepath.Dir(path))
+	return outcome.Committed("the removal of "+path, syncDirectory(filepath.Dir(path)))
 }
 
 func WriteJSON(path string, value any, mode os.FileMode) error {
@@ -65,5 +72,5 @@ func replace(path string, directory, mode os.FileMode, write func(io.Writer) err
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	return nascommon.FsyncDirectory(parent)
+	return outcome.Committed(path, syncDirectory(parent))
 }

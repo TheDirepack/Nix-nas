@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -216,10 +217,11 @@ func (r Runs) Finish(environment map[string]string, now time.Time) (*Record, err
 		}
 		record.RunID = runID
 	}
-	if err := writePrivateJSON(r.recordPath(), record); err != nil {
-		return nil, err
+	unsynced := writePrivateJSON(r.recordPath(), record)
+	if unsynced != nil && !outcome.IsCommitted(unsynced) {
+		return nil, unsynced
 	}
-	return record, r.Discard()
+	return record, errors.Join(unsynced, r.Discard())
 }
 
 // Discard forgets the attempt and keeps the result of the run before it.

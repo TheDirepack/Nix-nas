@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"io"
 	"log"
@@ -201,7 +202,7 @@ func (g *Gate) publish(entry *signIn, allowed bool) {
 		id := make([]byte, 16)
 		if _, err = rand.Read(id); err == nil {
 			name := hex.EncodeToString(id)
-			if err = statefile.WritePrivate(filepath.Join(g.options.SignIns, name), []byte(entry.user)); err == nil {
+			if err = statefile.WritePrivate(filepath.Join(g.options.SignIns, name), []byte(entry.user)); err == nil || outcome.IsCommitted(err) {
 				entry.id = name
 			}
 		}

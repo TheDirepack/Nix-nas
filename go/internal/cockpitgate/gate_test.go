@@ -294,6 +294,28 @@ func TestTheAuditLogKnowsWhoIsSignedIn(t *testing.T) {
 	}
 }
 
+// A directory without the read permission takes files but cannot be synced.
+func TestAnUnsyncedSignInIsRemovedAtItsEnd(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	signIns := t.TempDir()
+	if err := os.Chmod(signIns, 0o300); err != nil { // #nosec G302 -- a directory needs search permission
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(signIns, 0o700) }) // #nosec G302 -- a directory needs search permission
+	gate, entry := &Gate{options: Options{SignIns: signIns}}, &signIn{user: "ada"}
+	gate.publish(entry, true)
+	path := filepath.Join(signIns, entry.id)
+	if user, err := os.ReadFile(path); entry.id == "" || err != nil || string(user) != "ada" {
+		t.Fatalf("%q %q %v", entry.id, user, err)
+	}
+	gate.publish(entry, false)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the sign-in is still known: %v", err)
+	}
+}
+
 func TestAnAnswerThatIsNoAnswerIsUnknown(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "api-token")
 	if err := os.WriteFile(tokenFile, []byte(applianceToken), 0o600); err != nil {

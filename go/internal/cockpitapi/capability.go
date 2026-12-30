@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -122,11 +123,20 @@ func writePrivateReplace(path, content string) error {
 	return statefile.WritePrivate(path, []byte(content))
 }
 
+// writeReplace treats a record that is in place as written. Whoever cleaned up
+// after it would leave a record of a job without its files. A power cut that
+// loses the record also ends the job.
 func (a *App) writeReplace(path, content string) error {
+	write := writePrivateReplace
 	if a.writeReplaceFn != nil {
-		return a.writeReplaceFn(path, content)
+		write = a.writeReplaceFn
 	}
-	return writePrivateReplace(path, content)
+	err := write(path, content)
+	if outcome.IsCommitted(err) {
+		a.diagnostic("warning: " + err.Error())
+		return nil
+	}
+	return err
 }
 
 func (a *App) writeRecord(path string, record capabilityRecord) error {
