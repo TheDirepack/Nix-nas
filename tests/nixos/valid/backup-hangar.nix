@@ -11,8 +11,8 @@ let
   protected = "nas-protected-services.target";
   buddy = config.systemd.services.nas-buddy-backup;
   buddyUnits = [
-    "hangar-buddy-door.socket" "hangar-buddy-server.socket" "hangar-buddy-server.service" "hangar-buddy-arrived.path"
-    "hangar-buddy-watch.timer" "hangar-buddy-watch.service" "hangar-buddy-code.timer" "hangar-buddy-code.service"
+    "hangar-buddy-door.socket" "hangar-buddy-door.service" "hangar-buddy-server.socket" "hangar-buddy-server.service"
+    "hangar-buddy-arrived.path" "hangar-buddy-arrived.service" "hangar-buddy-watch.timer" "hangar-buddy-watch.service" "hangar-buddy-code.timer" "hangar-buddy-code.service"
   ];
   emptyMount = path: lib.any
     (mount: mount.where == path && mount.type == "tmpfs" && lib.elem "ro" (lib.splitString "," mount.options))

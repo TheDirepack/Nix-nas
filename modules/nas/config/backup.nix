@@ -397,7 +397,8 @@ let
         value() { jq -er --arg name "$1" '.backup | .[index($name) + 1]' <<< "$plan"; }
         RESTIC_PASSWORD_FILE=$(value --password-file)
         export RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR=${resticCache}
-        # RESTIC_REPOSITORY as well: the plan hides a login in it.
+        # RESTIC_REPOSITORY as well: the plan hides a login in it. The loader refuses an
+        # address that Restic could not parse, because Restic would print it here.
         exec {repository_env}< <(${hangar}/libexec/repository-environment "${repositories}/$(jq -er .repo "${runtime.hangarConfiguration}/jobs/$1.json").json")
         repository_loader=$!
         mapfile -d "" -t repository_variables <&"$repository_env"

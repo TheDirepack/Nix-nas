@@ -3013,6 +3013,7 @@ caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
 mount_guard_invocation="$(systemctl show nas-storage-mount-guard.service --property=InvocationID --value)"
 hangar_test slow
+hangar_test buddy-failed
 retry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
