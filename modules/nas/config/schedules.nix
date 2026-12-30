@@ -30,6 +30,7 @@ in
 
   config.systemd.timers = {
     nas-storage-pool-health = calendar "hourly" "5min";
+    nas-storage-snapshots = calendar "hourly" "0";
     nas-storage-capacity-health = daily;
     nas-storage-record = calendar "hourly" "5min";
     nas-storage-scrub = calendar "Sun *-*-1..7 03:00" "2h";
