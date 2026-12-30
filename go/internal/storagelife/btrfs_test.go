@@ -46,6 +46,9 @@ case "$tool" in
     esac
     ;;
   mount)
+    case "$NAS_BTRFS_TEST_REFUSE_RW $*" in
+      "1 "*remount,rw*) exit 32 ;;
+    esac
     touch "$NAS_BTRFS_TEST_TRACE.mounted"
     ;;
   umount)
@@ -112,6 +115,22 @@ func TestBtrfsUnlockDegradedMountPolicy(t *testing.T) {
 		got := string(raw)
 		if !strings.Contains(got, "mount -t btrfs -o degraded,ro,") || !strings.Contains(got, "mount -o remount,rw ") {
 			t.Fatalf("expected degraded,ro probe followed by remount,rw:\n%s", got)
+		}
+	})
+
+	t.Run("3-disk raid1 stays readable when the kernel refuses rw", func(t *testing.T) {
+		showOut := "Label: 'tank'  uuid: aaaa\n\tTotal devices 3 FS bytes used 128MiB\n\tdevid 1 size 10GiB used 1GiB path /dev/vdb\n\tdevid 2 size 10GiB used 1GiB path /dev/vdc\n\t*** Some devices missing\n"
+		a, trace := btrfsFixture(t, blkidOut, showOut, "Data, single: total=8MiB, used=1MiB\n"+dfRaid1)
+		t.Setenv("NAS_BTRFS_TEST_REFUSE_RW", "1")
+		if err := a.btrfsUnlock(context.Background()); err != nil {
+			t.Fatalf("unlock failed: %v", err)
+		}
+		raw, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(raw); !strings.Contains(got, "remount,rw") || strings.Contains(got, "umount") {
+			t.Fatalf("expected the read-only mount to stay:\n%s", got)
 		}
 	})
 
