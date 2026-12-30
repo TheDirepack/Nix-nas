@@ -521,9 +521,6 @@ in
       };
       serviceConfig = {
         ExecStart = "${nasKeepass}/bin/nas-unlock-api --socket-path /run/nas-unlock/unlock.sock";
-        RuntimeDirectory = "nas-unlock";
-        RuntimeDirectoryMode = "0750";
-        ExecStartPost = "${pkgs.coreutils}/bin/chgrp ${config.services.caddy.group} /run/nas-unlock";
         Restart = "on-failure";
         RestartSec = "2s";
         UMask = "0077";
@@ -532,6 +529,9 @@ in
 
     environment.etc."authentik/config.yml".source = authentikSettings;
     systemd.tmpfiles.rules = [
+      # Not a RuntimeDirectory: systemd gives that to the group of the service, and Caddy
+      # must always reach the socket, or nobody can unlock the NAS in a browser.
+      "d /run/nas-unlock 0750 root ${config.services.caddy.group} -"
       "d ${controlPlaneRoot} 0755 root root -"
       "d ${controlPlaneAuthentikDir} 0750 authentik authentik -"
       "d ${controlPlaneAuthentikDir}/data 0750 authentik authentik -"

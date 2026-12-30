@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Alertmanager sends alerts to ntfy itself. The bridge between them, `alertmanager-ntfy`, is gone with its port, its service and about 18 MB of memory, and so is the option `nas.observability.alertNtfyBridgePort`. Critical alerts are urgent on the phone, and resolved ones are quiet.
+- The unlock page no longer says "The unlock service does not answer" after an update that restarted the service.
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.
 - In a browser, the addresses of applications without their last slash, such as `/syncthing` and `/vault`, open the application. The start page led to them, and the pages stayed empty.
 - Cockpit keeps its connection while an application is installed, changed or removed, so it shows the result.
@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The storage card of Cockpit names the pool, its file system, its health and its free space, and no longer shows the output of ZFS commands. A disk with errors or damaged data counts as a problem also while the pool is online.
 - An application cannot route to a port of another service of the NAS. After a boot, an application that needs a left-out one is left out too, instead of stopping all applications.
 - Alerts are on by default, through the ntfy server of the NAS. Cockpit can send a test alert, and `nas-doctor` warns while alerts are off. A NAS without any backup or replica for eight days is a critical finding.
+- Alertmanager sends alerts to ntfy itself. The bridge between them, `alertmanager-ntfy`, is gone with its port, its service and about 18 MB of memory, and so is the option `nas.observability.alertNtfyBridgePort`. Critical alerts are urgent on the phone, and resolved ones are quiet.
 - **Breaking:** the settings of a machine live in `/etc/nixos/machine` (`nas.machineDir`) and not in the project checkout, which stays unchanged. `nas-update --sync` therefore works on an installed NAS; before, the edited `local.nix` stopped it. The installer makes the checkout a clone of the project at the version of the image. `nas-rebuild switch` applies changed settings. The default password file of the UPS monitor is `/etc/nixos/secrets/nut-monitor-password`.
 - **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.
