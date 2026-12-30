@@ -32,10 +32,10 @@ request of its own; read the release notes of NixOS before you merge it.
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), because Hangar assumes a
 writable `/etc/systemd/system` and installs its own tools
 ([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. `packages/hangar/contract.sh` checks what the NAS relies on, and `packages/hangar/shipped.sh` checks the installed files. For a new version
-merge the branches of our pull requests and the new version into the branch that `packages/hangar` names, raise the number of `<upstream version>-nas.<number>` there, compare the unit text of `js/core/schedule.js` and the state file
+merge it into a new branch of the fork, name that commit in `packages/hangar`, raise the number of `<upstream version>-nas.<number>` there, compare the unit text of `js/core/schedule.js` and the state file
 of `libexec/hangar-run` with `config/backup.nix` and `internal/backupstatus`, and
-look at each new network request, program and secret file. Drop a commit that upstream
-accepted, and return to the plain package when none is left.
+look at each new network request, program and secret file. Buddy Backup stays in the
+fork, because upstream declined it.
 
 CI tests what this repository owns: our commands, the Cockpit page, the setup
 wizard, the generated configuration, and the routes and access rules of the proxy.

@@ -5,7 +5,7 @@ set -euo pipefail
 
 printf '%s' '{"kind": "s3", "accessKeyId": "key", "secretAccessKey": "secret", "endpoint": "host", "bucket": "b", "credentials": {"AWS_SESSION_TOKEN": "session", "B2_ACCOUNT_KEY": "other-backend", "HANGAR_TEST_SETTING": "unrelated"}}' > repository.json
 python3 libexec/repository-environment repository.json | tr '\0' '\n' | sort > environment
-printf 'AWS_ACCESS_KEY_ID=key\nAWS_SECRET_ACCESS_KEY=secret\nAWS_SESSION_TOKEN=session\nRESTIC_REPOSITORY=s3:host/b\n' | cmp - environment
+printf 'AWS_ACCESS_KEY_ID=key\nAWS_SECRET_ACCESS_KEY=secret\nAWS_SESSION_TOKEN=session\nHANGAR_TEST_SETTING=unrelated\nRESTIC_REPOSITORY=s3:host/b\n' | cmp - environment
 rm repository.json environment
 
 # The sign-in of the restore check, with the real Restic: the server gets the password,
