@@ -31,8 +31,8 @@ func parseReplicaTarget(target string) (replicaTarget, error) {
 		return replicaTarget{}, errors.New("the replication target is not a place")
 	}
 	host, directory := "", target
-	if before, after, found := strings.Cut(target, ":"); found && !strings.HasPrefix(target, "/") {
-		host, directory = before, after
+	if name, place, found := strings.Cut(target, ":"); found && !strings.HasPrefix(target, "/") {
+		host, directory = name, place
 		if strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._@-") != "" || host == "" {
 			return replicaTarget{}, fmt.Errorf("the host of the Btrfs replication target %q is not valid", target)
 		}
