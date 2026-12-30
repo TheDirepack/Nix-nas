@@ -1,4 +1,4 @@
-// Command nas-backup-secrets shows the secret files of the backup system as two
+// Command nas-backup-secrets shows the secret files of the backup system as three
 // small file systems and keeps them in a KeePass database of their own.
 //
 // It runs only while the NAS is unlocked. The key of the database comes from
@@ -25,10 +25,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 )
 
-const usage = `Usage: nas-backup-secrets serve DATABASE REPOSITORIES REMOTES
+const usage = `Usage: nas-backup-secrets serve DATABASE REPOSITORIES REMOTES BUDDIES
        nas-backup-secrets detach DIRECTORY...
 
-serve   shows the files of the KeePass database in the two directories until it
+serve   shows the files of the KeePass database in the directories until it
         gets SIGTERM. The key is the credential backup-secrets-key.
 detach  removes the mounts that an earlier process left behind.
 `
@@ -47,8 +47,8 @@ func main() {
 func run(args []string) int {
 	var err error
 	switch {
-	case len(args) == 4 && args[0] == "serve":
-		err = serve(args[1], args[2], args[3])
+	case len(args) == 5 && args[0] == "serve":
+		err = serve(args[1], args[2], args[3], args[4])
 	case len(args) > 1 && args[0] == "detach":
 		for _, path := range args[1:] {
 			err = errors.Join(err, detach(path))
@@ -64,7 +64,7 @@ func run(args []string) int {
 	return 0
 }
 
-func serve(database, repositories, remotes string) error {
+func serve(database, repositories, remotes, buddies string) error {
 	password, err := readKey()
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func serve(database, repositories, remotes string) error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	mounted, err := mount(kept, files, map[backuprule.SecretDir]string{
-		backuprule.Repositories: repositories, backuprule.Remotes: remotes,
+		backuprule.Repositories: repositories, backuprule.Remotes: remotes, backuprule.Buddies: buddies,
 	}, true)
 	if err != nil {
 		return err
@@ -127,11 +127,11 @@ func mount(kept keeper, files map[string][]byte, paths map[backuprule.SecretDir]
 	shared := &tree{kept: kept, permanent: len(files), uid: uint32(os.Geteuid()), gid: uint32(os.Getegid())} // #nosec G115 -- an ID is not negative
 	started := time.Now()
 	result := &mounts{}
-	for _, kind := range []backuprule.SecretDir{backuprule.Repositories, backuprule.Remotes} {
+	for _, kind := range []backuprule.SecretDir{backuprule.Repositories, backuprule.Remotes, backuprule.Buddies} {
 		root := &directory{tree: shared, kind: kind, changed: started, initial: map[string][]byte{}}
 		for name, content := range files {
 			if owner, ok := directoryOf(name); ok && owner == kind {
-				root.initial[name] = content
+				root.initial[shownName(name)] = content
 			}
 		}
 		none := time.Duration(0)

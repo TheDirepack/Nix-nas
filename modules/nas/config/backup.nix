@@ -28,12 +28,40 @@ let
   inherit (backupPolicy) runtime;
   repositories = "${runtime.hangarConfiguration}/repos";
   remotes = dirOf runtime.rcloneConfiguration;
+  buddies = "${runtime.hangarConfiguration}/buddy";
+  secretDirectories = [ repositories remotes buddies ];
   # systemd looks here first, so the page needs no writable /etc/systemd/system.
   unitDirectory = "${runtime.hangarConfiguration}/units";
   secretsDatabase = "/var/lib/nas-control-plane/backup-secrets/NAS-backup.kdbx";
   secretsUnit = "nas-backup-secrets.service";
   protectedTarget = "nas-protected-services.target";
-  guardMounts = map (path: "${utils.escapeSystemdPath path}.mount") [ repositories remotes ];
+  guardMounts = map (path: "${utils.escapeSystemdPath path}.mount") secretDirectories;
+
+  hangarBuddy = "${hangar}/libexec/hangar-buddy";
+  # The units that hangar-buddy writes, from the door inwards.
+  buddyUnits = [
+    "hangar-buddy-door.socket" "hangar-buddy-door.service" "hangar-buddy-server.socket" "hangar-buddy-server.service"
+    "hangar-buddy-arrived.path" "hangar-buddy-arrived.service" "hangar-buddy-watch.timer" "hangar-buddy-watch.service"
+    "hangar-buddy-code.timer"
+  ];
+  # Hangar shows its warnings on its page. Each new one is an alert as well.
+  buddyAlert = pkgs.writeShellApplication {
+    name = "nas-buddy-alert";
+    runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.jq ];
+    text = ''
+      told=/run/nas-buddy-alert/told
+      now="$(${hangarBuddy} status | jq -r '
+        [ (.alerts[]?), (.partners[]? | .name as $name | .alerts[]? | .text = $name + ": " + .text) ]
+        | map(select(.level == "danger" or .level == "warning") | .text) | unique | .[]')"
+      touch "$told"
+      while IFS= read -r line; do
+        if [[ -n "$line" ]] && ! grep -Fxq -- "$line" "$told"; then
+          ${nasInternal.nasAlert}/bin/nas-alert "Buddy Backup" "$line"
+        fi
+      done <<<"$now"
+      printf "%s\n" "$now" >"$told"
+    '';
+  };
 
   resticCache = "/var/cache/hangar/restic";
   runnerPath = [ hangar pkgs.coreutils pkgs.bash pkgs.systemd pkgs.podman ] ++ hangar.cockpitPath;
@@ -500,7 +528,7 @@ in
         options = "ro,mode=0700,size=4k,nosuid,nodev,noexec";
         description = "Empty directory below the secrets of the backups at ${where}";
         wantedBy = [ "local-fs.target" ];
-      }) [ repositories remotes ];
+      }) secretDirectories;
 
       systemd.services.nas-backup-secrets = {
         description = "Show the secrets of the backups while the NAS is unlocked";
@@ -518,9 +546,9 @@ in
         environment.HOME = "/run/nas-backup-secrets";
         serviceConfig = {
           Type = "notify";
-          ExecStartPre = "${nasControl}/bin/nas-backup-secrets detach ${repositories} ${remotes}";
-          ExecStart = "${nasControl}/bin/nas-backup-secrets serve ${secretsDatabase} ${repositories} ${remotes}";
-          ExecStopPost = "${nasControl}/bin/nas-backup-secrets detach ${repositories} ${remotes}";
+          ExecStartPre = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
+          ExecStart = "${nasControl}/bin/nas-backup-secrets serve ${secretsDatabase} ${toString secretDirectories}";
+          ExecStopPost = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
           LoadCredential = "backup-secrets-key:${secretRoot}/backup/secrets-key";
           StateDirectory = "nas-control-plane/backup-secrets";
           StateDirectoryMode = "0700";
@@ -614,6 +642,45 @@ in
           SuccessExitStatus = 130;
         };
       };
+      # Keeps the copies of others. hangar-buddy opens a port only once a buddy or a
+      # pairing code exists, and this opens and closes it with the NAS.
+      users.groups.hangar-buddy = { };
+      users.users.hangar-buddy = {
+        description = "Serves the backups of buddies";
+        isSystemUser = true;
+        group = "hangar-buddy";
+      };
+      systemd.services.nas-buddy-backup = {
+        description = "Accept the backups of buddies while the NAS is unlocked";
+        wantedBy = [ protectedTarget ];
+        partOf = [ protectedTarget ];
+        requires = [ secretsUnit "nas-storage-mount-guard.service" ];
+        after = [ secretsUnit "nas-storage-mount-guard.service" ];
+        onFailure = failureAlert;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          # It writes the units again, so they never name an old version.
+          ExecStart = "${hangarBuddy} apply";
+          ExecStop = "-${pkgs.systemd}/bin/systemctl stop ${toString buddyUnits}";
+        };
+      };
+      systemd.services.hangar-buddy-server = {
+        overrideStrategy = "asDropin";
+        restartIfChanged = false;
+        onFailure = failureAlert;
+      };
+      systemd.services.hangar-buddy-watch = {
+        overrideStrategy = "asDropin";
+        restartIfChanged = false;
+        onFailure = failureAlert;
+        serviceConfig = lib.optionalAttrs cfg.alerting.enable {
+          RuntimeDirectory = "nas-buddy-alert";
+          RuntimeDirectoryPreserve = true;
+          ExecStartPost = "${buddyAlert}/bin/nas-buddy-alert";
+        };
+      };
+
       systemd.timers."hangar-backup@" = {
         overrideStrategy = "asDropin";
         partOf = [ protectedTarget ];

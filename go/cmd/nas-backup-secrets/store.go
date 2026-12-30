@@ -249,8 +249,26 @@ func (f *keepassFile) binary(reference string) ([]byte, error) {
 	return nil, errors.New("has no content in the export")
 }
 
+// A repository and a buddy can have the same id. No name of the other directories
+// has a dot in this place.
+const buddyPrefix = "buddy."
+
+// keptName is the name of a shown file in the database.
+func keptName(kind backuprule.SecretDir, name string) string {
+	if kind == backuprule.Buddies {
+		return buddyPrefix + name
+	}
+	return name
+}
+
+// shownName is the name in its directory of a kept file.
+func shownName(kept string) string { return strings.TrimPrefix(kept, buddyPrefix) }
+
 // directoryOf names the directory that shows a kept file.
 func directoryOf(name string) (backuprule.SecretDir, bool) {
+	if shown, buddy := strings.CutPrefix(name, buddyPrefix); buddy {
+		return backuprule.Buddies, backuprule.PermanentName(backuprule.Buddies, shown)
+	}
 	for _, directory := range []backuprule.SecretDir{backuprule.Repositories, backuprule.Remotes} {
 		if backuprule.ClassifySecret(directory, name) == backuprule.Permanent {
 			return directory, true

@@ -1446,6 +1446,8 @@ jq -e '.host.id != "" and .system.desiredRevision != "" and (.parts | length >= 
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
 pass "two jobs store the NAS in two places, the restored data is valid, and the status reports it"
+hangar_test buddy
+pass "Buddy Backup pairs, keeps only encrypted data, holds what the sender removes, and opens a port on the VPNs only"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state

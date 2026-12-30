@@ -2,6 +2,7 @@
 
 let
   inherit (nasInternal)
+    buddyDoor
     cfg
     overlayNetworks
   ;
@@ -9,7 +10,7 @@ let
   # zone marks its packets for the table nas-published of the applications. It must
   # match networkMark in go/internal/firewalld/published.go.
   networkMark = id: ''<rule priority="-1"><mark set="0x${lib.toLower (lib.toHexString id)}0000000/0x0fffffff"/></rule>'';
-  # Everything that is open here comes from the policies of the applications.
+  # Everything else that is open here comes from the policies of the applications.
   overlayZones = lib.mapAttrsToList (name: network: {
     inherit (network) zone;
     xml = pkgs.writeText "nas-overlay-zone.xml" ''
@@ -17,6 +18,7 @@ let
         <short>NixOS NAS network ${name}</short>
         <interface name="${network.interface}"/>
         ${networkMark network.id}
+        ${lib.optionalString cfg.backup.enable ''<port port="${toString buddyDoor}" protocol="tcp"/>''}
       </zone>
     '';
   }) overlayNetworks;

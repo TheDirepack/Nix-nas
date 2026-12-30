@@ -24,7 +24,7 @@ type keeper interface {
 	drop(name string) error
 }
 
-// tree is the state of both directories. One lock covers it, because every
+// tree is the state of all directories. One lock covers it, because every
 // change is short or has to wait for the database anyway.
 type tree struct {
 	mu        sync.Mutex
@@ -167,7 +167,7 @@ func (d *directory) Create(ctx context.Context, name string, _, _ uint32, out *f
 
 // publish saves a version and shows it. Its content is final from here on.
 func (d *directory) publish(name string, node *file) syscall.Errno {
-	if err := d.tree.kept.save(name, node.content); err != nil {
+	if err := d.tree.kept.save(keptName(d.kind, name), node.content); err != nil {
 		slog.Error("Unable to save a backup secret", "file", name, "error", err)
 		return syscall.EIO
 	}
@@ -247,7 +247,7 @@ func (d *directory) Unlink(_ context.Context, name string) syscall.Errno {
 	}
 	switch backuprule.RemoveSecret(d.class(name)) {
 	case backuprule.DropSecret:
-		if err := d.tree.kept.drop(name); err != nil {
+		if err := d.tree.kept.drop(keptName(d.kind, name)); err != nil {
 			slog.Error("Unable to remove a backup secret", "file", name, "error", err)
 			return syscall.EIO
 		}

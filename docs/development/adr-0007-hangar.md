@@ -18,7 +18,7 @@ units and keeps plain Restic repositories. It is a young project with one mainta
 ## Decision
 
 **Hangar owns the backups: repositories, jobs, schedules, retention, restores.** We
-ship version 1.1.0 from the branch `nix-nas-1.1.0` of our fork,
+ship version 1.1.0 from the branch `nix-nas-1.1.0-2` of our fork,
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), built by
 `packages/hangar`. Each change is one commit. Corrections of general use are offered
 upstream; [#5](https://github.com/ismetozalp/hangar/pull/5) and
@@ -57,6 +57,16 @@ configuration and the vault governs persistence and access while locked.
 Restic repositories hold the backup data, and Hangar keeps its usual run records.
 
 Nix-nas supplies the prepared backup tree and verifies appliance restores.
+
+Until upstream answers, our fork carries the open pull requests
+[#9](https://github.com/ismetozalp/hangar/pull/9),
+[#10](https://github.com/ismetozalp/hangar/pull/10),
+[#11](https://github.com/ismetozalp/hangar/pull/11) and
+[#12](https://github.com/ismetozalp/hangar/pull/12). Upstream has Buddy Backup off by
+default. The package switches it on: without a buddy it is a page and no more.
+`nas-buddy-backup.service` lets `hangar-buddy` write and start its units after the
+unlock and stops them before the lock, because systemd cannot enable units here. The
+port is open in the zones of the VPNs only.
 
 **Unit files are in `/etc/hangar/units`.** NixOS builds `/etc/systemd/system` as a
 read-only link into the store. `boot.extraSystemdUnitPaths` gives systemd a second

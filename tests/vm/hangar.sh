@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The backups of Hangar, through the files and units that its page writes.
-# usage: hangar.sh page|set-up|back-up|slow|locked|stopped|recovered
+# usage: hangar.sh page|set-up|back-up|buddy|slow|locked|stopped|recovered
 #
 # NAS_HANGAR_FIXTURE holds the output of hangar-fixture.cjs. NAS_HANGAR_RESULT is
 # what a complete run records; a system without the whole appliance has no
@@ -44,6 +44,23 @@ serve_offsite() {
   systemctl is-active --quiet vm-offsite.service || RCLONE_PASS=$(cat "$work/offsite-pass") systemd-run --quiet --collect \
     --unit=vm-offsite --setenv=RCLONE_PASS "$(command -v rclone)" serve webdav --addr 127.0.0.1:18081 --user vm /tank/vm-hangar/offsite
   wait_until "the second place does not answer" curl --silent --output /dev/null http://127.0.0.1:18081/
+}
+# This NAS as its own buddy: both sides of Buddy Backup, over a real connection.
+buddies=/etc/hangar/buddy
+buddy_place=/tank/vm-hangar/buddies
+buddy_address=127.0.0.9
+buddy() {
+  local helper
+  helper=$(systemctl show --property=ExecStart --value nas-buddy-backup.service | sed -n 's/^{ path=\([^ ;]*\).*/\1/p')
+  "$helper" "$@"
+}
+buddy_listens() { [[ -n "$(ss -Hltn "sport = :28420")" ]]; }
+buddy_restic() {
+  local file
+  file="$repos/$(<"$work/buddy-id").json"
+  RESTIC_REST_USERNAME=$(jq -r .restUser "$file") RESTIC_REST_PASSWORD=$(jq -r .restPassword "$file") \
+    RESTIC_CACERT=$(jq -r .caCertFile "$file") restic --no-cache -r "$(jq -r '"rest:" + .url' "$file")" \
+    --password-file "$work/main-password" "$@"
 }
 # No output of a job may hold a password.
 no_secret_leaked() {
@@ -156,6 +173,52 @@ back-up)
   wait_until "the preparation still runs" finished nas-backup-tree.service
   no_secret_leaked
   ;;
+buddy)
+  # Nothing exists before somebody wants it.
+  systemctl is-active --quiet nas-buddy-backup.service || fail "Buddy Backup is not ready"
+  ! buddy_listens || fail "Buddy Backup listens without a buddy"
+  [[ "$(buddy status | jq -c '[.enabled, .server, .partners]')" == '[true,true,[]]' ]] || fail "unexpected: $(buddy status)"
+  install -d -m 0755 "$buddy_place"
+  jq -n --arg place "$buddy_place" --arg address "$buddy_address" \
+    '{place: $place, spaceBytes: 1073741824, addresses: [$address]}' | buddy set-up
+  [[ "$(findmnt -n -o FSTYPE --mountpoint "$buddies" | tail -n 1)" == fuse* && -s "$buddies/_host.json" ]] ||
+    fail "the settings of Buddy Backup are not in the vault"
+  # Pair: the digits that both sides show have to be the same.
+  jq -n '{name: "VM buddy"}' | buddy invite | jq '{code}' | buddy join >"$work/join.json"
+  [[ "$(buddy invitation | jq -r .digits)" == "$(jq -r .digits "$work/join.json")" ]] || fail "the two sides show different digits"
+  jq '{digits}' "$work/join.json" | buddy accept >/dev/null
+  buddy joined >"$work/joined.json"
+  jq -er .repo.id "$work/joined.json" >"$work/buddy-id"
+  jq .repo "$work/joined.json" | page_writes "$repos/$(cat "$work/buddy-id").json"
+  page_writes "$repos/$(cat "$work/buddy-id").key" <"$work/main-password"
+  jq -r .repo.restPassword "$work/joined.json" >>"$work/passwords"
+  rm "$work/joined.json" "$work/join.json"
+  buddy_listens || fail "nobody listens for the buddy"
+  # Open on the VPNs, and on no other network.
+  for zone in $(firewall-cmd --get-active-zones | awk '/^[^[:space:]]/ { print $1 }'); do
+    ports=$(firewall-cmd --zone="$zone" --list-ports)
+    if [[ "$zone" == nas-net* ]]; then
+      [[ " $ports " == *" 28420/tcp "* ]] || fail "the VPN zone $zone does not let buddies in: $ports"
+    else
+      [[ " $ports " != *" 28420/tcp "* ]] || fail "the zone $zone lets buddies in"
+    fi
+  done
+  buddy_restic init
+  buddy_restic backup /etc/machine-id
+  buddy_restic dump latest /etc/machine-id | cmp /etc/machine-id -
+  ! grep -rqF -f /etc/machine-id "$buddy_place" || fail "the buddy can read the data"
+  [[ "$(curl --silent --insecure --output /dev/null --write-out '%{http_code}' --user nobody:wrong "https://$buddy_address:28420/")" == 401 ]] ||
+    fail "a stranger gets an answer"
+  # A sender that was taken over removes everything. The files are still held.
+  buddy arrived
+  held=$(find "$buddy_place/hangar-buddy/held" -path '*/data/*' -type f | wc -l)
+  ((held > 0)) || fail "nothing was put aside"
+  buddy_restic forget --prune latest
+  buddy arrived
+  (($(find "$buddy_place/hangar-buddy/held" -path '*/data/*' -type f | wc -l) >= held)) || fail "a sender can remove what is held"
+  buddy_restic backup /etc/machine-id
+  no_secret_leaked
+  ;;
 slow)
   # A job that waits in its preparation until the NAS is locked.
   jq '.hooks.pre = "/run/current-system/sw/bin/nas-backup-tree prepare && sleep 600"' "$fixture/jobs/nas.json" >/etc/hangar/jobs/nas.json
@@ -163,7 +226,7 @@ slow)
   wait_until "the job does not prepare its data" test -e "$tree/etc/machine-id"
   ;;
 locked)
-  for directory in "$repos" /root/.config/rclone; do
+  for directory in "$repos" /root/.config/rclone "$buddies"; do
     [[ -z "$(ls -A "$directory")" ]] || fail "$directory shows secrets while the NAS is locked"
     ! touch "$directory/main.key" 2>/dev/null || fail "$directory takes a file while the NAS is locked"
   done
@@ -173,6 +236,7 @@ locked)
     ! systemctl start "hangar-backup@$name.service" 2>/dev/null || fail "the job $name started while the NAS is locked"
   done
   ! systemctl is-active --quiet nas-protected-services.target || fail "a backup unlocked the NAS"
+  ! buddy_listens || fail "the NAS accepts backups of others while it is locked"
   [[ ! -e "$tree/etc" ]] || fail "the prepared data is readable while the NAS is locked"
   ;;
 stopped)
@@ -192,6 +256,10 @@ recovered)
     [[ "$(state "$name" .status)" == "$expected" ]] || fail "the job $name ended with $(state "$name" .status)"
   done
   [[ -z "$(repository "$main" main list locks --no-lock)" ]] || fail "a stopped job left its lock"
+  if [[ -s "$work/buddy-id" ]]; then
+    wait_until "the NAS does not listen for its buddy after the unlock" buddy_listens
+    buddy_restic dump latest /etc/machine-id | cmp /etc/machine-id - || fail "the backup at the buddy is lost"
+  fi
   no_secret_leaked
   ;;
 *) fail "unknown step $1" ;;

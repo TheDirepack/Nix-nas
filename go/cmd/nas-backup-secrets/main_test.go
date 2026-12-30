@@ -59,7 +59,7 @@ func mounted(t *testing.T, kept *memory) (repos, remotes string) {
 	}
 	root := t.TempDir()
 	repos, remotes = filepath.Join(root, "repos"), filepath.Join(root, "rclone")
-	for _, path := range []string{repos, remotes} {
+	for _, path := range []string{repos, remotes, filepath.Join(root, "buddy")} {
 		if err := os.Mkdir(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,7 @@ func mounted(t *testing.T, kept *memory) (repos, remotes string) {
 	for name, content := range kept.all() {
 		files[name] = []byte(content)
 	}
-	served, err := mount(kept, files, map[backuprule.SecretDir]string{backuprule.Repositories: repos, backuprule.Remotes: remotes}, os.Geteuid() == 0)
+	served, err := mount(kept, files, map[backuprule.SecretDir]string{backuprule.Repositories: repos, backuprule.Remotes: remotes, backuprule.Buddies: filepath.Join(root, "buddy")}, os.Geteuid() == 0)
 	if err != nil {
 		t.Skipf("this environment refuses a FUSE mount: %v", err)
 	}
@@ -221,6 +221,37 @@ func TestAnythingElseIsRefused(t *testing.T) {
 	}
 	if read(t, key) != "secret" || len(kept.all()) != 1 {
 		t.Fatalf("%v", kept.all())
+	}
+}
+
+// hangar-buddy is a Python program: mkstemp, then os.replace.
+func TestABuddyKeepsItsFilesApartFromARepositoryWithTheSameID(t *testing.T) {
+	kept := &memory{files: map[string]string{"anna.json": "repository", "buddy._host.json": "host"}}
+	repos, _ := mounted(t, kept)
+	buddies := filepath.Join(filepath.Dir(repos), "buddy")
+	if read(t, filepath.Join(buddies, "_host.json")) != "host" {
+		t.Fatal("the kept file is not shown")
+	}
+	write := func(directory, name, content string) error {
+		temporary := filepath.Join(directory, ".tmp-a1b2_c3d")
+		if err := os.WriteFile(temporary, []byte(content), 0o600); err != nil {
+			return err
+		}
+		return os.Rename(temporary, filepath.Join(directory, name))
+	}
+	if err := errors.Join(write(buddies, "anna.json", "buddy"), write(buddies, "_host.json", "new"), write(repos, "anna.pem", "certificate")); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept.all(); got["anna.json"] != "repository" || got["buddy.anna.json"] != "buddy" || got["buddy._host.json"] != "new" || got["anna.pem"] != "certificate" {
+		t.Fatalf("%v", got)
+	}
+	refused(t, "a password beside the buddies", write(buddies, "anna.key", "x"), os.ErrPermission)
+	refused(t, "a buddy's host file in the repositories", write(repos, "_host.json", "x"), os.ErrPermission)
+	if err := os.Remove(filepath.Join(buddies, "anna.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept.all(); got["anna.json"] != "repository" || got["buddy.anna.json"] != "" {
+		t.Fatalf("%v", got)
 	}
 }
 
