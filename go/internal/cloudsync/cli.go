@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 )
 
 const usage = "usage: nas-cloud-sync {run|start|record} TASK\n"
@@ -37,7 +38,7 @@ func Main(ctx context.Context, arguments, environ []string, stderr io.Writer) in
 	case "run":
 		runner := &Runner{
 			Policy: policy, Credentials: environment["CREDENTIALS_DIRECTORY"], Runtime: environment["RUNTIME_DIRECTORY"],
-			Mountinfo: backupstatus.DefaultMountinfoPath, Log: stderr,
+			Mountinfo: backupstatus.DefaultMountinfoPath, Btrfs: storage.BtrfsSysfs, Log: stderr,
 		}
 		return runner.Run(ctx, name)
 	case "start":

@@ -4,6 +4,7 @@ package nassecrets
 
 import (
 	"context"
+	"io"
 	"os"
 	"strconv"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
@@ -126,7 +128,15 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	boot := a.S.AuthentikCredentialDir
 	bootOutpost := boot.Join(syspath.MustName("outpost-token"))
 	liveOutpost := done.Root().Join(syspath.MustName("authentik")).Join(syspath.MustName("outpost-token"))
-	if v.outpost && a.installOutpost(ctx, liveOutpost, bootOutpost) == nil {
+	refreshed := false
+	if v.outpost {
+		err := a.installOutpost(ctx, liveOutpost, bootOutpost)
+		refreshed = err == nil || outcome.IsCommitted(err)
+		if refreshed && err != nil {
+			a.warn("WARNING: the boot-side Authentik outpost token is replaced, but a power loss now can still undo that: %v", err)
+		}
+	}
+	if refreshed {
 		// @ assert v.outpost
 		if err := a.removeFile(ctx, boot.Join(syspath.MustName("api-token"))); err != nil {
 			return err
@@ -147,6 +157,26 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	return nil
 }
 
+// maxRecordBytes is far above the record of a pool with many disks.
+const maxRecordBytes = 1024 * 1024
+
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func readRecord(name string) (res []byte, err error) {
+	file, err := os.Open(name) // #nosec G304 -- the configuration names the record of the pool
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	_ = file.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxRecordBytes {
+		return nil, fail(ExitFailure, "The record of the pool is too long.")
+	}
+	return raw, nil
+}
+
 // storeLayout copies the record of the pool to the database, for a recovery
 // without the system disk. The unlock succeeds without it.
 //
@@ -154,7 +184,7 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 // @ preserves acc(s.Mem(), 1/2)
 func (a *App) storeLayout(ctx context.Context, s *keepass.Session) error {
 	// @ unfold acc(a.Inv(), _)
-	raw, err := os.ReadFile(a.S.StorageRecord.String())
+	raw, err := readRecord(a.S.StorageRecord.String())
 	if err != nil {
 		return err
 	}

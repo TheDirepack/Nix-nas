@@ -17,7 +17,7 @@ func (m *Manager) exportBundle(output string, includeSensitive bool, quiesce *bo
 		return nil, err
 	}
 	// #nosec G301 -- the operator chooses where the bundle is written
-	if err := os.MkdirAll(filepath.Dir(output), 0o777); err != nil {
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		return nil, err
 	}
 	epoch, err := NewSnapshotEpoch(randomHex(16))

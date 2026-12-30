@@ -346,6 +346,9 @@ func (i Installer) createPlace(root *os.Root, p plan, name string, storage resou
 	return p.writeFirstFiles(root, name, storage.directory)
 }
 
+// subvolumeInode is the inode of the root directory of every Btrfs subvolume.
+const subvolumeInode = 256
+
 // createDataset also creates what is missing between the dataset of the NAS and
 // this one.
 func (i Installer) createDataset(root *os.Root, directory string) error {
@@ -354,7 +357,21 @@ func (i Installer) createDataset(root *os.Root, directory string) error {
 		for at := range parts {
 			below := strings.Join(parts[:at+1], "/")
 			if info, err := root.Stat(below); err == nil && info.IsDir() {
-				continue
+				// The application needs its own subvolume, or no snapshot is of it alone. A
+				// directory above it may stay one.
+				if stat, ok := info.Sys().(*syscall.Stat_t); at < len(parts)-1 || ok && stat.Ino == subvolumeInode {
+					continue
+				}
+				entries, err := fs.ReadDir(root.FS(), below)
+				if err != nil {
+					return err
+				}
+				if len(entries) != 0 {
+					return fmt.Errorf("%s holds files already, so no new subvolume can be there", path.Join(i.Root, below))
+				}
+				if err := root.Remove(below); err != nil {
+					return err
+				}
 			}
 			if _, err := i.command("", "btrfs", "subvolume", "create", path.Join(i.Root, below)); err != nil {
 				return err

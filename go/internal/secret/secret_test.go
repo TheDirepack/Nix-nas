@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/scrypt"
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -571,5 +572,44 @@ func TestBcryptAcceptsPasswordsLongerThanItsInput(t *testing.T) {
 		if err := bcrypt.CompareHashAndPassword(hash.s.bytes(), []byte(password)); err != nil {
 			t.Fatalf("%d bytes: %v", n, err)
 		}
+	}
+}
+
+func TestAFailureAfterTheReplacementSaysThatItIsInPlace(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read every directory")
+	}
+	directory := t.TempDir()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	// Files can be replaced in this directory, but it cannot be opened to sync it.
+	if err := os.Chmod(directory, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(directory, 0o700) }() // #nosec G302 -- a directory
+	if err := installPrivateReader(strings.NewReader("new"), root, "token", os.Geteuid(), os.Getegid(), true); !outcome.IsCommitted(err) {
+		t.Fatalf("install without a sync = %v", err)
+	}
+	if raw, err := root.ReadFile("token"); err != nil || string(raw) != "new" {
+		t.Fatalf("the token is %q, %v", raw, err)
+	}
+	if err := installPrivateReader(strings.NewReader("new"), root, "missing/token", os.Geteuid(), os.Getegid(), false); err == nil || outcome.IsCommitted(err) {
+		t.Fatalf("a failed install = %v", err)
+	}
+
+	failure := errors.New("the disk is gone")
+	for _, published := range []bool{false, true} {
+		result := failure
+		settlePublished("recovery", &published, &result)
+		if outcome.IsCommitted(result) != published || !errors.Is(result, failure) {
+			t.Errorf("published %v: %v", published, result)
+		}
+	}
+	published, result := true, error(nil)
+	if settlePublished("recovery", &published, &result); result != nil {
+		t.Errorf("a success became %v", result)
 	}
 }

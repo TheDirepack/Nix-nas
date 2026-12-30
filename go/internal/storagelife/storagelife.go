@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/nassecrets"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -209,7 +210,9 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "recovery-key publisher requires root and an absolute output file")
 			return 1
 		}
-		if err := publishRecoveryKey(args[0], os.Stdin, 0, 0); err != nil {
+		if err := publishRecoveryKey(args[0], os.Stdin, 0, 0); outcome.IsCommitted(err) {
+			fmt.Fprintf(os.Stderr, "WARNING: %v. The file can be missing after a power loss, so run sync and read it again before you rely on it.\n", err)
+		} else if err != nil {
 			fmt.Fprintln(os.Stderr, "publish recovery key:", err)
 			return 1
 		}

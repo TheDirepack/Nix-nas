@@ -530,3 +530,48 @@ func TestRestoreRollbackRetentionKeepsNewestBundles(t *testing.T) {
 		t.Fatalf("inventory = %v", inventory)
 	}
 }
+
+func TestOnlyARestoreThatRunsRemovesExpiredRollbacks(t *testing.T) {
+	f := newFixture(t, "")
+	public, _, _ := f.standard("public\n", "sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, true)
+	tampered := f.path("tampered.tar.gz")
+	raw := []byte(f.read(bundle))
+	mustNotFail(t, os.WriteFile(tampered, raw[:len(raw)/2], 0o600))
+	mustNotFail(t, os.MkdirAll(f.cfg.RollbackRoot, 0o700))
+	expired := filepath.Join(f.cfg.RollbackRoot, "rollback-expired.tar.gz")
+	mustNotFail(t, os.WriteFile(expired, []byte("old"), 0o600))
+	f.m.cfg.RollbackRetainCount = 0
+
+	if _, err := f.restore(bundle, RestoreOptions{ConfirmHost: "wrong-host", IncludeSensitive: true}); err == nil {
+		t.Fatal("a restore for another host ran")
+	}
+	if _, err := f.restore(tampered, RestoreOptions{IncludeSensitive: true}); err == nil {
+		t.Fatal("a broken bundle was restored")
+	}
+	if result, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true}); err != nil || !result.Skipped {
+		t.Fatalf("a restore without a difference: %+v, %v", result, err)
+	}
+	if _, err := os.Stat(expired); err != nil {
+		t.Fatalf("a restore that changed nothing removed a rollback: %v", err)
+	}
+
+	mustNotFail(t, os.WriteFile(public, []byte("changed\n"), 0o640))
+	full := errors.New("full")
+	f.m.fn.freeSpace = func(path string, _ int64) error {
+		if path != f.cfg.RollbackRoot {
+			return nil
+		}
+		if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the expired rollback still uses space: %v", err)
+		}
+		return full
+	}
+	if _, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true}); !errors.Is(err, full) {
+		t.Fatalf("restore = %v", err)
+	}
+	if f.read(public) != "changed\n" || f.journal()["status"] != "failed" {
+		t.Fatalf("a restore without space changed the state: %v", f.journal())
+	}
+}

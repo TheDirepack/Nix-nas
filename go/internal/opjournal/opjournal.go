@@ -16,6 +16,9 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 )
 
+// maxJournalBytes is far above any journal, whose texts naslog bounds.
+const maxJournalBytes = 16 * 1024 * 1024
+
 // SchemaVersion is the only journal schema this package reads or replaces.
 const SchemaVersion = 1
 
@@ -78,7 +81,7 @@ func AtomicWriteJSON(path string, value any, mode os.FileMode) (err error) {
 // LoadJSON reads a journal object. A missing file yields (nil, nil); an
 // unreadable, malformed or non-object file is a *JournalError.
 func LoadJSON(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- caller selects the local operation journal
+	raw, err := nascommon.ReadFileLimit(path, maxJournalBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

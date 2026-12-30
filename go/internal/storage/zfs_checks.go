@@ -140,6 +140,8 @@ func (z zfs) CheckPool(pool string) (Report, error) {
 		for _, member := range group.Members {
 			if member.State != "ONLINE" {
 				report.Devices = append(report.Devices, member.Path+": "+member.State)
+			} else if member.Errors > 0 {
+				report.Devices = append(report.Devices, fmt.Sprintf("%s: %d device error(s)", member.Path, member.Errors))
 			}
 		}
 	}

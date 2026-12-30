@@ -10,7 +10,7 @@ The appliance uses separate tools for separate recovery jobs. Do not treat a sam
 
 ## Storage snapshots and replication
 
-On ZFS, Sanoid owns snapshot retention of the snapshots it makes and optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target. On Btrfs, `nas-storage snapshot-due` maintains read-only snapshots under `.snapshots/` using the same retention schedule (`hourly`, `daily`, `weekly`, `monthly`, `yearly`), `nas-storage check snapshots` monitors their freshness, and `nas-storage replicate` streams incremental `btrfs send | btrfs receive` copies (locally to another filesystem or over SSH). A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions).
+On ZFS, Sanoid owns snapshot retention of the snapshots it makes and optional Syncoid replication copies the dataset of the NAS and its child datasets to another ZFS target. On Btrfs, `nas-storage snapshot-due` maintains read-only snapshots under `.snapshots/` using the same retention schedule (`hourly`, `daily`, `weekly`, `monthly`, `yearly`), `nas-storage check snapshots` monitors their freshness for the NAS and for every subvolume below it, and `nas-storage replicate` streams incremental `btrfs send | btrfs receive` copies (locally to another filesystem or over SSH). A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Users can download older versions of their own files from the snapshots, see [Previous versions](copyparty.md#previous-versions).
 
 ```nix
 # ZFS example:
@@ -26,6 +26,8 @@ nas.zfsReplication = {
 ```
 
 When replication is enabled, the **Operations** page of Cockpit offers **Replicate the snapshots now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool or filesystem than the one of the NAS; the replication fails otherwise.
+
+On Btrfs, the target is a directory of a mounted Btrfs filesystem, such as `/mnt/backup/nas` or `root@backup-nas:/srv/replicas/nas`. Create it first. The replication refuses a directory that is in the pool of the NAS, also behind a link or at another mount point, and one whose disk is not mounted. Spaces and characters with a meaning for a shell are refused. Each run adds a read-only copy with the name `sync-…`. Btrfs copies one subvolume at a time, so the data of an application with its own subvolume is not in the copy of the NAS, but beside it: `/tank/apps/photos` goes to `children/apps/photos/sync-…` below the target. The replication fails and names the subvolume when one of them could not be copied. After an interruption, a writable `sync-…` directory without all data can stay on the target; the next copy does not build on it, and you can delete it. The NAS keeps the newest `sync-…` snapshot of each subvolume for each target, because the next copy holds only the changes since then. After you stop using a target, delete these snapshots below `/tank/.snapshots` and in the `.snapshots` directory of each subvolume.
 
 Nothing on the NAS deletes old snapshots on the target, so the target fills up unless it does that itself. On ZFS, run Sanoid on the target with `autosnap = no` and `autoprune = yes` for the replica, and with the retention that you want; on Btrfs, prune old `sync-*` snapshots on the target separately.
 
@@ -76,7 +78,7 @@ Hangar owns `/etc/hangar` and the schedules. Nix puts the job NAS there once and
 
 ### Add a job for your files
 
-Create a job in Hangar with the source **Files and directories** and the directories, for example `/tank/shares` and `/tank/homes`. Restic reads them while they are in use, so a file that changes during the run is stored as it was when Restic read it. Do not store the live files of a database this way.
+Create a job in Hangar with the source **Files and directories** and the directories, for example `/tank/shares` and `/tank/homes`. Restic reads them while they are in use, so a file that changes during the run is stored as it was when Restic read it. Do not store the live files of a database this way. On Btrfs, exclude `.snapshots`: each application with its own subvolume has its snapshots there, and the job would store all of them again. The job NAS already leaves them out.
 
 Hangar can also run a command in a container and store its output. Use it for a container that you run yourself in Podman. For an application of the NAS use its [backup setting](#what-a-backup-of-a-live-database-promises) instead.
 

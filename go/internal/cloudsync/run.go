@@ -71,7 +71,9 @@ type Runner struct {
 	// Credentials and Runtime are the private directories of the unit.
 	Credentials, Runtime string
 	Mountinfo            string
-	Log                  io.Writer
+	// Btrfs is where the kernel shows the mounted Btrfs filesystems.
+	Btrfs string
+	Log   io.Writer
 }
 
 // Run executes a task and returns the exit status of the unit.
@@ -136,9 +138,12 @@ func (r *Runner) writeConfig() (string, error) {
 		return "", errors.New("the rclone configuration was not passed to the unit")
 	}
 	defer file.Close()
-	encoded, err := io.ReadAll(io.LimitReader(file, maxConfigBytes))
+	encoded, err := io.ReadAll(io.LimitReader(file, maxConfigBytes+1))
 	if err != nil || string(encoded) == unconfiguredMarker {
 		return "", errors.New("the vault has no rclone configuration")
+	}
+	if len(encoded) > maxConfigBytes {
+		return "", fmt.Errorf("the rclone configuration in the vault is longer than %d bytes", maxConfigBytes)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(string(encoded))
 	if err != nil {
@@ -175,7 +180,9 @@ func (r *Runner) onDataset(path, dataset string) bool {
 	backend := storage.Selected()
 	source := mount.Source
 	if backend == storageplanrule.Btrfs && mount.Filesystem == "btrfs" {
-		if pool := os.Getenv("NAS_STORAGE_POOL"); pool != "" && strings.HasPrefix(mount.Root, "/") {
+		// Another filesystem can have a subvolume of the same name.
+		pool := os.Getenv("NAS_STORAGE_POOL")
+		if pool != "" && strings.HasPrefix(mount.Root, "/") && storage.BtrfsDeviceInPool(r.Btrfs, mount.Source, pool) {
 			source = pool + strings.TrimRight(mount.Root, "/")
 		}
 	}

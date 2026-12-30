@@ -237,7 +237,7 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 // of the backup: a copy that follows every change is none.
 func (d *Doctor) cloudSyncChecks() []Check {
 	const id = "services.cloud-sync"
-	tasks, err := cloudsync.ReadStatus(d.cfg.CloudSync, time.Now())
+	tasks, err := cloudsync.ReadStatus(d.cfg.CloudSync, d.now())
 	if err != nil {
 		return []Check{check(id, Indeterminate, "The state of the cloud sync is unknown").detail(err.Error())}
 	}

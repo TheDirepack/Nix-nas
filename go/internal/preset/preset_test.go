@@ -210,6 +210,22 @@ func TestCreateDatasetUsesBtrfsSubvolumes(t *testing.T) {
 	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("cmds = %q, want %q", cmds, want)
 	}
+	// A plain directory becomes a subvolume only while it is empty.
+	cmds = nil
+	if err := inst.createDataset(root, "apps/notes"); err != nil || len(cmds) != 1 || cmds[0] != want[1] {
+		t.Fatalf("an empty directory: %q, %v", cmds, err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "apps/notes/note"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmds = nil
+	if err := inst.createDataset(root, "apps/notes"); err == nil || len(cmds) != 0 {
+		t.Fatalf("a directory with files: %q, %v", cmds, err)
+	}
+	// It may hold a new subvolume.
+	if err := inst.createDataset(root, "apps/notes/db"); err != nil || len(cmds) != 1 {
+		t.Fatalf("below a directory with files: %q, %v", cmds, err)
+	}
 }
 
 func TestMalformedPresetDoesNotEchoItsContents(t *testing.T) {

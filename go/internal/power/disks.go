@@ -164,7 +164,8 @@ func (s *Sleeper) stop(name string, known *disk, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if result.Code != 0 {
+		// The higher bits tell about the health of the disk, not about this command.
+		if result.Code&7 != 0 {
 			known.unfit = true
 			return fmt.Errorf("the disk stays awake, because it refused to stop: %s", strings.TrimSpace(result.Stdout+result.Stderr))
 		}

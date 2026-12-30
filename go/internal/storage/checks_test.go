@@ -154,6 +154,11 @@ func TestCheckPoolNamesTheDisksThatAreNotInOrder(t *testing.T) {
 	if _, err := backend.CheckPool("other"); err == nil {
 		t.Error("a pool that is not there")
 	}
+	backend, _ = answeredBy(t, map[string]Result{"zpool status": {Stdout: status(`"a":{"name":"a","vdev_type":"disk","path":"/dev/a","state":"ONLINE","checksum_errors":3}`, "")}})
+	report, err = backend.CheckPool("tank")
+	if err != nil || len(report.Problems) != 1 || !slices.Equal(report.Devices, []string{"/dev/a: 3 device error(s)"}) {
+		t.Errorf("a disk that works with errors: %+v, %v", report, err)
+	}
 }
 
 func TestCheckCapacityWarnsFromEightyPercent(t *testing.T) {

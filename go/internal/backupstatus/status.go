@@ -66,9 +66,11 @@ type RepositoryReport struct {
 
 // Status is the backup status report.
 type Status struct {
-	OK                        bool        `json:"ok"`
-	Error                     string      `json:"error,omitempty"`
-	Enabled                   bool        `json:"enabled"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	Enabled bool   `json:"enabled"`
+	// IndependentCopyConfigured says that a place for one was chosen, not that
+	// anything is stored there. Evidence.Independent says that.
 	IndependentCopyConfigured bool        `json:"independentCopyConfigured"`
 	Jobs                      []JobReport `json:"jobs"`
 	LastReplication           *Record     `json:"lastReplication"`
@@ -218,15 +220,18 @@ func independentRow(state backuprule.Evidence) Row {
 }
 
 // cleanupRow reports what an earlier run did not remove. A run that is still
-// open has such entries by design and shows its tree. No file means that nothing
-// remains.
+// open has such entries by design and shows its tree, but not for longer than
+// maxRunTime. No file means that nothing remains.
 func cleanupRow(policy *Policy) *Row {
 	const id, label = "cleanup", "Backup clean-up"
 	path := policy.RuntimeState.String()
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if _, err := os.Lstat(policy.SourceTree.String()); err == nil {
+	// A run writes the file until its data is ready. A tree that is still there
+	// long after that belongs to a run that died.
+	if _, treeErr := os.Lstat(policy.SourceTree.String()); treeErr == nil && err == nil && now().Sub(info.ModTime()) <= maxRunTime {
 		return nil
 	}
 	var state struct {
@@ -307,14 +312,38 @@ func (status *Status) jobStatus(policy *Policy, mounts []Mount) systemEvidence {
 	return total
 }
 
-func userFilesRow(policy *Policy) Row {
+// userFilesRow reports the best job that stores something of the managed
+// storage. Only a recent copy in another place is a second copy.
+func userFilesRow(policy *Policy, mounts []Mount) Row {
 	const id, label = "user-files", "User files"
 	jobs, _ := readJobs(policy)
+	var best *Row
 	for _, job := range jobs {
-		if job.reads(policy.StorageRoot.String()) {
-			return Row{id, label, "ok", "Own job", "The job " + job.Name + " stores directories of " + policy.StorageRoot.String() +
-				". Compare its list with your shares."}
+		if !job.reads(policy.StorageRoot.String()) {
+			continue
 		}
+		report := policy.report(job, mounts)
+		what := "The job " + job.Name + " stores directories of " + policy.StorageRoot.String()
+		elsewhere := backuprule.OffAppliance(report.destination.location)
+		var row Row
+		switch {
+		case elsewhere == backuprule.No:
+			row = Row{id, label, "attention", "No second copy", what + ", but not in a place that survives the loss of the pool and of " +
+				"the boot disk. Choose another repository in Hangar."}
+		case report.current() == backuprule.No:
+			row = Row{id, label, "attention", "Out of date", what + ", but its last run failed or its last complete backup is too old. " +
+				"Look at the job in Hangar."}
+		case backuprule.Both(elsewhere, report.current()) == backuprule.Yes:
+			return Row{id, label, "ok", "Own job", what + ". Compare its list with your shares."}
+		default:
+			row = Row{id, label, "unavailable", "Unknown", what + ", but no complete backup into its present repository is known."}
+		}
+		if best == nil || best.State == "attention" && row.State != "attention" {
+			best = &row
+		}
+	}
+	if best != nil {
+		return *best
 	}
 	return Row{id, label, "attention", "No second copy", "The shares and personal folders are not in the backup of the appliance. " +
 		"Add a job for them in Hangar, or copy them with nas.zfsReplication."}
@@ -325,19 +354,20 @@ func userFilesRow(policy *Policy) Row {
 func BackupStatus(policy *Policy, mounts []Mount) Status {
 	status := Status{Enabled: policy.Enabled, Jobs: []JobReport{}}
 	system := status.jobStatus(policy, mounts)
-	replica := backuprule.No
+	replica, elsewhere := backuprule.No, backuprule.No
 	if policy.ReplicationTarget != "" {
 		var pending *Attempt
 		status.LastReplication, pending = runStatus(policy, "replication")
-		replica = Current(status.LastReplication, pending, now(), maxReplicationAge)
+		elsewhere = backuprule.OffAppliance(policy.replicaLocation(mounts))
+		replica = backuprule.Both(elsewhere, Current(status.LastReplication, pending, now(), maxReplicationAge))
 		row := runRow("replication", "ZFS replication", status.LastReplication,
 			"nas.zfsReplication copies the managed dataset to another ZFS target. The last copy completed at", "", pending)
 		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
 			" Check why no later replication succeeded."))
 	} else {
-		status.Rows = append(status.Rows, userFilesRow(policy))
+		status.Rows = append(status.Rows, userFilesRow(policy, mounts))
 	}
-	status.IndependentCopyConfigured = system.independent == backuprule.Yes || policy.ReplicationTarget != ""
+	status.IndependentCopyConfigured = system.independent == backuprule.Yes || elsewhere == backuprule.Yes
 	independent := backuprule.Either(system.independent, replica)
 	status.Rows = append(status.Rows, independentRow(independent))
 	verified := backuprule.Unknown

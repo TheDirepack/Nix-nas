@@ -1,6 +1,7 @@
 package backupstatus
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func TestAJobWithoutARepositoryNeedsAttention(t *testing.T) {
@@ -187,7 +189,7 @@ func TestSeveralJobsMustAllSucceedAndOneMustBeElsewhere(t *testing.T) {
 		t.Errorf("%v", value)
 	}
 	rows := rowsOf(f.status())
-	if rows["user-files"]["state"] != "ok" || rows["other-backup"]["state"] != "unavailable" || !strings.Contains(rows["last-backup"]["label"].(string), "NAS") {
+	if rows["user-files"]["summary"] != "No second copy" || rows["other-backup"]["state"] != "unavailable" || !strings.Contains(rows["last-backup"]["label"].(string), "NAS") {
 		t.Errorf("%v", rows)
 	}
 	if _, out, _ := f.run(nil, "jobs"); out != "cloud\nnas\n" {
@@ -240,8 +242,19 @@ func TestCleanupThatAnEarlierRunLeftIsReported(t *testing.T) {
 		t.Fatalf("row = %v", row)
 	}
 	f.write(tree, "")
+	started := now().Add(-time.Hour)
+	if err := os.Chtimes(state, started, started); err != nil {
+		t.Fatal(err)
+	}
 	if row := rowsOf(f.status())["cleanup"]; row != nil {
 		t.Fatalf("a running backup owns its snapshots: %v", row)
+	}
+	started = now().Add(-maxRunTime - time.Hour)
+	if err := os.Chtimes(state, started, started); err != nil {
+		t.Fatal(err)
+	}
+	if row := rowsOf(f.status())["cleanup"]; row["summary"] != "Blocked" {
+		t.Fatalf("a dead run hides what it left behind its tree: %v", row)
 	}
 }
 
@@ -285,5 +298,90 @@ func TestJobsReadAlsoAboveAndBelow(t *testing.T) {
 	}
 	if backuprule.Both(backuprule.Yes, backuprule.Unknown) != backuprule.Unknown {
 		t.Error("Both")
+	}
+}
+
+func TestUserFilesNeedARecentCopyElsewhere(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.place("hangar/repos/cloud.json", definition("b2:bucket:nas"))
+	f.place("hangar/repos/cloud.key", "secret")
+	f.place("hangar/repos/pool.json", definition("/tank/backups/restic"))
+	f.place("hangar/repos/pool.key", "secret")
+	expect := func(state, summary string) {
+		t.Helper()
+		if row := rowsOf(f.status())["user-files"]; row["state"] != state || row["summary"] != summary {
+			t.Errorf("%v, want %s, %s", row, state, summary)
+		}
+	}
+	ran := func(job, repository, status string, finished time.Time) {
+		t.Helper()
+		identity := f.loaded().destination(repository, ParseMountinfo(mountinfoFixture)).identity
+		record := map[string]any{"status": status, "kind": "OK", "finished": finished.Unix(), "repository": identity}
+		if status == "ok" {
+			record["last_complete"] = map[string]any{"finished": finished.Unix(), "repository": identity}
+		}
+		f.place("state/"+job+".json", record)
+	}
+	expect("attention", "No second copy")
+	f.job("local", "pool", "/tank/shares")
+	ran("local", "pool", "ok", now())
+	expect("attention", "No second copy")
+	f.job("photos", "cloud", "/tank/shares/photos")
+	expect("unavailable", "Unknown")
+	ran("photos", "cloud", "failed", now())
+	f.place("hangar/jobs/local.json", map[string]any{"enabled": false})
+	expect("attention", "Out of date")
+	ran("photos", "cloud", "ok", now().Add(-30*day))
+	expect("attention", "Out of date")
+	ran("photos", "cloud", "ok", now())
+	expect("ok", "Own job")
+}
+
+func TestAReplicaInThePoolIsNoIndependentCopy(t *testing.T) {
+	t.Setenv("NAS_STORAGE_BACKEND", "btrfs")
+	mounts := ParseMountinfo(strings.Join([]string{
+		"22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/sda2 rw",
+		"40 22 0:40 /nas /tank rw shared:20 - btrfs /dev/vda rw,subvol=/nas",
+		"41 22 0:40 /replicas /srv/replicas rw shared:21 - btrfs /dev/vda rw,subvol=/replicas",
+		"42 22 0:41 / /mnt/usb rw shared:22 - btrfs /dev/sdd1 rw,subvol=/",
+	}, "\n"))
+	directory := t.TempDir()
+	pool, usb := filepath.Join(directory, "pool"), filepath.Join(directory, "usb")
+	if err := errors.Join(os.Symlink("/tank/replicas", pool), os.Symlink("/mnt/usb/nas", usb)); err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]bool{
+		"": false, "tank/copy": false, "backup/nas": true, "host:tank/nas": true, "root@host:/srv/nas": true, "localhost:/srv/nas": false,
+		"/tank/copy": false, "/srv/replicas/nas": false, pool: false, "/mnt/usb/nas": true, usb: true, "/mnt/unplugged/nas": false,
+	} {
+		root, err := syspath.NewAbs("/tank")
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := syspath.NewAbs(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy := &Policy{StoragePool: "tank", StorageRoot: root, ReplicationTarget: target, RecordDirectory: records}
+		if got := BackupStatus(policy, mounts).IndependentCopyConfigured; got != want {
+			t.Errorf("%q: %v", target, got)
+		}
+		if target == "" {
+			continue
+		}
+		// A replica that ran is no copy elsewhere when its place is not.
+		runs, err := policyRuns(policy, "replication")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runs.Start(time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runs.Finish(success(), time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := BackupStatus(policy, mounts).Evidence.Independent; (backuprule.Evidence(got) == backuprule.Yes) != want {
+			t.Errorf("%q after a run: independent = %v", target, got)
+		}
 	}
 }

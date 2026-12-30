@@ -336,7 +336,8 @@ class GoToolingTests(unittest.TestCase):
         module = "github.com/TheDirepack/Nix-nas/go/"
         load = load_script("gobra-key").sources
         words = (
-            r"\b(?:old|pure|ghost|pred|fold|unfold|acc|requires|ensures|assert|assume|inhale|exhale|forall|exists)\b"
+            r"\b(?:old|before|pure|ghost|pred|fold|unfold|acc|requires|ensures|assert|assume|inhale|exhale"
+            r"|forall|exists)\b"
         )
         # A partial job reads only the files with the header, also of the packages that it imports.
         waiting = [(job, bool(self.job_config(job).get("only_files_with_header"))) for job in sorted(proof_jobs())]

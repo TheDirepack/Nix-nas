@@ -201,11 +201,25 @@ func TestMissingSigningKeyCannotEnableUnsignedBundles(t *testing.T) {
 	mustFail(t, err, "authentication key is unavailable")
 }
 
+func TestASigningKeyThatOthersCanReadIsRefused(t *testing.T) {
+	f := newFixture(t, "")
+	f.write("shared-key", strings.Repeat("ab", 32)+"\n", 0o600)
+	mustNotFail(t, os.Chmod(f.path("shared-key"), 0o644))
+	f.m.cfg.SigningKeyPath = f.path("shared-key")
+	_, err := f.m.sign(Manifest{})
+	mustFail(t, err, "authentication key is unavailable")
+	mustNotFail(t, os.Symlink(f.path("signing-key"), f.path("linked-key")))
+	f.m.cfg.SigningKeyPath = f.path("linked-key")
+	_, err = f.m.sign(Manifest{})
+	mustFail(t, err, "authentication key is unavailable")
+}
+
 func TestSigningKeyFormatIsEnforced(t *testing.T) {
 	f := newFixture(t, "")
 	for name, content := range map[string]string{
 		"short": strings.Repeat("ab", 31), "non-hex": strings.Repeat("zz", 32), "zero": strings.Repeat("00", 32),
 		"long": strings.Repeat("ab", 129), "empty": "",
+		"trailing": strings.Repeat("ab", 32) + strings.Repeat(" ", 2048) + "cd",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.write("bad-key", content+"\n", 0o600)

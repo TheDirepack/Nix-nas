@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
@@ -37,6 +38,8 @@ const (
 	recordedEnv = "NAS_AUDIT_RECORDED"
 	cockpitUnit = "nas-cockpit-sso.service"
 	maxTarget   = 300
+	// maxMonthBytes is far above what a month of changes needs.
+	maxMonthBytes = 64 * 1024 * 1024
 )
 
 // The ways to a change. A unit has its own name.
@@ -336,7 +339,7 @@ func months(directory string) ([]string, error) {
 }
 
 func readLines(path string) ([]string, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- a month below the directory of the record
+	raw, err := nascommon.ReadFileLimit(path, maxMonthBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

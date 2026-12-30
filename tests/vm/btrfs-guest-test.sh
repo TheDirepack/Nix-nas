@@ -283,6 +283,37 @@ phase_setup() {
   [[ "$restored" == "version-one" ]] || fail "nas-old-versions returned unexpected sentinel contents"
   pass "Btrfs snapshots, freshness check, and /versions/ discovery succeeded"
 
+  log "Verify snapshots and replication of a subvolume below the NAS"
+  local replica=/run/nas-btrfs-replica image=/var/lib/nas-test/btrfs-replica.img child copies
+  btrfs subvolume create /tank/nas-vm-child >/dev/null
+  btrfs subvolume create /tank/nas-vm-child/inner >/dev/null
+  printf 'child\n' >/tank/nas-vm-child/data
+  printf 'inner\n' >/tank/nas-vm-child/inner/data
+  nas-storage snapshot-due
+  nas-storage check snapshots
+  for child in nas-vm-child nas-vm-child/inner; do
+    snap_count="$(find "/tank/$child/.snapshots" -mindepth 2 -maxdepth 2 -name data | wc -l)"
+    (( snap_count == 5 )) || fail "expected 5 scheduled snapshots of $child with its data, found $snap_count"
+  done
+  truncate -s 1G "$image"
+  mkfs.btrfs --quiet "$image"
+  install -d -m 0700 "$replica"
+  mount -o loop "$image" "$replica"
+  nas-storage replicate "$replica"
+  printf 'changed\n' >/tank/nas-vm-child/inner/data
+  nas-storage replicate "$replica"
+  copies="$(cat "$replica"/children/nas-vm-child/inner/sync-*/data)"
+  [[ "$copies" == $'inner\nchanged' ]] || fail "the replica of the inner subvolume holds: $copies"
+  [[ "$(cat "$replica"/children/nas-vm-child/sync-*/data)" == $'child\nchild' ]] || fail "the replica misses the child subvolume"
+  [[ "$(find "$replica" -mindepth 1 -maxdepth 1 -name 'sync-*' | wc -l)" == 2 ]] || fail "the replica misses the NAS itself"
+  umount "$replica"
+  rm -f -- "$image"
+  for child in nas-vm-child/inner nas-vm-child; do
+    find "/tank/$child/.snapshots" -mindepth 1 -maxdepth 1 -exec btrfs subvolume delete {} + >/dev/null
+    btrfs subvolume delete "/tank/$child/.snapshots" "/tank/$child" >/dev/null
+  done
+  pass "Btrfs snapshots and replication cover every subvolume"
+
   log "Verify lock closes LUKS2 devices and unlock restores access"
   retry_on_operation_busy run_as_admin nas-storage lock
   wait_inactive nas-protected-services.target

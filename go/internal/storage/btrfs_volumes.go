@@ -1,16 +1,15 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // VolumePresent reports whether the Btrfs subvolume exists in its pool.
@@ -31,11 +30,26 @@ func (b btrfs) VolumePresent(volume string) (bool, error) {
 	if mountSubvol(m.Options) == subvolume {
 		return true, nil
 	}
-	subvols, err := b.listSubvolumes(m.Target)
+	subvols, err := b.listSubvolumes(m)
 	if err != nil {
 		return false, err
 	}
 	return slices.Contains(subvols, subvolume), nil
+}
+
+// lockedMember reports whether a closed LUKS2 device belongs to the pool.
+func (b btrfs) lockedMember(pool string) (bool, error) {
+	res, err := b.run(b.blkidBin(), "-o", "export")
+	if err != nil {
+		return false, err
+	}
+	// Exit status 2 says that no device has a known signature.
+	if res.Code != 0 && res.Code != 2 {
+		return false, fmt.Errorf("blkid: exit status %d: %s", res.Code, strings.TrimSpace(res.Stderr))
+	}
+	return slices.ContainsFunc(ParseBlkidExport(res.Stdout), func(e BlkidEntry) bool {
+		return e.Type == "crypto_LUKS" && e.Label == pool
+	}), nil
 }
 
 // VolumeEncryption reports the LUKS2 cipher backing the Btrfs pool, or "" for plain Btrfs.
@@ -46,19 +60,11 @@ func (b btrfs) VolumeEncryption(volume string) (string, error) {
 		return "", err
 	}
 	if len(list) == 0 {
-		// Check if locked LUKS2 devices exist for this pool.
-		res, err := b.run(b.blkidBin(), "-o", "export")
-		if err != nil {
+		locked, err := b.lockedMember(pool)
+		if err != nil || !locked {
 			return "", err
 		}
-		if res.Code == 0 {
-			for _, e := range ParseBlkidExport(res.Stdout) {
-				if e.Type == "crypto_LUKS" && e.Label == pool {
-					return "aes-xts-plain64", nil
-				}
-			}
-		}
-		return "", nil
+		return "aes-xts-plain64", nil
 	}
 	for _, dev := range list[0].Devices {
 		if cipher, ok := b.luksCipher(dev.Path); ok {
@@ -71,25 +77,15 @@ func (b btrfs) VolumeEncryption(volume string) (string, error) {
 // VolumeState reports whether the Btrfs volume is mounted or locked behind closed LUKS2 devices.
 func (b btrfs) VolumeState(volume string) (VolumeState, error) {
 	pool, subvolume := splitVolume(volume)
-	mounts, err := b.mounts()
+	mounts, err := b.poolMounts(pool)
 	if err != nil {
 		return VolumeState{}, err
 	}
-	for _, m := range mounts {
-		if mountSubvol(m.Options) == subvolume {
-			return VolumeState{Mounted: true}, nil
-		}
+	if slices.ContainsFunc(mounts, func(m btrfsMount) bool { return mountSubvol(m.Options) == subvolume }) {
+		return VolumeState{Mounted: true}, nil
 	}
-	// Not mounted: check if closed LUKS2 members exist for this pool.
-	res, err := b.run(b.blkidBin(), "-o", "export")
-	if err == nil && res.Code == 0 {
-		for _, e := range ParseBlkidExport(res.Stdout) {
-			if e.Type == "crypto_LUKS" && e.Label == pool {
-				return VolumeState{Mounted: false, Locked: true}, nil
-			}
-		}
-	}
-	return VolumeState{}, nil
+	locked, err := b.lockedMember(pool)
+	return VolumeState{Locked: locked}, err
 }
 
 // VolumeSettings returns Btrfs volume settings (none required beyond mount options).
@@ -101,65 +97,89 @@ func (b btrfs) ListVolumes() error {
 	return err
 }
 
-func (b btrfs) listSubvolumes(mountpoint string) ([]string, error) {
-	res, err := b.run(b.btrfsBin(), "--format", "json", "subvolume", "list", mountpoint)
+// listSubvolumes lists the subvolumes of a mounted filesystem by their path in
+// the pool.
+func (b btrfs) listSubvolumes(m btrfsMount) ([]string, error) {
+	out, err := b.answer(b.btrfsBin(), "subvolume", "list", m.Target)
 	if err != nil {
 		return nil, err
 	}
-	if res.Code == 0 {
-		var doc struct {
-			List []struct {
-				Path string `json:"path"`
-			} `json:"subvolume-list"`
+	return parseSubvolumeList(out, mountOption(m.Options, "subvolid"), mountSubvol(m.Options))
+}
+
+// parseSubvolumeList reads `btrfs subvolume list` of a mount. It prints what is
+// below the mounted subvolume relative to it and everything else from the top
+// of the pool, so only the parents tell apps/photos in nas from one beside it.
+func parseSubvolumeList(output, mountedID, mounted string) ([]string, error) {
+	if mountedID == "" {
+		return nil, fmt.Errorf("%w: the mount does not name its subvolume", ErrAnswer)
+	}
+	type entry struct{ id, path string }
+	var entries []entry
+	parents := map[string]string{}
+	for line := range strings.Lines(output) {
+		head, name, found := strings.Cut(strings.TrimSuffix(line, "\n"), " path ")
+		// ID 258 gen 11 top level 256 path apps/photos
+		fields := strings.Fields(head)
+		if !found || name == "" || len(fields) != 7 || fields[0] != "ID" || fields[5] != "level" {
+			return nil, fmt.Errorf("%w: %q", ErrAnswer, line)
 		}
-		if json.Unmarshal([]byte(res.Stdout), &doc) == nil {
-			paths := make([]string, 0, len(doc.List))
-			for _, item := range doc.List {
-				if item.Path != "" {
-					paths = append(paths, item.Path)
-				}
+		entries = append(entries, entry{fields[1], name})
+		parents[fields[1]] = fields[6]
+	}
+	below := func(id string) bool {
+		// The number of steps is limited in case the answer has a loop.
+		for range entries {
+			if id = parents[id]; id == mountedID {
+				return true
 			}
-			return paths, nil
 		}
+		return false
 	}
-	out, err := b.answer(b.btrfsBin(), "subvolume", "list", mountpoint)
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for line := range strings.Lines(out) {
-		if _, after, ok := strings.Cut(line, " path "); ok {
-			paths = append(paths, strings.TrimSpace(after))
+	paths := make([]string, 0, len(entries))
+	for _, found := range entries {
+		if below(found.id) {
+			found.path = path.Join(mounted, found.path)
 		}
+		paths = append(paths, found.path)
 	}
 	return paths, nil
 }
 
-// Children lists subvolumes below volume, excluding .snapshots.
-func (b btrfs) Children(volume string) ([]string, error) {
-	pool, subvolume := splitVolume(volume)
+// inSnapshots reports whether a path below a volume is in a snapshot directory,
+// that of the volume itself or of one below it.
+func inSnapshots(below string) bool {
+	return slices.Contains(strings.Split(below, "/"), snapshotsDir)
+}
+
+// below lists every subvolume below volume as volume names, those of snapshots
+// included.
+func (b btrfs) below(volume string) ([]string, error) {
+	pool, _ := splitVolume(volume)
 	_, m, err := b.mountForPool(pool)
 	if err != nil {
 		return nil, err
 	}
-	subvols, err := b.listSubvolumes(m.Target)
+	subvols, err := b.listSubvolumes(m)
 	if err != nil {
 		return nil, err
 	}
-	prefix := subvolume + "/"
-	var children []string
-	for _, sv := range subvols {
-		if !strings.HasPrefix(sv, prefix) {
-			continue
+	var found []string
+	for _, subvolume := range subvols {
+		if name := pool + "/" + subvolume; strings.HasPrefix(name, volume+"/") {
+			found = append(found, name)
 		}
-		rest := strings.TrimPrefix(sv, prefix)
-		if rest == ".snapshots" || strings.HasPrefix(rest, ".snapshots/") {
-			continue
-		}
-		children = append(children, pool+"/"+sv)
 	}
-	slices.Sort(children)
-	return children, nil
+	slices.Sort(found)
+	return found, nil
+}
+
+// Children lists the subvolumes below volume without snapshots.
+func (b btrfs) Children(volume string) ([]string, error) {
+	found, err := b.below(volume)
+	return slices.DeleteFunc(found, func(name string) bool {
+		return inSnapshots(strings.TrimPrefix(name, volume+"/"))
+	}), err
 }
 
 // Space returns usable used and free bytes for the Btrfs volume.
@@ -172,26 +192,32 @@ func (b btrfs) Space(volume string) (Space, error) {
 	return b.usageBytes(m.Target)
 }
 
-// Mountpoint returns the mountpoint of the Btrfs volume.
+// Mountpoint returns the mountpoint of the Btrfs volume, or where it is below
+// the mount that holds it.
 func (b btrfs) Mountpoint(volume string) (string, error) {
 	pool, subvolume := splitVolume(volume)
-	mounts, err := b.mounts()
+	mounts, err := b.poolMounts(pool)
 	if err != nil {
 		return "", err
 	}
+	found, longest := "", -1
 	for _, m := range mounts {
-		if mountSubvol(m.Options) == subvolume {
+		mounted := mountSubvol(m.Options)
+		if mounted == subvolume {
 			return m.Target, nil
 		}
+		below, holds := strings.CutPrefix(subvolume, mounted+"/")
+		if mounted == "" {
+			below, holds = subvolume, true
+		}
+		if holds && len(mounted) > longest {
+			found, longest = filepath.Join(m.Target, below), len(mounted)
+		}
 	}
-	_, m, err := b.mountForPool(pool)
-	if err != nil {
-		return "", err
+	if found == "" {
+		return "", fmt.Errorf("no mount of the Btrfs pool %s holds %s", pool, volume)
 	}
-	if mountSubvol(m.Options) == subvolume {
-		return m.Target, nil
-	}
-	return filepath.Join(m.Target, strings.TrimPrefix(subvolume, mountSubvol(m.Options)+"/")), nil
+	return found, nil
 }
 
 // CheckMount verifies that volume is mounted as btrfs at want.Mountpoint with
@@ -212,7 +238,7 @@ func (b btrfs) CheckMount(volume string, want Mounted) error {
 	if len(fields) < 3 {
 		return fmt.Errorf("%w: findmnt returned %q", ErrAnswer, res.Stdout)
 	}
-	fstype, options := fields[0], fields[2]
+	fstype, source, options := fields[0], fields[1], fields[2]
 	if fstype != "btrfs" {
 		return fmt.Errorf("%s is mounted as %s, expected btrfs", want.Mountpoint, fstype)
 	}
@@ -225,6 +251,9 @@ func (b btrfs) CheckMount(volume string, want Mounted) error {
 	}
 	if len(fsList) == 0 {
 		return fmt.Errorf("btrfs pool %s is not present", pool)
+	}
+	if !fsList[0].backs(btrfsMount{Source: source}) {
+		return fmt.Errorf("%s mounts %s, which is not in the Btrfs pool %s", want.Mountpoint, sourceDevice(source), pool)
 	}
 	var present, encryptedCount int
 	for _, dev := range fsList[0].Devices {
@@ -266,15 +295,35 @@ func (b btrfs) CreateVolume(_ string, mountpoint string, _ []string) error {
 	return err
 }
 
-// DestroyVolume removes a Btrfs subvolume and its snapshots.
+// DestroyVolume removes a Btrfs subvolume and its snapshots. Btrfs keeps a
+// subvolume that holds another one, so the snapshots go first. One that holds
+// more than snapshots is refused before anything is deleted.
 func (b btrfs) DestroyVolume(volume string) error {
 	mp, err := b.Mountpoint(volume)
 	if err != nil {
 		return err
 	}
+	found, err := b.below(volume)
+	if err != nil {
+		return err
+	}
+	for i, name := range found {
+		found[i] = strings.TrimPrefix(name, volume+"/")
+		if !inSnapshots(found[i]) {
+			return fmt.Errorf("%s holds the subvolume %s, so it is not deleted", volume, name)
+		}
+	}
+	// A subvolume sorts before those in it.
+	for _, name := range slices.Backward(found) {
+		if _, err := b.answer(b.btrfsBin(), "subvolume", "delete", filepath.Join(mp, name)); err != nil {
+			return err
+		}
+	}
 	_, err = b.answer(b.btrfsBin(), "subvolume", "delete", mp)
 	return err
 }
+
+const snapshotsDir = ".snapshots"
 
 func (b btrfs) DestroyVolumeOnly(volume string) error {
 	mp, err := b.Mountpoint(volume)
@@ -287,13 +336,25 @@ func (b btrfs) DestroyVolumeOnly(volume string) error {
 
 // SnapshotPath is where a read-only Btrfs snapshot appears below mountpoint.
 func (b btrfs) SnapshotPath(mountpoint, name string) string {
-	return filepath.Join(mountpoint, ".snapshots", name)
+	return filepath.Join(mountpoint, snapshotsDir, name)
 }
 
 func (b btrfs) ensureSnapshotsDir(mountpoint string) (string, error) {
-	dir := filepath.Join(mountpoint, ".snapshots")
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
-		return dir, nil
+	dir := filepath.Join(mountpoint, snapshotsDir)
+	// An application can write to the volume. Do not follow a link that it left.
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory, so there is no place for snapshots", dir)
+	}
+	if err == nil {
+		// A clone shows the subvolume of its origin as an empty directory with the
+		// inode 2. Nothing can be created in it, but it can be removed.
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Ino != 2 {
+			return dir, nil
+		}
+		if err := os.Remove(dir); err != nil {
+			return "", err
+		}
 	}
 	if _, err := b.answer(b.btrfsBin(), "subvolume", "create", dir); err != nil {
 		return "", err
@@ -361,7 +422,7 @@ func (b btrfs) NewestSnapshots(volume string) ([]Snapshot, error) {
 			return nil, err
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(mp, ".snapshots"))
+	entries, err := os.ReadDir(filepath.Join(mp, snapshotsDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -504,29 +565,55 @@ func (b btrfs) takeDueForVolume(volume string, now time.Time) error {
 // backup, and replication snapshots untouched.
 func (b btrfs) TakeDueSnapshots(volume string) error {
 	now := b.now()
-	if err := b.takeDueForVolume(volume, now); err != nil {
-		return err
-	}
+	failures := []error{b.takeDueForVolume(volume, now)}
 	children, err := b.Children(volume)
-	if err != nil {
-		return err
-	}
+	failures = append(failures, err)
+	// One volume with a problem must not leave the others without snapshots.
 	for _, child := range children {
 		if err := b.takeDueForVolume(child, now); err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("%s: %w", child, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-// CheckSnapshots verifies that scheduled snapshots for volume exist and are
-// within the critical freshness thresholds for every cadence.
+// CheckSnapshots verifies that the scheduled snapshots of volume and of every
+// subvolume below it exist and are within the freshness limit of each cadence.
 func (b btrfs) CheckSnapshots(volume string) (Report, error) {
-	snaps, err := b.NewestSnapshots(volume)
+	now := b.now()
+	newest, problems, err := b.checkSnapshots(volume, now, false)
 	if err != nil {
 		return Report{}, err
 	}
-	now := b.now()
+	children, err := b.Children(volume)
+	if err != nil {
+		return Report{}, err
+	}
+	for _, child := range children {
+		_, more, err := b.checkSnapshots(child, now, true)
+		if err != nil {
+			return Report{}, err
+		}
+		problems = append(problems, more...)
+	}
+	if len(problems) > 0 {
+		return Report{Problems: problems}, nil
+	}
+	summary := fmt.Sprintf("Scheduled snapshots of %s are current (newest %s).", volume, newest)
+	if len(children) != 0 {
+		summary = fmt.Sprintf("Scheduled snapshots of %s and %d subvolume(s) below it are current (newest %s).", volume, len(children), newest)
+	}
+	return Report{Summary: summary}, nil
+}
+
+// checkSnapshots names the newest scheduled snapshot of exactly this volume and
+// what is wrong. mayBeNew accepts missing snapshots of a volume that is so young
+// that the schedule may not have reached it.
+func (b btrfs) checkSnapshots(volume string, now time.Time, mayBeNew bool) (newest string, problems []string, err error) {
+	snaps, err := b.NewestSnapshots(volume)
+	if err != nil {
+		return "", nil, err
+	}
 	newestByCadence := map[string]Snapshot{}
 	for _, snap := range snaps {
 		cadence, ts, ok := parseAutosnap(snap.Name)
@@ -538,12 +625,12 @@ func (b btrfs) CheckSnapshots(volume string) (Report, error) {
 			newestByCadence[cadence] = Snapshot{Name: snap.Name, Created: ts}
 		}
 	}
-	var problems []string
 	var newestOverall Snapshot
+	var absent []string
 	for _, c := range btrfsCadences {
 		latest, ok := newestByCadence[c.name]
 		if !ok {
-			problems = append(problems, fmt.Sprintf("No %s scheduled snapshot exists for %s", c.name, volume))
+			absent = append(absent, fmt.Sprintf("No %s scheduled snapshot exists for %s", c.name, volume))
 			continue
 		}
 		if latest.Created.After(newestOverall.Created) {
@@ -554,101 +641,44 @@ func (b btrfs) CheckSnapshots(volume string) (Report, error) {
 				c.name, volume, latest.Name, age.Truncate(time.Minute), c.crit))
 		}
 	}
-	if len(problems) > 0 {
-		return Report{Problems: problems}, nil
+	if len(absent) != 0 && mayBeNew {
+		created, err := b.created(volume)
+		if err != nil {
+			return "", nil, err
+		}
+		if now.Sub(created) <= btrfsCadences[0].crit {
+			absent = nil
+		}
 	}
-	return Report{Summary: fmt.Sprintf("Scheduled snapshots of %s are current (newest %s).", volume, newestOverall.Name)}, nil
+	return newestOverall.Name, append(absent, problems...), nil
 }
 
-// Replicate streams a read-only Btrfs snapshot (incremental when a common
-// sync-* parent exists on target) via btrfs send | btrfs receive (local or over SSH).
-func (b btrfs) Replicate(volume, target string) error {
-	if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, " \t\n") {
-		return errors.New("the replication target is not a place")
+// subvolumeFacts reads `btrfs subvolume show`, by the name before the colon.
+func subvolumeFacts(output string) map[string]string {
+	facts := map[string]string{}
+	for line := range strings.Lines(output) {
+		if name, value, found := strings.Cut(strings.TrimSpace(line), ":"); found {
+			if value = strings.TrimSpace(value); value != "-" {
+				facts[name] = value
+			}
+		}
 	}
-	pool, _ := splitVolume(volume)
-	if pool != "" && storageplanrule.InPool(target, pool) {
-		return fmt.Errorf("the replication target is in the pool %s of the NAS. A copy there is lost together with the data; choose another pool or another host", pool)
-	}
+	return facts
+}
+
+// created reads when the subvolume was made.
+func (b btrfs) created(volume string) (time.Time, error) {
 	mp, err := b.Mountpoint(volume)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	var isRemote bool
-	var host, remotePath string
-	if h, p, ok := strings.Cut(target, ":"); ok && h != "" && !strings.HasPrefix(target, "/") {
-		if strings.HasPrefix(h, "-") || !strings.HasPrefix(p, "/") {
-			return fmt.Errorf("invalid remote Btrfs replication target %q", target)
-		}
-		isRemote, host, remotePath = true, h, p
-	} else {
-		cleanTarget := filepath.Clean(target)
-		if !strings.HasPrefix(cleanTarget, "/") {
-			return fmt.Errorf("local Btrfs replication target %q must be an absolute path", target)
-		}
-		cleanMP := filepath.Clean(mp)
-		if cleanTarget == cleanMP || strings.HasPrefix(cleanTarget, cleanMP+"/") {
-			return fmt.Errorf("the replication target %s is inside the pool mount %s; choose another filesystem or host", cleanTarget, cleanMP)
-		}
-		target = cleanTarget
-	}
-
-	existing, err := b.NewestSnapshots(volume)
+	out, err := b.answer(b.btrfsBin(), "subvolume", "show", mp)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	remoteNames := map[string]bool{}
-	if isRemote {
-		if res, err := b.run(b.sshBin(), "--", host, "ls", "-1", "--", remotePath); err == nil && res.Code == 0 {
-			for line := range strings.Lines(res.Stdout) {
-				if name := strings.TrimSpace(line); strings.HasPrefix(name, "sync-") {
-					remoteNames[name] = true
-				}
-			}
-		}
-	} else if entries, err := os.ReadDir(target); err == nil {
-		for _, e := range entries {
-			if e.IsDir() && strings.HasPrefix(e.Name(), "sync-") {
-				remoteNames[e.Name()] = true
-			}
-		}
+	at, err := time.Parse("2006-01-02 15:04:05 -0700", subvolumeFacts(out)["Creation time"])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: no creation time of %s", ErrAnswer, volume)
 	}
-
-	var parentName string
-	var oldSync []string
-	for _, snap := range existing {
-		if !strings.HasPrefix(snap.Name, "sync-") {
-			continue
-		}
-		oldSync = append(oldSync, snap.Name)
-		if parentName == "" && remoteNames[snap.Name] {
-			parentName = snap.Name
-		}
-	}
-
-	newName := "sync-" + b.now().Format("20060102T150405Z")
-	if err := b.CreateSnapshot(volume, newName); err != nil {
-		return err
-	}
-	sendArgv := []string{b.btrfsBin(), "send", "--proto", "0", "--compressed-data"}
-	if parentName != "" {
-		sendArgv = append(sendArgv, "-p", b.SnapshotPath(mp, parentName))
-	}
-	sendArgv = append(sendArgv, b.SnapshotPath(mp, newName))
-	var recvArgv []string
-	if isRemote {
-		recvArgv = []string{b.sshBin(), "--", host, "btrfs", "receive", "--", remotePath}
-	} else {
-		recvArgv = []string{b.btrfsBin(), "receive", "--", target}
-	}
-	if err := b.streamPipe(sendArgv, recvArgv); err != nil {
-		_ = b.DestroySnapshot(volume, newName)
-		return err
-	}
-	for _, name := range oldSync {
-		if name != newName {
-			_ = b.DestroySnapshot(volume, name)
-		}
-	}
-	return nil
+	return at, nil
 }

@@ -1,3 +1,5 @@
+// +gobra
+
 // Package outcome says how much of a change is in effect when a step after it
 // failed. An ordinary error means that nothing changed; without the difference,
 // a caller would undo or repeat a change that is complete.
@@ -32,6 +34,8 @@ func (e *Error) Error() string { return e.What + " is in place, but " + e.Err.Er
 func (e *Error) Unwrap() error { return e.Err }
 
 // Committed marks a failure after what was changed. No failure stays nil.
+//
+// @ decreases
 func Committed(what string, err error) error {
 	if err == nil {
 		return nil
@@ -41,6 +45,8 @@ func Committed(what string, err error) error {
 
 // IsCommitted looks only at err itself. A committed change joined with another
 // failure, or wrapped by one, is a failure.
+//
+// @ decreases
 func IsCommitted(err error) bool {
 	_, ok := err.(*Error)
 	return ok

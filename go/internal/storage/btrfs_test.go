@@ -3,7 +3,6 @@ package storage
 import (
 	"compress/gzip"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -129,9 +128,9 @@ func TestBtrfsBackendPoolChecksAndMount(t *testing.T) {
 		case strings.HasPrefix(cmd, "btrfs filesystem show"):
 			return Result{Stdout: showOut}, nil
 		case strings.HasPrefix(cmd, "findmnt -n -r -o TARGET,SOURCE,OPTIONS"):
-			return Result{Stdout: "/tank " + mapper1 + "[/nas] rw,noatime,compress=zstd,subvol=/nas\n"}, nil
+			return Result{Stdout: "/tank " + mapper1 + "[/nas] rw,noatime,compress=zstd,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(cmd, "findmnt -n -r -o FSTYPE,SOURCE,OPTIONS"):
-			return Result{Stdout: "btrfs " + mapper1 + "[/nas] rw,noatime,compress=zstd,subvol=/nas\n"}, nil
+			return Result{Stdout: "btrfs " + mapper1 + "[/nas] rw,noatime,compress=zstd,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(cmd, "btrfs filesystem usage -b"):
 			return Result{Stdout: usageOut}, nil
 		case strings.HasPrefix(cmd, "btrfs --format json filesystem df"):
@@ -220,9 +219,9 @@ func TestBtrfsDegradedTasksImportAndErrors(t *testing.T) {
 		"DEVNAME=/dev/vdc\nTYPE=btrfs\nUUID=cccc-dddd\nLABEL=archive\n\n" +
 		"DEVNAME=/dev/vdd\nTYPE=crypto_LUKS\nUUID=33333333-3333-3333-3333-333333333333\nLABEL=vault\n\n"
 
-	replaceState := "Started on Mon Jan 1 00:00:00 2026, 42.5% done"
+	replaceState := "8.6% done, 0 write errs, 0 uncorr. read errs\n"
 	balanceState := ""
-	scrubState := "Status: finished"
+	scrubState := "UUID:             33be8b7b-b4d8-4db7-a2d6-91002f4a7c88\nStatus:           finished\n"
 
 	b := OpenWith(storageplanrule.Btrfs, func(argv ...string) (Result, error) {
 		cmd := strings.Join(argv, " ")
@@ -230,7 +229,7 @@ func TestBtrfsDegradedTasksImportAndErrors(t *testing.T) {
 		case strings.HasPrefix(cmd, "btrfs filesystem show"):
 			return Result{Stdout: showOut}, nil
 		case strings.HasPrefix(cmd, "findmnt -n -r -o TARGET,SOURCE,OPTIONS"):
-			return Result{Stdout: "/tank " + mapper1 + "[/nas] ro,degraded,subvol=/nas\n"}, nil
+			return Result{Stdout: "/tank " + mapper1 + "[/nas] ro,degraded,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(cmd, "btrfs --format json filesystem df"):
 			// Trigger plain-text fallback.
 			return Result{Code: 1, Stderr: "unsupported"}, nil
@@ -244,7 +243,7 @@ func TestBtrfsDegradedTasksImportAndErrors(t *testing.T) {
 			if balanceState != "" {
 				return Result{Code: 1, Stdout: balanceState}, nil
 			}
-			return Result{Code: 0, Stdout: "No balance found\n"}, nil
+			return Result{Code: 0, Stdout: "No balance found on '/tank'\n"}, nil
 		case strings.HasPrefix(cmd, "btrfs scrub status"):
 			return Result{Code: 0, Stdout: scrubState}, nil
 		case strings.HasPrefix(cmd, "blkid -o export"):
@@ -271,13 +270,13 @@ func TestBtrfsDegradedTasksImportAndErrors(t *testing.T) {
 	if work, err := b.Work(); err != nil || !strings.Contains(work, "copies its data") {
 		t.Fatalf("Work(resilver) = %q, %v", work, err)
 	}
-	replaceState = "Never started"
-	balanceState = "Balance on '/tank' is in progress\n75% left"
+	replaceState = "Never started\n"
+	balanceState = "Balance on '/tank' is running\n2 out of about 8 chunks balanced (3 considered),  75% left\n"
 	if work, err := b.Work(); err != nil || !strings.Contains(work, "rebalances") {
 		t.Fatalf("Work(balance) = %q, %v", work, err)
 	}
 	balanceState = ""
-	scrubState = "Status: running"
+	scrubState = "UUID:             33be8b7b-b4d8-4db7-a2d6-91002f4a7c88\nStatus:           running\n"
 	if work, err := b.Work(); err != nil || !strings.Contains(work, "checks its data") {
 		t.Fatalf("Work(scrub) = %q, %v", work, err)
 	}
@@ -318,9 +317,9 @@ func TestBtrfsVolumesSnapshotsAndDiskOps(t *testing.T) {
 		case strings.HasPrefix(cmd, "btrfs filesystem show"):
 			return Result{Stdout: showOut}, nil
 		case strings.HasPrefix(cmd, "findmnt -n -r -o TARGET,SOURCE,OPTIONS"):
-			return Result{Stdout: mnt + " /dev/vdb[/nas] rw,subvol=/nas\n"}, nil
-		case strings.HasPrefix(cmd, "btrfs --format json subvolume list"):
-			return Result{Stdout: `{"subvolume-list":[{"path":"nas"},{"path":"nas/.snapshots"},{"path":"nas/app1"}]}`}, nil
+			return Result{Stdout: mnt + " /dev/vdb[/nas] rw,subvolid=256,subvol=/nas\n"}, nil
+		case strings.HasPrefix(cmd, "btrfs subvolume list "):
+			return Result{Stdout: "ID 256 gen 10 top level 5 path nas\nID 257 gen 10 top level 256 path .snapshots\nID 258 gen 11 top level 256 path app1\n"}, nil
 		case strings.HasPrefix(cmd, "btrfs subvolume create "):
 			_ = os.MkdirAll(argv[len(argv)-1], 0o755)
 			return Result{}, nil
@@ -452,7 +451,7 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 		case strings.HasPrefix(line, "btrfs filesystem show"):
 			return Result{Stdout: showOut}, nil
 		case strings.HasPrefix(line, "findmnt"):
-			return Result{Stdout: "/tank " + oldMapper + " ro,degraded,subvol=/nas\n"}, nil
+			return Result{Stdout: "/tank " + oldMapper + " ro,degraded,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(line, "cryptsetup status"):
 			return Result{Stdout: "  type: LUKS2\n  cipher: aes-xts-plain64\n  device: /dev/vdb\n"}, nil
 		case strings.HasPrefix(line, "cryptsetup luksUUID"):
@@ -534,8 +533,9 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 	if err := b.Replace("tank", "1", approved); !errors.Is(err, replaceFailure) {
 		t.Fatalf("expected native replace failure, got %v", err)
 	}
-	if got := calls[len(calls)-1]; got != "mount -o remount,ro /tank" {
-		t.Fatalf("failed replacement did not restore the read-only mount: %s", got)
+	undone := []string{"mount -o remount,ro /tank", "cryptsetup close -- " + MapperName("tank", newUUID)}
+	if got := calls[len(calls)-2:]; !slices.Equal(got, undone) {
+		t.Fatalf("the failed replacement left %q", got)
 	}
 	failReplace = false
 
@@ -563,7 +563,7 @@ func TestBtrfsEncryptedReplaceWidenGrowAndRebalance(t *testing.T) {
 	}
 }
 
-func TestBtrfsScheduledSnapshotsCheckAndReplicate(t *testing.T) {
+func TestBtrfsScheduledSnapshotsCheck(t *testing.T) {
 	mnt := t.TempDir()
 	snapsDir := filepath.Join(mnt, ".snapshots")
 	if err := os.MkdirAll(snapsDir, 0o755); err != nil {
@@ -589,39 +589,27 @@ func TestBtrfsScheduledSnapshotsCheckAndReplicate(t *testing.T) {
 	}
 
 	var deleted []string
-	var piped [][2][]string
-	var pipeErr error
-	remoteDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(remoteDir, "sync-20260614T100000Z"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	run := func(argv ...string) (Result, error) {
 		line := strings.Join(argv, " ")
 		switch {
 		case strings.HasPrefix(line, "findmnt"):
-			return Result{Stdout: mnt + " /dev/vdb rw,subvol=/nas\n"}, nil
+			return Result{Stdout: mnt + " /dev/vdb rw,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(line, "btrfs filesystem show"):
 			return Result{Stdout: "Label: 'tank'  uuid: aaaa\n\tTotal devices 1 FS bytes used 100\n\tdevid 1 size 1000 used 100 path /dev/vdb\n"}, nil
-		case strings.HasPrefix(line, "btrfs --format json subvolume list"):
-			return Result{Stdout: `{"subvolume-list":[{"path":"nas"}]}`}, nil
+		case strings.HasPrefix(line, "btrfs subvolume list "):
+			return Result{Stdout: "ID 256 gen 10 top level 5 path nas\n"}, nil
 		case strings.HasPrefix(line, "btrfs subvolume snapshot -r"):
 			return Result{}, os.MkdirAll(argv[len(argv)-1], 0o755)
 		case strings.HasPrefix(line, "btrfs subvolume delete"):
 			target := argv[len(argv)-1]
 			deleted = append(deleted, filepath.Base(target))
 			return Result{}, os.RemoveAll(target)
-		case strings.HasPrefix(line, "ssh -- backup@host ls -1 -- /srv/replicas"):
-			return Result{Stdout: "sync-20260614T100000Z\n"}, nil
 		}
 		return Result{}, nil
 	}
 	b := OpenWith(storageplanrule.Btrfs, run, Programs{
 		StorageRoot: mnt,
 		Now:         func() time.Time { return now },
-		StreamPipe: func(sendArgv, recvArgv []string) error {
-			piped = append(piped, [2][]string{sendArgv, recvArgv})
-			return pipeErr
-		},
 	})
 
 	// Before TakeDueSnapshots, daily/weekly/monthly/yearly are missing -> CheckSnapshots fails.
@@ -657,33 +645,6 @@ func TestBtrfsScheduledSnapshotsCheckAndReplicate(t *testing.T) {
 	if err != nil || len(direct) == 0 {
 		t.Fatalf("direct NewestSnapshots(%s) = %d, %v", mnt, len(direct), err)
 	}
-
-	// Replicate refuses invalid/same-pool/in-mountpoint targets.
-	for _, bad := range []string{"", "-flag", "tank/replicas", mnt, filepath.Join(mnt, "sub"), "relative/path", "-host:/dir", "host:rel"} {
-		if err := b.Replicate("tank/nas", bad); err == nil {
-			t.Errorf("Replicate accepted bad target %q", bad)
-		}
-	}
-
-	// Incremental local replication uses common sync-* parent and prunes old sync-*.
-	if err := b.Replicate("tank/nas", remoteDir); err != nil {
-		t.Fatalf("local Replicate: %v", err)
-	}
-	if len(piped) != 1 || !slices.Contains(piped[0][0], "-p") || !slices.Contains(piped[0][1], remoteDir) {
-		t.Fatalf("unexpected local replication pipe: %+v", piped)
-	}
-	if !slices.Contains(deleted, "sync-20260614T100000Z") {
-		t.Fatalf("old sync snapshot was not pruned: %q", deleted)
-	}
-
-	// Remote SSH replication streams over ssh and cleans up on failure.
-	pipeErr = fmt.Errorf("ssh broken")
-	if err := b.Replicate("tank/nas", "backup@host:/srv/replicas"); err == nil {
-		t.Fatal("expected remote replication error on pipe failure")
-	}
-	if len(piped) != 2 || piped[1][1][0] != "ssh" || !slices.Contains(piped[1][1], "btrfs") {
-		t.Fatalf("unexpected remote replication pipe: %+v", piped[1])
-	}
 }
 
 func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
@@ -700,6 +661,25 @@ func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
 	}
 	if err := b.streamPipe([]string{"true"}, []string{"false"}); err == nil {
 		t.Fatal("expected recv failure error")
+	}
+	if err := b.streamPipe([]string{"true"}, []string{"/no/such/program"}); err == nil {
+		t.Fatal("expected recv start error")
+	}
+	if err := b.streamPipe([]string{"/no/such/program"}, []string{"cat"}); err == nil {
+		t.Fatal("expected send start error")
+	}
+	// The stream is far larger than a pipe, and the receiver ends at once.
+	ended := make(chan error, 1)
+	go func() {
+		ended <- b.streamPipe([]string{"head", "-c", "16777216", "/dev/zero"}, []string{"sh", "-c", "echo no space left >&2; exit 1"})
+	}()
+	select {
+	case err := <-ended:
+		if err == nil || !strings.Contains(err.Error(), "no space left") {
+			t.Fatalf("a receiver without space gave %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the sender still waits for a receiver that has ended")
 	}
 
 	// Real OS runWithStdin passes secret payload via stdin.
@@ -718,32 +698,20 @@ func TestBtrfsPipesStdinAndErrorPaths(t *testing.T) {
 		t.Fatal("expected empty argv error")
 	}
 
-	// listSubvolumes plain-text fallback.
-	bFallback := btrfs{tools: tools{name: storageplanrule.Btrfs, run: func(argv ...string) (Result, error) {
-		if slices.Contains(argv, "--format") {
-			return Result{Code: 1, Stderr: "unsupported"}, nil
-		}
-		return Result{Stdout: "ID 256 gen 10 top level 5 path nas\nID 257 gen 11 top level 256 path nas/app1\n"}, nil
-	}}}
-	svs, err := bFallback.listSubvolumes("/tank")
-	if err != nil || !slices.Equal(svs, []string{"nas", "nas/app1"}) {
-		t.Fatalf("listSubvolumes fallback = %q, %v", svs, err)
-	}
-
 	// CheckMount error paths: wrong fstype, wrong subvol, mixed encrypted/plain, encryption mismatch.
 	for name, run := range map[string]Run{
 		"not mounted": func(...string) (Result, error) { return Result{Code: 1}, nil },
 		"wrong fstype": func(...string) (Result, error) {
-			return Result{Stdout: "ext4 /dev/vdb rw,subvol=/nas\n"}, nil
+			return Result{Stdout: "ext4 /dev/vdb rw,subvolid=256,subvol=/nas\n"}, nil
 		},
 		"wrong subvol": func(...string) (Result, error) {
-			return Result{Stdout: "btrfs /dev/vdb rw,subvol=/other\n"}, nil
+			return Result{Stdout: "btrfs /dev/vdb rw,subvolid=300,subvol=/other\n"}, nil
 		},
 		"mixed encrypted": func(argv ...string) (Result, error) {
 			line := strings.Join(argv, " ")
 			switch {
 			case strings.HasPrefix(line, "findmnt"):
-				return Result{Stdout: "btrfs /dev/vdb rw,subvol=/nas\n"}, nil
+				return Result{Stdout: "btrfs /dev/vdb rw,subvolid=256,subvol=/nas\n"}, nil
 			case strings.HasPrefix(line, "btrfs filesystem show"):
 				return Result{Stdout: "Label: 'tank'  uuid: aaaa\n\tTotal devices 2 FS bytes used 100\n\tdevid 1 size 100 used 10 path /dev/mapper/nas-tank-1111\n\tdevid 2 size 100 used 10 path /dev/vdc\n"}, nil
 			case strings.HasPrefix(line, "cryptsetup status /dev/mapper/nas-tank-1111"):
@@ -793,7 +761,7 @@ func TestBtrfsCheckMountAcceptsEncryptedPoolWithMissingMember(t *testing.T) {
 	backend := Open(storageplanrule.Btrfs, func(argv ...string) (Result, error) {
 		switch strings.Join(argv[:2], " ") {
 		case "findmnt -n":
-			return Result{Stdout: "btrfs " + mapper + " ro,degraded,subvol=/nas\n"}, nil
+			return Result{Stdout: "btrfs " + mapper + " ro,degraded,subvolid=256,subvol=/nas\n"}, nil
 		case "btrfs filesystem":
 			return Result{Stdout: "Label: 'tank'  uuid: aaaa\n\tTotal devices 2 FS bytes used 100\n" +
 				"\tdevid 1 size 100 used 10 path " + mapper + "\n" +
