@@ -170,9 +170,11 @@ let
     "nas-backup-tree-remove"
     "NAS_V2_STORAGE_TOOLS"
   ];
+  # Without the hash, which can contain any three letters.
+  packageName = path: builtins.substring 44 (-1) (builtins.unsafeDiscardStringContext (toString path));
   usesDirectStorage = name: unit:
     lib.any (mark: lib.hasInfix mark (unitText unit)) directStorageMarks
-    || (lib.hasPrefix "nas-" name && lib.any (p: lib.hasInfix "zfs" (builtins.unsafeDiscardStringContext (toString p))) (unit.path or [ ]));
+    || (lib.hasPrefix "nas-" name && lib.any (p: lib.hasInfix "zfs" (packageName p)) (unit.path or [ ]));
   hasStorageChoice = unit:
     lib.elem "-${storageChoiceFile}" (lib.toList (unit.serviceConfig.EnvironmentFile or [ ]))
     || lib.hasInfix storageChoiceFile (unit.script or "")
