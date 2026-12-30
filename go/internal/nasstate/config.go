@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
@@ -82,7 +83,7 @@ func DefaultConfig() Config {
 		SourceRevision:        "unknown",
 		SigningKeyPath:        "/run/nas-secrets/state/bundle-signing-key",
 		ExportQuiesce:         true,
-		EffectivePath:         "/run/nas-control/effective.json",
+		EffectivePath:         nascommon.DefaultEffectivePath,
 	}
 }
 

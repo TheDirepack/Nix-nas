@@ -43,15 +43,13 @@ func (a *App) firstStartWorkerLive(job JobID) (bool, error) {
 }
 
 // storageHostUnitsActive blocks replacement while detached storage units or
-// their queued jobs remain. Unfiltered list-units includes units with pending
-// jobs; separate state-filtered and job queries could both miss a job that
-// starts between them.
+// their queued jobs remain.
 func (a *App) storageHostUnitsActive() (bool, error) {
 	if a.storageHostActiveFn != nil {
 		return a.storageHostActiveFn()
 	}
 	unavailable := statusError(503, "Unable to verify whether storage-host work is still active")
-	result, err := a.run([]string{"systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "nas-storage-host-*.service"}, nascommon.RunOptions{Timeout: seconds(10)})
+	result, err := a.run(nascommon.StorageHostQuery(), nascommon.RunOptions{Timeout: seconds(10)})
 	if err != nil || result.ReturnCode != 0 {
 		return false, unavailable
 	}

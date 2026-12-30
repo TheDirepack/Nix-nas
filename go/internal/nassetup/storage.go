@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -177,7 +178,7 @@ func (s *Setup) runStorageHost(argv []string, opts RunOpts, unit string) (Comple
 		if _, err := rand.Read(random); err != nil {
 			return Completed{}, err
 		}
-		unit = "nas-storage-host-" + hex.EncodeToString(random) + ".service"
+		unit = nascommon.StorageHostUnitPrefix + hex.EncodeToString(random) + ".service"
 	}
 	command := []string{
 		"systemd-run", "--quiet", "--wait", "--collect", "--pipe", "--unit", unit,

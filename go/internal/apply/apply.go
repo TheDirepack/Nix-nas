@@ -71,7 +71,7 @@ func Installed() Apply {
 	return Apply{
 		Options: compiler.InstalledOptions(),
 		Output: Outputs{
-			Effective:   cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
+			Effective:   nascommon.EffectivePath(),
 			plan:        cmp.Or(os.Getenv("NAS_V2_PLAN"), "/run/nas-control/plan.json"),
 			caddy:       cmp.Or(os.Getenv("NAS_V2_CADDY"), "/run/nas-control/caddy-managed.conf"),
 			portal:      cmp.Or(os.Getenv("NAS_V2_PORTAL"), "/run/nas-control/portal.json"),

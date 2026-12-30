@@ -117,7 +117,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		ManagedSchema:    pick("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		Platform:         pick("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json"),
 		PlatformFallback: "/etc/nas-control/platform-capabilities.json",
-		Effective:        pick("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
+		Effective:        pick("NAS_V2_EFFECTIVE", nascommon.DefaultEffectivePath),
 		OperationGroup:   pick("NAS_OPERATION_GROUP", "nas-operations"),
 		CompilerPath:     pick("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
 		InheritedToken:   token != "",
