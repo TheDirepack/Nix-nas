@@ -6,19 +6,17 @@ let
     authentikApiTokenFile
     authentikBootstrapTokenFile
     authentikPort
-    buildNasGoModule
     caddyInternalCaPath
     cfg
     config
     copypartyUserConfigDir
     lib
     nasAlert
-    nasKeepass
+    nasPrograms
     nasManagedServicesControl
     nasPreset
     nasSecrets
     nasUpdate
-    nasV2
     nasStorage
     pkgs
     shareRoot
@@ -27,25 +25,7 @@ let
     storageChoice
   ;
 
-  # Wrapped by the shell applications below, so the unconfigured binaries stay
-  # out of bin/ and cannot shadow the wrappers on PATH.
-  nasServiceCommands = buildNasGoModule {
-    pname = "nas-service-commands";
-    subPackages = [
-      "cmd/nas-backup-status"
-      "cmd/nas-doctor"
-      "cmd/nas-identity-sync"
-      "cmd/nas-lan-management"
-      "cmd/nas-mcp"
-      "cmd/nas-setup"
-      "cmd/nas-state"
-    ];
-    postInstall = ''
-      mkdir -p "$out/libexec"
-      mv "$out"/bin/* "$out/libexec/"
-    '';
-  };
-  nasIdentitySyncScript = "${nasServiceCommands}/libexec/nas-identity-sync";
+  nasIdentitySyncScript = "${nasPrograms}/bin/nas-identity-sync";
   nasIdentitySync = pkgs.writeShellApplication {
     name = "nas-identity-sync";
     runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
@@ -66,10 +46,10 @@ let
   nasSetupStorage = pkgs.writeShellScript "nas-setup-storage" ''
     ${storageChoice}
     export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.btrfs-progs pkgs.cryptsetup pkgs.coreutils pkgs.util-linux nasStorage nasSecrets ]}
-    exec ${nasKeepass}/bin/nas-setup-storage "$NAS_STORAGE_POOL" "$NAS_STORAGE_VOLUME" ${lib.escapeShellArg cfg.storageRoot}
+    exec ${nasPrograms}/bin/nas-setup-storage "$NAS_STORAGE_POOL" "$NAS_STORAGE_VOLUME" ${lib.escapeShellArg cfg.storageRoot}
   '';
 
-  nasSetupScript = "${nasServiceCommands}/libexec/nas-setup";
+  nasSetupScript = "${nasPrograms}/bin/nas-setup";
   nasSetup = pkgs.writeShellApplication {
     name = "nas-setup";
     runtimeInputs = [
@@ -172,7 +152,7 @@ let
 
   stateRegistryFile = pkgs.writeText "nas-state-authorities.json" (builtins.toJSON stateRegistry);
 
-  nasStateScript = "${nasServiceCommands}/libexec/nas-state";
+  nasStateScript = "${nasPrograms}/bin/nas-state";
   nasState = pkgs.writeShellApplication {
     name = "nas-state";
     runtimeInputs = [
@@ -198,12 +178,12 @@ let
     '';
   };
 
-  nasDoctorScript = "${nasServiceCommands}/libexec/nas-doctor";
+  nasDoctorScript = "${nasPrograms}/bin/nas-doctor";
   nasDoctor = pkgs.writeShellApplication {
     name = "nas-doctor";
     runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.cryptsetup pkgs.systemd pkgs.util-linux config.boot.zfs.package ];
     text = ''
-      export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
+      export NAS_V2_GO_BIN=${nasPrograms}/bin/nas-v2
       export NAS_V2_SPEC=/var/lib/nas-control/services
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
@@ -272,21 +252,6 @@ let
     exec ${pkgs.authentik}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}
   '';
 
-  nasControl = buildNasGoModule {
-    pname = "nas-control";
-    subPackages = [
-      "cmd/nas-backup-secrets"
-      "cmd/nas-cloud-sync"
-      "cmd/nas-disk-test"
-      "cmd/nas-old-versions"
-      "cmd/nas-operation-run"
-      "cmd/nas-power"
-    ];
-    # The database of the backup secrets is tested with the real program.
-    nativeCheckInputs = [ pkgs.keepassxc ];
-    meta.mainProgram = "nas-operation-run";
-  };
-
   hangar = pkgs.callPackage ../../../packages/hangar { };
 
   nasBackupStatus = pkgs.writeShellApplication {
@@ -295,7 +260,7 @@ let
     text = ''
       ${storageChoice}
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
-      exec ${nasServiceCommands}/libexec/nas-backup-status "$@"
+      exec ${nasPrograms}/bin/nas-backup-status "$@"
     '';
   };
   # A recording that fails must not change the result of the run, but the status
@@ -310,17 +275,7 @@ let
     exit 1
   ''}";
 
-  nasCockpitDispatch = buildNasGoModule {
-    pname = "nas-cockpit-api";
-    subPackages = [ "cmd/nas-cockpit-api" ];
-    meta.mainProgram = "nas-cockpit-api";
-  };
-  nasCockpitApiScript = "${nasCockpitDispatch}/bin/nas-cockpit-api";
-  nasCockpitGate = buildNasGoModule {
-    pname = "nas-cockpit-gate";
-    subPackages = [ "cmd/nas-cockpit-gate" ];
-    meta.mainProgram = "nas-cockpit-gate";
-  };
+  nasCockpitApiScript = "${nasPrograms}/bin/nas-cockpit-api";
   # Both programs run the operations of package cockpitapi.
   cockpitApiProgram = { name, program, extraInputs ? [ ] }: pkgs.writeShellApplication {
     inherit name;
@@ -344,7 +299,7 @@ let
       exec ${program} "$@"
     '';
   };
-  nasMcp = cockpitApiProgram { name = "nas-mcp"; program = "${nasServiceCommands}/libexec/nas-mcp"; };
+  nasMcp = cockpitApiProgram { name = "nas-mcp"; program = "${nasPrograms}/bin/nas-mcp"; };
   nasCockpitApi = cockpitApiProgram {
     name = "nas-cockpit-api";
     program = nasCockpitApiScript;
@@ -357,6 +312,6 @@ in
   inherit
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
-    nasCockpitApiScript nasCockpitApi nasCockpitDispatch nasCockpitGate nasMcp nasBackupStatus nasControl nasServiceCommands hangar recordBackupRun
+    nasCockpitApiScript nasCockpitApi nasMcp nasBackupStatus hangar recordBackupRun
   ;
 }

@@ -4,11 +4,11 @@
 # the administrators. nas-lan-management switches it; reverse-proxy.nix refuses
 # the pages.
 let
-  inherit (nasInternal) failureAlert lanManagementRuntime nasServiceCommands overlayNetworks;
+  inherit (nasInternal) failureAlert lanManagementRuntime nasPrograms overlayNetworks;
   nasLanManagement = pkgs.writeShellApplication {
     name = "nas-lan-management";
     runtimeInputs = [ pkgs.iproute2 pkgs.nftables pkgs.systemd ];
-    text = ''exec ${nasServiceCommands}/libexec/nas-lan-management "$@"'';
+    text = ''exec ${nasPrograms}/bin/nas-lan-management "$@"'';
   };
 in
 {

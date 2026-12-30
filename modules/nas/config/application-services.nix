@@ -33,8 +33,7 @@ let
     siteHost
     siteOrigin
     nasCockpitApi
-    nasCockpitGate
-    nasKeepass
+    nasPrograms
     nasManagedServicesControl
     nasSecrets
     nasSetup
@@ -243,7 +242,7 @@ in
       after = [ "nas-cockpit-gate.socket" ];
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
-          "${nasCockpitGate}/bin/nas-cockpit-gate"
+          "${nasPrograms}/bin/nas-cockpit-gate"
           "--cockpit-socket" "/run/nas-cockpit-sso/ws.sock"
           "--authentik-url" "http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}"
           "--token-file" authentikRuntimeApiTokenFile
@@ -521,7 +520,7 @@ in
         NAS_CADDY_GROUP = config.services.caddy.group;
       };
       serviceConfig = {
-        ExecStart = "${nasKeepass}/bin/nas-unlock-api --socket-path /run/nas-unlock/unlock.sock";
+        ExecStart = "${nasPrograms}/bin/nas-unlock-api --socket-path /run/nas-unlock/unlock.sock";
         Restart = "on-failure";
         RestartSec = "2s";
         UMask = "0077";

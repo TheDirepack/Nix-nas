@@ -25,8 +25,8 @@ from tests.v2_cli import nas_v2_history as history  # noqa: E402
 
 class V2TransactionFaultTests(unittest.TestCase):
     def render(self, source, replacements):
-        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 guard", "guard_command")
-        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 generation select", "select_command")
+        source = source.replace("${nasInternal.nasPrograms}/bin/nas-v2 guard", "guard_command")
+        source = source.replace("${nasInternal.nasPrograms}/bin/nas-v2 generation select", "select_command")
         for key in sorted(replacements, key=len, reverse=True):
             value = replacements[key]
             source = source.replace("${" + key + "}", value)
@@ -103,7 +103,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg reconcilePendingPath": shlex.quote(str(root / "pending")),
                         "lib.escapeShellArg newerEditFile": shlex.quote(str(root / "newer-edit")),
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
-                        "nasInternal.nasV2": str(root / "tools"),
+                        "nasInternal.nasPrograms": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
                         'lib.escapeShellArg "${currentLink}/plan.json"': shlex.quote(str(root / "current/plan.json")),
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),

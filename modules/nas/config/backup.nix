@@ -13,8 +13,7 @@ let
     failureAlert
     hangar
     nasBackupStatus
-    nasControl
-    nasV2
+    nasPrograms
     recordBackupRun
     secretRoot
     storageChoiceFile
@@ -153,7 +152,7 @@ let
   '';
 
   applicationCleanup = lib.escapeShellArgs [
-    "${nasV2}/bin/nas-v2"
+    "${nasPrograms}/bin/nas-v2"
     "backup-cleanup"
     "--paths"
     preparedPaths
@@ -166,7 +165,7 @@ let
     "--systemctl"
     "${pkgs.systemd}/bin/systemctl"
   ];
-  removeTree = "${nasV2}/bin/nas-v2 backup-tree --remove --root ${lib.escapeShellArg runtime.sourceTree}";
+  removeTree = "${nasPrograms}/bin/nas-v2 backup-tree --remove --root ${lib.escapeShellArg runtime.sourceTree}";
 
   recoveryPaths = [
     "/boot"
@@ -247,7 +246,7 @@ let
     [[ ! -e ${lib.escapeShellArg applicationInventory} ]] \
       || install -m 0600 ${lib.escapeShellArg applicationInventory} ${lib.escapeShellArg backupInventoryCopy}
     install -m 0600 /dev/null ${lib.escapeShellArg preparedPaths}
-    ${nasV2}/bin/nas-v2 backup-prepare \
+    ${nasPrograms}/bin/nas-v2 backup-prepare \
       --inventory ${lib.escapeShellArg applicationInventory} \
       --paths ${lib.escapeShellArg preparedPaths} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
@@ -264,7 +263,7 @@ let
       && ${nasInternal.nasState}/bin/nas-state validate ${lib.escapeShellArg controlStateBundle} >/dev/null; } \
       || echo "The control state (nas-state)" >> "$failures"
     rm -f ${lib.escapeShellArg recoverySet}
-    ${nasV2}/bin/nas-v2 backup-recovery-set \
+    ${nasPrograms}/bin/nas-v2 backup-recovery-set \
       --output ${lib.escapeShellArg recoverySet} \
       --inventory ${lib.escapeShellArg applicationInventory} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
@@ -277,7 +276,7 @@ let
       --live ${lib.escapeShellArg "keepass-database=${cfg.secrets.keepassDatabase}"} \
       --live ${lib.escapeShellArg "backup-secrets=${secretsDatabase}"} \
       || echo "The recovery set; see the messages above" >> "$failures"
-    ${nasV2}/bin/nas-v2 backup-tree --root ${lib.escapeShellArg runtime.sourceTree} \
+    ${nasPrograms}/bin/nas-v2 backup-tree --root ${lib.escapeShellArg runtime.sourceTree} \
       --paths ${lib.escapeShellArg preparedPaths} ${lib.escapeShellArgs recoveryPaths} \
       || echo "Some directories; see the messages above" >> "$failures"
   '';
@@ -422,7 +421,7 @@ let
 
         # Check the restored database copies and every resource that applications
         # declare; ordinary files are only checked for their presence.
-        ${nasV2}/bin/nas-v2 backup-verify \
+        ${nasPrograms}/bin/nas-v2 backup-verify \
           --inventory "$restore_root"${lib.escapeShellArg backupInventoryCopy} \
           --restore-root "$restore_root" \
           --recovery-set "$restore_root"${lib.escapeShellArg recoverySet} \
@@ -558,9 +557,9 @@ in
         environment.HOME = "/run/nas-backup-secrets";
         serviceConfig = {
           Type = "notify";
-          ExecStartPre = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
-          ExecStart = "${nasControl}/bin/nas-backup-secrets serve ${secretsDatabase} ${toString secretDirectories}";
-          ExecStopPost = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
+          ExecStartPre = "${nasPrograms}/bin/nas-backup-secrets detach ${toString secretDirectories}";
+          ExecStart = "${nasPrograms}/bin/nas-backup-secrets serve ${secretsDatabase} ${toString secretDirectories}";
+          ExecStopPost = "${nasPrograms}/bin/nas-backup-secrets detach ${toString secretDirectories}";
           LoadCredential = "backup-secrets-key:${secretRoot}/backup/secrets-key";
           StateDirectory = "nas-control-plane/backup-secrets";
           StateDirectoryMode = "0700";
@@ -645,7 +644,7 @@ in
           # The lock keeps an update, a restore and a setup apart from the run.
           ExecStart = [
             ""
-            "${nasControl}/bin/nas-operation-run --backup -- ${hangar}/libexec/hangar-run %i"
+            "${nasPrograms}/bin/nas-operation-run --backup -- ${hangar}/libexec/hangar-run %i"
           ];
           ExecStopPost = "${treeCommand}/bin/nas-backup-tree release";
           # A stop lets restic remove its lock. That is no failure. Units that an older

@@ -2,7 +2,7 @@ args:
 let
   inherit (args)
     authentikPort
-    buildNasGoModule
+    nasPrograms
     caddyInternalCaPath
     cfg
     config
@@ -35,12 +35,6 @@ let
     toString (pkgs.writeText "nas-update-allowed-signers" (lib.concatLines cfg.update.allowedSigners))
   );
 
-  nasUpdateBinary = buildNasGoModule {
-    pname = "nas-update-binary";
-    subPackages = [ "cmd/nas-update" ];
-    meta.mainProgram = "nas-update";
-  };
-
   nasUpdate = pkgs.writeShellApplication {
     name = "nas-update";
     runtimeInputs = [
@@ -72,7 +66,7 @@ let
       export NAS_TRUSTED_INTERFACES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.trustedInterfaces)}
       export NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=${lib.escapeShellArg updateExternalProbeJson}
       export NAS_UPDATE_ALLOWED_SIGNERS_FILE=${lib.escapeShellArg updateAllowedSigners}
-      exec ${nasUpdateBinary}/bin/nas-update "$@"
+      exec ${nasPrograms}/bin/nas-update "$@"
     '';
   };
 
@@ -114,7 +108,6 @@ in
     nasAlert
     nasRebuild
     nasUpdate
-    nasUpdateBinary
     updateExternalProbeJson
   ;
 }

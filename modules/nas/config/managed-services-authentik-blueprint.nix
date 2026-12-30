@@ -2,7 +2,7 @@
 
 let
   cfg = config.nas;
-  v2Go = "${nasInternal.nasV2}/bin/nas-v2";
+  v2Go = "${nasInternal.nasPrograms}/bin/nas-v2";
   effectivePath = "/run/nas-control/settled/effective.json";
   setupState = "/var/lib/nas-setup/state.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";

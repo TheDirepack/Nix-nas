@@ -26,7 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 LOCK_FILE_NAME = "operation.lock"
 
 UNIT_SOURCE = ROOT / "modules" / "nas" / "config" / "systemd-services.nix"
-OPERATION_RUN = "${nasControl}/bin/nas-operation-run"
+OPERATION_RUN = "${nasPrograms}/bin/nas-operation-run"
 SYSTEMCTL = "${pkgs.systemd}/bin/systemctl"
 START_COMMAND = ("systemctl", "start", "nas-protected-restart.service")
 

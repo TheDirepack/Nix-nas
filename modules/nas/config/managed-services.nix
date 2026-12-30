@@ -46,7 +46,7 @@ let
   };
 
   platformProbeArgs = [
-    "${nasInternal.nasV2}/bin/nas-v2"
+    "${nasInternal.nasPrograms}/bin/nas-v2"
     "platform-probe"
     "--base"
     platformBasePath
@@ -204,7 +204,7 @@ in
         ${lib.escapeShellArgs platformProbeArgs}
       '';
       script = ''
-        exec ${nasInternal.nasV2}/bin/nas-v2 apply
+        exec ${nasInternal.nasPrograms}/bin/nas-v2 apply
       '';
       serviceConfig = {
         Type = "oneshot";
@@ -252,7 +252,7 @@ in
       };
       serviceConfig = {
         EnvironmentFile = "-${nasInternal.storageChoiceFile}";
-        ExecStart = "${nasInternal.nasV2}/bin/nas-v2 application-api %i";
+        ExecStart = "${nasInternal.nasPrograms}/bin/nas-v2 application-api %i";
         UMask = "0027";
         NoNewPrivileges = true;
         RestrictAddressFamilies = [ "AF_UNIX" ];

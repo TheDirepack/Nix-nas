@@ -4,7 +4,7 @@ let
     nasIdentitySync
     nasPreset
     nasManagedServicesControl
-    nasV2
+    nasPrograms
     nasSecrets
     nasSetup
     nasState
@@ -39,7 +39,7 @@ let
     emit_help nas-setup ${nasSetup}/bin/nas-setup
     emit_help nas-preset ${nasPreset}/bin/nas-preset
     emit_help nas-managed-services-control ${nasManagedServicesControl}/bin/nas-managed-services-control
-    emit_help nas-v2 ${nasV2}/bin/nas-v2
+    emit_help nas-v2 ${nasPrograms}/bin/nas-v2
     emit_help nas-state ${nasState}/bin/nas-state
     emit_help nas-secrets ${nasSecrets}/bin/nas-secrets
     emit_help nas-rebuild ${nasRebuild}/bin/nas-rebuild
@@ -147,7 +147,7 @@ let
     mv "$out"/*-LICENSE "$out/LICENSE"
     ln -s ${cockpitBundle}/licenses "$out/cockpit"
     ln -s ${wizardBundle}/licenses "$out/setup-page"
-    cd ${nasV2.goModules}
+    cd ${nasPrograms.goModules}
     find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'PATENTS*' \) -exec install -Dm 0444 {} "$out/go/{}" \;
     test -s "$out/go/go.yaml.in/yaml/v4/NOTICE"
   '';

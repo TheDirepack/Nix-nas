@@ -127,7 +127,7 @@ let
 in
 {
   config.systemd.services.nas-managed-services-seed.postStart = lib.mkAfter ''
-    ${nasInternal.nasV2}/bin/nas-v2 seed \
+    ${nasInternal.nasPrograms}/bin/nas-v2 seed \
       --desired ${lib.escapeShellArg desiredPath} \
       --seed ${lib.escapeShellArg seedFile} \
       --group nas-operations \

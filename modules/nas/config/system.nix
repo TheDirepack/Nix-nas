@@ -10,10 +10,9 @@ let
     nasAuthentikBlueprints
     nasAlert
     nasCockpitApi
-    nasControl
+    nasCommands
     nasDoctor
     nasIdentitySync
-    nasKeepass
     nasManagedSession
     nasPreset
     nasManagedServicesControl
@@ -24,7 +23,6 @@ let
     nasRebuild
     nasUpdate
     nasUpsInitPassword
-    nasV2
     nasStorage
     syncthingGuiPort
     authentikOutpostPort
@@ -200,13 +198,11 @@ in
 
     environment.systemPackages = with pkgs; [
       copyparty
-      nasControl
-      (lib.lowPrio nasKeepass)
+      nasCommands
       keepassxc
       nasManagedSession
       nasManagedServicesControl
       nasPreset
-      nasV2
       nasSecrets
       nasSetup
       nasState

@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The programs of the NAS are built in one step instead of nine, so an update needs about a fifth of the processor time for them. The installer image now carries `nas-preset` as well; a new NAS compiled it during the installation.
 - The licence is GPL version 2 or later. It said neither "only" nor "or later" before. `/etc/nix-nas/licenses` holds the licence texts of the libraries in the programs and pages.
 - The unlock page no longer says "The unlock service does not answer" after an update that restarted the service.
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.

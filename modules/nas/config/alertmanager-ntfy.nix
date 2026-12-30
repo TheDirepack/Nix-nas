@@ -3,7 +3,7 @@
 let
   cfg = config.nas;
   obs = cfg.observability;
-  inherit (nasInternal) failureAlert nasKeepass;
+  inherit (nasInternal) failureAlert nasPrograms;
   credentialPath = "/run/nas-alertmanager-ntfy/config.yml";
 in
 {
@@ -34,7 +34,7 @@ in
         RemainAfterExit = true;
         RuntimeDirectory = "nas-alertmanager-ntfy";
         RuntimeDirectoryMode = "0700";
-        ExecStart = "${nasKeepass}/bin/nas-alertmanager-ntfy-config";
+        ExecStart = "${nasPrograms}/bin/nas-alertmanager-ntfy-config";
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;

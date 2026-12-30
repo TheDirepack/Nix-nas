@@ -28,7 +28,7 @@ let
   firewalldPackage = config.services.firewalld.package;
   caddyPackage = config.services.caddy.package;
   historyArgs = [
-    "${nasInternal.nasV2}/bin/nas-v2"
+    "${nasInternal.nasPrograms}/bin/nas-v2"
     "history"
     "--authority"
     desiredPath
@@ -38,7 +38,7 @@ let
     "${pkgs.git}/bin/git"
   ];
   nmstateArgs = [
-    "${nasInternal.nasV2}/bin/nas-v2"
+    "${nasInternal.nasPrograms}/bin/nas-v2"
     "nmstate-reconcile"
     "--effective"
     effectivePath
@@ -51,7 +51,7 @@ let
     cfg.networking.applicationVlanParent
   ];
   statelessFirewalldArgs = [
-    "${nasInternal.nasV2}/bin/nas-v2"
+    "${nasInternal.nasPrograms}/bin/nas-v2"
     "firewalld-reconcile"
     "--manifest"
     firewalldManifestPath
@@ -67,7 +67,7 @@ let
     "/etc/nas-control/platform-capabilities.json"
   ];
   systemdReconcileArgs = [
-    "${nasInternal.nasV2}/bin/nas-v2"
+    "${nasInternal.nasPrograms}/bin/nas-v2"
     "systemd-reconcile"
     "--manifest"
     systemdManifestPath
@@ -113,7 +113,7 @@ let
     # The generated files go back before the desired state: status, portal, backup and identity
     # must describe what runs, whatever becomes of the desired state.
     if [ -L ${lib.escapeShellArg appliedLink} ]; then
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+      ${nasInternal.nasPrograms}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
       # An apply that failed before it published has only removed this link.
       ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg "${currentLink}/plan.json"} ${lib.escapeShellArg planPath}
@@ -193,7 +193,7 @@ let
         recovery_timeout="$observed_timeout"
       fi
     fi
-    if ${nasInternal.nasV2}/bin/nas-v2 guard \
+    if ${nasInternal.nasPrograms}/bin/nas-v2 guard \
       --state-dir ${lib.escapeShellArg guardStateDir} \
       --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
       --unit "$guard_unit" \
@@ -311,7 +311,7 @@ in
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
       ${guardUnitShell}
       ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg guardStateDir}
-      ${nasInternal.nasV2}/bin/nas-v2 apply-budget \
+      ${nasInternal.nasPrograms}/bin/nas-v2 apply-budget \
         --desired ${lib.escapeShellArg desiredPath} \
         --state ${lib.escapeShellArg systemdStatePath} \
         --output ${lib.escapeShellArg budgetFile}
@@ -322,7 +322,7 @@ in
       ) 9>${lib.escapeShellArg "${guardCurrentFile}.lock"}
       # A run that failed together with its rollback left its timer armed.
       ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
-      ${nasInternal.nasV2}/bin/nas-v2 guard \
+      ${nasInternal.nasPrograms}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
@@ -412,17 +412,17 @@ in
         # The first apply after a boot has no earlier generation.
         ${pkgs.coreutils}/bin/ln -sfn none ${lib.escapeShellArg appliedBeforeLink}
       fi
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+      ${nasInternal.nasPrograms}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
 
       ${guardUnitShell}
-      ${nasInternal.nasV2}/bin/nas-v2 guard \
+      ${nasInternal.nasPrograms}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         cancel
       ${pkgs.coreutils}/bin/rm -f /run/nas-control/held/*
-      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+      ${nasInternal.nasPrograms}/bin/nas-v2 generation select \
         --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg settledLink} >/dev/null
       # Identity follows the settled generation, which no rollback can take back:
       # an edit that fails must not delete the groups of an application, because

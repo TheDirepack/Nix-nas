@@ -85,7 +85,7 @@ class GuardedApplyTests(unittest.TestCase):
                     "${lib.escapeShellArg guardStateDir}": shlex.quote(str(root)),
                     "${lib.escapeShellArg newerEditFile}": shlex.quote(str(root / "newer-edit")),
                     '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}': "/systemctl",
-                    "${nasInternal.nasV2}/bin/nas-v2 guard": shlex.quote(str(observer)),
+                    "${nasInternal.nasPrograms}/bin/nas-v2 guard": shlex.quote(str(observer)),
                     "${pkgs.systemd}/bin/systemctl show": "state() { printf 'ActiveState=activating\\nInvocationID=%s\\n' "
                     + "a" * 32
                     + "; }; state",

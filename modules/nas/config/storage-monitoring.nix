@@ -101,7 +101,7 @@ in
       serviceConfig = {
         Type = "exec";
         EnvironmentFile = "-${nasInternal.storageChoiceFile}";
-        ExecStart = "${nasInternal.nasControl}/bin/nas-disk-test %i";
+        ExecStart = "${nasInternal.nasPrograms}/bin/nas-disk-test %i";
         # The program ends badblocks itself and records that it was stopped.
         KillMode = "mixed";
         Nice = 10;
