@@ -247,9 +247,9 @@ func (f *keepassFile) binary(reference string) ([]byte, error) {
 	return nil, errors.New("has no content in the export")
 }
 
-// A repository and a buddy can have the same id. No name of the other directories
-// has a dot in this place.
-const buddyPrefix = "buddy."
+// A repository and a buddy can have the same id. No id starts with an underscore,
+// so this never begins the name of a file of another directory.
+const buddyPrefix = "_buddy."
 
 // keptName is the name of a shown file in the database.
 func keptName(kind backuprule.SecretDir, name string) string {
