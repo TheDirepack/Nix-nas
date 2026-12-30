@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,13 +142,17 @@ func hasMountOption(options, want string) bool {
 	return false
 }
 
-func mountSubvol(options string) string {
+func mountOption(options, name string) string {
 	for opt := range strings.SplitSeq(options, ",") {
-		if val, ok := strings.CutPrefix(opt, "subvol="); ok {
-			return strings.TrimPrefix(val, "/")
+		if val, ok := strings.CutPrefix(opt, name+"="); ok {
+			return val
 		}
 	}
 	return ""
+}
+
+func mountSubvol(options string) string {
+	return strings.TrimPrefix(mountOption(options, "subvol"), "/")
 }
 
 func sourceDevice(source string) string {
@@ -230,7 +235,8 @@ func parseBtrfsShow(output string) []btrfsFS {
 				}
 			}
 			if dev.Devid != "" {
-				if strings.HasSuffix(line, "path <missing disk> MISSING") {
+				// "path  MISSING", and "path <missing disk> MISSING" in older versions.
+				if strings.HasSuffix(line, " MISSING") {
 					dev.Path = "MISSING"
 					cur.Missing = true
 				}
@@ -293,22 +299,30 @@ func (b btrfs) mounts() ([]btrfsMount, error) {
 	return out, nil
 }
 
-func (b btrfs) mountForFS(fsInfo btrfsFS, mounts []btrfsMount) (btrfsMount, bool) {
-	devs := map[string]bool{}
-	for _, d := range fsInfo.Devices {
-		if d.Path != "" {
-			devs[d.Path] = true
-			if resolved, err := filepath.EvalSymlinks(d.Path); err == nil {
-				devs[resolved] = true
-			}
-		}
+// backs reports whether the mount is one of this filesystem. The name of a
+// subvolume does not tell that, because another filesystem can have the same.
+func (f btrfsFS) backs(m btrfsMount) bool {
+	source := sourceDevice(m.Source)
+	resolved, err := filepath.EvalSymlinks(source)
+	if err != nil {
+		resolved = source
 	}
+	return slices.ContainsFunc(f.Devices, func(dev btrfsDev) bool {
+		if dev.Path == "" {
+			return false
+		}
+		if dev.Path == source || dev.Path == resolved {
+			return true
+		}
+		real, err := filepath.EvalSymlinks(dev.Path)
+		return err == nil && real == resolved
+	})
+}
+
+func (b btrfs) mountForFS(fsInfo btrfsFS, mounts []btrfsMount) (btrfsMount, bool) {
 	var fallback *btrfsMount
-	for i := range mounts {
-		m := mounts[i]
-		src := sourceDevice(m.Source)
-		resolved, _ := filepath.EvalSymlinks(src)
-		if !devs[src] && (resolved == "" || !devs[resolved]) {
+	for i, m := range mounts {
+		if !fsInfo.backs(m) {
 			continue
 		}
 		if b.programs.StorageRoot != "" && m.Target == b.programs.StorageRoot {
@@ -322,6 +336,16 @@ func (b btrfs) mountForFS(fsInfo btrfsFS, mounts []btrfsMount) (btrfsMount, bool
 		return *fallback, true
 	}
 	return btrfsMount{}, false
+}
+
+// poolMounts lists the mounts of the pool. There are none when it is absent.
+func (b btrfs) poolMounts(pool string) ([]btrfsMount, error) {
+	list, err := b.showFilesystems(pool)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	mounts, err := b.mounts()
+	return slices.DeleteFunc(mounts, func(m btrfsMount) bool { return !list[0].backs(m) }), err
 }
 
 func (b btrfs) mountForPool(pool string) (btrfsFS, btrfsMount, error) {
@@ -358,7 +382,10 @@ func (b btrfs) Pools() ([]Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	mounts, _ := b.mounts()
+	mounts, err := b.mounts()
+	if err != nil {
+		return nil, err
+	}
 	pools := make([]Pool, 0, len(list))
 	for _, item := range list {
 		if item.Label == "" {
@@ -374,17 +401,21 @@ func (b btrfs) Pools() ([]Pool, error) {
 				pool.Condition = Degraded
 				pool.State = "DEGRADED"
 			}
-			if space, err := b.usageBytes(m.Target); err == nil {
-				if total := space.Used + space.Free; total > 0 {
-					pool.UsedPercent = percent(space.Used, total)
-				}
+			space, err := b.usageBytes(m.Target)
+			if err != nil {
+				return nil, err
 			}
-			if stats, err := b.deviceStats(m.Target); err == nil {
-				for _, errs := range stats {
-					if errs > 0 {
-						pool.Condition = Degraded
-						pool.State = "DEGRADED"
-					}
+			if total := space.Used + space.Free; total > 0 {
+				pool.UsedPercent = percent(space.Used, total)
+			}
+			stats, err := b.deviceStats(m.Target)
+			if err != nil {
+				return nil, err
+			}
+			for _, errs := range stats {
+				if errs > 0 {
+					pool.Condition = Degraded
+					pool.State = "DEGRADED"
 				}
 			}
 		}
@@ -502,35 +533,60 @@ func (b btrfs) deviceStats(mountpoint string) (map[string]uint64, error) {
 	return out, nil
 }
 
-func parsePercentWord(text string) int {
+// percentWord is the first percentage in a text.
+func percentWord(text string) (int, bool) {
 	for field := range strings.FieldsSeq(text) {
-		if trimmed, ok := strings.CutSuffix(field, "%"); ok {
-			trimmed = strings.TrimRight(trimmed, ",;")
-			if f, err := strconv.ParseFloat(trimmed, 64); err == nil {
-				return int(min(max(f, 0), 100))
+		if number, ok := strings.CutSuffix(strings.TrimRight(field, ",;"), "%"); ok {
+			if f, err := strconv.ParseFloat(number, 64); err == nil && !math.IsNaN(f) {
+				return int(min(max(f, 0), 100)), true
 			}
 		}
 	}
-	return 0
+	return 0, false
 }
 
-func (b btrfs) activeTask(mountpoint string) (task string, pct int) {
-	if res, err := b.run(b.btrfsBin(), "replace", "status", "-1", mountpoint); err == nil && res.Code == 0 {
-		if strings.Contains(res.Stdout, "Started on") && !strings.Contains(res.Stdout, "finished on") && !strings.Contains(res.Stdout, "canceled on") {
-			return "resilver", parsePercentWord(res.Stdout)
-		}
+// activeTask names what moves data between the disks now. A replacement that is
+// suspended and a balance that is paused do not run.
+func (b btrfs) activeTask(mountpoint string) (task string, pct int, err error) {
+	// "8.6% done, 0 write errs, 0 uncorr. read errs". Any other state starts with
+	// "Started on" or "Never started".
+	replace, err := b.answer(b.btrfsBin(), "replace", "status", "-1", mountpoint)
+	if err != nil {
+		return "", 0, err
 	}
-	if res, err := b.run(b.btrfsBin(), "balance", "status", mountpoint); err == nil && res.Code == 1 {
-		if strings.Contains(res.Stdout, "in progress") {
-			return "expansion", parsePercentWord(res.Stdout)
-		}
+	if done, found := percentWord(replace); found && strings.Contains(replace, "% done") {
+		return "resilver", done, nil
 	}
-	return "", 0
+	balance, err := b.run(b.btrfsBin(), "balance", "status", mountpoint)
+	if err != nil {
+		return "", 0, err
+	}
+	// Exit status 1 says that there is a balance, running or paused.
+	if balance.Code != 0 && (balance.Code != 1 || !strings.Contains(balance.Stdout, "Balance on ")) {
+		return "", 0, fmt.Errorf("btrfs balance status: exit status %d: %s", balance.Code, strings.TrimSpace(balance.Stderr))
+	}
+	if !strings.Contains(balance.Stdout, " is running") {
+		return "", 0, nil
+	}
+	if left, found := percentWord(balance.Stdout); found {
+		pct = 100 - left
+	}
+	return "expansion", pct, nil
 }
 
-func (b btrfs) scrubRunning(mountpoint string) bool {
-	res, err := b.run(b.btrfsBin(), "scrub", "status", mountpoint)
-	return err == nil && res.Code == 0 && strings.Contains(res.Stdout, "Status:") && strings.Contains(res.Stdout, "running")
+func (b btrfs) scrubRunning(mountpoint string) (bool, error) {
+	out, err := b.answer(b.btrfsBin(), "scrub", "status", mountpoint)
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(out) {
+		name, value, _ := strings.Cut(line, ":")
+		// In its first seconds a scrub has no status yet, but a time that is left.
+		if name == "Status" && strings.TrimSpace(value) == "running" || name == "Time left" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // PoolDisks lists the Btrfs pools with their member devices.
@@ -539,7 +595,10 @@ func (b btrfs) PoolDisks() ([]PoolDisks, error) {
 	if err != nil {
 		return nil, err
 	}
-	mounts, _ := b.mounts()
+	mounts, err := b.mounts()
+	if err != nil {
+		return nil, err
+	}
 	pools := make([]PoolDisks, 0, len(list))
 	for _, item := range list {
 		if item.Label == "" {
@@ -549,26 +608,26 @@ func (b btrfs) PoolDisks() ([]PoolDisks, error) {
 		var notice string
 		var task string
 		var pct int
-		dataProfile := "single"
-		if item.TotalDevices >= 2 {
-			dataProfile = "raid1"
-		}
+		// Only a mounted filesystem tells how it stores its data.
+		var dataProfile string
 		stats := map[string]uint64{}
 		var growth uint64
 		if m, ok := b.mountForFS(item, mounts); ok {
-			if dp, _, _, err := b.profiles(m.Target); err == nil && dp != "" {
-				dataProfile = dp
+			if dataProfile, _, _, err = b.profiles(m.Target); err != nil {
+				return nil, err
 			}
-			if s, err := b.deviceStats(m.Target); err == nil {
-				stats = s
+			if stats, err = b.deviceStats(m.Target); err != nil {
+				return nil, err
 			}
-			task, pct = b.activeTask(m.Target)
+			if task, pct, err = b.activeTask(m.Target); err != nil {
+				return nil, err
+			}
 			if hasMountOption(m.Options, "ro") {
 				state = "DEGRADED"
 				notice = "The pool is mounted read-only because a disk is missing. Replace the missing disk to restore normal read-write operation."
 			}
-			if slack, err := b.deviceSlack(m.Target); err == nil {
-				growth = slack
+			if growth, err = b.deviceSlack(m.Target); err != nil {
+				return nil, err
 			}
 		}
 		var members []Member
@@ -661,20 +720,28 @@ func (b btrfs) Work() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mounts, _ := b.mounts()
+	mounts, err := b.mounts()
+	if err != nil {
+		return "", err
+	}
 	for _, item := range list {
 		m, ok := b.mountForFS(item, mounts)
 		if !ok {
 			continue
 		}
-		task, _ := b.activeTask(m.Target)
+		task, _, err := b.activeTask(m.Target)
+		if err != nil {
+			return "", err
+		}
 		switch task {
 		case "resilver":
 			return "the pool " + item.Label + " copies its data to another disk", nil
 		case "expansion":
 			return "the pool " + item.Label + " rebalances its data across disks", nil
 		}
-		if b.scrubRunning(m.Target) {
+		if running, err := b.scrubRunning(m.Target); err != nil {
+			return "", err
+		} else if running {
 			return "the pool " + item.Label + " checks its data", nil
 		}
 	}
@@ -895,15 +962,17 @@ func (b btrfs) structure(pool, volume string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	mounts, _ := b.mounts()
-	layout := "single"
-	if fsInfo.TotalDevices >= 2 {
-		layout = "raid1"
+	mounts, err := b.mounts()
+	if err != nil {
+		return Record{}, err
 	}
-	if m, ok := b.mountForFS(fsInfo, mounts); ok {
-		if dp, _, _, err := b.profiles(m.Target); err == nil && dp != "" {
-			layout = dp
-		}
+	m, ok := b.mountForFS(fsInfo, mounts)
+	if !ok {
+		return Record{}, fmt.Errorf("btrfs pool %s is not mounted, so its layout is unknown", pool)
+	}
+	layout, _, _, err := b.profiles(m.Target)
+	if err != nil {
+		return Record{}, err
 	}
 	disks := make([]RecordedDisk, 0, fsInfo.TotalDevices)
 	for _, dev := range fsInfo.Devices {
@@ -1027,31 +1096,61 @@ func (b btrfs) Replace(pool, member string, disk setuprule.ApprovedDevices) erro
 	wasReadOnly := hasMountOption(m.Options, "ro")
 	if wasReadOnly {
 		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
-			return fmt.Errorf("remount %s read-write for disk replace: %w", m.Target, err)
+			err = fmt.Errorf("remount %s read-write for disk replace: %w", m.Target, err)
+			return errors.Join(err, b.closeUnused(cipher, target))
 		}
 	}
 	if _, err := b.answer(b.btrfsBin(), "replace", "start", "-B", "-f", member, target, m.Target); err != nil {
 		if wasReadOnly {
-			if _, remountErr := b.answer(b.mountBin(), "-o", "remount,ro", m.Target); remountErr != nil {
-				return errors.Join(err, fmt.Errorf("restore read-only mount of %s: %w", m.Target, remountErr))
-			}
+			err = errors.Join(err, b.readOnlyAgain(m.Target))
 		}
-		return err
+		return errors.Join(err, b.closeUnused(cipher, target))
 	}
 	if member != "" && member != "missing" {
 		_, _ = b.answer(b.btrfsBin(), "filesystem", "resize", member+":max", m.Target)
 	}
-	if dp, mp, hasSingle, profErr := b.profiles(m.Target); profErr == nil && hasSingle && dp != "" && dp != "single" {
-		targetMeta := cmp.Or(mp, storageplanrule.BtrfsMetadataProfile(dp, fsInfo.TotalDevices))
-		if targetMeta == "" || targetMeta == "single" {
-			targetMeta = dp
-		}
-		if _, err := b.answer(b.btrfsBin(), "balance", "start", "-dprofiles=single,convert="+dp, "-mprofiles=single,convert="+targetMeta, m.Target); err != nil {
-			return fmt.Errorf("rebalance single chunks after replace: %w", err)
-		}
-	}
+	err = b.rebalanceSingle(m.Target, fsInfo.TotalDevices)
+	// The old disk has left the pool, whatever happened to the rebalance.
 	if oldMapper != "" {
 		_, _ = b.run(b.cryptsetupBin(), "close", "--", oldMapper)
+	}
+	return err
+}
+
+// rebalanceSingle gives the chunks that a degraded pool wrote without a second
+// copy the redundancy of the others.
+func (b btrfs) rebalanceSingle(mountpoint string, devices int) error {
+	data, meta, hasSingle, err := b.profiles(mountpoint)
+	if err != nil {
+		return fmt.Errorf("the disk was replaced, but whether all data has its redundancy again is unknown: %w", err)
+	}
+	if !hasSingle || data == "" || data == "single" {
+		return nil
+	}
+	meta = cmp.Or(meta, storageplanrule.BtrfsMetadataProfile(data, devices))
+	if meta == "" || meta == "single" {
+		meta = data
+	}
+	if _, err := b.answer(b.btrfsBin(), "balance", "start", "-dprofiles=single,convert="+data, "-mprofiles=single,convert="+meta, mountpoint); err != nil {
+		return fmt.Errorf("rebalance single chunks after replace: %w", err)
+	}
+	return nil
+}
+
+// closeUnused closes the LUKS2 device of a new disk that did not join the pool.
+func (b btrfs) closeUnused(cipher, device string) error {
+	if cipher == "" {
+		return nil
+	}
+	if _, err := b.answer(b.cryptsetupBin(), "close", "--", strings.TrimPrefix(device, "/dev/mapper/")); err != nil {
+		return fmt.Errorf("close the unused LUKS2 device %s: %w", device, err)
+	}
+	return nil
+}
+
+func (b btrfs) readOnlyAgain(mountpoint string) error {
+	if _, err := b.answer(b.mountBin(), "-o", "remount,ro", mountpoint); err != nil {
+		return fmt.Errorf("restore read-only mount of %s: %w", mountpoint, err)
 	}
 	return nil
 }
@@ -1071,11 +1170,6 @@ func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) e
 	if err != nil {
 		return err
 	}
-	if hasMountOption(m.Options, "ro") {
-		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
-			return fmt.Errorf("remount %s read-write for adding a disk: %w", m.Target, err)
-		}
-	}
 	if err := b.Erase(disk); err != nil {
 		return err
 	}
@@ -1086,12 +1180,27 @@ func (b btrfs) Widen(pool string, group Group, disk setuprule.ApprovedDevices) e
 			return err
 		}
 	}
+	wasReadOnly := hasMountOption(m.Options, "ro")
+	if wasReadOnly {
+		if _, err := b.answer(b.mountBin(), "-o", "remount,rw", m.Target); err != nil {
+			err = fmt.Errorf("remount %s read-write for adding a disk: %w", m.Target, err)
+			return errors.Join(err, b.closeUnused(cipher, target))
+		}
+	}
 	if _, err := b.answer(b.btrfsBin(), "device", "add", "-f", target, m.Target); err != nil {
-		return err
+		if wasReadOnly {
+			err = errors.Join(err, b.readOnlyAgain(m.Target))
+		}
+		return errors.Join(err, b.closeUnused(cipher, target))
 	}
 	if group.Layout == "single" {
-		_, err = b.answer(b.btrfsBin(), "balance", "start", "-dconvert=raid1", "-mconvert=raid1", m.Target)
-		return err
+		// From here on the pool uses the new disk, so its LUKS2 device stays open.
+		if _, err := b.answer(b.btrfsBin(), "balance", "start", "-dconvert=raid1", "-mconvert=raid1", m.Target); err != nil {
+			if wasReadOnly {
+				err = errors.Join(err, b.readOnlyAgain(m.Target))
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -1173,4 +1282,31 @@ func (b btrfs) deviceSlack(mountpoint string) (uint64, error) {
 		}
 	}
 	return 0, nil
+}
+
+// BtrfsSysfs is where the kernel shows every mounted Btrfs filesystem.
+const BtrfsSysfs = "/sys/fs/btrfs"
+
+// BtrfsDeviceInPool reports whether the source of a mount is a device of the
+// pool. Every user can ask it, without access to the devices.
+func BtrfsDeviceInPool(sysfs, source, pool string) bool {
+	if _, ok := ParseMapperUUID(pool, source); ok {
+		return true
+	}
+	// The kernel names a mapper by its number, which a private /dev does not show.
+	if strings.HasPrefix(source, "/dev/mapper/") {
+		return false
+	}
+	labels, err := filepath.Glob(filepath.Join(sysfs, "*", "label"))
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(labels, func(name string) bool {
+		label, err := os.ReadFile(name) // #nosec G304 -- one line of sysfs
+		if err != nil || strings.TrimSuffix(string(label), "\n") != pool {
+			return false
+		}
+		_, err = os.Stat(filepath.Join(filepath.Dir(name), "devices", filepath.Base(source)))
+		return err == nil
+	})
 }

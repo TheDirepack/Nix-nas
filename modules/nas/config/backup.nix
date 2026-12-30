@@ -351,6 +351,8 @@ let
         kind = "filesystem";
         paths = [ runtime.sourceTree ];
         oneFileSystem = false;
+        # The snapshots of the NAS on Btrfs are in the storage itself.
+        excludes = map (name: ".snapshots/${name}*") [ "autosnap_" "manual-" "nas-v2-restic-" "sync-" ];
       }
     ];
     retention = {

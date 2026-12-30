@@ -749,11 +749,17 @@ func TestBtrfsSnapshotBackupPrepareAndClean(t *testing.T) {
 	t.Setenv("NAS_TEST_BTRFS_MNT", mnt)
 	t.Setenv("NAS_TEST_BTRFS_LOG", logFile)
 
-	findmntScript := "#!/bin/sh\nprintf '%s /dev/vdb rw,subvol=/nas\\n' \"$NAS_TEST_BTRFS_MNT\"\n"
+	findmntScript := "#!/bin/sh\nprintf '%s /dev/vdb[/nas] rw,subvolid=256,subvol=/nas\\n' \"$NAS_TEST_BTRFS_MNT\"\n"
 	btrfsScript := `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$NAS_TEST_BTRFS_LOG"
 case "$1 $2" in
+  "filesystem show")
+    printf "Label: 'tank'  uuid: aaaa\n\tTotal devices 1 FS bytes used 100\n\tdevid    1 size 1000 used 100 path /dev/vdb\n"
+    ;;
+  "subvolume list")
+    printf 'ID 256 gen 10 top level 5 path nas\nID 257 gen 10 top level 256 path .snapshots\n%s' "${NAS_TEST_BTRFS_CHILD-}"
+    ;;
   "subvolume snapshot")
     mkdir -p "$5"
     ;;
@@ -804,6 +810,16 @@ esac
 	}
 	if !strings.Contains(string(logged), "subvolume snapshot -r ") || !strings.Contains(string(logged), "subvolume delete ") {
 		t.Fatalf("unexpected btrfs commands:\n%s", logged)
+	}
+
+	// The snapshot has an empty directory in the place of a subvolume.
+	t.Setenv("NAS_TEST_BTRFS_CHILD", "ID 258 gen 11 top level 256 path apps/photos\n")
+	res, err = runtime.prepare(t.Context())
+	if err != nil {
+		t.Fatalf("btrfs prepare with a subvolume: %v", err)
+	}
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0], filepath.Join(mnt, "apps/photos")+" is not in its snapshot") {
+		t.Fatalf("failures = %q", res.Failures)
 	}
 }
 

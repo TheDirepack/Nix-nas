@@ -389,15 +389,19 @@ func TestBtrfsDiskOverviewReviewAndWiden(t *testing.T) {
 		case strings.HasPrefix(line, "btrfs filesystem show"):
 			return storage.Result{Stdout: showOut}, nil
 		case strings.HasPrefix(line, "findmnt"):
-			return storage.Result{Stdout: "/tank /dev/disk/by-id/a rw,subvol=/nas\n"}, nil
+			return storage.Result{Stdout: "/tank /dev/disk/by-id/a rw,subvolid=256,subvol=/nas\n"}, nil
 		case strings.HasPrefix(line, "btrfs --format json filesystem df"):
 			return storage.Result{Stdout: dfOut}, nil
 		case strings.HasPrefix(line, "btrfs --format json device stats"):
 			return storage.Result{Stdout: `{"device-stats":[]}`}, nil
 		case strings.HasPrefix(line, "btrfs filesystem usage"):
 			return storage.Result{Stdout: "Overall:\n    Device slack:\t 0\n"}, nil
-		case strings.HasPrefix(line, "btrfs replace status"), strings.HasPrefix(line, "btrfs balance status"), strings.HasPrefix(line, "cryptsetup status"):
-			return storage.Result{Code: 1}, nil
+		case strings.HasPrefix(line, "btrfs replace status"):
+			return storage.Result{Stdout: "Never started\n"}, nil
+		case strings.HasPrefix(line, "btrfs balance status"):
+			return storage.Result{Stdout: "No balance found on '/tank'\n"}, nil
+		case strings.HasPrefix(line, "cryptsetup status"):
+			return storage.Result{Code: 4}, nil
 		}
 		return m.answer(argv...)
 	}

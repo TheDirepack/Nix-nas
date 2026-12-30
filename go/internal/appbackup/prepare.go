@@ -24,6 +24,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -471,6 +472,22 @@ func missedMounts(path string, inventory backupInventory, mounts []backupstatus.
 	return missed
 }
 
+// subvolumes lists the Btrfs subvolumes below a resource like mounts. A snapshot
+// leaves them out in the same way, but the mount table does not have them.
+func (runtime Runtime) subvolumes(ctx context.Context, resource backupResource) ([]backupstatus.Mount, error) {
+	backend := runtime.storage(ctx)
+	if backend.Filesystem() != storageplanrule.MountFilesystem(storageplanrule.Btrfs) {
+		return nil, nil
+	}
+	children, err := backend.Children(*resource.Dataset)
+	below := make([]backupstatus.Mount, 0, len(children))
+	for _, child := range children {
+		point := filepath.Join(resource.Path, strings.TrimPrefix(child, *resource.Dataset+"/"))
+		below = append(below, backupstatus.Mount{Point: point, Filesystem: backend.Filesystem()})
+	}
+	return below, err
+}
+
 func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInventory, state *runtimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
@@ -491,7 +508,11 @@ func (runtime Runtime) prepareResources(ctx context.Context, inventory backupInv
 		prepared := preparedPath{Source: path, Target: path}
 		if resource.Consistency == "snapshot" {
 			prepared.Target = resource.Path
-			for _, point := range missedMounts(resource.Path, inventory, mounts) {
+			below, err := runtime.subvolumes(ctx, resource)
+			if err != nil {
+				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: nothing shows whether its snapshot is complete: %v", resource.ID, err))
+			}
+			for _, point := range missedMounts(resource.Path, inventory, slices.Concat(mounts, below)) {
 				result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: the file system at %s is not in its snapshot; declare it as storage of its own, or move it", resource.ID, point))
 			}
 		}
