@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The backups of Hangar, through the files and units that its page writes.
-# usage: hangar.sh page|set-up|back-up|buddy|slow|locked|stopped|recovered
+# usage: hangar.sh page|set-up|back-up|buddy|slow|buddy-failed|locked|stopped|recovered
 #
 # NAS_HANGAR_FIXTURE holds the output of hangar-fixture.cjs. NAS_HANGAR_RESULT is
 # what a complete run records; a system without the whole appliance has no
@@ -217,6 +217,14 @@ buddy)
   buddy arrived
   (($(find "$buddy_place/hangar-buddy/held" -path '*/data/*' -type f | wc -l) >= held)) || fail "a sender can remove what is held"
   buddy_restic backup /etc/machine-id
+  # Without the place a start fails with an alert, and the timer still tries again.
+  systemctl stop nas-buddy-backup.service
+  mv "$buddy_place/hangar-buddy" "$buddy_place/unplugged"
+  ! systemctl start nas-buddy-backup.service 2>/dev/null || fail "a buddy without a place counts as a success"
+  systemctl is-active --quiet hangar-buddy-watch.timer || fail "nothing tries Buddy Backup again"
+  mv "$buddy_place/unplugged" "$buddy_place/hangar-buddy"
+  systemctl restart nas-buddy-backup.service
+  buddy_restic dump latest /etc/machine-id | cmp /etc/machine-id - || fail "the buddy is not back"
   no_secret_leaked
   ;;
 slow)
@@ -225,7 +233,20 @@ slow)
   systemctl start --no-block hangar-backup@nas.service
   wait_until "the job does not prepare its data" test -e "$tree/etc/machine-id"
   ;;
+buddy-failed)
+  # The lock comes while the start of Buddy Backup has failed: another program has its port.
+  systemctl stop nas-buddy-backup.service
+  systemd-run --quiet --collect --unit=vm-port-taken "$(command -v python3)" -m http.server --bind "$buddy_address" 28420
+  wait_until "the port of Buddy Backup is not taken" buddy_listens
+  ! systemctl start nas-buddy-backup.service 2>/dev/null || fail "Buddy Backup starts without its port"
+  [[ "$(property nas-buddy-backup.service ActiveState)" == failed ]] || fail "a failed start of Buddy Backup is not a failure"
+  systemctl is-active --quiet hangar-buddy-watch.timer || fail "nothing tries Buddy Backup again"
+  ;;
 locked)
+  # ExecStop of the failed service never ran, and still nothing may be left.
+  running=$(systemctl list-units --all --plain --no-legend --state=active,activating,reloading,deactivating 'hangar-buddy-*')
+  [[ -z "$running" ]] || fail "units of Buddy Backup run while the NAS is locked: $running"
+  ! systemctl is-active --quiet vm-port-taken.service || systemctl stop vm-port-taken.service
   for directory in "$repos" /root/.config/rclone "$buddies"; do
     [[ -z "$(ls -A "$directory")" ]] || fail "$directory shows secrets while the NAS is locked"
     ! touch "$directory/main.key" 2>/dev/null || fail "$directory takes a file while the NAS is locked"
@@ -257,6 +278,7 @@ recovered)
   done
   [[ -z "$(repository "$main" main list locks --no-lock)" ]] || fail "a stopped job left its lock"
   if [[ -s "$work/buddy-id" ]]; then
+    wait_until "Buddy Backup does not start after the unlock" systemctl is-active --quiet nas-buddy-backup.service
     wait_until "the NAS does not listen for its buddy after the unlock" buddy_listens
     buddy_restic dump latest /etc/machine-id | cmp /etc/machine-id - || fail "the backup at the buddy is lost"
   fi

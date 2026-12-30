@@ -24,6 +24,9 @@ func Review(effective map[string]any) []map[string]string {
 		reviewExposure(service, add)
 		reviewPrivilege(service, servicePolicy(service, profiles), add)
 		reviewGrants(service, add)
+		if updates, _ := service["updates"].(object); updates["automatic"] == true {
+			add("automatic-updates", "Image updates may be applied automatically.")
+		}
 	}
 	return facts
 }
@@ -44,6 +47,18 @@ func reviewExposure(service object, add addFact) {
 			add("public-route", "Everyone who can reach the NAS can open %s without signing in.", exposureText(route["exposure"].(object)))
 		case "upstream":
 			add("upstream-route", "The NAS does not ask for a sign-in at %s. The application must do that itself.", exposureText(route["exposure"].(object)))
+		}
+		if target := route["target"].(object); target["type"] == "unix-http" {
+			add("unix-http", "Route %s sends HTTP to the host socket %s.", name, target["socket"])
+		}
+		proxy, _ := route["proxy"].(object)
+		for _, field := range []struct{ key, kind, direction string }{
+			{"requestHeaders", "request-headers", "request"},
+			{"responseHeaders", "response-headers", "response"},
+		} {
+			if headers, _ := proxy[field.key].(object); len(headers) != 0 {
+				add(field.kind, "Route %s sets %s headers: %s.", name, field.direction, strings.Join(slices.Sorted(maps.Keys(headers)), ", "))
+			}
 		}
 	}
 	listeners := service["listeners"].(object)
@@ -102,6 +117,15 @@ func reviewPrivilege(service, network object, add addFact) {
 		add("virtual-machine", "Its libvirt definition decides which networks and devices it gets.")
 	case sandbox["mode"] == "inherit":
 		add("own-sandbox", "Its container source decides whether its files are writable and whether its programs may gain rights, instead of the strict sandbox of the NAS.")
+	}
+	if sandbox["readOnlyRoot"] == false {
+		add("writable-root", "Its programs can write to the container root filesystem.")
+	}
+	for _, value := range items(service, "storage") {
+		attachment := value.(object)
+		if attachment["access"] == "write" {
+			add("writable-storage", "It declares writable storage %s at %s.", attachment["resource"], attachment["mountPath"])
+		}
 	}
 	if sandbox["userNamespace"] == "host" {
 		add("host-users", "Root in its container is the root user of the NAS.")

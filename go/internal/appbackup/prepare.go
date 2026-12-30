@@ -145,6 +145,9 @@ func (runtime Runtime) artifactName(path string) (string, error) {
 	if !routerule.ValidID(name) {
 		return "", fmt.Errorf("invalid native-dump artifact name %q", name)
 	}
+	if backuprule.ReservedStagingName(name) {
+		return "", fmt.Errorf("native-dump artifact name %q belongs to the appliance", name)
+	}
 	return name, nil
 }
 

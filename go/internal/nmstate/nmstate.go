@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 )
 
 type State struct {
@@ -220,12 +221,11 @@ func command(parent context.Context, seconds int, executable string, input io.Re
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 -- pinned nmstatectl with fixed arguments
 	cmd.Stdin = input
-	result, err := cmd.Output()
+	result, diagnostic, err := nativetool.Capture(cmd, 16<<20)
 	if err != nil {
-		detail := strings.TrimSpace(string(result))
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
-			detail = strings.TrimSpace(string(exit.Stderr))
+		detail := strings.TrimSpace(diagnostic)
+		if detail == "" {
+			detail = strings.TrimSpace(string(result))
 		}
 		return nil, fmt.Errorf("nmstatectl %s: %w: %.4000s", args[0], err, detail)
 	}

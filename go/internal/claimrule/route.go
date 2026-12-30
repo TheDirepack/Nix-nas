@@ -207,6 +207,20 @@ const (
 	RegisterConflict
 )
 
+// CockpitSocketRoot contains the sockets that lead to the privileged bridge.
+const CockpitSocketRoot = "/run/nas-cockpit-sso"
+
+// ApplianceSocketRoots lists Unix sockets and socket directories reserved to the appliance.
+//
+// @ decreases
+func ApplianceSocketRoots() []string {
+	return []string{
+		CockpitSocketRoot, "/run/caddy", "/run/nas-mcp.sock", "/run/nas-unlock", "/run/nas-setup-api",
+		"/run/nas-application-api", "/run/podman", "/run/libvirt", "/run/postgresql", "/run/systemd",
+		"/run/grafana", "/run/nas-control/activate", "/run/authentik-server", "/run/tailscale",
+	}
+}
+
 /*@
 ghost
 requires acc(registered, _)

@@ -47,9 +47,9 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(accepted(addresses=[address]), address)
         for address in cases["refused"]:
             self.assertFalse(accepted(addresses=["dynamic", address]), address)
-        for name in ("Laptop", "", None, " x ", "n" * 128):
+        for name in ("Laptop", None, "", " x ", "n" * 128):
             self.assertTrue(accepted(name=name), name)
-        for name in ("a\x01b", "a\x7f", " ", 7, "n" * 129):
+        for name in ("a\x01b", "a\x7f", " ", 0, False, [], {}, 7, "n" * 129):
             self.assertFalse(accepted(name=name), name)
 
 

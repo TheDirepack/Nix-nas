@@ -254,3 +254,13 @@ func TestANewVolumeGetsTheSettingsOfTheOther(t *testing.T) {
 		t.Errorf("unexpected answer: %v", err)
 	}
 }
+
+func TestDestroyVolumeOnlyRefusesRecursiveZFSDestroy(t *testing.T) {
+	backend, asked := answering(Result{}, nil)
+	if err := backend.DestroyVolumeOnly("tank/copy"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"zfs destroy tank/copy"}; !slices.Equal(*asked, want) {
+		t.Fatalf("asked %q, want %q", *asked, want)
+	}
+}

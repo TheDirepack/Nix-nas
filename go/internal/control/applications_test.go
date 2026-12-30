@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -227,5 +232,168 @@ func TestServeEndsWithItsUnit(t *testing.T) {
 	stop()
 	if err := <-done; err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCreateRollsBackOnlyNewStorage(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	base := filepath.Dir(fixture.log)
+	spec := filepath.Join(fixture.control.Options.Spec, "tool.yaml")
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.Replace(string(raw), "  models:", "  extra: {path: "+base+"/other/tool/data, stateClass: authoritative, capabilities: [read, write]}\n  models:", 1)
+	source = strings.Replace(source, "access: write}, {resource: models", "access: write}, {resource: extra, mountPath: /extra, access: write}, {resource: models", 1)
+	if err := os.WriteFile(spec, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(base, "other/desk--one/data")
+	if err := os.MkdirAll(filepath.Dir(blocked), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocked, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.ask("desk", "POST", "", `{"template":"tool","name":"one"}`, 500)
+	if _, err := os.Stat(filepath.Join(base, "apps/desk--one")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new sibling still exists: %v", err)
+	}
+	if got, err := os.ReadFile(blocked); err != nil || string(got) != "existing" {
+		t.Errorf("existing data changed: %q, %v", got, err)
+	}
+	if fixture.services()["desk--one"] != nil {
+		t.Fatal("an application with partial storage was published")
+	}
+}
+
+func TestApplicationMutationsReturnWhenOperationIsRunning(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	lock, err := os.OpenFile(filepath.Join(oplock.OperationRoot, oplock.LockPathName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	fixture.ask("desk", "POST", "", `{"template":"tool","name":"one"}`, http.StatusTooManyRequests)
+	if fixture.services()["desk--one"] != nil {
+		t.Fatal("a change ran while another operation held the lock")
+	}
+}
+
+func TestApplicationStorageCleanupReportsPublicationState(t *testing.T) {
+	failed := errors.New("creation failed")
+	cleanup := errors.New("cleanup failed")
+	uncertain := editor.UncertainError{Err: failed}
+	for _, tc := range []struct {
+		name                string
+		keep, committed     bool
+		saveErr, cleanupErr error
+	}{
+		{"success", true, false, nil, nil},
+		{"rollback failed", false, false, failed, cleanup},
+		{"storage committed", true, true, nil, cleanup},
+		{"publication uncertain", true, false, uncertain, cleanup},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []int
+			finish := func(i int) func(bool) error {
+				return func(rollback bool) error {
+					calls = append(calls, i)
+					if rollback == tc.keep {
+						t.Errorf("rollback = %v", rollback)
+					}
+					if i == 2 {
+						return tc.cleanupErr
+					}
+					return nil
+				}
+			}
+			err := finishInstanceStorage([]func(bool) error{finish(1), finish(2)}, "desk--one", tc.keep, tc.saveErr)
+			if len(calls) != 2 || calls[0] != 2 || calls[1] != 1 {
+				t.Fatalf("cleanup order %v", calls)
+			}
+			if outcome.IsCommitted(err) != tc.committed || tc.saveErr != nil && !errors.Is(err, failed) ||
+				tc.cleanupErr != nil && !errors.Is(err, tc.cleanupErr) ||
+				tc.saveErr == nil && tc.cleanupErr == nil && err != nil {
+				t.Fatalf("cleanup: %v", err)
+			}
+			if tc.name == "publication uncertain" && !errors.As(err, new(editor.UncertainError)) {
+				t.Fatalf("uncertain publication lost: %v", err)
+			}
+		})
+	}
+}
+
+func TestApplicationMutationRefusesAnotherLocalRequest(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	applicationMutation.Lock()
+	defer applicationMutation.Unlock()
+	fixture.ask("desk", "POST", "", `{"template":"tool","name":"one"}`, http.StatusTooManyRequests)
+}
+
+func TestApplicationAPILimitsRequestsAndEndsWhenIdle(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	started := make(chan struct{}, maxRequests)
+	done := make(chan error, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	go func() { done <- serveApplicationAPI(ctx, listener, handler, time.Second) }()
+	url := "http://" + listener.Addr().String()
+	client := http.Client{Timeout: 5 * time.Second}
+	results := make(chan int, maxRequests)
+	fetch := func() int {
+		response, err := client.Get(url)
+		if err != nil {
+			return 0
+		}
+		_ = response.Body.Close()
+		return response.StatusCode
+	}
+	for range maxRequests {
+		go func() { results <- fetch() }()
+	}
+	for range maxRequests {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("could not fill request slots")
+		}
+	}
+	if got := fetch(); got != http.StatusTooManyRequests {
+		t.Errorf("overloaded status = %d", got)
+	}
+	close(release)
+	for range maxRequests {
+		if got := <-results; got != http.StatusNoContent {
+			t.Errorf("admitted status = %d", got)
+		}
+	}
+	select {
+	case err := <-done:
+		if err != nil || ctx.Err() != nil {
+			t.Fatalf("idle expiry: %v, %v", err, ctx.Err())
+		}
+	case <-ctx.Done():
+		t.Fatal("idle server did not stop")
 	}
 }

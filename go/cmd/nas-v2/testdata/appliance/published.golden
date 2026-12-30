@@ -2987,7 +2987,7 @@ table inet nas-published {
     type filter hook forward priority filter; policy accept;
     ct state != new accept
     ct status & dnat != dnat accept
-    iifname "nv2vrf*" accept
+    iifname "nv2vrf*" meta iifkind "vrf" accept
     meta mark & 0xf0000000 == 0x10000000 meta l4proto . ct original proto-dst != @withheld accept
     meta mark & 0xf0000000 == 0x20000000 meta l4proto . ct original proto-dst @network-2 accept
     counter drop

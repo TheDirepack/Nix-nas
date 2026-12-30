@@ -21,18 +21,18 @@ Nix build uses:
 | nixpkgs and CopyParty in `flake.lock` | One pull request each week with the newest commit of both branches. All packages of NixOS come with it. |
 | Go compiler in `go/toolchain.nix`, together with `go.mod` | At each release |
 | Go modules, npm packages, container images, GitHub Actions | At each release |
-| Our fork of Hangar in `packages/hangar` | At each tag of the fork |
+| Our fork of Hangar in `packages/hangar` | By hand, when its branch has a new commit |
 
 Renovate cannot compute the hashes that belong to a version. The workflow
 `nix-hashes.yml` runs `scripts/refresh-nix-hashes.py` on its branches, adds a commit
 and starts the checks again. A new branch of NixOS, such as `nixos-27.05`, is a pull
 request of its own; read the release notes of NixOS before you merge it.
 
-**Hangar is our fork.** `packages/hangar` builds a tag of
+**Hangar is our fork.** `packages/hangar` builds one commit of
 [TheDirepack/hangar](https://github.com/TheDirepack/hangar), because Hangar assumes a
 writable `/etc/systemd/system` and installs its own tools
-([ADR-0007](adr-0007-hangar.md)). Its tests run in the build, and `packages/hangar/contract.sh` checks what the NAS relies on. For a new version
-rebase the branch `nix-nas`, tag it as `v<upstream version>-nas.<number>`, compare the unit text of `js/core/schedule.js` and the state file
+([ADR-0007](adr-0007-hangar.md)). Its tests run in the build. `packages/hangar/contract.sh` checks what the NAS relies on, and `packages/hangar/shipped.sh` checks the installed files. For a new version
+merge the branches of our pull requests and the new version into the branch that `packages/hangar` names, raise the number of `<upstream version>-nas.<number>` there, compare the unit text of `js/core/schedule.js` and the state file
 of `libexec/hangar-run` with `config/backup.nix` and `internal/backupstatus`, and
 look at each new network request, program and secret file. Drop a commit that upstream
 accepted, and return to the plain package when none is left.
@@ -118,7 +118,7 @@ a test.
 ## rclone in cloud sync
 
 `nas.cloudSync` names a remote of the operator's own rclone configuration and
-adds no provider setting. `go/internal/cloudsync` relies on this behaviour of
+adds no provider setting. `go/internal/cloudsync` relies on this behavior of
 rclone, which the VM test exercises:
 
 - `lsjson` ends with status 3 when the directory does not exist, and `sync`
@@ -131,7 +131,7 @@ rclone, which the VM test exercises:
 ## Tailscale and NetBird
 
 The clients come from nixpkgs with their own modules. `config/remote-access.nix`
-relies on this behaviour, which `tests/vm/remote-access.sh` checks against Headscale
+relies on this behavior, which `tests/vm/remote-access.sh` checks against Headscale
 and a NetBird server inside the VM:
 
 - `tailscale up --auth-key file:PATH` reads the key from a file. The module puts the

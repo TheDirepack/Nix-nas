@@ -12,7 +12,7 @@ Do not add a test that searches source, Nix or workflow text for a string that i
 
 Test what this repository owns. Authentik, Cockpit and other upstream programs are not scanned, fuzzed or tested.
 
-Say which checks ran. Do not claim a Nix, VM, browser, ZFS or hardware result that nobody produced.
+Say which checks ran. Do not claim a Nix, VM, browser, storage, or hardware result that was not actually produced.
 
 ## Local checks
 
@@ -66,7 +66,7 @@ npm --prefix cockpit ci && npm --prefix cockpit run build
 npm --prefix setup/first-start-wizard ci && npm --prefix setup/first-start-wizard run build
 ```
 
-The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox and WebKit, on desktop and mobile sizes. They check behaviour, inert rendering of hostile text, keyboard use, layout and accessibility with axe:
+The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox, and WebKit, on desktop and mobile sizes. They check behavior, inert rendering of hostile text, keyboard use, layout, and accessibility with axe:
 
 ```bash
 npm --prefix cockpit exec -- playwright install chromium firefox webkit

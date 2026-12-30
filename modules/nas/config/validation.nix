@@ -29,6 +29,11 @@ let
         || lib.any (range: overlapsApplications range.startGid range.count) user.subGidRanges)
       config.users.users)
     ++ lib.attrNames (lib.filterAttrs (_: group: overlapsApplications group.gid 1) config.users.groups);
+  withoutParent = path: !(lib.elem ".." (lib.splitString "/" path));
+  absolutePath = path: lib.hasPrefix "/" path && withoutParent path;
+  cleanStoragePath = path:
+    absolutePath path && lib.all (component: component != "" && component != ".")
+      (lib.drop 1 (lib.splitString "/" path));
   within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
@@ -40,19 +45,19 @@ in
   config = {
     assertions = backupPolicy.assertions ++ [
       {
-        assertion = lib.hasPrefix "/" cfg.storageRoot && cfg.storageRoot != "/";
+        assertion = absolutePath cfg.storageRoot && cfg.storageRoot != "/";
         message = "nas.storageRoot must be an absolute non-root path.";
       }
       {
-        assertion = lib.hasPrefix "/" cfg.configurationDir;
+        assertion = absolutePath cfg.configurationDir;
         message = "nas.configurationDir must be an absolute path.";
       }
       {
-        assertion = lib.hasPrefix "/" cfg.machineDir;
+        assertion = absolutePath cfg.machineDir;
         message = "nas.machineDir must be an absolute path.";
       }
       {
-        assertion = lib.hasPrefix "/" cfg.firstStart.configFile;
+        assertion = absolutePath cfg.firstStart.configFile;
         message = "nas.firstStart.configFile must be an absolute path.";
       }
       {
@@ -95,11 +100,12 @@ in
         message = "A dataset in nas.existingDatasets is listed twice or lies below another one, which already shows it.";
       }
       {
-        assertion = !cfg.virtualization.enable || lib.hasPrefix "${cfg.storageRoot}/" vmStoragePath;
-        message = "The virtual-machine storage path must be a child of nas.storageRoot so the ZFS mount guard and encryption lifecycle remain authoritative.";
+        assertion = cleanStoragePath vmStoragePath
+          && (!cfg.virtualization.enable || lib.hasPrefix "${cfg.storageRoot}/" vmStoragePath);
+        message = "The virtual-machine storage path must be a clean absolute path and a child of nas.storageRoot when virtualization is enabled.";
       }
       {
-        assertion = !cfg.power.ups.enable || lib.hasPrefix "/" cfg.power.ups.passwordFile;
+        assertion = !cfg.power.ups.enable || absolutePath cfg.power.ups.passwordFile;
         message = "nas.power.ups.passwordFile must be an absolute boot-available path.";
       }
       {
@@ -221,20 +227,21 @@ in
         message = "nas.alerting.enable requires both nas.observability.enable and nas.observability.ntfy.enable.";
       }
       {
-        assertion = lib.hasPrefix "/" cfg.secrets.keepassDatabase;
+        assertion = absolutePath cfg.secrets.keepassDatabase;
         message = "nas.secrets.keepassDatabase must be an absolute path.";
       }
       {
-        assertion = cfg.secrets.keepassKeyFile == null || lib.hasPrefix "/" cfg.secrets.keepassKeyFile;
+        assertion = cfg.secrets.keepassKeyFile == null || absolutePath cfg.secrets.keepassKeyFile;
         message = "nas.secrets.keepassKeyFile must be null or an absolute path.";
       }
       {
-        assertion = !cfg.backup.enable || (lib.hasPrefix "/" cfg.backup.stagingPath && !lib.hasPrefix "/run/" cfg.backup.stagingPath);
-        message = "nas.backup.stagingPath must be an absolute disk-backed path outside /run.";
+        assertion = cleanStoragePath cfg.backup.stagingPath
+          && cfg.backup.stagingPath != "/run" && !lib.hasPrefix "/run/" cfg.backup.stagingPath;
+        message = "nas.backup.stagingPath must be a clean absolute disk-backed path outside /run.";
       }
       {
         assertion = !cfg.backup.enable || !cfg.backup.restoreVerification.enable
-          || (lib.hasPrefix "/" cfg.backup.restoreVerification.targetPath
+          || (absolutePath cfg.backup.restoreVerification.targetPath
             && !lib.hasPrefix "/run/" cfg.backup.restoreVerification.targetPath
             && cfg.backup.restoreVerification.targetPath != cfg.backup.stagingPath);
         message = "Backup restore verification requires a distinct absolute disk-backed target outside /run.";

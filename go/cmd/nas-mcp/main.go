@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,10 +26,12 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/identity"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/mcp"
-	"github.com/TheDirepack/Nix-nas/go/internal/unlockapi"
 )
 
-const checkTimeout = 10 * time.Second
+const (
+	checkTimeout   = 10 * time.Second
+	maxConnections = 32
+)
 
 func main() {
 	log.SetFlags(0)
@@ -87,7 +90,10 @@ func run(args []string) error {
 	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Serve(unlockapi.NewPeerListener(listener, map[uint32]bool{0: true, uint32(uid): true})) // #nosec G115 -- ParseUint read 32 bits
+		done <- server.Serve(hardening.LimitListener(listener, maxConnections, func(conn net.Conn) bool {
+			peer, ok := hardening.PeerUID(conn)
+			return ok && (peer == 0 || peer == uint32(uid)) // #nosec G115 -- ParseUint read 32 bits
+		}))
 	}()
 	select {
 	case err := <-done:

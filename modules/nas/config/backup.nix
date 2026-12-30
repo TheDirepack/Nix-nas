@@ -38,28 +38,36 @@ let
   guardMounts = map (path: "${utils.escapeSystemdPath path}.mount") secretDirectories;
 
   hangarBuddy = "${hangar}/libexec/hangar-buddy";
-  # The units that hangar-buddy writes, from the door inwards.
+  # The units that hangar-buddy writes, from the door inwards. Those of the timers come
+  # first, because they can open the door again.
   buddyUnits = [
+    "hangar-buddy-watch.timer" "hangar-buddy-watch.service" "hangar-buddy-code.timer" "hangar-buddy-code.service"
     "hangar-buddy-door.socket" "hangar-buddy-door.service" "hangar-buddy-server.socket" "hangar-buddy-server.service"
-    "hangar-buddy-arrived.path" "hangar-buddy-arrived.service" "hangar-buddy-watch.timer" "hangar-buddy-watch.service"
-    "hangar-buddy-code.timer"
+    "hangar-buddy-arrived.path" "hangar-buddy-arrived.service"
   ];
-  # Hangar shows its warnings on its page. Each new one is an alert as well.
+  # The lock also has to stop them when nas-buddy-backup.service has failed: its
+  # ExecStop does not run then, and the timer goes on trying.
+  buddyTerms = {
+    overrideStrategy = "asDropin";
+    partOf = [ protectedTarget ];
+  };
+  # Hangar shows its warnings on its page. Each new one is an alert as well. It is known
+  # by its code, because the text can hold a number that changes.
   buddyAlert = pkgs.writeShellApplication {
     name = "nas-buddy-alert";
     runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.jq ];
     text = ''
       told=/run/nas-buddy-alert/told
       now="$(${hangarBuddy} status | jq -r '
-        [ (.alerts[]?), (.partners[]? | .name as $name | .alerts[]? | .text = $name + ": " + .text) ]
-        | map(select(.level == "danger" or .level == "warning") | .text) | unique | .[]')"
+        [ (.alerts[]?), (.partners[]? | . as $buddy | .alerts[]? | .code = $buddy.id + "/" + .code | .text = $buddy.name + ": " + .text) ]
+        | map(select(.level == "danger" or .level == "warning")) | unique_by(.code) | .[] | [ .code, .text ] | @tsv')"
       touch "$told"
-      while IFS= read -r line; do
-        if [[ -n "$line" ]] && ! grep -Fxq -- "$line" "$told"; then
-          ${nasInternal.nasAlert}/bin/nas-alert "Buddy Backup" "$line"
+      while IFS=$'\t' read -r code text; do
+        if [[ -n "$code" ]] && ! grep -Fxq -- "$code" "$told"; then
+          ${nasInternal.nasAlert}/bin/nas-alert "Buddy Backup" "$text"
         fi
       done <<<"$now"
-      printf "%s\n" "$now" >"$told"
+      cut -f 1 <<<"$now" >"$told"
     '';
   };
 
@@ -389,9 +397,10 @@ let
         install -d -m 0700 "$restore_root"
         plan=$(${hangar}/libexec/hangar-run "$1" --print-plan)
         value() { jq -er --arg name "$1" '.backup | .[index($name) + 1]' <<< "$plan"; }
-        RESTIC_REPOSITORY=$(value -r)
         RESTIC_PASSWORD_FILE=$(value --password-file)
-        export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR=${resticCache}
+        export RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR=${resticCache}
+        # RESTIC_REPOSITORY as well: the plan hides a login in it. The loader refuses an
+        # address that Restic could not parse, because Restic would print it here.
         exec {repository_env}< <(${hangar}/libexec/repository-environment "${repositories}/$(jq -er .repo "${runtime.hangarConfiguration}/jobs/$1.json").json")
         repository_loader=$!
         mapfile -d "" -t repository_variables <&"$repository_env"
@@ -512,7 +521,8 @@ in
       boot.kernelModules = [ "fuse" ];
 
       systemd.tmpfiles.settings."10-nas-hangar" = {
-        "${runtime.hangarConfiguration}/jobs".d = { mode = "0755"; };
+        # A hook or a dump command can hold a password.
+        "${runtime.hangarConfiguration}/jobs".d = { mode = "0700"; };
         ${unitDirectory}.d = { mode = "0755"; };
         ${dirOf runtime.hangarState}.d = { mode = "0755"; };
         ${runtime.hangarState}.d = { mode = "0755"; };
@@ -638,10 +648,11 @@ in
             "${nasControl}/bin/nas-operation-run --backup -- ${hangar}/libexec/hangar-run %i"
           ];
           ExecStopPost = "${treeCommand}/bin/nas-backup-tree release";
-          # A stop lets restic remove its lock. That is no failure.
+          # A stop lets restic remove its lock. That is no failure. Units that an older
+          # Hangar wrote also list 3, which was a cleanup that failed.
           KillMode = "mixed";
           TimeoutStopSec = "15min";
-          SuccessExitStatus = 130;
+          SuccessExitStatus = [ "" 130 ];
         };
       };
       # Keeps the copies of others. hangar-buddy opens a port only once a buddy or a
@@ -662,18 +673,25 @@ in
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          # It writes the units again, so they never name an old version.
+          # It writes the units again, so they never name an old version. If it fails, the
+          # alert says so, and hangar-buddy-watch.timer tries again.
           ExecStart = "${hangarBuddy} apply";
           ExecStop = "-${pkgs.systemd}/bin/systemctl stop ${toString buddyUnits}";
         };
       };
-      systemd.services.hangar-buddy-server = {
-        overrideStrategy = "asDropin";
+      systemd.sockets.hangar-buddy-door = buddyTerms;
+      systemd.sockets.hangar-buddy-server = buddyTerms;
+      systemd.paths.hangar-buddy-arrived = buddyTerms;
+      systemd.timers.hangar-buddy-watch = buddyTerms;
+      systemd.timers.hangar-buddy-code = buddyTerms;
+      systemd.services.hangar-buddy-door = buddyTerms // { restartIfChanged = false; };
+      systemd.services.hangar-buddy-arrived = buddyTerms // { restartIfChanged = false; };
+      systemd.services.hangar-buddy-code = buddyTerms // { restartIfChanged = false; };
+      systemd.services.hangar-buddy-server = buddyTerms // {
         restartIfChanged = false;
         onFailure = failureAlert;
       };
-      systemd.services.hangar-buddy-watch = {
-        overrideStrategy = "asDropin";
+      systemd.services.hangar-buddy-watch = buddyTerms // {
         restartIfChanged = false;
         onFailure = failureAlert;
         serviceConfig = lib.optionalAttrs cfg.alerting.enable {

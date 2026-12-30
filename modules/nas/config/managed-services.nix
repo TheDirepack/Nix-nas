@@ -37,6 +37,10 @@ let
       "gpu-nvidia-cdi" = nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit;
     };
     inherit (cfg.identity) publicHost authentikPath;
+    storagePaths = {
+      backupStaging = cfg.backup.stagingPath;
+      vmImages = nasInternal.vmStoragePath;
+    };
     ports = nasInternal.appliancePorts;
     networks = lib.mapAttrs (_: network: { inherit (network) zone id ssh console; }) nasInternal.overlayNetworks;
   };
@@ -253,6 +257,7 @@ in
         NoNewPrivileges = true;
         RestrictAddressFamilies = [ "AF_UNIX" ];
         MemoryMax = "256M";
+        TimeoutStopSec = "30s";
       };
     };
 

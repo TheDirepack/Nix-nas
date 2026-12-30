@@ -126,7 +126,13 @@ func execute(args arguments, env map[string]string, stdout, stderr io.Writer) (i
 		}
 		return 0, nil
 	}
-	encoded, err := json.MarshalIndent(BackupStatus(policy, ReadMountinfo(args.mountinfo)), "", "  ")
+	status := BackupStatus(policy, ReadMountinfo(args.mountinfo))
+	for _, job := range status.Jobs {
+		if err := job.destination.accessErr; err != nil {
+			return 1, fmt.Errorf("cannot read the repository for job %s: %w", job.ID, err)
+		}
+	}
+	encoded, err := json.MarshalIndent(status, "", "  ")
 	if err != nil {
 		return 0, err
 	}

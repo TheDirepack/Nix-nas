@@ -42,6 +42,21 @@ func TestAJobWithoutARepositoryNeedsAttention(t *testing.T) {
 	}
 }
 
+func TestStatusReportsAnUnreadableRepository(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the repository regardless of file mode")
+	}
+	f := newFixture(t, "", nil)
+	f.setRepository("b2:bucket:nas")
+	if err := os.Chmod(filepath.Join(f.root, "hangar/repos/main.json"), 0); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := f.run(nil, "status")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "permission denied") {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
 // Every outcome that hangar-run records, with the time of an earlier complete run.
 func TestEveryRecordedResultIsReported(t *testing.T) {
 	early, late := utc(2026, 11, 9, 1, 0, 0, 0), utc(2026, 11, 9, 3, 0, 0, 0)
@@ -140,6 +155,21 @@ func TestIdentityIsTheOneOfHangar(t *testing.T) {
 	f.place("hangar/repos/cloud.json", map[string]any{"kind": "rest", "url": "https://user:pass@backup.example/nas"})
 	if got := f.loaded().destination("cloud", nil).identity; got != "cloud:75a65bd67beea1fab171338002402b777d5bfc491f06873208baf9f1a18bff7c" {
 		t.Error(got)
+	}
+}
+
+func TestAnAtSignInThePathDoesNotMakeTwoRepositoriesOne(t *testing.T) {
+	for reference, want := range map[string]string{
+		"rest:https://user:p@ss@one.example/nas@home":  "rest:https://one.example/nas@home",
+		"rest:https://two.example/nas@home":            "rest:https://two.example/nas@home",
+		"rest:https://two.example:8000/nas@home":       "rest:https://two.example:8000/nas@home",
+		"rest:https://[fd00::1]:8000/nas@home":         "rest:https://[fd00::1]:8000/nas@home",
+		"rest:https://user:pa/ss@one.example:8000/nas": "rest:https://one.example:8000/nas",
+		"sftp:user@host:/srv/nas":                      "sftp:user@host:/srv/nas",
+	} {
+		if got := withoutLogin(reference); got != want {
+			t.Errorf("%q = %q, not %q", reference, got, want)
+		}
 	}
 }
 

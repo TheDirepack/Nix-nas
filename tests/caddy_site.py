@@ -51,10 +51,12 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     source = CADDY_SELECT_NIX.read_text()
     identity_headers = json.loads((POLICY_DIR / "identity-headers.json").read_text())
     forward_auth = nix_string(helpers, "caddyForwardAuth =")
+    jwt_option = '${args.lib.optionalString cockpitJwt " X-Authentik-Jwt"}'
     csp = helpers.split('authentikCsp = "', 1)[1].split('";\n', 1)[0]
     csp = csp.replace('${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}', "").strip()
     routes = nix_string(helpers, "authentikRoutes =").replace(
-        "${authentikProxy csrf}", nix_string(helpers, "authentikProxy =").replace("${csrf}", "")
+        "${authentikProxy csrf}",
+        nix_string(helpers, "authentikProxy =").replace("${csrf}", "header_up X-Authentik-Csrf {vars.authentik_csrf}"),
     )
     page = nix_string(helpers, "adminPage =").replace("${name}", "cockpit").replace("${directives}", "")
     refuse_closed = nix_string(helpers, "refuseClosed =").replace("${name}", "cockpit")
@@ -78,9 +80,14 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${caddyGlobalOptions}": options.replace(policy_file, proxy_policy()),
         "https://${siteHost}": f"http://127.0.0.1:{port}",
         "${caddySiteHeaders}": nix_string(source, "caddySiteHeaders =").replace("tls internal\n", ""),
-        "${caddyForwardAuth}": forward_auth,
-        "${authentikRoutes { }}": routes.replace("${matcher}", f"path {IDENTITY_PATH}*"),
-        "${authentikRoutes { matcher = signInMatcher; }}": routes.replace("${matcher}", sign_in),
+        "${caddyForwardAuth { }}": forward_auth.replace(jwt_option, ""),
+        "${caddyForwardAuth { inherit cockpitJwt; }}": forward_auth.replace(jwt_option, " X-Authentik-Jwt"),
+        '${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}': routes.replace(
+            "${matcher}", f"path {IDENTITY_PATH}*"
+        ),
+        '${authentikRoutes { matcher = signInMatcher; csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}': (
+            routes.replace("${matcher}", sign_in)
+        ),
         "${authentikCookieHeaders}": nix_string(helpers, "authentikCookieHeaders ="),
         "${builtins.toJSON authentikCsp}": json.dumps(csp),
         "${cfg.identity.authentikPath}": IDENTITY_PATH,
@@ -127,6 +134,8 @@ class _Stub(http.server.BaseHTTPRequestHandler):
         body = json.dumps({"path": self.path, "headers": self.headers.items()}).encode()
         self.send_response(200)
         if signed_in:
+            self.send_header("X-Authentik-Jwt", "test-token")
+            self.send_header("X-Authentik-Entitlements", "test-entitlement")
             self.send_header("X-Authentik-Username", "test-user")
             self.send_header("X-Authentik-Groups", self.headers.get("X-Test-Groups", "nas_admin"))
         self.send_header("Content-Length", str(len(body)))

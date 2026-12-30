@@ -260,6 +260,26 @@ func TestBackupRuntimeRejectsUnsafeStagingPaths(t *testing.T) {
 	}
 }
 
+func TestBackupRuntimePreservesApplianceStaging(t *testing.T) {
+	runtime := backupFixture(t)
+	const reserved = "authentik-database"
+	resource := backupResourceFixture(runtime, reserved)
+	if err := os.MkdirAll(resource.NativeDump.ArtifactPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(resource.NativeDump.ArtifactPath, "dump")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setBackupInventory(t, runtime, resource)
+	if err := prepareAndClean(t.Context(), runtime); err == nil || !strings.Contains(err.Error(), "belongs to the appliance") {
+		t.Fatalf("expected reserved path error, got %v", err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "keep" {
+		t.Fatalf("reserved staging data changed: %q %v", data, err)
+	}
+}
+
 func TestBackupRuntimeRejectsInvalidAndIncompleteDumpJobs(t *testing.T) {
 	for _, tc := range []struct{ name, unit, job, want string }{
 		{"invalid unit", "--help", "", "invalid compiled native-dump job mapping"},

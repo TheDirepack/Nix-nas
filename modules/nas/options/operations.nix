@@ -145,7 +145,7 @@
       apply = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Automatically activate the exact reviewed checkout after successful build and health checks. When false, scheduled runs validate/fetch/build only and leave the active system unchanged. Requires nas.update.externalProbeCommand.";
+        description = "Automatically activate the exact reviewed checkout after successful build and health checks. When false, scheduled runs validate/fetch/build only and leave the active system unchanged. Requires nas.update.externalProbeCommand and nas.update.allowedSigners.";
       };
     };
 

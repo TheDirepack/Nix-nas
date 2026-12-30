@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (amended: see note on `control-plane root` below)
 
 ## Context
 
@@ -22,7 +22,7 @@ Each word has one meaning:
 | first login | the one-time password that lets the administrator open the setup page |
 | setup administrator | the account of that login; setup retires it |
 | bootstrap | only the one-time identity and token with which Authentik starts, in the names that Authentik uses for them |
-| control-plane root | the directory from which Authentik, PostgreSQL and their secrets run: on the system disk before setup, on the data pool afterwards |
+| control-plane root | *(Amended)* Originally intended to move to the data pool after setup. **Current rule:** KeePassXC, Authentik, and PostgreSQL stay on the system partition under `/var/lib/nas-control-plane` and never move to the data pool, so they remain available at the locked-boot unlock boundary (see [invariants.md](invariants.md#storage)). |
 | boot-side | on the system disk, and so available while the NAS is locked |
 
 There are no aliases, because no NAS is installed yet.

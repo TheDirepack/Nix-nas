@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -288,5 +290,125 @@ func TestBtrfsOldVersionsReadsSnapshotsDirectly(t *testing.T) {
 	}
 	if status, _ := n.get("alice", "download", "docs/note.txt", "nas-v2-restic-1700000300-1"); status != http.StatusNotFound {
 		t.Fatalf("backup snapshot leaked on Btrfs: status %d", status)
+	}
+}
+
+func TestVersionsRequiresOneRemoteUser(t *testing.T) {
+	n := newNAS(t)
+	request := httptest.NewRequest("GET", "/versions/", nil)
+	request.Header.Add("Remote-User", "alice")
+	request.Header.Add("Remote-User", "bob")
+	reply := httptest.NewRecorder()
+	n.handler.ServeHTTP(reply, request)
+	if reply.Code != http.StatusForbidden {
+		t.Fatalf("got %d", reply.Code)
+	}
+}
+
+func TestZipBoundsTheSnapshotWalk(t *testing.T) {
+	n := newNAS(t)
+	past := history{backend: storage.Open(storageplanrule.ZFS, nil), mount: n.root, place: "shares/docs"}
+	now := folder{disk: n.place("", "docs"), entries: map[string]entry{"same.txt": {}}}
+	request := httptest.NewRequest("GET", "/versions/zip", nil)
+	var s server
+	for _, test := range []struct {
+		depth     int
+		remaining zipBudget
+		want      string
+	}{
+		{maxZipDepth + 1, zipBudget{100, 100}, "levels of folders"},
+		{0, zipBudget{0, 100}, "too many entries"},
+		{0, zipBudget{100, 0}, "too many bytes"},
+	} {
+		archive := zip.NewWriter(io.Discard)
+		err := s.pack(request, archive, past, target{path: "docs", snapshot: "old"}, "", now, test.depth, &test.remaining)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("pack: %v, want %q", err, test.want)
+		}
+	}
+}
+
+type blockingListing struct {
+	started chan<- struct{}
+	release <-chan struct{}
+}
+
+func (listing blockingListing) RoundTrip(r *http.Request) (*http.Response, error) {
+	listing.started <- struct{}{}
+	<-listing.release
+	return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+}
+
+func TestTransfersShareSlotsWithoutBlockingBrowsing(t *testing.T) {
+	started, release := make(chan struct{}, maxTransfers+1), make(chan struct{})
+	s := server{shares: t.TempDir(), copyparty: &http.Client{Transport: blockingListing{started, release}}}
+	handler := s.handler()
+	var transfers sync.WaitGroup
+	defer func() {
+		close(release)
+		transfers.Wait()
+	}()
+	request := func(path, user string) int {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if user != "" {
+			r.Header.Set("Remote-User", user)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	start := func(user string) {
+		transfers.Go(func() { request("/versions/zip?path=docs", user) })
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("the archive request did not reach CopyParty")
+		}
+	}
+	for range maxTransfersPerUser {
+		start("alice")
+	}
+	if code := request("/versions/download?path=docs/file", "alice"); code != http.StatusServiceUnavailable {
+		t.Errorf("download at user capacity: %d", code)
+	}
+	for i := range maxTransfers - maxTransfersPerUser {
+		start(strconv.Itoa(i))
+	}
+	if code := request("/versions/download?path=docs/file", "someone-else"); code != http.StatusServiceUnavailable {
+		t.Errorf("download at capacity: %d", code)
+	}
+	if code := request("/versions/", ""); code != http.StatusForbidden {
+		t.Errorf("browse at capacity: %d", code)
+	}
+	if code := request("/versions/style.css", ""); code != http.StatusOK {
+		t.Errorf("stylesheet at capacity: %d", code)
+	}
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadlines = append(w.deadlines, deadline)
+	return nil
+}
+
+func TestTransferWriteDeadlineAdvancesWithProgress(t *testing.T) {
+	clock := time.Unix(100, 0)
+	recorder := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	writer := transferWriter{recorder, http.NewResponseController(recorder), func() time.Time { return clock }}
+	for _, part := range []string{"one", "two"} {
+		if _, err := writer.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+		if got := recorder.deadlines[len(recorder.deadlines)-1]; got != clock.Add(transferWriteIdle) {
+			t.Errorf("deadline = %v", got)
+		}
+		clock = clock.Add(transferWriteIdle / 2)
+	}
+	if got := recorder.Body.String(); got != "onetwo" {
+		t.Errorf("sent %q", got)
 	}
 }

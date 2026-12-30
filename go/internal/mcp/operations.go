@@ -132,7 +132,7 @@ func readDocument(s *Server, agent agents.Agent, a arguments) (object, error) {
 	}
 	result := object{"revision": revision, "exists": content != nil}
 	if content != nil {
-		result["document"] = redact(content)
+		result["document"] = redactDocument(content)
 	}
 	return result, nil
 }
@@ -245,7 +245,11 @@ func logs(s *Server, agent agents.Agent, a arguments) (object, error) {
 				return nil, err
 			}
 			for _, name := range append(strings.Fields(members), unit) {
-				argv = append(argv, "--unit="+name)
+				member, err := syspath.NewUnit(name)
+				if err != nil {
+					return nil, fmt.Errorf("systemd returned an invalid member for %s: %w", unit, err)
+				}
+				argv = append(argv, "--unit="+member.String())
 			}
 		}
 	}

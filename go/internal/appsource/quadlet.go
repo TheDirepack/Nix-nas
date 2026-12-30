@@ -85,7 +85,10 @@ var quadletSourceKeys = map[string][]string{
 // strictQuadletKeys are the admitted keys that a strict sandbox sets itself.
 var strictQuadletKeys = []string{"DropCapability", "NoNewPrivileges", "ReadOnly", "Tmpfs", "Volume"}
 
-type sourceEntry struct{ section, key, value string }
+type sourceEntry struct {
+	section, key, value string
+	line                int
+}
 
 // splitQuadletSource reads the sections of a source. It refuses every line
 // that systemd and Podman could read in different ways.
@@ -115,7 +118,7 @@ func splitQuadletSource(text string) (map[string]string, []sourceEntry, error) {
 			if assigns == 0 || section == "" {
 				return fault("is not a key of a section")
 			}
-			entries = append(entries, sourceEntry{section, strings.TrimRight(key, " \t"), strings.TrimLeft(value, " \t")})
+			entries = append(entries, sourceEntry{section, strings.TrimRight(key, " \t"), strings.TrimLeft(value, " \t"), number})
 		}
 		if !special {
 			bodies[section] += trimmed + "\n"
@@ -140,19 +143,39 @@ func QuadletImage(text string) (image string) {
 }
 
 func CheckQuadlet(text string, strict bool) error {
+	_, err := quadletVolumes(text, strict)
+	return err
+}
+
+// NamespaceQuadletVolumes qualifies each source volume before Quadlet can resolve it.
+func NamespaceQuadletVolumes(text, id string, strict bool) (string, error) {
+	volumes, err := quadletVolumes(text, strict)
+	if err != nil || len(volumes) == 0 {
+		return text, err
+	}
+	lines := strings.Split(text, "\n")
+	for _, entry := range volumes {
+		name, mount, _ := strings.Cut(entry.value, ":")
+		lines[entry.line] = "Volume=nas-v2-qv-" + id + "." + name + "-volume:" + mount
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func quadletVolumes(text string, strict bool) ([]sourceEntry, error) {
 	bodies, entries, err := splitQuadletSource(text)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, section := range slices.Sorted(maps.Keys(bodies)) {
 		body := bodies[section]
 		if from, to := inputrule.UnknownKey(body, quadletSourceKeys[section]); to != 0 {
-			return fmt.Errorf("managed Quadlet sources may not set %s in [%s]; declare networks, ports, devices, storage and privileges in V2", body[from:to], section)
+			return nil, fmt.Errorf("managed Quadlet sources may not set %s in [%s]; declare networks, ports, devices, storage and privileges in V2", body[from:to], section)
 		}
 	}
+	var volumes []sourceEntry
 	for _, entry := range entries {
 		if strict && slices.Contains(strictQuadletKeys, entry.key) {
-			return errors.New("managed Quadlet source declares container security fields that conflict with V2 strict sandboxing")
+			return nil, errors.New("managed Quadlet source declares container security fields that conflict with V2 strict sandboxing")
 		}
 		if entry.section != "Container" {
 			continue
@@ -160,13 +183,22 @@ func CheckQuadlet(text string, strict bool) error {
 		switch entry.key {
 		case "Image":
 			if !inputrule.Image(entry.value) {
-				return errors.New("Quadlet source Image is not an image reference")
+				return nil, errors.New("Quadlet source Image is not an image reference")
 			}
 		case "Volume":
-			if _, named := inputrule.NamedVolume(entry.value); !named {
-				return fmt.Errorf("Quadlet source volume %q is not a named volume; attach host paths as V2 storage", entry.value)
+			colon, named := inputrule.NamedVolume(entry.value)
+			if !named {
+				return nil, fmt.Errorf("Quadlet source volume %q is not a named volume; attach host paths as V2 storage", entry.value)
 			}
+			target, options, _ := strings.Cut(entry.value[colon+1:], ":")
+			if _, err := syspath.NewAbs(target); err != nil || strings.ContainsAny(target, "\\'\"") {
+				return nil, fmt.Errorf("Quadlet source volume %q must have a plain absolute target", entry.value)
+			}
+			if options != "" && options != "ro" && options != "rw" {
+				return nil, fmt.Errorf("Quadlet source volume option %q is not supported", options)
+			}
+			volumes = append(volumes, entry)
 		}
 	}
-	return nil
+	return volumes, nil
 }

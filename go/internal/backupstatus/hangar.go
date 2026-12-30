@@ -189,13 +189,26 @@ func showsSecrets(directory string) bool {
 	return unix.Statfs(directory, &state) == nil && state.Type == unix.FUSE_SUPER_MAGIC
 }
 
-// withoutLogin is what hangar-run hashes of a reference.
+// withoutLogin is what hangar-run hashes of a reference. It follows LOGIN_RE there. The
+// login ends at the last @ before the path: a later one belongs to the path. Only when
+// the port is no number is that a password with a slash that was not escaped.
 func withoutLogin(reference string) string {
 	scheme, address, found := strings.Cut(reference, "://")
-	if !found {
+	if !found || strings.Contains(scheme, "/") {
 		return reference
 	}
-	return scheme + "://" + address[strings.LastIndex(address, "@")+1:]
+	authority := address
+	if end := strings.IndexAny(address, "/?#"); end >= 0 {
+		authority = address[:end]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		return scheme + "://" + address[at+1:]
+	}
+	user, port, hasPort := strings.Cut(authority, ":")
+	if hasPort && !strings.Contains(user, "[") && strings.Trim(port, "0123456789") != "" {
+		return scheme + "://" + address[strings.LastIndex(address, "@")+1:]
+	}
+	return reference
 }
 
 // destination is where a job stores its snapshots.
@@ -207,7 +220,8 @@ type destination struct {
 	// repository cannot be read.
 	identity string
 	// hidden is true while nothing can be read, such as on a locked NAS.
-	hidden bool
+	hidden    bool
+	accessErr error
 }
 
 func (policy *Policy) destination(id string, mounts []Mount) destination {
@@ -221,17 +235,23 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		unknown.location, unknown.problem = backuprule.Invalid, "The job names an invalid repository."
 		return unknown
 	case !secretsShown(directory):
+		if _, err := os.Stat(directory); errors.Is(err, fs.ErrPermission) {
+			return inaccessibleRepository(unknown, err)
+		}
 		unknown.hidden = true
 		unknown.problem = "The repositories can be read only while the NAS is unlocked and nas-backup-secrets.service runs."
 		return unknown
 	}
-	raw, ok := readBounded(filepath.Join(directory, id+".json"), maxRecordBytes)
-	if !ok {
+	raw, err := readBoundedFile(filepath.Join(directory, id+".json"), maxRecordBytes)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return inaccessibleRepository(unknown, err)
+	case errors.Is(err, fs.ErrNotExist):
 		unknown.location, unknown.problem = backuprule.Invalid, "The repository "+id+" does not exist. Choose another one in Hangar."
 		return unknown
 	}
 	var file repositoryFile
-	if json.Unmarshal(raw, &file) != nil {
+	if err != nil || json.Unmarshal(raw, &file) != nil {
 		unknown.problem = "The definition of the repository " + id + " cannot be read."
 		return unknown
 	}
@@ -247,9 +267,22 @@ func (policy *Policy) destination(id string, mounts []Mount) destination {
 		result.location = backuprule.ThisHost
 	}
 	if _, err := os.Stat(filepath.Join(directory, id+".key")); err != nil {
-		result.location, result.problem = backuprule.Invalid, "The password of the repository "+id+" is missing. Enter it again in Hangar."
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			return inaccessibleRepository(unknown, err)
+		case errors.Is(err, fs.ErrNotExist):
+			result.location, result.problem = backuprule.Invalid, "The password of the repository "+id+" is missing. Enter it again in Hangar."
+		default:
+			result.location, result.problem = backuprule.Unavailable, "The password file of the repository "+id+" cannot be inspected."
+		}
 	}
 	return result
+}
+
+func inaccessibleRepository(place destination, err error) destination {
+	place.problem = "Permission denied reading the repository configuration."
+	place.accessErr = err
+	return place
 }
 
 // remoteIsHere reports whether rclone keeps the files of a remote on this

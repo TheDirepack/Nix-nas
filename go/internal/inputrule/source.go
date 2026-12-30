@@ -1,6 +1,10 @@
 package inputrule
 
-import "github.com/TheDirepack/Nix-nas/go/internal/claimrule"
+import (
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
+)
 
 /*@
 // gap holds for every byte that cannot be part of a key. It is wider than
@@ -125,8 +129,13 @@ func Image(s string) (res bool) {
 // cannot be a path, so the volume cannot show a host directory.
 //
 // @ ensures ok ==> 0 < colon && colon+1 < len(s) && s[colon] == ':' && s[colon+1] == '/' && WordInSpec(s, 0, colon, Alnum, FileBytes)
+// @ ensures ok ==> !dotName(s[:colon]) && !strings.HasPrefix(s[:colon], "nas-v2-") && !strings.HasPrefix(s[:colon], "systemd-nas-v2-")
 // @ decreases
 func NamedVolume(s string) (colon int, ok bool) {
 	at := indexFrom(s, ':', 0)
-	return at, at+1 < len(s) && s[at+1] == '/' && wordIn(s, 0, at, Alnum, FileBytes)
+	if at+1 >= len(s) || s[at+1] != '/' || !wordIn(s, 0, at, Alnum, FileBytes) {
+		return at, false
+	}
+	name := s[:at]
+	return at, !isDotName(name) && !strings.HasPrefix(name, "nas-v2-") && !strings.HasPrefix(name, "systemd-nas-v2-")
 }

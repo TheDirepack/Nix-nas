@@ -4,7 +4,7 @@
 
 Do not open a public issue for a vulnerability. Use **Report a vulnerability** on the [Security tab](https://github.com/TheDirepack/Nix-nas/security) of the repository, which sends a private report to the maintainers. Say which release or commit is affected and how to reproduce the problem.
 
-Only the newest release is supported. [Releases](https://github.com/TheDirepack/Nix-nas/blob/main/docs/development/releases.md) describes supported versions, emergency updates, and how to verify a download.
+Only the newest release is supported. [Releases](docs/development/releases.md) describes supported versions, emergency updates, and how to verify a download.
 
 ## Trust boundaries
 
@@ -80,11 +80,11 @@ It intentionally does not enforce repository ownership, writable-parent, or repo
 
 Restic contains highly sensitive recovery material, including the KeePass database, identity state, configuration, and private service keys. Protect the repository password separately and restrict repository access.
 
-A Restic repository on the same ZFS pool is not an independent disaster backup. Syncoid replication must target another pool/host to protect against whole-pool loss, and replication credentials should be restricted to the required datasets and receive operations.
+A Restic repository on the same data pool is not an independent disaster backup. Replication (Syncoid on ZFS or `btrfs send`/`receive` on Btrfs) must target another pool or host to protect against whole-pool loss, and replication credentials should be restricted to the required datasets/subvolumes and receive operations.
 
 ## Locked-state recovery boundary
 
-While the protected stack is locked, no browser management endpoint is exposed. After setup, Caddy serves only Authentik sign-in and the `/unlock/` page and API. Both require forward-auth and `nas_admin` membership. Authentik runs on a per-boot signing key, answers only on the paths a sign-in needs, and redirects its user and admin interfaces and the rest of its API to `/unlock/`. Cockpit, CopyParty, and managed applications remain unavailable until `nas-secrets activate` succeeds.
+While the protected stack is locked, no browser management endpoint is exposed. After setup, Caddy serves only Authentik sign-in paths plus the `/unlock/` page and `/unlock/api/*`. Only `/unlock/` and its API sit behind forward-auth and require `nas_admin` membership; Authentik sign-in itself is the authentication endpoint. Authentik runs on a per-boot signing key, answers only on the paths a sign-in needs, and redirects its user and admin interfaces and the rest of its API to `/unlock/`. Cockpit, CopyParty, and managed applications remain unavailable until `nas-secrets activate` succeeds.
 
 `nas-secrets activate` reads the KeePass password from standard input and never stores it in a URL, argument, environment variable, Nix store path, browser storage, or disk file. The browser path reaches it through `nas-unlock-api`, a root Unix socket that only Caddy can connect to. It accepts one password as the raw body of a same-origin request, runs one attempt at a time with exponential backoff, and logs the Authentik user. Cockpit does not collect the KeePass password.
 

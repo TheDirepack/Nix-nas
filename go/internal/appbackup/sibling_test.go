@@ -24,13 +24,22 @@ esac
 		t.Fatal(err)
 	}
 	restore := Restore{StorageTools: dir}
+	makeSibling := func(model, next Place) error {
+		finish, err := restore.MakeSibling(t.Context(), model, next)
+		if finish != nil {
+			if cleanup := finish(err != nil); cleanup != nil {
+				t.Error(cleanup)
+			}
+		}
+		return err
+	}
 	model := Place{Path: filepath.Join(dir, "apps/tool/data")}
 	if err := os.MkdirAll(model.Path, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	next := Place{Path: filepath.Join(dir, "apps/copy/data")}
 	for range 2 { // the second application of this name finds its data
-		if err := restore.MakeSibling(t.Context(), model, next); err != nil {
+		if err := makeSibling(model, next); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,7 +49,7 @@ esac
 
 	model.Dataset = "tank/apps/tool/data"
 	dataset := Place{Path: filepath.Join(dir, "apps/copy2/data"), Dataset: "tank/apps/copy2/data"}
-	if err := restore.MakeSibling(t.Context(), model, dataset); err != nil {
+	if err := makeSibling(model, dataset); err != nil {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
@@ -63,7 +72,7 @@ esac
 		"dataset elsewhere": {model, {Path: filepath.Join(dir, "apps/copy3/data"), Dataset: "tank/copy3/x/data"}},
 		"files in the way":  {model, {Path: next.Path, Dataset: "tank/apps/copy/data"}},
 	} {
-		if err := restore.MakeSibling(t.Context(), place[0], place[1]); err == nil {
+		if err := makeSibling(place[0], place[1]); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}

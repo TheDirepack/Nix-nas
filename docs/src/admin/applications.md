@@ -35,9 +35,9 @@ sudo nas-preset review https://github.com/someone/presets/blob/main/notes.yaml
 sudo nas-preset install ./notes.yaml
 ```
 
-Before anything changes, the NAS shows what the preset asks for: its address, the access that it gets, the folders that it uses and the images that it downloads. It accepts storage only in the folder of the application and in the shares, and installs exactly the text that you saw. Nobody checked a preset from another place, so read this list as you would for a program that you install.
+Before anything changes, the NAS shows what the preset requests: its address, the access it gets, the folders it uses, and the images it downloads. It accepts storage only in the application's own folder and in the shares, and installs the exact text you reviewed. Third-party presets are unreviewed, so read this list as you would for any program you install.
 
-The installation creates the storage below `nas.storageRoot`, for example `/tank/apps/immich`, creates a password for the database, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it names what only you can do.
+The installation creates storage under `nas.storageRoot`, for example `/tank/apps/immich`, generates a database password, and adds the application. The first start downloads the images, about 3.5 GB for Immich. Read the text at the end: it lists any steps that require manual action.
 
 The copy is yours. Change it like every other application; a newer preset never touches it. `sudo nas-preset diff immich` shows how the present preset differs from your copy, and you take over what you want in the editor.
 
@@ -93,7 +93,7 @@ The file describes the containers only. Move the rest to the V2 document:
 | `mem_limit`, `cpus`, `pids_limit` | `resources`, for each container |
 | `networks`, `network_mode` | `network` |
 
-Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored in the encrypted dataset of the NAS and in the backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides under `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored on the encrypted data pool and in the backup. Named volumes stay in the file, and must be listed under `volumes`. An unsupported field is named in the error from `nas-managed-services-control`.
 
 ## Let an application use the accounts of the NAS
 
@@ -133,9 +133,9 @@ identity:
     scimToken: SCIM_TOKEN
 ```
 
-`scimRoute` is the ID of a route of the application, and `scimPath` the path below which the application serves SCIM at the target of that route. The route needs no other setting for this: it may be a route without a public address, and it may require the sign-in of the NAS. `scimToken` names the variable that receives the token. The application must accept SCIM requests only with `Authorization: Bearer <token>`. The NAS derives the token from the key `application-sign-in-key` for this application alone, passes it on only in a file under `/run`, and gives it to Authentik without a file.
+`scimRoute` is the ID of an application route, and `scimPath` is the path under which the application serves SCIM at that route's target. The route needs no other setting for this: it may be a route without a public address, and it may require NAS sign-in. `scimToken` names the variable that receives the token. The application must accept SCIM requests only with `Authorization: Bearer <token>`. The NAS derives the token from `application-sign-in-key` for this application alone, passes it on only in a file under `/run`, and gives it to Authentik without a file.
 
-Authentik lists `/Users` and `/Groups` before each full synchronisation, although it sends no group. An application that answers `/Groups` with an error gets no accounts from the synchronisation; an empty list is enough.
+Authentik lists `/Users` and `/Groups` before each full synchronization, although it sends no group. An application that answers `/Groups` with an error gets no accounts from synchronization; returning an empty list is enough.
 
 Authentik reaches the application through Caddy on `127.0.0.1:1017`. Only Authentik, `root` and Caddy can open that port, and the LAN cannot reach it. Caddy sends `/<id>/...` to `scimPath` at the target of the route, and answers everything else with 404.
 
@@ -308,7 +308,7 @@ On the command line, `nas-managed-services-control check-updates` asks the regis
 
 A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied file by file. Either give all its files one dataset and set `consistency: snapshot`, or use a dump. [State, cache and scratch data](backups.md#state-cache-and-scratch-data-of-an-application) explains the difference, and how to restore. For a dump, set `consistency: native-dump` for its resource, and add two things:
 
-- a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
+- a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly under `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
 - one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.
 
 ## Read the state of an application

@@ -11,9 +11,11 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -97,36 +99,121 @@ func checkHostPath(root, value, location string) error {
 // the control plane. A workload that can write there is root.
 var protectedRoots = []string{
 	"/boot", "/dev", "/etc", "/nix", "/proc", "/root", "/run", "/sys", "/usr", "/bin",
-	"/var/lib/authentik", "/var/lib/caddy", "/var/lib/containers", "/var/lib/libvirt", "/var/lib/nixos",
+	"/var/lib", "/var/log", "/var/lib/authentik", "/var/lib/caddy", "/var/lib/containers", "/var/lib/libvirt", "/var/lib/nixos",
 	"/var/lib/nas-backup", "/var/lib/nas-control", "/var/lib/nas-control-plane", "/var/lib/nas-secrets",
 	"/var/lib/nas-setup", "/var/lib/nas-update", "/var/lib/postgresql", "/var/lib/systemd",
+	"/var/lib/nas-storage", "/var/lib/nas-audit", "/var/lib/nas-updates", "/var/lib/nas-firewall",
+	"/var/lib/NetworkManager", "/var/lib/firewalld", "/var/lib/nas-identity-sync", "/var/lib/nas-lan-management",
 }
 
 // dumpRoot is the default nas.backup.stagingPath. An application writes the dump
 // for a native-dump backup into a directory of its own below it.
 const dumpRoot = "/var/lib/nas-backup/staging"
 
-// CheckWorkloadPath refuses a host path that lies in a protected directory or
-// contains one, by its spelling and after symbolic links are followed.
-func CheckWorkloadPath(path string) error {
+// StoragePaths comes from the appliance inventory, never the application document.
+type StoragePaths struct {
+	BackupStaging string `json:"backupStaging,omitempty"`
+	VMImages      string `json:"vmImages,omitempty"`
+}
+
+func (paths StoragePaths) vmRoots() []string {
+	roots := []string{"/var/lib/libvirt/images", "/tank/virtual-machines"}
+	if paths.VMImages != "" && !slices.Contains(roots, paths.VMImages) {
+		roots = append([]string{paths.VMImages}, roots...)
+	}
+	return roots
+}
+
+func (paths StoragePaths) stagingRoot() string {
+	if paths.BackupStaging != "" {
+		return paths.BackupStaging
+	}
+	return dumpRoot
+}
+
+func (paths StoragePaths) Validate() error {
+	for _, path := range []string{paths.BackupStaging, paths.VMImages} {
+		if path != "" {
+			if _, err := syspath.NewAbs(path); err != nil || path == "/" {
+				return fmt.Errorf("platform storage root %q must be a clean absolute non-root path", path)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckWorkloadPath refuses host paths that overlap protected appliance storage.
+func (paths StoragePaths) CheckWorkloadPath(path string) error {
+	return paths.checkWorkloadPath(path, nil)
+}
+
+// CheckVMPath confines paths into a VM image tree to the guest's own directory.
+func (paths StoragePaths) CheckVMPath(id, path string) error {
 	resolved, err := ResolveExisting(path)
 	if err != nil {
 		return err
 	}
-	if resolved != dumpRoot && beneath(dumpRoot, resolved) {
-		return nil
+	for _, root := range paths.vmRoots() {
+		absolute, err := ResolveExisting(root)
+		if err != nil {
+			return err
+		}
+		if !beneath(root, path) && !beneath(absolute, resolved) {
+			continue
+		}
+		owner, resolvedOwner := filepath.Join(root, id), filepath.Join(absolute, id)
+		if path == owner || resolved == resolvedOwner || !beneath(owner, path) || !beneath(resolvedOwner, resolved) {
+			return fmt.Errorf("VM image path %q must be inside %s", path, owner)
+		}
+		protected := slices.Concat(protectedRoots, []string{dumpRoot, paths.stagingRoot()})
+		protected = slices.DeleteFunc(protected, func(candidate string) bool {
+			return candidate == "/var/lib" && root != candidate ||
+				candidate == "/var/lib/libvirt" && root == "/var/lib/libvirt/images"
+		})
+		return checkProtectedRoots(path, resolved, protected)
 	}
-	roots := slices.Clone(protectedRoots)
-	for _, root := range protectedRoots {
+	return paths.CheckWorkloadPath(path)
+}
+
+func (paths StoragePaths) checkWorkloadPath(path string, dumpNames []string) error {
+	if _, err := syspath.NewAbs(path); err != nil {
+		return err
+	}
+	resolved, err := ResolveExisting(path)
+	if err != nil {
+		return err
+	}
+	stage, name := paths.stagingRoot(), filepath.Base(path)
+	artifact := path == resolved && filepath.Dir(path) == stage && routerule.ValidID(name) &&
+		!backuprule.ReservedStagingName(name) && slices.Contains(dumpNames, name)
+	stagingRoots := []string{dumpRoot, stage}
+	if artifact {
+		stagingRoots = nil
+		if stage != dumpRoot {
+			stagingRoots = []string{dumpRoot}
+		}
+	}
+	roots := slices.Concat(protectedRoots, paths.vmRoots(), stagingRoots)
+	if artifact {
+		roots = slices.DeleteFunc(roots, func(root string) bool {
+			return root == "/var/lib" && stage != "/var/lib" || root == "/var/lib/nas-backup" && stage == dumpRoot
+		})
+	}
+	return checkProtectedRoots(path, resolved, roots)
+}
+
+func checkProtectedRoots(path, resolved string, roots []string) error {
+	all := slices.Clone(roots)
+	for _, root := range roots {
 		target, err := ResolveExisting(root)
 		if err != nil {
 			return err
 		}
-		roots = append(roots, target)
+		all = append(all, target)
 	}
 	for _, name := range []string{path, resolved} {
-		if i := claimrule.Protected(roots, name); i >= 0 {
-			return fmt.Errorf("path %s gives access to %s, which the appliance owns", path, roots[i])
+		if i := claimrule.Protected(all, name); i >= 0 {
+			return fmt.Errorf("path %s gives access to %s, which the appliance owns", path, all[i])
 		}
 	}
 	return nil
@@ -257,7 +344,7 @@ func validateServicePolicy(location string, service, profiles object) error {
 	for i, value := range hostPorts {
 		port := portNumber(value)
 		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
-			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
+			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host or connect to Caddy private doors")
 		}
 	}
 	mode, _ := policy["mode"].(string)
@@ -294,7 +381,33 @@ func validateServicePolicy(location string, service, profiles object) error {
 	return nil
 }
 
-func validateAttachments(location string, service, resources, credentials object) error {
+func dumpAttachmentNames(service, resources, artifact object, artifactID string) []string {
+	if service["workload"].(object)["kind"] != "job" || artifact["stateClass"] != "derived" ||
+		artifact["scope"] != "system" || artifact["backup"].(object)["enabled"] == true {
+		return nil
+	}
+	var names []string
+	for _, value := range items(service, "storage") {
+		attachment := value.(object)
+		if attachment["access"] != "read" {
+			continue
+		}
+		id := attachment["resource"].(string)
+		source, _ := resources[id].(object)
+		if source["stateClass"] == "authoritative" {
+			backup := source["backup"].(object)
+			if backup["enabled"] == true && backup["consistency"] == "native-dump" {
+				names = append(names, id)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return append(names, artifactID)
+}
+
+func validateAttachments(location string, service, resources, credentials object, paths StoragePaths) error {
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	resourceIDs, credentialIDs := slices.Collect(maps.Keys(resources)), slices.Collect(maps.Keys(credentials))
 	var mounts []string
@@ -307,8 +420,14 @@ func validateAttachments(location string, service, resources, credentials object
 		// An appliance unit already has its paths; its attachments only declare
 		// them for backups.
 		if runtime != "systemd" {
-			host := resources[attachment["resource"].(string)].(object)["path"].(string)
-			if err := CheckWorkloadPath(host); err != nil {
+			id := attachment["resource"].(string)
+			resource := resources[id].(object)
+			host := resource["path"].(string)
+			var dumpNames []string
+			if filepath.Dir(host) == paths.stagingRoot() && attachment["access"] == "write" {
+				dumpNames = dumpAttachmentNames(service, resources, resource, id)
+			}
+			if err := paths.checkWorkloadPath(host, dumpNames); err != nil {
 				return documentError("storage-protected", path+".resource", err)
 			}
 		}
@@ -455,7 +574,10 @@ func requirePorts(location string, service, profiles object, platform Platform) 
 	return nil
 }
 
-func validateSemantics(document object, platform map[string]bool) error {
+func validateSemantics(document object, platform map[string]bool, paths StoragePaths) error {
+	if err := paths.Validate(); err != nil {
+		return err
+	}
 	resources, credentials := document["storageResources"].(object), document["credentials"].(object)
 	if err := validateResources(resources, credentials); err != nil {
 		return err
@@ -485,7 +607,7 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateServicePolicy(location, service, profiles); err != nil {
 			return err
 		}
-		if err := validateAttachments(location, service, resources, credentials); err != nil {
+		if err := validateAttachments(location, service, resources, credentials, paths); err != nil {
 			return err
 		}
 		if err := validateIdentity(location, service, profiles); err != nil {

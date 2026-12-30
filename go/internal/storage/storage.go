@@ -97,6 +97,8 @@ type Backend interface {
 	// DestroyVolume removes a volume with its snapshots. One with a clone is
 	// refused.
 	DestroyVolume(volume string) error
+	// DestroyVolumeOnly removes a volume without destroying its children or snapshots.
+	DestroyVolumeOnly(volume string) error
 
 	// CreateSnapshot makes a read-only copy of the volume as it is now.
 	CreateSnapshot(volume, name string) error
