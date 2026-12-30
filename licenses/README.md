@@ -10,6 +10,7 @@ The files here are the licence texts of others' work that their own packages do 
 |---|---|
 | `patternfly.txt` | The styles of `@patternfly/patternfly` |
 | `popper.txt`, `react-popper.txt` | Code inside `@patternfly/react-core` |
+| `alpine.txt`, `bootstrap.txt` | Code in the page of Hangar |
 | `font-awesome-5.txt`, `OFL-1.1.txt` | The fonts of PatternFly: Font Awesome 5 Free and Red Hat |
 | `go.txt` | The Go standard library, and the stubs in `go/verification` that name the Go authors |
 
