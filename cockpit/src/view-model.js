@@ -336,10 +336,10 @@ export function backupRows(data = {}) {
     });
 }
 
-// A restore test needs a backup that is proven to exist.
+// A restore test is useless without a repository. A configured one can hold
+// snapshots of runs that left no record here, so the test itself looks.
 export function backupVerifiable(data = {}) {
-  const evidence = data?.backup?.evidence;
-  return evidence?.configured === "yes" && evidence?.successful === "yes";
+  return data?.backup?.evidence?.configured !== "no";
 }
 
 export function protectedBadge(ready) {
@@ -365,10 +365,16 @@ export function setupLevel(status) {
 // What a command of source-control or update-control printed.
 export function commandOutput(result) {
   const text = (value) => (typeof value === "string" ? value.trimEnd() : "");
+  const stdout = text(result?.stdout);
+  const stderr = text(result?.stderr);
+  // Starting a unit prints nothing; an inspection with nothing to show neither.
+  const silent = result?.unit ? `Started ${result.unit}.` : "The command printed nothing.";
   return {
-    stdout: text(result?.stdout),
-    stderr: text(result?.stderr),
-    failed: Number.isInteger(result?.returncode) && result.returncode !== 0 ? result.returncode : null,
+    stdout,
+    stderr,
+    note: stdout || stderr ? "" : silent,
+    failed:
+      Number.isInteger(result?.returncode) && result.returncode !== 0 ? result.returncode : null,
   };
 }
 

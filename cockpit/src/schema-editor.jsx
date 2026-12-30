@@ -62,36 +62,37 @@ function useInvalidDraft(invalid) {
 function NumberInput({id, label, schema, integer, value, onChange}) {
   // The text is kept while it is not a number, so a field can be cleared and retyped.
   const [draft, setDraft] = useState(null);
-  const [left, setLeft] = useState(false);
   const invalid = draft !== null && parseNumberText(draft, integer) === null;
-  const shown = invalid && (left || draft !== "");
   useInvalidDraft(invalid);
+  // The message appears while typing: one that appears on blur would move the
+  // buttons away under the pointer that is about to click one.
   return (
     <>
       <TextInput
         id={id}
         aria-label={label}
-        aria-describedby={shown ? `${id}-error` : undefined}
-        validated={shown ? "error" : "default"}
+        aria-describedby={invalid ? `${id}-error` : undefined}
+        validated={invalid ? "error" : "default"}
         type="number"
         value={draft ?? value ?? ""}
         min={schema.minimum}
         max={schema.maximum}
         step={integer ? 1 : "any"}
+        // The browser reports text that it cannot read as "", which is not
+        // always a change.
+        onInput={(event) => {
+          if (event.target.validity.badInput) setDraft("");
+        }}
         onChange={(_event, next) => {
           setDraft(next);
-          setLeft(false);
           const parsed = parseNumberText(next, integer);
           if (parsed !== null) onChange(parsed);
         }}
-        onBlur={(event) => {
-          // The browser reports text that it cannot read as "".
-          if (event.target.validity.badInput) setDraft("");
-          else if (!invalid) setDraft(null);
-          setLeft(true);
+        onBlur={() => {
+          if (!invalid) setDraft(null);
         }}
       />
-      {shown ? (
+      {invalid ? (
         <span id={`${id}-error`} className="nas-schema-error" role="alert">
           Enter {integer ? "a whole number" : "a number"}, written without an exponent.
         </span>

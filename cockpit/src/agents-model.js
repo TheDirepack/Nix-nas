@@ -80,7 +80,9 @@ export function formProblem({id, added, taken, form}) {
 // An agent that can change the NAS is marked apart from one that only looks.
 export function modeBadge({enabled, mode}) {
   if (!enabled) return ["neutral", "Off"];
-  return [mode === "apply" ? "warning" : "ok", MODES.find(([known]) => known === mode)?.[1]];
+  const label = MODES.find(([known]) => known === mode)?.[1];
+  if (!label) return ["neutral", mode || "Unknown"];
+  return [mode === "apply" ? "warning" : "ok", label];
 }
 
 export function toggled(list, name, on) {

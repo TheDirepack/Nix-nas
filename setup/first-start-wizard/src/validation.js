@@ -18,11 +18,13 @@ const emailError = (email) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '' : 'Enter a valid administrator email address.';
 };
 
-const passwordError = (password) => {
+// A resumed setup must take the password that it began with, so it has no floor
+// of different characters.
+const passwordError = (password, resumed) => {
   if ([...password].length < 12 || !singleLine(password)) {
     return 'Use an administrator password with at least 12 single-line characters.';
   }
-  if (new Set(password).size < 6) {
+  if (!resumed && new Set(password).size < 6) {
     return 'Use at least 6 different characters in the administrator password.';
   }
   return password.includes(':') ? 'The administrator password must not contain a colon.' : '';
@@ -40,13 +42,13 @@ const keePassError = (password, administratorPassword) => {
     : '';
 };
 
-export const accountErrors = (administrator, keePassPassword, keePassPasswordConfirm) => {
+export const accountErrors = (administrator, keePassPassword, keePassPasswordConfirm, { resumed = false } = {}) => {
   const { username, name, email, password, confirm } = administrator;
   return {
     username: usernameError(username),
     name: name.trim() && singleLine(name) ? '' : 'Enter a full name.',
     email: emailError(email),
-    password: passwordError(password),
+    password: passwordError(password, resumed),
     confirm: password === confirm ? '' : 'The two administrator passwords differ.',
     keePass: keePassError(keePassPassword, password),
     keePassConfirm:

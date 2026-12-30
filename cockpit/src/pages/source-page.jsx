@@ -41,7 +41,7 @@ const APPLY_WARNING =
   "The NAS switches to the validated candidate and restarts its services. If a health check fails, it returns to the current system by itself. Without nas.update.externalProbeCommand you confirm on this page within 15 minutes that you reach the new system. The database of Authentik returns too. If the new version changed another database, restore that one from the last backup.";
 
 function CommandResult({label, result}) {
-  const {stdout, stderr, failed} = commandOutput(result);
+  const {stdout, stderr, note, failed} = commandOutput(result);
   return (
     <Card>
       <CardBody>
@@ -54,7 +54,7 @@ function CommandResult({label, result}) {
             <OutputBlock>{stderr}</OutputBlock>
           </>
         ) : null}
-        {stdout || stderr ? null : <p>The command printed nothing.</p>}
+        {note ? <p>{note}</p> : null}
       </CardBody>
     </Card>
   );

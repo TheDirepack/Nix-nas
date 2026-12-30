@@ -372,35 +372,51 @@ test("what was not observed is neither shown as good nor as broken", () => {
   );
 });
 
-test("a restore test needs a backup that is proven to exist", () => {
+test("a restore test is refused only without a repository", () => {
   const verifiable = (evidence) => backupVerifiable({backup: {evidence}});
-  assert.equal(verifiable({configured: "yes", successful: "yes"}), true);
+  assert.equal(verifiable({configured: "no", successful: "no"}), false);
   for (const evidence of [
+    {configured: "yes", successful: "yes"},
     {configured: "yes", successful: "no"},
     {configured: "yes", successful: "unknown"},
-    {configured: "unknown", successful: "yes"},
+    {configured: "unknown", successful: "unknown"},
     {},
     undefined,
   ]) {
-    assert.equal(verifiable(evidence), false, JSON.stringify(evidence));
+    assert.equal(verifiable(evidence), true, JSON.stringify(evidence));
   }
-  assert.equal(backupVerifiable({}), false);
 });
 
 test("the output of a command is its text, and a failure names its status", () => {
   assert.deepEqual(commandOutput({returncode: 0, stdout: "## main\n M a\n", stderr: ""}), {
     stdout: "## main\n M a",
     stderr: "",
+    note: "",
     failed: null,
   });
   assert.equal(commandOutput({returncode: 128, stderr: "fatal\n"}).failed, 128);
-  assert.deepEqual(commandOutput(undefined), {stdout: "", stderr: "", failed: null});
+  assert.deepEqual(commandOutput(undefined), {
+    stdout: "",
+    stderr: "",
+    note: "The command printed nothing.",
+    failed: null,
+  });
+  assert.equal(
+    commandOutput({unit: "nas-update-sync.service", stdout: "", stderr: ""}).note,
+    "Started nas-update-sync.service.",
+  );
 });
 
 test("only a path of the NAS or a web address without a password becomes a link", () => {
   assert.equal(safeApplicationUrl("https://notes.local/"), "https://notes.local/");
   assert.equal(safeApplicationUrl("/notes/"), "/notes/");
-  for (const value of ["javascript:alert(1)", "http://notes.local/", "https://a:b@host/", "", null]) {
+  for (const value of [
+    "javascript:alert(1)",
+    "http://notes.local/",
+    "https://a:b@host/",
+    "",
+    null,
+  ]) {
     assert.equal(safeApplicationUrl(value), null, String(value));
   }
 });

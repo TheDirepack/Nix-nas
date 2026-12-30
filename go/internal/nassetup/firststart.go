@@ -104,29 +104,30 @@ func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bo
 
 // verifyJournalPasswordInputs binds a resumed journal to the passwords it
 // started with. A journal may lack a usable verifier only before its first step.
-func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.KeePassPassword) error {
+// resumed says that these are the passwords of an unfinished run.
+func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.KeePassPassword) (resumed bool, err error) {
 	view, _, err := s.loadJournal()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" {
-		return nil
+		return false, nil
 	}
 	if view.Verifier == nil {
 		if !view.Started {
-			return nil
+			return false, nil
 		}
-		return &opjournal.JournalError{Msg: "The interrupted first-start operation recorded no password verifier, so it cannot be resumed safely"}
+		return false, &opjournal.JournalError{Msg: "The interrupted first-start operation recorded no password verifier, so it cannot be resumed safely"}
 	}
 	matched, err := verifierMatches(*view.Verifier, plan, keepass)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !matched {
-		return &opjournal.JournalError{Msg: "The interrupted first-start operation was started with different passwords; " +
+		return false, &opjournal.JournalError{Msg: "The interrupted first-start operation was started with different passwords; " +
 			"enter the same administrator and KeePassXC passwords as before"}
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Setup) configPathForJournal(config string) string {
@@ -266,8 +267,14 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyJournalPasswordInputs(plan, run.keepass); err != nil {
+	resumed, err := s.verifyJournalPasswordInputs(plan, run.keepass)
+	if err != nil {
 		return nil, err
+	}
+	if !resumed && args.Administrator != nil {
+		if err := args.Administrator.CheckFreshPassword(); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.requireUnusedAdministrator(run.admin.Username); err != nil {
 		return nil, err

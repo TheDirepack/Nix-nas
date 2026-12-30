@@ -44,7 +44,9 @@ test("unreadable changes show no empty list and can be read again", async ({page
   await expect(page.getByText("No change was found.")).toBeVisible();
 });
 
-test("the administrator sees what an agent sent and must give a new one a title", async ({page}) => {
+test("the administrator sees what an agent sent and must give a new one a title", async ({
+  page,
+}) => {
   const view = {
     enabled: true,
     host: "nas.example",
@@ -87,6 +89,17 @@ test("the output of an inspection is text and does not outlive a failure", async
   await show.click();
   await expect(page.getByText("no repository")).toBeVisible();
   await expect(page.getByText("Last result")).toHaveCount(0);
+});
+
+test("a started update names its unit instead of printing nothing", async ({page}) => {
+  await openPage(page, "source", {
+    "update-control": [
+      {ok: true, unit: "nas-update-preview.service", returncode: 0, stdout: "", stderr: ""},
+    ],
+  });
+  await page.getByRole("button", {name: "Validate candidate"}).click();
+  await expect(page.getByText("Started nas-update-preview.service.")).toBeVisible();
+  await expect(page.getByText("The command printed nothing.")).toHaveCount(0);
 });
 
 test("a recovery is acknowledged only with a note and a confirmation", async ({page}) => {
@@ -136,9 +149,25 @@ test("a number field with text that is no number blocks the save", async ({page}
   await expect(save).toBeDisabled();
   await first.pressSequentially("7e");
   await first.blur();
+  await expect(page.getByText("Enter a whole number")).toBeVisible();
   await expect(save).toBeDisabled();
   await first.fill("12");
   await expect(save).toBeEnabled();
+});
+
+test("a draft that is no number is kept until the administrator discards it", async ({page}) => {
+  const {first} = await openEditor(page);
+  await first.fill("");
+  await expect(page.getByRole("button", {name: "Advanced YAML"})).toBeDisabled();
+  const leaves = await page.evaluate(() =>
+    window.dispatchEvent(new Event("beforeunload", {cancelable: true})),
+  );
+  expect(leaves).toBe(false);
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Discard unsaved edits?")).toBeVisible();
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await expect(first).toHaveValue("");
 });
 
 test("a removed list item takes only its own draft along", async ({page}) => {
@@ -155,7 +184,7 @@ test("a removed list item takes only its own draft along", async ({page}) => {
   await expect(save).toBeEnabled();
 });
 
-async function mockSetup(page, plan, extra = {}) {
+async function mockSetup(page, plan, extra = {}, password = "administrator-password") {
   await page.route("**/setup/api/**", (route) => {
     const path = new URL(route.request().url()).pathname.replace("/setup/api/", "");
     return route.fulfill({json: path === "first-start" ? plan : (extra[path] ?? {})});
@@ -164,8 +193,8 @@ async function mockSetup(page, plan, extra = {}) {
   await page.getByLabel("Username").fill("nasadmin");
   await page.getByLabel("Full name").fill("NAS Administrator");
   await page.getByLabel("Email").fill("admin@example.test");
-  await page.locator("#wizard-admin-password").fill("administrator-password");
-  await page.locator("#wizard-admin-password-confirm").fill("administrator-password");
+  await page.locator("#wizard-admin-password").fill(password);
+  await page.locator("#wizard-admin-password-confirm").fill(password);
   await page.locator("#wizard-keepass-password").fill("keepass-database-password");
   await page.locator("#wizard-keepass-password-confirm").fill("keepass-database-password");
 }
@@ -176,6 +205,20 @@ test("the recovery notice of setup stands above the steps", async ({page}) => {
   const wizard = await page.locator(".nas-setup-wizard").boundingBox();
   expect(notice.y + notice.height).toBeLessThanOrEqual(wizard.y);
   expect(wizard.y + wizard.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
+});
+
+test("a resumed setup takes the repetitive password that it began with", async ({page}) => {
+  const plan = {status: "ready", planDigest: "a".repeat(64), storage: {devices: []}};
+  await mockSetup(page, plan, {}, "abababababab");
+  const next = page.getByRole("button", {name: "Next"});
+  await expect(next).toBeDisabled();
+  await mockSetup(
+    page,
+    {...plan, setupJournal: {status: "failed", step: "identity-accounts"}},
+    {},
+    "abababababab",
+  );
+  await expect(next).toBeEnabled();
 });
 
 test("a chosen pool layout survives a disk selection, and an empty pool says so", async ({

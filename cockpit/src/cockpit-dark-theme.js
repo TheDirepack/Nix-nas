@@ -17,7 +17,7 @@ function setDarkMode(style) {
   const preference = style || storedStyle() || "auto";
   const dark =
     preference === "dark" ||
-    (preference === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    (preference === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
   document.documentElement.classList.toggle("pf-v6-theme-dark", dark);
 }
 
@@ -29,6 +29,8 @@ window.addEventListener("cockpit-style", (event) => {
   if (event instanceof CustomEvent) setDarkMode(event.detail?.style);
 });
 
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => setDarkMode());
+window
+  .matchMedia?.("(prefers-color-scheme: dark)")
+  ?.addEventListener?.("change", () => setDarkMode());
 
 setDarkMode();

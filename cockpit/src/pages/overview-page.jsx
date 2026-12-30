@@ -1,12 +1,5 @@
 import React from "react";
-import {
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  Gallery,
-  GalleryItem,
-} from "@patternfly/react-core";
+import {Card, CardBody, CardHeader, CardTitle, Gallery, GalleryItem} from "@patternfly/react-core";
 import {StatusLabel} from "../components/status-label.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
 import {

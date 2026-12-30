@@ -102,6 +102,18 @@ type Administrator struct {
 	Name     string
 	Email    string
 	Password secret.Secret
+	// VariedPassword says that the password has enough different characters.
+	VariedPassword bool
+}
+
+// CheckFreshPassword refuses passwords such as one character repeated. Only a
+// fresh first start asks this: a resumed one must take the password that it
+// began with.
+func (a Administrator) CheckFreshPassword() error {
+	if a.VariedPassword {
+		return nil
+	}
+	return setupErrorf("Administrator password must contain at least %d different characters", administratorMinDistinct)
 }
 
 // FirstStartSecrets is the validated first-start secret payload.
@@ -110,7 +122,6 @@ type FirstStartSecrets struct {
 	Administrator Administrator
 }
 
-// administratorMinDistinct refuses passwords such as one character repeated.
 const administratorMinDistinct = secret.KeePassMinDistinct
 
 func distinctRunes(s string) int {
@@ -160,8 +171,6 @@ func parseAdministrator(value any) (Administrator, error) {
 		return Administrator{}, setupErrorf("Administrator email is invalid")
 	case utf8.RuneCountInString(fields["password"]) < 12:
 		return Administrator{}, setupErrorf("Administrator password must contain at least 12 characters")
-	case distinctRunes(fields["password"]) < administratorMinDistinct:
-		return Administrator{}, setupErrorf("Administrator password must contain at least %d different characters", administratorMinDistinct)
 	case !inputrule.BasicPassword(fields["password"]):
 		return Administrator{}, setupErrorf("Administrator password must not contain a colon")
 	}
@@ -170,6 +179,8 @@ func parseAdministrator(value any) (Administrator, error) {
 		Name:     fields["name"],
 		Email:    fields["email"],
 		Password: secret.FromBytes([]byte(fields["password"])),
+
+		VariedPassword: distinctRunes(fields["password"]) >= administratorMinDistinct,
 	}, nil
 }
 

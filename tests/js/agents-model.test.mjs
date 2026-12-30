@@ -84,4 +84,6 @@ test("an agent that can change the NAS does not look harmless", () => {
   assert.deepEqual(modeBadge({enabled: true, mode: "apply"}), ["warning", "Make changes"]);
   assert.deepEqual(modeBadge({enabled: true, mode: "read"}), ["ok", "Only read"]);
   assert.deepEqual(modeBadge({enabled: false, mode: "apply"}), ["neutral", "Off"]);
+  assert.deepEqual(modeBadge({enabled: true, mode: "root"}), ["neutral", "root"]);
+  assert.deepEqual(modeBadge({enabled: true}), ["neutral", "Unknown"]);
 });

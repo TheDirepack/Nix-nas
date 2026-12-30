@@ -148,7 +148,12 @@ func TestAdministratorPasswordNeedsDistinctCharacters(t *testing.T) {
 	} {
 		admin := goodAdmin()
 		admin["password"] = password
-		_, err := ParseFirstStartSecrets(secretsPayload(t, "valid keepass passphrase", admin))
+		// The payload itself is accepted: a resumed run sends the same one.
+		got, err := ParseFirstStartSecrets(secretsPayload(t, "valid keepass passphrase", admin))
+		if err != nil {
+			t.Fatalf("%q: %v", password, err)
+		}
+		err = got.Administrator.CheckFreshPassword()
 		if accepted && err != nil {
 			t.Errorf("%q rejected: %v", password, err)
 		}

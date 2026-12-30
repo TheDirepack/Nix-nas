@@ -93,7 +93,10 @@ const App = () => {
     };
   }, [planRequest, planAnswered]);
 
-  const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm);
+  // The setup journal of an unfinished run is part of the plan.
+  const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm, {
+    resumed: Boolean(plan?.setupJournal),
+  });
   const accountProblem = firstError(errors);
   const storageProblem = submissionProblem({ plan, allowDestructive });
   // The appliance reports the choice when an earlier run, the build, or an

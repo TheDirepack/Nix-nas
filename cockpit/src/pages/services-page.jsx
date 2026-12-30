@@ -49,6 +49,8 @@ export function ServicesPage({data, mutate, busy}) {
   const [formValid, setFormValid] = useState(true);
   // A new number gives the form new fields, without the drafts of the old ones.
   const [formNumber, setFormNumber] = useState(0);
+  // Text that is not part of the value yet is lost like any other edit.
+  const hasEdits = dirty || (editorMode === "form" && !formValid);
   const [editorError, setEditorError] = useState("");
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
@@ -56,11 +58,11 @@ export function ServicesPage({data, mutate, busy}) {
   const editorRequest = useRef(false);
 
   useEffect(() => {
-    if (!dirty) return undefined;
+    if (!hasEdits) return undefined;
     const warn = (event) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [hasEdits]);
 
   const file = document?.files.find((entry) => entry.application === application);
 
@@ -77,7 +79,7 @@ export function ServicesPage({data, mutate, busy}) {
   };
 
   const discarding = (action) => {
-    if (!dirty) return action();
+    if (!hasEdits) return action();
     ask({
       title: "Discard unsaved edits?",
       text: `The edits in ${application}.yaml are not saved.`,
@@ -115,7 +117,7 @@ export function ServicesPage({data, mutate, busy}) {
       throw new Error(value.error || "The server did not return the application files.");
     }
     const current = value.files.find((entry) => entry.application === application);
-    if (keepEdits && dirty) {
+    if (keepEdits && hasEdits) {
       if (!current && file) value.files.push({...file, unsaved: true});
       setDocument(value);
       setEditorError(
@@ -364,18 +366,18 @@ export function ServicesPage({data, mutate, busy}) {
               <Button
                 variant={editorMode === "form" ? "primary" : "secondary"}
                 onClick={() => setEditorMode("form")}
-                isDisabled={editorMode !== "form" && (dirty || !formValue)}
+                isDisabled={editorMode !== "form" && (hasEdits || !formValue)}
               >
                 Schema form
               </Button>
               <Button
                 variant={editorMode === "yaml" ? "primary" : "secondary"}
                 onClick={() => setEditorMode("yaml")}
-                isDisabled={editorMode !== "yaml" && dirty}
+                isDisabled={editorMode !== "yaml" && hasEdits}
               >
                 Advanced YAML
               </Button>
-              {dirty ? (
+              {hasEdits ? (
                 <span className="nas-muted">Save or discard to change the view.</span>
               ) : null}
             </div>
@@ -418,7 +420,7 @@ export function ServicesPage({data, mutate, busy}) {
                   Load current revision
                 </Button>
               ) : null}
-              {dirty || !formValid ? (
+              {hasEdits ? (
                 <Button
                   variant="secondary"
                   onClick={() => discarding(() => showApplication(document, application))}

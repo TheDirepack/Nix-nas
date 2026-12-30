@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 
 const source = async (name) => readFile(new URL(`../../cockpit/${name}`, import.meta.url), "utf8");
 
-function loadThemeModule({storedStyle = null, prefersDark = false} = {}) {
+function loadThemeModule({storedStyle = null, prefersDark = false, noMatchMedia = false} = {}) {
   const classes = new Set();
   const listeners = {};
   const mediaListeners = [];
@@ -22,6 +22,7 @@ function loadThemeModule({storedStyle = null, prefersDark = false} = {}) {
       listeners[event].push(handler);
     },
   };
+  if (noMatchMedia) delete windowStub.matchMedia;
   const documentStub = {
     documentElement: {
       classList: {
@@ -103,6 +104,14 @@ test("dark theme module mirrors the Cockpit shell style choice onto pf-v6-theme-
     theme.emitCockpitStyle("light");
     assert.ok(!theme.classes.has("pf-v6-theme-dark"));
   });
+});
+
+test("a browser without media queries or storage still loads the theme", async () => {
+  const bare = loadThemeModule({noMatchMedia: true});
+  await bare.run();
+  assert.ok(!bare.classes.has("pf-v6-theme-dark"));
+  bare.emitCockpitStyle("dark");
+  assert.ok(bare.classes.has("pf-v6-theme-dark"));
 });
 
 test("entry point wires the vendored dark theme module into the bundle", async () => {
