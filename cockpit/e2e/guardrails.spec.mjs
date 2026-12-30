@@ -154,3 +154,61 @@ test("a removed list item takes only its own draft along", async ({page}) => {
   await expect(first).toHaveValue("1");
   await expect(save).toBeEnabled();
 });
+
+async function mockSetup(page, plan, extra = {}) {
+  await page.route("**/setup/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/setup/api/", "");
+    return route.fulfill({json: path === "first-start" ? plan : (extra[path] ?? {})});
+  });
+  await page.goto("/setup/");
+  await page.getByLabel("Username").fill("nasadmin");
+  await page.getByLabel("Full name").fill("NAS Administrator");
+  await page.getByLabel("Email").fill("admin@example.test");
+  await page.locator("#wizard-admin-password").fill("administrator-password");
+  await page.locator("#wizard-admin-password-confirm").fill("administrator-password");
+  await page.locator("#wizard-keepass-password").fill("keepass-database-password");
+  await page.locator("#wizard-keepass-password-confirm").fill("keepass-database-password");
+}
+
+test("the recovery notice of setup stands above the steps", async ({page}) => {
+  await mockSetup(page, {status: "manual-recovery-required", message: "Repair the pool."});
+  const notice = await page.locator("#wizard-recovery-required").boundingBox();
+  const wizard = await page.locator(".nas-setup-wizard").boundingBox();
+  expect(notice.y + notice.height).toBeLessThanOrEqual(wizard.y);
+  expect(wizard.y + wizard.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
+});
+
+test("a chosen pool layout survives a disk selection, and an empty pool says so", async ({
+  page,
+}) => {
+  const devices = ["one", "two", "three"].map((name) => ({
+    path: `/dev/${name}`,
+    stablePath: `/dev/disk/by-id/${name}`,
+    type: "disk",
+    available: true,
+  }));
+  const options = {
+    pool: "tank",
+    dataset: "tank/nas",
+    algorithms: ["aes-256-gcm"],
+    devices,
+    importable: [{name: "old", state: "ONLINE"}],
+  };
+  await mockSetup(
+    page,
+    {status: "configuration-missing"},
+    {"storage-options": options, "storage/inspect": {volumes: [], blocking: []}},
+  );
+  await page.getByRole("button", {name: "Next"}).click();
+  await page.getByRole("button", {name: "Show what the pool holds"}).click();
+  await expect(page.getByText("The pool holds no datasets")).toBeVisible();
+  await page.getByRole("button", {name: "Create a new pool instead"}).click();
+  const disk = (index) => page.locator(`#wizard-disk-${index}`);
+  await disk(0).check();
+  await disk(1).check();
+  const layout = page.locator("#wizard-pool-topology");
+  await expect(layout).toHaveValue("mirror");
+  await layout.selectOption("stripe");
+  await disk(2).check();
+  await expect(layout).toHaveValue("stripe");
+});

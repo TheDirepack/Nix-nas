@@ -257,3 +257,26 @@ test("a job document with an unknown status is not a job", async () => {
   assert.throws(() => splitJobDocument({}), /unusable/);
   assert.throws(() => splitJobDocument({status: "toString"}), /unusable/);
 });
+
+test("the review names the backend and layout and warns before disks are wiped", async () => {
+  const create = {
+    ...READY,
+    requiresDestructiveConfirmation: true,
+    storage: {backend: "zfs", pool: "tank", createPool: true, topology: "mirror", devices: []},
+  };
+  const keep = {
+    ...READY,
+    requiresDestructiveConfirmation: false,
+    storage: {backend: "btrfs", pool: "tank", createPool: false, topology: "single", devices: []},
+  };
+  const {html} = await render([
+    ["confirm", {...confirmProps(create), allowDestructive: true}],
+    ["confirm", confirmProps(keep)],
+  ]);
+  const [wiped, kept] = html.map((text) => text.replaceAll("<!-- -->", ""));
+  assert.match(wiped, /Storage backend: ZFS/);
+  assert.match(wiped, /Pool layout: Mirror/);
+  assert.match(wiped, /The listed devices will be wiped/);
+  assert.match(kept, /Storage backend: Btrfs/);
+  assert.doesNotMatch(kept, /Pool layout|will be wiped/);
+});

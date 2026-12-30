@@ -22,6 +22,9 @@ const passwordError = (password) => {
   if ([...password].length < 12 || !singleLine(password)) {
     return 'Use an administrator password with at least 12 single-line characters.';
   }
+  if (new Set(password).size < 6) {
+    return 'Use at least 6 different characters in the administrator password.';
+  }
   return password.includes(':') ? 'The administrator password must not contain a colon.' : '';
 };
 

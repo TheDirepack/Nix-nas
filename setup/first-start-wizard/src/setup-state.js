@@ -5,6 +5,19 @@
 export const RECOVERY_STATUSES = new Set(['manual-recovery-required', 'journal-invalid']);
 const SUBMITTABLE_STATUSES = new Set(['ready', 'complete']);
 
+const STATUS_LABELS = {
+  ready: 'Ready',
+  complete: 'Complete',
+  'configuration-missing': 'No storage plan yet',
+  'configuration-invalid': 'Storage plan is not valid',
+  'manual-recovery-required': 'Manual recovery required',
+  'journal-invalid': 'Setup journal is damaged',
+  'journal-unreadable': 'Setup journal cannot be read',
+  'state-invalid': 'Setup state is not valid',
+};
+
+export const planStatusLabel = (status) => STATUS_LABELS[status] || status || 'Unknown';
+
 export const recoveryNotice = (plan) => {
   if (!plan || !RECOVERY_STATUSES.has(plan.status)) return null;
   return {

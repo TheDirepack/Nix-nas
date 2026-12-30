@@ -110,6 +110,17 @@ type FirstStartSecrets struct {
 	Administrator Administrator
 }
 
+// administratorMinDistinct refuses passwords such as one character repeated.
+const administratorMinDistinct = secret.KeePassMinDistinct
+
+func distinctRunes(s string) int {
+	seen := map[rune]struct{}{}
+	for _, r := range s {
+		seen[r] = struct{}{}
+	}
+	return len(seen)
+}
+
 var administratorFields = []struct {
 	key   string
 	limit int
@@ -149,6 +160,8 @@ func parseAdministrator(value any) (Administrator, error) {
 		return Administrator{}, setupErrorf("Administrator email is invalid")
 	case utf8.RuneCountInString(fields["password"]) < 12:
 		return Administrator{}, setupErrorf("Administrator password must contain at least 12 characters")
+	case distinctRunes(fields["password"]) < administratorMinDistinct:
+		return Administrator{}, setupErrorf("Administrator password must contain at least %d different characters", administratorMinDistinct)
 	case !inputrule.BasicPassword(fields["password"]):
 		return Administrator{}, setupErrorf("Administrator password must not contain a colon")
 	}

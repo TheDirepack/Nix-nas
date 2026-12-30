@@ -137,6 +137,27 @@ func TestSecretContractEnforcesAdministratorPolicy(t *testing.T) {
 	}
 }
 
+func TestAdministratorPasswordNeedsDistinctCharacters(t *testing.T) {
+	for password, accepted := range map[string]bool{
+		"aaaaaaaaaaaaaaaa": false,
+		"abcdeabcdeabcde":  false,
+		"ééééééééééééé":    false,
+		"abcdefabcdef":     true,
+		"äöüßéàäöüßéà":     true,
+		"AaBbCcAaBbCc":     true,
+	} {
+		admin := goodAdmin()
+		admin["password"] = password
+		_, err := ParseFirstStartSecrets(secretsPayload(t, "valid keepass passphrase", admin))
+		if accepted && err != nil {
+			t.Errorf("%q rejected: %v", password, err)
+		}
+		if !accepted {
+			wantError(t, err, "at least 6 different characters")
+		}
+	}
+}
+
 func TestSecretsAcceptValidPayloadAndWrapSecrets(t *testing.T) {
 	admin := map[string]any{"username": "admin", "name": "Administrator", "email": "admin@example.test", "password": "long-enough-password"}
 	got, err := ParseFirstStartSecrets(secretsPayload(t, "valid keepass passphrase", admin))

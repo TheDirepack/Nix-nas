@@ -43,9 +43,13 @@ const ExistingPool = ({ pool, onImported }) => {
       )}
       {inspection && (
         <>
-          <ul id={`wizard-volumes-${pool.name}`} className="nas-device-list">
-            {inspection.volumes.map((volume) => <li key={volume.name}>{volumeLabel(volume)}</li>)}
-          </ul>
+          {inspection.volumes.length ? (
+            <ul id={`wizard-volumes-${pool.name}`} className="nas-device-list">
+              {inspection.volumes.map((volume) => <li key={volume.name}>{volumeLabel(volume)}</li>)}
+            </ul>
+          ) : (
+            <p id={`wizard-volumes-${pool.name}`}>The pool holds no datasets or block devices besides its root.</p>
+          )}
           <FormGroup label="Dataset of the appliance" fieldId={`wizard-dataset-${pool.name}`}>
             <TextInput id={`wizard-dataset-${pool.name}`} value={dataset} isDisabled={busy}
               onChange={(_event, value) => setDataset(value.trim())} />

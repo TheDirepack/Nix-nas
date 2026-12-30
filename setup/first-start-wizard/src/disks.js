@@ -43,6 +43,13 @@ export const recommendedLayout = (count, backend = 'zfs') => {
   return count < 5 ? 'raidz1' : 'raidz2';
 };
 
+// The disks and layout after a disk is chosen or cleared. A layout that the
+// operator chose stays, and layoutFits says when it no longer fits.
+export const toggledDisk = ({ devices, topology, backend, manualLayout }, device, checked) => {
+  const next = checked ? [...devices, device] : devices.filter((path) => path !== device);
+  return { devices: next, topology: manualLayout ? topology : recommendedLayout(next.length, backend) };
+};
+
 // One line per proposal of the appliance; storagePresets in go/internal/nassetup makes them.
 export const presetLabel = (preset) => {
   const layout = findLayout(preset.topology, preset.backend);

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Spinner, useWizardContext } from '@patternfly/react-core';
-import { plannedDevice } from '../disks.js';
+import { BACKEND_NAMES, findLayout, plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
 import { jobRecoveryMessage } from '../setup-state.js';
 import { setupActions, submissionProblem } from '../setup-machine.js';
@@ -65,13 +65,22 @@ const ConfirmStep = ({
           </p>
           <ul>
             <li>Administrator: {administrator.username}</li>
+            {storage.backend && <li>Storage backend: {BACKEND_NAMES[storage.backend] || storage.backend}</li>}
             <li>Pool: {storage.pool}</li>
+            {storage.createPool && (
+              <li>Pool layout: {findLayout(storage.topology, storage.backend)?.label || storage.topology}</li>
+            )}
             {storage.dataset && <li>Dataset: {storage.dataset}</li>}
             <li>Encryption of the data: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
             <li>
               Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
             </li>
           </ul>
+          {plan.requiresDestructiveConfirmation && (
+            <Alert variant="danger" isInline title="The listed devices will be wiped">
+              Running setup erases everything on them to create the pool. It cannot be undone.
+            </Alert>
+          )}
         </>
       )}
       {actions.submit && problem && <Alert variant="warning" isInline title={problem} />}
