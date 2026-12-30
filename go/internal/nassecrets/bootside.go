@@ -42,7 +42,7 @@ func (a *App) detectPostSetup(ctx context.Context, _ RuntimeMode) (res *postSetu
 // runtime environment means this boot still uses the file.
 //
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.postMem() && v.session().Mem()
 // @ requires unfolding v.postMem() in v.post == post && post != nil
 // @ ensures unfolding v.postMem() in v.post == post
 func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
@@ -181,7 +181,7 @@ func readRecord(name string) (res []byte, err error) {
 // without the system disk. The unlock succeeds without it.
 //
 // @ requires ctx != nil && acc(a.Inv(), _) && s != nil
-// @ preserves acc(s.Mem(), 1/2)
+// @ preserves s.Mem()
 func (a *App) storeLayout(ctx context.Context, s *keepass.Session) error {
 	// @ unfold acc(a.Inv(), _)
 	raw, err := readRecord(a.S.StorageRecord.String())

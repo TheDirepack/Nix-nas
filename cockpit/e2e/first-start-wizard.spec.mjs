@@ -115,7 +115,7 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
     }
     if (pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
-      return {jobId: "b".repeat(24), status: "complete", capability: "d".repeat(48)};
+      return {jobId: "b".repeat(24), status: "complete"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
@@ -234,8 +234,7 @@ test("a pool of another system is imported under its own name", async ({page}) =
           {name: "main", state: "ONLINE", usedElsewhere: true},
         ],
       };
-    if (pathname.endsWith("/first-start/resume"))
-      return {statusCode: 404, body: {error: "Not found"}};
+    if (pathname.endsWith("/first-start/job")) return {statusCode: 404, body: {error: "Not found"}};
     if (request.method() === "POST") requests.push([pathname, request.postDataJSON()]);
     if (pathname.endsWith("/storage/inspect"))
       return {blocking: [], volumes: [{name: "main/nas", kind: "filesystem", used: 5e6}]};
@@ -281,7 +280,6 @@ test("a pool of another system is imported under its own name", async ({page}) =
 
 test("completes every first-start control through reboot", async ({page}) => {
   const submissions = [];
-  const capability = "d".repeat(48);
   const requestedPaths = [];
   let rebooted = false;
   await mockSetupApi(page, async ({request, pathname}) => {
@@ -289,14 +287,13 @@ test("completes every first-start control through reboot", async ({page}) => {
     if (request.method() === "GET" && pathname.endsWith("/first-start")) return plan;
     if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
-      return {schemaVersion: 1, jobId: "b".repeat(24), status: "submitted", capability};
+      return {schemaVersion: 1, jobId: "b".repeat(24), status: "submitted"};
     }
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
-      expect(request.headers()["x-nas-setup-capability"]).toBe(capability);
+      if (submissions.length === 0) return {statusCode: 404, body: {error: "No setup job"}};
       return {schemaVersion: 1, jobId: "b".repeat(24), status: "complete"};
     }
     if (request.method() === "POST" && pathname.endsWith("/reboot")) {
-      expect(request.headers()["x-nas-setup-capability"]).toBe(capability);
       rebooted = true;
       return {rebooting: true};
     }
@@ -337,8 +334,6 @@ test("completes every first-start control through reboot", async ({page}) => {
 
 test("validates entries, refreshes the plan, and safely retries a failed job", async ({page}) => {
   const submissions = [];
-  const failedCapability = "e".repeat(48);
-  const completedCapability = "f".repeat(48);
   let planRequests = 0;
   let jobRequests = 0;
   await mockSetupApi(page, async ({request, pathname}) => {
@@ -350,12 +345,12 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
     if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
       if (submissions.length === 1) {
-        return {jobId: "c".repeat(24), status: "submitted", capability: failedCapability};
+        return {jobId: "c".repeat(24), status: "submitted"};
       }
-      return {jobId: "d".repeat(24), status: "complete", capability: completedCapability};
+      return {jobId: "d".repeat(24), status: "complete"};
     }
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
-      expect(request.headers()["x-nas-setup-capability"]).toBe(failedCapability);
+      if (submissions.length === 0) return {statusCode: 404, body: {error: "No setup job"}};
       jobRequests += 1;
       return {jobId: "c".repeat(24), status: "failed", error: "Injected setup failure"};
     }
@@ -433,7 +428,7 @@ test("refreshing an already approved destructive plan requires fresh consent", a
     }
     if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
-      return {jobId: "a".repeat(24), status: "submitted", capability: "d".repeat(48)};
+      return {jobId: "a".repeat(24), status: "submitted"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
@@ -453,23 +448,12 @@ test("refreshing an already approved destructive plan requires fresh consent", a
   expect(submissions).toHaveLength(0);
 });
 
-test("a running job outlives the page and the authorization, and locks the other steps", async ({
-  page,
-}) => {
+test("a running job outlives the page and locks the other steps", async ({page}) => {
   const jobId = "a".repeat(24);
-  const capabilities = ["d".repeat(48), "e".repeat(48), "f".repeat(48)];
-  let resumed = 0;
   let finished = false;
   await mockSetupApi(page, async ({request, pathname}) => {
     if (pathname.endsWith("/first-start")) return plan;
-    if (pathname.endsWith("/first-start/resume")) {
-      return {jobId, status: "running", capability: capabilities[resumed++]};
-    }
     if (pathname.endsWith("/first-start/job")) {
-      // The first authorization is refused, as after a long sleep.
-      if (request.headers()["x-nas-setup-capability"] === capabilities[0]) {
-        return {statusCode: 401, body: {error: "Setup capability is missing, invalid, or expired"}};
-      }
       return {
         jobId,
         status: finished ? "complete" : "running",
@@ -482,7 +466,6 @@ test("a running job outlives the page and the authorization, and locks the other
   await expect(page.getByText("Setup is in progress")).toBeVisible();
   await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
   await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
-  await expect.poll(() => resumed, {timeout: 6_000}).toBe(2);
   await expect(page.getByText(/Elapsed time: 1m/)).toBeVisible();
   await expect(page.getByText("Administrator:", {exact: false})).toHaveCount(0);
   finished = true;
@@ -495,22 +478,18 @@ test("a lost answer to the submission is followed up instead of submitted again"
   const jobId = "a".repeat(24);
   let submissions = 0;
   let looks = 0;
-  let polls = 0;
   await mockSetupApi(page, async ({pathname}) => {
     if (pathname.endsWith("/first-start")) return plan;
     if (pathname.endsWith("/first-start/run")) {
       submissions += 1;
       return {statusCode: 502, body: {error: "The proxy lost the connection"}};
     }
-    if (pathname.endsWith("/first-start/resume")) {
-      if (submissions === 0) return {statusCode: 404, body: {error: "No resumable setup state"}};
+    if (pathname.endsWith("/first-start/job")) {
+      if (submissions === 0) return {statusCode: 404, body: {error: "No setup job"}};
       looks += 1;
       if (looks === 1) return {statusCode: 503, body: {error: "Worker state is indeterminate"}};
-      return {jobId, status: "running", capability: "d".repeat(48)};
-    }
-    if (pathname.endsWith("/first-start/job")) {
-      polls += 1;
-      if (polls === 1) return {statusCode: 502, body: {error: "Restarting"}};
+      if (looks === 2) return {jobId, status: "running"};
+      if (looks === 3) return {statusCode: 502, body: {error: "Restarting"}};
       return {jobId, status: "complete"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
@@ -529,16 +508,18 @@ test("a lost answer to the submission is followed up instead of submitted again"
   expect(submissions).toBe(1);
 });
 
-test("an expired sign-in is named and keeps the form", async ({page}) => {
-  await page.route("**/setup/api/**", (route) =>
-    route.request().url().endsWith("/first-start")
-      ? route.fulfill({contentType: "application/json", body: JSON.stringify(plan)})
-      : route.continue(),
+test("a refused setup code is named and keeps the form", async ({page}) => {
+  await mockSetupApi(page, async ({pathname}) =>
+    pathname.endsWith("/first-start")
+      ? plan
+      : pathname.endsWith("/first-start/run")
+        ? {statusCode: 401, body: {error: "Enter the setup code that the screen of the NAS shows"}}
+        : {statusCode: 404, body: {error: "No setup job"}},
   );
   await openWizard(page);
   await fillAdministrator(page);
   await goToConfirmation(page);
   await page.getByRole("button", {name: "Run setup"}).click();
-  await expect(page.getByText("Your sign-in expired.", {exact: false})).toBeVisible();
+  await expect(page.getByText("Enter the setup code", {exact: false})).toBeVisible();
   await expect(page.getByRole("button", {name: "Run setup"})).toBeEnabled();
 });

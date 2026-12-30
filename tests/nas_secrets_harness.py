@@ -49,7 +49,12 @@ def save():
     with open(store_path, "w") as handle:
         json.dump(store, handle)
     os.chmod(store_path, 0o600)
-if sub == "db-info":
+if sub == "export":
+    assert args[1:4] == ["--quiet", "--format", "csv"] or "--key-file" in args, args
+    rows = [("Group", "Title", "Username", "Password")]
+    rows += [("Passwords/NAS", key, "", value) for key, value in entries.items()]
+    for row in rows:
+        print(",".join('"' + field.replace('"', '""') + '"' for field in row))
     sys.exit(0)
 if sub == "ls":
     if not store.get("group"):
@@ -197,7 +202,6 @@ def entries(**overrides: str | None) -> dict[str, str]:
         "authentik-api-token": "scoped-api-token-0123456789",
         "application-sign-in-key": "a" * 64,
         "authentik-outpost-token": "outpost-token-0123456789",
-        "state-bundle-signing-key": "b" * 64,
         "storage-key": "c" * 64,
     }
     values.update(overrides)
@@ -269,8 +273,6 @@ class Appliance:
                     "bootstrapEmail": "admin@example.invalid",
                     "operationRunner": str(self.bin / "nas-operation-run"),
                     "features": {
-                        "observability": False,
-                        "grafana": False,
                         "ntfy": False,
                         "nutWeb": False,
                         "vaultwarden": False,

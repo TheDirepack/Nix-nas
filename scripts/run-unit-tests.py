@@ -41,9 +41,6 @@ def hermetic_environment(root: pathlib.Path) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(TESTS), env.get("PYTHONPATH"))))
     for key, value in {
         "NAS_STATE_ALLOW_UNPRIVILEGED": "1",
-        "NAS_STATE_RUNTIME_ROOT": str(root / "state"),
-        "NAS_STATE_ROLLBACK_ROOT": str(root / "rollback"),
-        "NAS_STATE_RESTORE_JOURNAL": str(root / "rollback/restore-operation.json"),
         "NAS_SECRET_ROOT": str(root / "secrets"),
         "NAS_SETUP_STATE": str(root / "setup/state.json"),
         "NAS_SETUP_JOURNAL": str(root / "setup/first-start-journal.json"),

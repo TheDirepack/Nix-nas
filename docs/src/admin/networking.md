@@ -40,15 +40,10 @@ Locked boot exposes no browser management endpoint. It serves only Authentik sig
 
 ## Restoring network configuration
 
-Normal network administration uses Cockpit Networking. A `nas-state` restore
-that changes saved NetworkManager profiles requires `--allow-network-disconnect`
-through the recovery terminal. The installed bundle does not include firewalld
-configuration; recover it separately. If a different registry includes a
-`firewall` authority, restoring changed firewall configuration also requires
-this acknowledgement. Use this only with
-working console or hardware KVM access: it acknowledges possible disconnection
-and does not provide timed automatic rollback. Restores of unrelated settings
-leave matching network files and services alone.
+Normal network administration uses Cockpit Networking. The backup of the job NAS
+holds the saved profiles in `/etc/NetworkManager/system-connections`. Put them back
+only with working console or hardware KVM access, because the change can end your
+connection, then run `sudo nmcli connection reload`.
 
 ## Management ports
 
@@ -65,7 +60,7 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 3493/tcp | NUT, with `nas.power.ups.mode = "netserver"` |
 
 The paths `/`, `/identity`, `/flows`, `/setup`, `/settings`, `/unlock`,
-`/cockpit`, `/metrics`, `/victoriametrics`, `/alerts`, `/notifications`, `/mcp` and
+`/cockpit`, `/notifications`, `/mcp` and
 `/.well-known/oauth-protected-resource` of the appliance hostname are reserved in the same way (`route-reserved`).
 
 Ports 22, 80, 443 and 5353 belong to the appliance. A Managed Services V2 listener cannot

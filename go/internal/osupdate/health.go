@@ -57,7 +57,7 @@ func busyState(state string) bool {
 // the next: a failed one is rolled back, and the rollback or an edit writes the
 // marker of the next one.
 var applyUnits = []string{
-	reconcileUnit, "nas-v2-apply-failed.service", "nas-v2-apply-rollback-*.service",
+	reconcileUnit, "nas-v2-apply-failed.service",
 	"nas-managed-services-source-dirty.service", "nas-managed-services-dirty.service",
 }
 
@@ -73,7 +73,7 @@ func (u *updater) settled() error {
 	return errors.New("Managed Services reconciliation is pending or running; retry after it settles, or inspect " + reconcileUnit + ".")
 }
 
-// unitBusy takes a pattern too, for which systemd answers with a line per unit.
+// unitBusy reports a unit that starts, stops or reloads.
 func (u *updater) unitBusy(unit string) bool {
 	return slices.ContainsFunc(strings.Fields(u.unitState(unit)), busyState)
 }

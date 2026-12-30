@@ -35,7 +35,7 @@ let
       authentik = needs [ "authentik-worker.service" ];
       syncthing = unit;
       syncthing-init = needs [ "syncthing.service" ] // { wantedBy = [ "syncthing.service" ]; };
-      grafana = unit // { wantedBy = [ "nas-protected-services.target" ]; };
+      ntfy-sh = unit // { wantedBy = [ "nas-protected-services.target" ]; };
     };
     sockets = { nas-cockpit-sso = unit; nas-cockpit-gate = unit; };
     paths = { };
@@ -60,8 +60,8 @@ let
     cycle = finds "ordering cycle:" { services.firewalld.after = [ "nas-managed-services-reconcile.service" ]; };
     # A socket is ordered before basic.target and services after it.
     implicitCycle = finds "ordering cycle:" { sockets.nas-cockpit-sso.after = [ "firewalld.service" ]; };
-    optionalMadeEssential = finds "nas-protected-services.target must not depend on grafana.service" {
-      services.grafana.requiredBy = [ "nas-protected-services.target" ];
+    optionalMadeEssential = finds "nas-protected-services.target must not depend on ntfy-sh.service" {
+      services.ntfy-sh.requiredBy = [ "nas-protected-services.target" ];
     };
     indirectDependency = finds "copyparty.service must not depend on authentik.service" {
       services.nas-copyparty-share-root = needs [ "nas-storage-mount-guard.service" "authentik.service" ];
@@ -72,8 +72,8 @@ let
     unorderedRequirement = finds "caddy.service requires nas-caddy-select.service but may start before it" {
       services.caddy.after = [ ];
     };
-    silentSkip = finds "authentik.service hides a fault behind ConditionPathExists" {
-      services.authentik.unitConfig.ConditionPathExists = "/run/nas-authentik/environment";
+    silentSkip = finds "caddy.service hides a fault behind ConditionPathExists" {
+      services.caddy.unitConfig.ConditionPathExists = "/run/caddy/ready";
     };
     applicationStart = finds "nas-syncthing-sync.service would start syncthing.service" {
       services.nas-syncthing-sync = needs [ "syncthing.service" ];

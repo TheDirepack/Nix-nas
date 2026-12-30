@@ -107,23 +107,18 @@ type RebootResult struct {
 	Rebooting bool `json:"rebooting"`
 }
 
-// reboot schedules a reboot once setup has completed. A job authority also
-// requires that job to be complete; a completed-plan authority requires the
-// durable completed state.
-func (a *App) reboot(authority RebootAuthority) (RebootResult, error) {
+// reboot restarts the NAS once setup has completed and its job has ended.
+func (a *App) reboot() (RebootResult, error) {
 	if !a.setupComplete() {
-		if authority.completed {
-			return RebootResult{}, statusError(401, "Completed setup state is no longer valid")
-		}
 		return RebootResult{}, apiErrorf("Reboot is only offered after first-start setup completes")
 	}
-	if !authority.completed {
-		status, err := a.firstStartJobStatus(authority.job)
+	if job, ok := a.readActiveSetupJob(); ok {
+		status, err := a.firstStartJobStatus(job)
 		if err != nil {
 			return RebootResult{}, err
 		}
 		if status.Status != "complete" {
-			return RebootResult{}, apiErrorf("A completed first-start job is required to reboot")
+			return RebootResult{}, apiErrorf("The first-start job has not completed")
 		}
 	}
 	if err := a.systemctlReboot(); err != nil {

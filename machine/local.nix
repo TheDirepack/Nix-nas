@@ -23,8 +23,6 @@
 
     networking.firewall.zone = "nas-lan";
 
-    observability.retentionTime = "30d";
-
     desktop.enable = false;
 
     hardware = {

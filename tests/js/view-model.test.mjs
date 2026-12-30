@@ -78,7 +78,7 @@ test("managed service and application link models follow V2 state", () => {
     "nas-storage-manual-snapshot.service": {loadState: "loaded"},
     "nas-storage-manual-scrub.service": {loadState: "loaded"},
     "nas-storage-replication.service": {loadState: "not-found"},
-    "grafana.service": {loadState: "loaded"},
+    "ntfy-sh.service": {loadState: "loaded"},
   };
   assert.deepEqual(
     visibleOperations(data).map(([id]) => id),
@@ -92,32 +92,7 @@ test("managed service and application link models follow V2 state", () => {
     visibleOperations(data).map(([id]) => id),
     ["snapshot", "protected-restart"],
   );
-  assert.equal(staticLinks(data).at(-1).url, "/metrics/");
-});
-
-test("the diagnostics pages are offered only when they are served and their units exist", () => {
-  const loaded = {loadState: "loaded"};
-  const services = {
-    "grafana.service": loaded,
-    "victoriametrics.service": loaded,
-    "alertmanager.service": loaded,
-    "ntfy-sh.service": loaded,
-  };
-  const urls = (data) => staticLinks(data).map((entry) => entry.url);
-  assert.deepEqual(urls({services, diagnosticsWeb: true}), [
-    "/metrics/",
-    "/victoriametrics/",
-    "/alerts/",
-    "/notifications/",
-  ]);
-  for (const data of [{services, diagnosticsWeb: false}, {services}])
-    assert.deepEqual(urls(data), ["/metrics/", "/notifications/"]);
-  const withoutAlerting = {...services, "alertmanager.service": {loadState: "not-found"}};
-  assert.deepEqual(urls({services: withoutAlerting, diagnosticsWeb: true}), [
-    "/metrics/",
-    "/victoriametrics/",
-    "/notifications/",
-  ]);
+  assert.equal(staticLinks(data).at(-1).url, "/notifications/");
 });
 
 test("pages that bypass Managed services stand apart, and Cockpit Storage is not offered", () => {

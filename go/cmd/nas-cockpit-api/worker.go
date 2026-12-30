@@ -36,7 +36,7 @@ func (processWorker) run(name string, request payload /*@, ghost uid int @*/) (e
 func changes(name string) (res bool) {
 	switch name {
 	case "overview", "operations", "first-start-status", "first-start-job-status", "source-control",
-		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "agents", "presets", "preset-review", "serve":
+		"services-document", "services-review", "disks", "disks-review", "ca-certificate", "audit", "metrics", "agents", "presets", "preset-review", "serve":
 		return false
 	}
 	return true
@@ -49,7 +49,7 @@ func changes(name string) (res bool) {
 // @ 	return name == "overview" || name == "operations" || name == "first-start-status" ||
 // @ 		name == "first-start-job-status" || name == "source-control" || name == "services-document" ||
 // @ 		name == "services-review" || name == "disks" || name == "disks-review" ||
-// @ 		name == "ca-certificate" || name == "audit" || name == "agents" ||
+// @ 		name == "ca-certificate" || name == "audit" || name == "metrics" || name == "agents" ||
 // @ 		name == "presets" || name == "preset-review" || name == "serve"
 // @ }
 
@@ -171,6 +171,13 @@ func handle(app *cockpitapi.App, name string, request payload) (result any, err 
 				return nil, err
 			}
 			return app.SourceControl(operation)
+		}
+		if name == "metrics" {
+			span, err := cockpitapi.NewMetricsRange(p.Operation)
+			if err != nil {
+				return nil, err
+			}
+			return app.Metrics(span)
 		}
 		operation, err := cockpitapi.NewUpdateOperation(p.Operation)
 		if err != nil {

@@ -38,8 +38,6 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 			return ok(`{"createdPool":false,"createdDataset":false}`), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
 			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
-		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
-			return ok(`{"absent":true,"slug":"nas-setup"}`), nil
 		case strings.Contains(line, "nas-identity-sync apply-accounts"):
 			return ok(`{"created":["nasadmin"]}`), nil
 		case strings.Contains(line, "nas-identity-sync"):
@@ -106,7 +104,14 @@ func (f *firstStartFixture) refreshSecrets(t *testing.T) {
 func TestFirstStartRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	f := newFirstStartFixture(t)
 	run := f.runner.handler
+	activated := false
 	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if hasInfix(argv, "activate-setup-stdin") {
+			activated = true
+		}
+		if hasInfix(argv, "/run/nas-secrets/ready") && !activated {
+			return Completed{ReturnCode: 1}, nil
+		}
 		if argv[0] == "nas-storage" && argv[1] == "mount-check" {
 			return exit(1, "worker still sees the underlying mount"), nil
 		}
@@ -126,8 +131,8 @@ func TestFirstStartRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	}
 	steps := journal["steps"].(map[string]any)
 	order := []string{"keepass-database", "bootstrap-authentik-authority", "secret-initialization", "storage", "storage-runtime-preparation",
-		"local-administrator", "identity-database-regeneration", "permanent-authentik-authority", "protected-service-activation",
-		"identity-bootstrap", "identity-runtime-token", "identity-accounts", "setup-application-retirement",
+		"local-administrator", "protected-service-activation",
+		"identity-bootstrap", "identity-runtime-token", "identity-accounts",
 		"bootstrap-authority-retirement", "first-login-retirement", "share-directories",
 		"verification", "final-state"}
 	var started []float64
@@ -144,12 +149,9 @@ func TestFirstStartRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	lines := f.runner.lines()
 	keepass := index(lines, "nas-secrets init")
 	storage := index(lines, "-- nas-setup-storage")
-	regen := index(lines, "systemctl stop nas-identity-sync.service")
-	if !(keepass >= 0 && keepass < storage && storage < regen) {
-		t.Fatalf("KeePass, storage, then identity regeneration: %d %d %d", keepass, storage, regen)
-	}
-	if retirement, authority := index(lines, "retire-setup-application"), index(lines, "retire-bootstrap nasadmin"); !(retirement >= 0 && retirement < authority) {
-		t.Fatalf("the setup application is retired before the bootstrap authority: %d %d", retirement, authority)
+	activation := index(lines, "nas-secrets activate-setup-stdin")
+	if !(keepass >= 0 && keepass < storage && storage < activation) {
+		t.Fatalf("KeePass, storage, then Authentik: %d %d %d", keepass, storage, activation)
 	}
 	state := readJSON(t, f.s.Cfg.StatePath)
 	if state["status"] != "complete" || state["planDigest"] != f.args.ConfirmPlanDigest.String() {

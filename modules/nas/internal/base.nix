@@ -146,17 +146,8 @@ let
     "caddy.service"
   ];
 
-  observabilityUidCollisions = lib.attrNames (lib.filterAttrs
-    (name: user: name != "nas-observability" && (user.uid or null) == cfg.observability.serviceUid)
-    config.users.users);
-  observabilityGidCollisions = lib.attrNames (lib.filterAttrs
-    (name: group: name != "nas-observability" && (group.gid or null) == cfg.observability.serviceGid)
-    config.users.groups);
   managementPorts =
-    lib.optional cfg.observability.enable cfg.observability.victoriaMetricsPort
-    ++ lib.optional (cfg.observability.enable && cfg.alerting.enable) cfg.observability.vmalertPort
-    ++ lib.optional (cfg.observability.enable && cfg.alerting.enable) cfg.observability.alertmanagerPort
-    ++ lib.optional (cfg.observability.ntfy.enable) cfg.observability.ntfy.port
+    lib.optional (cfg.observability.ntfy.enable) cfg.observability.ntfy.port
     ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.enable) cfg.power.ups.web.port
     ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "standalone") nutUpsdPort;
   loopbackServicePorts = [
@@ -243,7 +234,7 @@ in
     storageChoice storageChoiceFile storageDefaults storageToolPath
     hostSystem isX86_64 supportedHostSystems failureAlert cloudSyncUnit
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits
-    observabilityUidCollisions observabilityGidCollisions managementPorts
+    managementPorts
     gpuVendors hasIntelGpu hasAmdGpu hasNvidiaGpu
   ;
 }

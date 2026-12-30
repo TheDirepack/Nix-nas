@@ -4,7 +4,7 @@ let
     cfg
     cloudSyncUnit
     lib
-    nasKeepass
+    nasPrograms
     nasSecrets
     nasSecretsConfig
     pkgs
@@ -180,12 +180,12 @@ let
       ${lib.optionalString (name == "create-volume") ''
         # The first-start worker holds the flock across its root transient storage unit.
         if (( EUID == 0 )) && [[ "''${NAS_SETUP_ALLOW_ROOT:-}" == 1 ]]; then
-          exec ${nasKeepass}/bin/nas-storage "$@"
+          exec ${nasPrograms}/bin/nas-storage "$@"
         fi
       ''}
       exec /run/current-system/sw/bin/nas-operation-run --action nas-storage-${name} \
         ${lib.concatMapStringsSep " " (class: "--class ${class}") classes} --forward-termination -- \
-        ${nasKeepass}/bin/nas-storage "$@"
+        ${nasPrograms}/bin/nas-storage "$@"
       ;;
   '';
 
@@ -206,7 +206,7 @@ let
       case "''${1:-}" in
       ${lib.concatStringsSep "" (lib.mapAttrsToList coordinated operationClasses)}
       *)
-        exec ${nasKeepass}/bin/nas-storage "$@"
+        exec ${nasPrograms}/bin/nas-storage "$@"
         ;;
       esac
     '';

@@ -64,7 +64,8 @@ class RuntimeActivationTests(Base):
         self.assert_sudo_never_reads_payload()
         log = self.app.index
         rotate = log("keepassxc-cli edit")
-        self.assertLess(rotate, log("keepassxc-cli show"), "the boot key is rotated before staging")
+        calls = [line for line in self.app.log() if line.startswith("keepassxc-cli")]
+        self.assertIn("keepassxc-cli export", calls[calls.index("keepassxc-cli edit") :], "the new key is read back")
         self.assertLess(rotate, log(f"chown -- {os.getuid()}:{os.getgid()} {self.app.database}"))
         self.assertLess(rotate, log(f"chmod -- 0640 {self.app.database}"))
         swap = log(f"mv -T --no-copy --update=none-fail -- {self.app.runtime}/transactions")
@@ -97,7 +98,7 @@ class RuntimeActivationTests(Base):
             str(self.app.secret_root / "authentik/environment"),
         )
         self.assertFalse((self.app.secret_root / "old-marker").exists())
-        for path in ("ready", "authentik/api-token", "storage/key", "state/bundle-signing-key"):
+        for path in ("ready", "authentik/api-token", "storage/key"):
             self.assertEqual((self.app.secret_root / path).stat().st_mode & 0o777, 0o400, path)
         self.assertEqual(list((self.app.runtime / "transactions").iterdir()), [])
         self.assertEqual(list((self.app.runtime / f"staging/{os.getuid()}").iterdir()), [])
@@ -192,7 +193,6 @@ class RuntimeActivationTests(Base):
         for key, value in (
             ("authentik-api-token", "bad value with spaces"),
             ("authentik-secret-key", "z" * 128),
-            ("state-bundle-signing-key", "b" * 63),
         ):
             with self.subTest(key=key):
                 self.app.write_store(entries(**{key: value}))
@@ -234,9 +234,7 @@ class SetupActivationTests(Base):
         joined = "\n".join(self.app.log())
         self.assertNotIn("try-restart", joined)
         self.assertNotIn("nas-authentik-proxy-outpost.service", joined)
-        migration = "systemctl start authentik-migrate.service"
         stop = self.app.index("systemctl stop --job-mode=replace-irreversibly nas-protected-services.target")
-        self.assertLess(self.app.index(migration), stop)
         # The swap stops the target and its members; setup then starts identity
         # explicitly, and the target's Wants pull in the V2 reconcile.
         order = [
@@ -249,19 +247,16 @@ class SetupActivationTests(Base):
         positions = [self.app.index(item, start=stop + 1) for item in order]
         self.assertEqual(positions, sorted(positions))
 
-    def test_setup_migration_failure_preserves_the_live_tree(self) -> None:
+    def test_setup_migration_failure_restores_the_live_tree(self) -> None:
         self.app.seed_live_tree()
         result = self.app.run("activate-setup-stdin", FAKE_FAIL_START_ONCE="authentik-migrate.service")
         self.assertEqual(result.returncode, 71, result.stderr)
-        self.assertIn("Authentik migration failed before setup activation", result.stderr)
+        self.assertIn("Setup identity services failed to start", result.stderr)
         self.assertTrue((self.app.secret_root / "old-marker").exists())
-        self.assertNotIn("systemctl stop nas-protected-services.target", "\n".join(self.app.log()))
 
 
 class OptionalConsumerTests(Base):
     features = {
-        "observability": True,
-        "grafana": True,
         "ntfy": True,
         "vaultwarden": True,
         "nutWeb": True,
@@ -272,7 +267,6 @@ class OptionalConsumerTests(Base):
         self.app.write_store(
             entries(
                 **{
-                    "grafana-secret-key": "g" * 32,
                     "ntfy-admin-password": "n" * 24,
                     "ntfy-alert-topic": "topic_0123",
                     "nut-webgui-server-key": "nut-key",
@@ -424,9 +418,10 @@ class PasswordInputTests(Base):
 
 class SecretStoreTests(Base):
     def test_listing_failure_aborts_before_add_or_edit(self) -> None:
-        result = self.app.run("set-authentik-token-stdin", stdin=KEEPASS + "\n" + "t" * 30 + "\n", FAKE_KP_FAIL_LS="7")
+        result = self.app.run(
+            "set-authentik-token-stdin", stdin=KEEPASS + "\n" + "t" * 30 + "\n", FAKE_KP_FAIL_EXPORT="7"
+        )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Unable to inspect the KeePassXC secret group.", result.stderr)
         subcommands = [line.split()[1] for line in self.app.log() if line.startswith("keepassxc-cli")]
         self.assertNotIn("add", subcommands)
         self.assertNotIn("edit", subcommands)
@@ -489,7 +484,7 @@ class SecretStoreTests(Base):
         self.assert_ok(result)
         self.assertIn("Restore the matching KeePassXC database", result.stdout)
         values = self.app.entries()
-        self.assertIn("state-bundle-signing-key", values)
+        self.assertIn("application-sign-in-key", values)
         for name in (
             "authentik-bootstrap-token",
             "authentik-bootstrap-password",

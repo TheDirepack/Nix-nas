@@ -272,7 +272,7 @@ func TestPlatformCapabilitiesAreRequired(t *testing.T) {
 
 func TestNetworksAndPortsOfTheAppliance(t *testing.T) {
 	const listener = "    listeners: {sync: {protocol: tcp, exposure: {port: 7000}, networks: [lan, vpn]}}\n"
-	reserved := Platform{PublicHost: "NAS.test:8443", Ports: []Port{{"VictoriaMetrics", "tcp", 8428}}}
+	reserved := Platform{PublicHost: "NAS.test:8443", Ports: []Port{{"ntfy", "tcp", 8428}}}
 	vpn := map[string]firewallrule.Network{"vpn": {Zone: "nas-net2", ID: 2}}
 	for _, tc := range []struct {
 		body     string

@@ -40,9 +40,9 @@ func ReadBudget(desired, statePath string) (unitplan.Budget, error) {
 	budget, err := unitplan.CalculateBudget(services, previous)
 	if invalid != nil || err != nil {
 		// The compiler refuses these files with its own message. That has to
-		// happen under the guard, which then restores the ones before them.
+		// happen in the apply, whose rollback then restores the ones before them.
 		budget, err = unitplan.CalculateBudget(nil, previous)
-		budget.TransactionSeconds = appmodel.GuardLimitSeconds
+		budget.TransactionSeconds = appmodel.ApplyLimitSeconds
 	}
 	budget.DesiredSHA256 = snapshot.Revision()
 	return budget, err

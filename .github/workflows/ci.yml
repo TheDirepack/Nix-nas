@@ -31,6 +31,33 @@ env:
   CI_CACHE_SCHEMA: ci-v9
 
 jobs:
+  # Text cannot change what a VM test sees. Only a pull request may leave these tests
+  # out: a release takes its image from the run on main.
+  scope:
+    name: Scope of the change
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      text: ${{ steps.scope.outputs.text }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: scope
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        # The first parent of the merge commit is the base. A removed page counts as
+        # more than text, because the handbook names some files.
+        run: |
+          text=false
+          if [[ "$PULL_REQUEST" == true ]]; then
+            changes="$(git diff --name-status --no-renames HEAD^1 HEAD)"
+            if [[ -n "$changes" ]] && ! grep -qvP '^[AM]\t(docs/.+|[^/]+)\.md$' <<<"$changes"; then
+              text=true
+            fi
+          fi
+          echo "text=$text" | tee -a "$GITHUB_OUTPUT"
+
   # One matrix entry failing does not stop the others, so one attempt reports
   # every problem.
   checks:
@@ -193,15 +220,16 @@ jobs:
             ci-logs
             ${{ runner.temp }}/browser-evidence
 
-  # Draft pull requests and fast dispatches stop before the VM jobs.
+  # Draft pull requests, changes of text and fast dispatches stop before the VM jobs.
   prepare:
     name: Prepare reusable build handoff
     if: >-
+      needs.scope.outputs.text != 'true' &&
       !((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast'))
     # The summary requires the proofs and the frontend; waiting for them here
     # only adds time.
-    needs: [checks]
+    needs: [checks, scope]
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     steps:
@@ -343,14 +371,15 @@ jobs:
           path: ~/.cache/nixos-nas-qemu/state/*-console.log
 
   summary:
-    # A run without the VM jobs must never publish the required check name.
+    # A run without the VM jobs must never publish the required check name, except for
+    # a change of text alone.
     name: >-
       ${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) &&
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [checks, gobra, proofs, frontend, prepare, integration, installer, installer-uefi]
+    needs: [scope, checks, gobra, proofs, frontend, prepare, integration, installer, installer-uefi]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -359,7 +388,8 @@ jobs:
           NEEDS: ${{ toJson(needs) }}
           BASIC: >-
             ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) ||
-            (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast') }}
+            (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast') ||
+            needs.scope.outputs.text == 'true' }}
         run: |
           set -euo pipefail
           jq -r '"| Job | Result |", "| --- | --- |", (to_entries[] | "| \(.key) | \(.value.result) |")' \

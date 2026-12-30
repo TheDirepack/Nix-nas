@@ -3,11 +3,7 @@
 let
   inherit (nasInternal)
     authentikApiTokenFile
-    authentikDataDir
-    authentikEnvironmentFile
-    authentikRuntimeApiTokenFile
     authentikRuntimeEnvironmentFile
-    authentikPort
     caddyBackendUnits
     caddyCaExportDir
     caddyCaExportPath
@@ -17,14 +13,13 @@ let
     copypartyMountRoot
     failureAlert
     nasAlert
-    nasControl
+    nasPrograms
     nasDoctor
     nasIdentitySync
     nasSetup
     nasUpdate
     nasStorage
     observabilitySecretDir
-    postgresqlDataDir
     powerSecretDir
     secretRoot
     shareRoot
@@ -33,7 +28,6 @@ let
     vaultwardenDataDir
     vaultwardenSecretDir
     vmStoragePath
-    storageChoice
     storageChoiceFile
     storageKeyPath
   ;
@@ -66,6 +60,7 @@ let
     SystemCallFilter = [ "@system-service" ];
     UMask = "0077";
   };
+  afterSetup = [ "|/var/lib/nas-setup/state.json" "|${secretRoot}/ready" ];
 in
 {
   config.systemd.services = {
@@ -112,7 +107,7 @@ in
       wantedBy = lib.mkOverride 90 [ ];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasControl}/bin/nas-operation-run --action protected-restart --class identity --class runtime -- ${pkgs.systemd}/bin/systemctl restart nas-protected-services.target";
+        ExecStart = "${nasPrograms}/bin/nas-operation-run --action protected-restart --class identity --class runtime -- ${pkgs.systemd}/bin/systemctl restart nas-protected-services.target";
         NoNewPrivileges = false;
       };
     };
@@ -167,72 +162,36 @@ in
       unitConfig.RequiresMountsFor = [ ];
     };
 
-    # The runtime selector always writes the environment, so its absence is a
-    # fault. A failed condition would let the protected target count as started.
+    # Authentik first runs when setup has created its secrets. Afterwards it starts
+    # at boot for the unlock page. The runtime selector always writes the
+    # environment, so its absence is a fault.
     authentik-migrate = {
       onFailure = failureAlert;
-      # The first-boot Authentik runtime exists before protected secrets are
-      # activated. Enable the transaction directly so it cannot be
-      # skipped when Caddy is already running during a generation switch.
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig = {
+        AssertPathExists = authentikRuntimeEnvironmentFile;
+        ConditionPathExists = afterSetup;
+      };
     };
 
     authentik-worker = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
+      unitConfig = {
+        AssertPathExists = authentikRuntimeEnvironmentFile;
+        ConditionPathExists = afterSetup;
+      };
     };
 
     authentik = {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
-      unitConfig.AssertPathExists = authentikRuntimeEnvironmentFile;
-    };
-
-    nas-identity-bootstrap = {
-      description = "Reconcile the Authentik portal provider before starting its proxy outpost";
-      # Authentik is ordered after runtime selection, which creates the token
-      # this unit requires. Starting from multi-user.target races that token.
-      wantedBy = [ "authentik.service" ];
-      requires = [ "authentik.service" ];
-      after = [ "authentik.service" ];
-      unitConfig.ConditionPathExists = [
-        authentikRuntimeApiTokenFile
-        "!/var/lib/nas-setup/state.json"
-      ];
-      environment = {
-        NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE = authentikRuntimeApiTokenFile;
-        NAS_PUBLIC_HOST = cfg.identity.publicHost;
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        ExecCondition = "${nasSetup}/bin/nas-setup check-first-start-admission";
-        ExecStart = pkgs.writeShellScript "nas-identity-bootstrap" ''
-          set -u
-          ${nasControl}/bin/nas-operation-run \
-            --action identity-bootstrap --class identity --class runtime -- \
-            ${nasIdentitySync}/bin/nas-identity-sync bootstrap
-          rc=$?
-          # An active first-start transaction owns bootstrap reconciliation.
-          # Treat its lock as a successful handoff so protected-service startup
-          # cannot wait on the transaction that is waiting for this unit.
-          [[ "$rc" -eq 0 || "$rc" -eq 75 ]] && exit 0
-          exit "$rc"
-        '';
-        ExecStartPost = "${pkgs.systemd}/bin/systemctl start --no-block nas-authentik-proxy-outpost.service";
-        Restart = "on-failure";
-        RestartSec = "5s";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        ProtectHome = true;
-        ProtectSystem = "strict";
-        ReadWritePaths = [ "/run/lock" "/run/nas-operations" ];
-        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
-        UMask = "0077";
+      unitConfig = {
+        AssertPathExists = authentikRuntimeEnvironmentFile;
+        ConditionPathExists = afterSetup;
       };
     };
 
@@ -258,10 +217,8 @@ in
         # runtime operation class. Retry the timer-triggered validation after
         # that transient coordination conflict instead of leaving the target
         # failed until the next timer tick.
-        # Bootstrap reconciliation runs pre-setup through
-        # nas-identity-bootstrap.service and inside the first-start transaction;
-        # the bootstrap token is retired by setup, so steady-state validation
-        # uses the scoped runtime token via status only.
+        # Setup reconciles and then retires the bootstrap token, so this
+        # validation reads the state with the scoped runtime token.
         Restart = "on-failure";
         RestartSec = "5s";
         ExecStart = "${nasIdentitySync}/bin/nas-identity-sync status";
@@ -444,7 +401,7 @@ in
             --retry 30 --retry-delay 2 --retry-connrefused --retry-all-errors \
             http://127.0.0.1:${toString syncthingGuiPort}/rest/noauth/health
         '';
-        ExecStart = "${nasControl}/bin/nas-operation-run --action syncthing-sync --class identity --class runtime -- ${nasIdentitySync}/bin/nas-identity-sync sync-syncthing";
+        ExecStart = "${nasPrograms}/bin/nas-operation-run --action syncthing-sync --class identity --class runtime -- ${nasIdentitySync}/bin/nas-identity-sync sync-syncthing";
         # Unlike daemon services, oneshot units treat the protected target's
         # normal SIGTERM stop as failure unless it is explicitly accepted.
         SuccessExitStatus = [ "SIGTERM" ];
@@ -535,38 +492,6 @@ in
 
     backup-vaultwarden = lib.mkIf cfg.vaultwarden.enable { onFailure = failureAlert; };
 
-    grafana = lib.mkIf (cfg.observability.enable && cfg.observability.grafana.enable) {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = [ "${secretRoot}/ready" "${observabilitySecretDir}/grafana-secret-key" ];
-      serviceConfig = {
-        BindReadOnlyPaths = [ observabilitySecretDir ];
-        SupplementaryGroups = [ "nas-observability" ];
-      };
-    };
-
-    victoriametrics = lib.mkIf cfg.observability.enable {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      postStart = lib.mkOverride 90 ''
-        ${pkgs.coreutils}/bin/timeout 90s ${pkgs.curl}/bin/curl \
-          --fail --silent --show-error \
-          --connect-timeout 1 --max-time 2 \
-          --retry 90 --retry-delay 1 --retry-connrefused --retry-all-errors \
-          http://127.0.0.1:${toString cfg.observability.victoriaMetricsPort}/victoriametrics/ping >/dev/null
-      '';
-    };
-
-    vmalert-nas = lib.mkIf (cfg.observability.enable && cfg.alerting.enable) {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
-      after = [ "victoriametrics.service" "alertmanager.service" ];
-      requires = [ "victoriametrics.service" "alertmanager.service" ];
-    };
-
     ntfy-sh = lib.mkIf cfg.observability.ntfy.enable {
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
@@ -580,12 +505,6 @@ in
           --retry 15 --retry-delay 1 --retry-connrefused \
           http://127.0.0.1:${toString cfg.observability.ntfy.port}/v1/health >/dev/null
       '';
-    };
-
-    telegraf = lib.mkIf cfg.observability.enable {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
-      partOf = [ "nas-protected-services.target" ];
     };
 
     podman-nut-webgui = lib.mkIf (cfg.power.ups.enable && cfg.power.ups.web.enable) {
@@ -621,7 +540,6 @@ in
       partOf = [ "nas-protected-services.target" ];
       # A change of the clock would skip or repeat an hour.
       environment.TZ = "UTC";
-      startAt = "hourly";
       serviceConfig = {
         # The snapshot check must wait until the snapshots exist.
         Type = "oneshot";
@@ -750,8 +668,8 @@ in
 
     "nas-health-alert@" = lib.mkIf cfg.alerting.enable {
       description = "Send a NAS health failure notification for %i";
-      # Order after the receivers without starting either during a lock.
-      after = [ "alertmanager.service" "ntfy-sh.service" ];
+      # Order after ntfy without starting it during a lock.
+      after = [ "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${nasAlert}/bin/nas-alert --unit-failed '%i'";
@@ -784,19 +702,6 @@ in
         NoNewPrivileges = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-      };
-    };
-
-    nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
-      description = "Deliver pending NAS alerts";
-      wantedBy = [ "alertmanager.service" "ntfy-sh.service" ];
-      after = [ "alertmanager.service" "ntfy-sh.service" ];
-      startLimitIntervalSec = 0;
-      # Alertmanager gets the submitted alerts again after each start.
-      unitConfig.ConditionPathExistsGlob = [ "|/var/lib/nas-alert/*.pending" "|/var/lib/nas-alert/*.submitted" ];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${nasAlert}/bin/nas-alert --flush";
       };
     };
 

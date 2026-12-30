@@ -1,7 +1,7 @@
 { config, lib, pkgs, nasInternal, ... }:
 
 let
-  inherit (nasInternal) cfg cloudSyncUnit nasControl storageChoiceFile storageDefaults;
+  inherit (nasInternal) cfg cloudSyncUnit nasPrograms storageChoiceFile storageDefaults;
   inherit (cfg.power) spinDown night;
   # Work that takes long and holds no lock.
   longWork = [
@@ -39,7 +39,7 @@ in
         onFailure = nasInternal.failureAlert;
         path = [ pkgs.smartmontools ];
         serviceConfig = sandbox // {
-          ExecStart = "${nasControl}/bin/nas-power disks --after ${toString spinDown.afterMinutes}m";
+          ExecStart = "${nasPrograms}/bin/nas-power disks --after ${toString spinDown.afterMinutes}m";
           Restart = "on-failure";
           RestartSec = "1min";
           RuntimeDirectory = "nas-power";
@@ -79,7 +79,7 @@ in
         serviceConfig = {
           Type = "exec";
           EnvironmentFile = "-${storageChoiceFile}";
-          ExecStart = "${nasControl}/bin/nas-power off --until ${night.on} ${lib.escapeShellArgs (map (lib.replaceStrings [ "%" ] [ "%%" ]) longWork)}";
+          ExecStart = "${nasPrograms}/bin/nas-power off --until ${night.on} ${lib.escapeShellArgs (map (lib.replaceStrings [ "%" ] [ "%%" ]) longWork)}";
         };
       };
       # Not persistent: a NAS that was off at that time must not turn off at once.

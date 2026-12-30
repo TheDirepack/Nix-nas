@@ -60,13 +60,13 @@ func TestCaddyPathPatternsReenforceRoutePolicy(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/", "/cockpit", "/Cockpit/x", "/%63ockpit", "/cockpit/", "/metrics"} {
+	for _, path := range []string{"/", "/cockpit", "/Cockpit/x", "/%63ockpit", "/cockpit/", "/notifications"} {
 		if patterns, err := caddyPathPatterns(path, true); err == nil {
 			t.Errorf("%q rendered %v on the main site", path, patterns)
 		}
 	}
-	patterns, err := caddyPathPatterns("/metrics", false)
-	if err != nil || !slices.Equal(patterns, []string{"/metrics", "/metrics/*"}) {
+	patterns, err := caddyPathPatterns("/notifications", false)
+	if err != nil || !slices.Equal(patterns, []string{"/notifications", "/notifications/*"}) {
 		t.Fatalf("path of another hostname = %v, %v", patterns, err)
 	}
 }

@@ -24,7 +24,6 @@ let
     nasLicenses
     cockpitNasPlugin
     cockpitPort
-    cockpitOauthPort
     cockpitZfsPlugin
     cfg
     copypartyDataDir
@@ -33,8 +32,7 @@ let
     siteHost
     siteOrigin
     nasCockpitApi
-    nasCockpitGate
-    nasKeepass
+    nasPrograms
     nasManagedServicesControl
     nasSecrets
     nasSetup
@@ -243,7 +241,7 @@ in
       after = [ "nas-cockpit-gate.socket" ];
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
-          "${nasCockpitGate}/bin/nas-cockpit-gate"
+          "${nasPrograms}/bin/nas-cockpit-gate"
           "--cockpit-socket" "/run/nas-cockpit-sso/ws.sock"
           "--authentik-url" "http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}"
           "--token-file" authentikRuntimeApiTokenFile
@@ -340,11 +338,8 @@ in
           "NAS_CADDY_GROUP=${config.services.caddy.group}"
         ];
         # Permissioned Unix socket only (no TCP). The directory and socket
-        # node admit the Caddy group; the backend additionally checks the
-        # peer service identity. Caddy forward-auth gates plans and
-        # submission; an unguessable completed-job capability gates polling
-        # and reboot, which have capability.sock beside this one and
-        # connections of their own.
+        # node admit the Caddy group; the backend also checks the peer, and in each
+        # request the code that the screen of the NAS shows.
         RestrictAddressFamilies = [ "AF_UNIX" ];
         # prepare-first-start publishes the reviewable plan status for the
         # wizard from this unit. Submission additionally performs the shared
@@ -366,8 +361,8 @@ in
       # Stopping Authentik with the protected target stops this outpost; the
       # target must pull it back, including after a secret-activation rollback.
       wantedBy = [ "multi-user.target" "nas-protected-services.target" ];
-      requires = [ "authentik.service" "nas-identity-bootstrap.service" ];
-      after = [ "authentik.service" "nas-identity-bootstrap.service" ];
+      requires = [ "authentik.service" ];
+      after = [ "authentik.service" ];
       # Locked boot has only the boot-side outpost token; the API token
       # resolves through KeePass after activation.
       unitConfig.ConditionPathExists = [
@@ -521,7 +516,7 @@ in
         NAS_CADDY_GROUP = config.services.caddy.group;
       };
       serviceConfig = {
-        ExecStart = "${nasKeepass}/bin/nas-unlock-api --socket-path /run/nas-unlock/unlock.sock";
+        ExecStart = "${nasPrograms}/bin/nas-unlock-api --socket-path /run/nas-unlock/unlock.sock";
         Restart = "on-failure";
         RestartSec = "2s";
         UMask = "0077";
@@ -597,6 +592,11 @@ in
         RuntimeDirectoryMode = "0750";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
         ExecStart = "${pkgs.authentik}/bin/ak worker";
+        # Every unlock restarts the worker. SIGTERM waits for all running tasks, which
+        # took up to 25 s; SIGINT is the immediate shutdown of Authentik. The queue in
+        # PostgreSQL keeps an interrupted task, and the next worker runs it again.
+        KillSignal = "SIGINT";
+        SuccessExitStatus = [ 130 ];
       };
     };
     systemd.services.authentik = {

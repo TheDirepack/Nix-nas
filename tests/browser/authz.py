@@ -1041,16 +1041,14 @@ def run_account(
     expectations: list[RouteExpectation],
     settings: bool,
     personal_files: bool = False,
-    native_share: bool = True,
 ) -> None:
     driver = browser()
     try:
         browser_step(driver, f"Portal login ({username})", lambda: login(driver, origin, username, password))
         browser_step(driver, f"Portal capability routes ({username})", lambda: verify_routes(driver, expectations))
-        if native_share:
-            browser_step(
-                driver, f"Portal native share route ({username})", lambda: verify_native_share_route(driver, origin)
-            )
+        browser_step(
+            driver, f"Portal native share route ({username})", lambda: verify_native_share_route(driver, origin)
+        )
         if personal_files:
             browser_step(
                 driver,
@@ -1209,8 +1207,6 @@ def main() -> int:
     parser.add_argument("--baseline-password-file")
     parser.add_argument("--post-a-password-file")
     parser.add_argument("--post-b-password-file")
-    parser.add_argument("--bootstrap-password-file")
-    parser.add_argument("--bootstrap-only", action="store_true")
     parser.add_argument("--reboot-only", action="store_true")
     parser.add_argument("--syncthing-admin-only", action="store_true")
     parser.add_argument("--oci-only", action="store_true")
@@ -1237,26 +1233,6 @@ def main() -> int:
         password = read_secret(args.administrator_password_file)
         outcome = run_cockpit_protected_restart(args.origin, "nasadmin", password)
         print(f"Cockpit protected restart outcome: {outcome}; Cockpit recovered with protected services ready")
-        return 0
-    if args.bootstrap_only:
-        if args.bootstrap_password_file is None:
-            parser.error("--bootstrap-only requires --bootstrap-password-file")
-        password = read_secret(args.bootstrap_password_file)
-        verify_callback_return_paths(args.origin, "akadmin", password, ["/setup", "/cockpit/"])
-        verify_launcher_opens_console(args.origin, "akadmin", password)
-        run_account(
-            args.origin,
-            "akadmin",
-            password,
-            [
-                RouteExpectation("/", True, "/setup/"),
-                RouteExpectation("/setup", True),
-                RouteExpectation("/cockpit/", True),
-            ],
-            False,
-            native_share=False,  # CopyParty starts after setup
-        )
-        print("bootstrap administrator browser authorization checks ok")
         return 0
     if args.reboot_only:
         if args.administrator_password_file is None or args.alice_password_file is None:
@@ -1327,6 +1303,8 @@ def main() -> int:
             "application.vaultwarden.access",
         ],
     )
+    verify_callback_return_paths(args.origin, "nasadmin", administrator_password, ["/cockpit/"])
+    verify_launcher_opens_console(args.origin, "nasadmin", administrator_password)
     routes = capability_routes()
     common_allowed = [
         RouteExpectation(routes["files"], True),
@@ -1335,8 +1313,6 @@ def main() -> int:
         RouteExpectation(routes["webdav"], True),
         RouteExpectation(routes["syncthing"], True, "/identity/if/flow/nas-user-settings/"),
         RouteExpectation("/syncthing/", True),
-        RouteExpectation("/alerts/", True),
-        RouteExpectation("/victoriametrics/", True),
         RouteExpectation("/cockpit/", True),
         RouteExpectation("/shares/admin/", True),
         RouteExpectation("/shares/dav/admin/", True),
@@ -1353,8 +1329,6 @@ def main() -> int:
         RouteExpectation(routes["webdav"], False),
         RouteExpectation(routes["syncthing"], True, "/identity/if/flow/nas-user-settings/"),
         RouteExpectation("/syncthing/", False),
-        RouteExpectation("/alerts/", False),
-        RouteExpectation("/victoriametrics/", False),
         RouteExpectation("/cockpit/", False),
         RouteExpectation("/shares/admin/", False),
         RouteExpectation("/vault/admin/", False),

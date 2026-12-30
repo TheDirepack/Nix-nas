@@ -14,7 +14,7 @@ Do not introduce another account database, share database, secret database, or m
 
 ## Mutable appliance state
 
-Runtime-managed upstream state is authoritative in appliance-managed mode. `nas-state` is the versioned export, diff, validation, and guarded restore boundary. Sensitive authorities require explicit inclusion; restore creates and validates a rollback bundle before applying changes. Nix remains authoritative for packages, units, listeners, and immutable defaults.
+Runtime-managed upstream state is authoritative in appliance-managed mode. The backup of the job NAS holds it. An update copies the settings that it can change to a private archive and puts them back when it fails; the archive is read to its end before anything is removed. Nix remains authoritative for packages, units, listeners, and immutable defaults.
 
 A bundle is authenticated with a key shared by the maker and the reader. Text for operators must not call that a signature or claim that it names the maker.
 
@@ -30,7 +30,7 @@ After setup, a locked boot runs Authentik in a reduced mode as the first layer i
 
 `nas-unlock-api` trusts Caddy for the identity. It accepts connections only from UID 0 and the user of Caddy (`SO_PEERCRED`), on a socket that only root and the group of Caddy can open. The headers `Remote-User` and `Remote-Groups` carry no signature, so whoever controls Caddy or root can claim any administrator. Such an attacker could also read the password, because Caddy ends the TLS connection. The checks of `nas_admin`, of `Origin` and of the body limit hold against a browser and against every other local user. `nas-cockpit-api` checks its peer in the same way.
 
-The unlock body, cookies and credentials must not reach a log. Caddy logs no bodies and redacts `Cookie` and `Authorization`; `caddyLogFormat` removes the setup capability and the ntfy login from every log of Caddy, its error log included. `nas-unlock-api` logs the name of the Authentik user, the outcome and the error lines of `nas-secrets`, never the request.
+The unlock body, cookies and credentials must not reach a log. Caddy logs no bodies and redacts `Cookie` and `Authorization`; `caddyLogFormat` removes the ntfy login from every log of Caddy, its error log included. `nas-unlock-api` logs the name of the Authentik user, the outcome and the error lines of `nas-secrets`, never the request.
 
 An Authentik administrator is not automatically a Linux/PAM administrator. Browser unlock lets `nas_admin` members supply the KeePass password; it grants no PAM or shell authority.
 
@@ -59,8 +59,8 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - An approval belongs to one call with exactly these arguments, for one person, and is used up before the call runs (GOBRA-V2P-20).
 - The ID that `nas-cockpit-gate` gives a sign-in only names a user in the audit log. It grants nothing, and root can use the ID of someone else.
 - The V2 compiler rejects every route to the sockets of Cockpit and its gate and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
-- Setup routes that a capability alone authorizes (job status and reboot) have a socket and connection slots of their own, are decided from the request head, and take no body. Caddy forward-authenticates every other setup route and limits its body before the setup API sees the request.
-- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table admits only the listed service users to loopback listeners without a login. It admits only root and Caddy to the published route ports of isolated containers (`127.128.0.0/9` port 1000) and to the containers behind them. A new client of such a listener must be added there. Authentik believes the forwarding headers of `127.0.0.2` alone, an address only Caddy may use. Grafana listens on a Unix socket that only its group, which Caddy joins, can open.
+- Every request to the setup API needs the setup code, which only root and the console can read. The API decides from the request head, before it reads a body. Caddy asks it before it takes a submission or shows the wizard, limits the body, and serves nothing else until setup is complete. Authentik does not run before setup.
+- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table admits only the listed service users to loopback listeners without a login. It admits only root and Caddy to the published route ports of isolated containers (`127.128.0.0/9` port 1000) and to the containers behind them. A new client of such a listener must be added there. Authentik believes the forwarding headers of `127.0.0.2` alone, an address only Caddy may use.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local process and must be requested explicitly.
 - Containers of applications have host users that nothing else uses, and no capability that their document does not name. Only `sandbox.userNamespace: host` makes root in a container the root user of the NAS, and the review shows it. A container never gets `--privileged`, a seccomp exception or `--no-sandbox`.
 - The firewalld policies of an application apply through the zone of its bridge. No source binding may win over it, so Netavark must not find firewalld: it would move every container subnet to the `trusted` zone.

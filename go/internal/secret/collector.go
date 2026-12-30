@@ -7,8 +7,9 @@ import (
 	"io"
 )
 
-// CollectorLimit bounds the output a Collector accepts.
-const CollectorLimit = 64 * 1024
+// CollectorLimit bounds the output a Collector accepts. It has room for the text of a
+// KeePass database that its owner also uses for other passwords.
+const CollectorLimit = 8 * 1024 * 1024
 
 // Collector receives a child's secret output. Its buffer never grows, so no
 // replaced buffer keeps a copy.

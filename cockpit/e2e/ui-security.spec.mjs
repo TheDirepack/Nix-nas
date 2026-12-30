@@ -58,7 +58,7 @@ function overview() {
     featureControl: {
       features: [
         {
-          id: "grafana",
+          id: "jellyfin",
           label: xss,
           description: xss,
           available: true,

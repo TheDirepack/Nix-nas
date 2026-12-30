@@ -282,8 +282,6 @@ in
     alerting.enable = lib.mkForce true;
     observability = {
       enable = lib.mkForce true;
-      grafana.enable = lib.mkForce true;
-      diagnosticsWeb.enable = true;
       ntfy.enable = lib.mkForce true;
     };
     syncthing.enable = lib.mkForce true;

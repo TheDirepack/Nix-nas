@@ -90,18 +90,11 @@ func DefaultProxyPropertyMappings(a Authentik) ([]PK, error) {
 	}
 }
 
-type appMetadata struct {
-	description  string
-	publisher    string
-	openInNewTab bool
-}
-
 type proxySpec struct {
 	providerName       string
 	slug               string
 	externalHost       string
 	internalHost       string
-	metadata           *appMetadata
 	outpostConfigPatch OutpostConfig
 }
 
@@ -127,18 +120,8 @@ func copyConfig(config OutpostConfig) OutpostConfig {
 }
 
 func applicationRestoreFor(desired ApplicationSettings, before ApplicationRecord, providerName string) ApplicationSettings {
-	restore := ApplicationSettings{Name: orText(before.Name, providerName), Slug: desired.Slug,
+	return ApplicationSettings{Name: orText(before.Name, providerName), Slug: desired.Slug,
 		Provider: before.Provider, MetaLaunchURL: before.MetaLaunchURL}
-	if desired.MetaDescription != nil {
-		restore.MetaDescription = &before.MetaDescription
-	}
-	if desired.MetaPublisher != nil {
-		restore.MetaPublisher = &before.MetaPublisher
-	}
-	if desired.OpenInNewTab != nil {
-		restore.OpenInNewTab = &before.OpenInNewTab
-	}
-	return restore
 }
 
 func applicationWith(applications []ApplicationRecord, slug string) *ApplicationRecord {
@@ -179,10 +162,6 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		}
 	}
 	desiredApplication := ApplicationSettings{Name: providerName, Slug: slug, MetaLaunchURL: spec.externalHost}
-	if spec.metadata != nil {
-		description, publisher, tab := spec.metadata.description, spec.metadata.publisher, spec.metadata.openInNewTab
-		desiredApplication.MetaDescription, desiredApplication.MetaPublisher, desiredApplication.OpenInNewTab = &description, &publisher, &tab
-	}
 
 	providers, err := a.ProxyProviders()
 	if err != nil {
@@ -464,50 +443,4 @@ func EnsurePortalProxy(a Authentik, host PublicHost, authentikPath string) (Laun
 func EnsureCockpitLauncher(a Authentik, host PublicHost) (LauncherResult, error) {
 	return ensureProxyApplication(a, proxySpec{providerName: identityplan.CockpitProvider, slug: identityplan.CockpitSlug,
 		externalHost: "https://" + host.String() + "/cockpit/", internalHost: "http://127.0.0.1:9092"})
-}
-
-// EnsureSetupLauncher exposes first-start setup as one transactional update.
-func EnsureSetupLauncher(a Authentik, host PublicHost) (LauncherResult, error) {
-	return ensureProxyApplication(a, proxySpec{providerName: identityplan.SetupProvider, slug: setupApplicationSlug,
-		externalHost: "https://" + host.String() + "/setup/", internalHost: "http://127.0.0.1:8980",
-		metadata: &appMetadata{description: "First-start setup for the NAS appliance", publisher: "NAS"}})
-}
-
-// RetireResult is the outcome of retiring the setup application.
-type RetireResult struct {
-	Slug    string `json:"slug"`
-	Removed bool   `json:"removed"`
-	Absent  bool   `json:"absent"`
-}
-
-// RetireSetupApplication deletes the one-time setup application and proves
-// its absence on the canonical API.
-func RetireSetupApplication(a Authentik) (RetireResult, error) {
-	present, err := a.ApplicationPresent(setupApplicationSlug)
-	if err != nil {
-		return RetireResult{}, err
-	}
-	if !present {
-		return RetireResult{Slug: setupApplicationSlug, Absent: true}, nil
-	}
-	if err := deleteApplication(a, setupApplicationSlug); err != nil {
-		if !IsSyncError(err) {
-			return RetireResult{}, err
-		}
-		stillPresent, listErr := a.ApplicationPresent(setupApplicationSlug)
-		if listErr != nil {
-			return RetireResult{}, listErr
-		}
-		if stillPresent {
-			return RetireResult{}, err
-		}
-	}
-	stillPresent, err := a.ApplicationPresent(setupApplicationSlug)
-	if err != nil {
-		return RetireResult{}, err
-	}
-	if stillPresent {
-		return RetireResult{}, syncErr("Authentik still lists the setup application after deletion")
-	}
-	return RetireResult{Slug: setupApplicationSlug, Removed: true, Absent: true}, nil
 }

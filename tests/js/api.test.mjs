@@ -159,17 +159,17 @@ test("managed service mode validates identifiers and fixed modes before spawning
     calls.push(["spawn", command]);
     return process;
   };
-  await setManagedServiceMode("grafana", "on-demand", spawn);
+  await setManagedServiceMode("jellyfin", "on-demand", spawn);
   assert.deepEqual(calls, [
     ["spawn", ["nas-cockpit-api", "services-set"]],
-    ["input", JSON.stringify({service: "grafana", mode: "on-demand"})],
+    ["input", JSON.stringify({service: "jellyfin", mode: "on-demand"})],
   ]);
   assert.throws(
     () => setManagedServiceMode("../escape", "always", spawn),
     /Invalid Managed Services/,
   );
   assert.throws(
-    () => setManagedServiceMode("grafana", "secret", spawn),
+    () => setManagedServiceMode("jellyfin", "secret", spawn),
     /Invalid Managed Services/,
   );
 });
@@ -234,7 +234,7 @@ const jsonRequests = [
     (spawn) => replaceManagedServicesJsonDocument({schemaVersion: 3}, "b".repeat(64), null, spawn),
   ],
   ["split", (spawn) => splitManagedServices("c".repeat(64), spawn)],
-  ["service mode", (spawn) => setManagedServiceMode("grafana", "on-demand", spawn)],
+  ["service mode", (spawn) => setManagedServiceMode("jellyfin", "on-demand", spawn)],
 ];
 
 for (const [name, request] of jsonRequests) {

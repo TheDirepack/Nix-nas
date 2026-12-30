@@ -37,7 +37,7 @@ different records, not when it is long:
 - `hardening.PeerUID` is the only place that reads the credential of a socket.
 - `identity` stays one package. The Syncthing part works on the accounts that the
   Authentik part reads, with the same configuration, HTTP client and error type.
-- `oplock`, `opjournal`, `setupconfig`, `setupkp` and `stateio` stay as they are:
+- `oplock`, `opjournal`, `setupconfig` and `setupkp` stay as they are:
   each owns one record or one file.
 
 ## Consequences

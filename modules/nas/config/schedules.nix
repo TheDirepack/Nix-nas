@@ -30,6 +30,7 @@ in
 
   config.systemd.timers = {
     nas-storage-pool-health = calendar "hourly" "5min";
+    nas-storage-snapshots = calendar "hourly" "0";
     nas-storage-capacity-health = daily;
     nas-storage-record = calendar "hourly" "5min";
     nas-storage-scrub = calendar "Sun *-*-1..7 03:00" "2h";
@@ -39,10 +40,10 @@ in
     nas-podman-image-prune = calendar "weekly" "6h";
     nas-application-updates = calendar "*-*-* 04:00" "1h";
   }
-  // lib.optionalAttrs (cfg.alerting.enable && cfg.observability.ntfy.enable) {
+  // lib.optionalAttrs cfg.observability.enable {
     # By the clock, so that the next run does not depend on how the last one ended.
     # A missed run needs no catching up.
-    nas-alert-pending = whileUnlocked { OnCalendar = "minutely"; AccuracySec = "15s"; };
+    nas-alert-watch = whileUnlocked { OnCalendar = "minutely"; AccuracySec = "15s"; };
   }
   // lib.optionalAttrs (cfg.alerting.heartbeatUrl != null) {
     nas-heartbeat = every "5min";

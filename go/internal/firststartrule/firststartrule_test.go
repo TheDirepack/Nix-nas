@@ -8,8 +8,8 @@ import (
 )
 
 func allSteps() []string {
-	return []string{StepDatabase, StepAuthority, StepSecrets, StepStorage, StepRuntime, StepAdministrator, StepIdentityDatabases,
-		StepPermanentAuthority, StepActivation, StepIdentityBootstrap, StepToken, StepAccounts, StepSetupApplication,
+	return []string{StepDatabase, StepAuthority, StepSecrets, StepStorage, StepRuntime, StepAdministrator,
+		StepActivation, StepIdentityBootstrap, StepToken, StepAccounts,
 		StepBootstrapAuthority, StepFirstLogin, StepShares, StepVerification}
 }
 
@@ -33,7 +33,7 @@ func TestComplete(t *testing.T) {
 }
 
 func TestStepRules(t *testing.T) {
-	manual := map[string]bool{StepStorage: true, StepIdentityDatabases: true, StepBootstrapAuthority: true}
+	manual := map[string]bool{StepStorage: true, StepBootstrapAuthority: true}
 	for _, step := range append(allSteps(), StepSyncthing, StepFinal, "unknown") {
 		if ManualRecovery(step) != manual[step] {
 			t.Errorf("ManualRecovery(%s) = %v", step, !manual[step])

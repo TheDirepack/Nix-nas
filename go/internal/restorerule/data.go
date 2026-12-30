@@ -1,3 +1,5 @@
+// Package restorerule decides whether restored application data belongs to the
+// version that will use it, and which data is in use after a restore.
 package restorerule
 
 // Match says whether application data belongs to the version that will use it.

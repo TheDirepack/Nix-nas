@@ -24,11 +24,9 @@ decreases
 pure func inTable(f staged) bool {
 	return (f.dir == "authentik" && f.name == "environment" && f.owner == accAuthentik && f.group == accAuthentik) ||
 		(f.dir == "authentik" && (f.name == "api-token" || f.name == "outpost-token" || f.name == "bootstrap-token") && f.owner == accRoot && f.group == accRoot) ||
-		(f.dir == "state" && f.name == "bundle-signing-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "" && f.name == "authentik-token-warning" && f.owner == accRoot && f.group == accRoot) ||
-		(f.dir == "observability" && f.name == "grafana-secret-key" && f.owner == accGrafana && f.group == accGrafana) ||
 		(f.dir == "observability" && f.name == "ntfy-environment" && f.owner == accRoot && f.group == accRoot) ||
-		(f.dir == "observability" && (f.name == "ntfy-topic" || f.name == "ntfy-admin-password") && f.owner == accObservability && f.group == accObservability) ||
+		(f.dir == "observability" && (f.name == "ntfy-topic" || f.name == "ntfy-admin-password") && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "power" && f.name == "nut-webgui-server-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "storage" && f.name == "key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "backup" && f.name == "secrets-key" && f.owner == accRoot && f.group == accRoot) ||
@@ -88,7 +86,7 @@ func (v *activation) stage(dir, name string, h secret.Holder, owner, group syspa
 }
 
 // @ requires ctx != nil && e.Valid()
-// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.session().Mem()
 // @ ensures err == nil ==> res elem v.heldSecrets()
 // @ ensures forall x secret.Secret :: { x elem old(v.heldSecrets()) } x elem old(v.heldSecrets()) ==> x elem v.heldSecrets()
 func (v *activation) fetch(ctx context.Context, e keepass.Entry) (res secret.Secret, err error) {
@@ -102,7 +100,7 @@ func (v *activation) fetch(ctx context.Context, e keepass.Entry) (res secret.Sec
 }
 
 // @ requires ctx != nil && e.Valid()
-// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.session().Mem()
 // @ ensures err == nil ==> res elem v.heldSecrets()
 // @ ensures forall x secret.Secret :: { x elem old(v.heldSecrets()) } x elem old(v.heldSecrets()) ==> x elem v.heldSecrets()
 func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.Secret, ok bool, err error) {
@@ -116,12 +114,12 @@ func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.postMem() && v.session().Mem()
 func (v *activation) initStagingDirs(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
-	dirs := []string{"authentik", "vaultwarden", "storage", "observability", "power", "state", "cloud-sync", "remote-access", "backup", "sign-in"}
-	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+	dirs := []string{"authentik", "vaultwarden", "storage", "observability", "power", "cloud-sync", "remote-access", "backup", "sign-in"}
+	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && v.session().Mem()
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
 	for _, d := range dirs {
@@ -143,24 +141,6 @@ func (v *activation) initStagingDirs(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
-// @ ensures forall x secret.Secret :: { x elem old(v.heldSecrets()) } x elem old(v.heldSecrets()) ==> x elem v.heldSecrets()
-func (v *activation) prepareStateKey(ctx context.Context) error {
-	rawState, err := v.fetch(ctx, keepass.StateBundleSigningKey)
-	if err != nil {
-		return err
-	}
-	// @ unfold acc(v.heldMem(), 1/8)
-	stateKey, err := secret.NewHexKey(rawState, 64, "State bundle signing key")
-	// @ fold acc(v.heldMem(), 1/8)
-	if err != nil {
-		return formatFail(err)
-	}
-	// @ assert reveal inTable(staged{dir: "state", name: "bundle-signing-key", owner: accRoot, group: accRoot})
-	return v.stage("state", "bundle-signing-key", stateKey, accRoot, accRoot)
 }
 
 // @ preserves acc(v.ro(), _) && v.filesMem()
@@ -193,7 +173,7 @@ type authentikSecrets struct {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.session().Mem()
 // @ ensures err == nil ==> raw.key elem v.heldSecrets() && raw.bootToken elem v.heldSecrets() && raw.bootPassword elem v.heldSecrets() && raw.api elem v.heldSecrets() && raw.outpost elem v.heldSecrets()
 func (v *activation) fetchAuthentik(ctx context.Context) (raw authentikRaw, err error) {
 	raw.key, err = v.fetch(ctx, keepass.AuthentikSecretKey)
@@ -332,7 +312,7 @@ func (v *activation) checkBootstrapTokenWarning(hasBootToken bool, api secret.At
 // prepare renders every runtime file into the private stage.
 //
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.postMem() && v.session().Mem()
 func (v *activation) prepare(ctx context.Context) error {
 	if err := v.initStagingDirs(ctx); err != nil {
 		return err
@@ -350,9 +330,6 @@ func (v *activation) prepare(ctx context.Context) error {
 	if err := v.stageAuthentikFiles(envFile, ak.api, raw.hasOutpost, ak.outpost, raw.hasBootToken, ak.bootToken); err != nil {
 		return err
 	}
-	if err := v.prepareStateKey(ctx); err != nil {
-		return err
-	}
 	if err := v.checkBootstrapTokenWarning(raw.hasBootToken, ak.api, ak.bootToken); err != nil {
 		return err
 	}
@@ -360,24 +337,7 @@ func (v *activation) prepare(ctx context.Context) error {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
-func (v *activation) prepareGrafana(ctx context.Context) error {
-	raw, err := v.fetch(ctx, keepass.GrafanaSecretKey)
-	if err != nil {
-		return err
-	}
-	// @ unfold acc(v.heldMem(), 1/8)
-	key, err := secret.NewAtom(raw, "Grafana secret key", 20, 4096)
-	// @ fold acc(v.heldMem(), 1/8)
-	if err != nil {
-		return formatFail(err)
-	}
-	// @ assert reveal inTable(staged{dir: "observability", name: "grafana-secret-key", owner: accGrafana, group: accGrafana})
-	return v.stage("observability", "grafana-secret-key", key, accGrafana, accGrafana)
-}
-
-// @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareNtfy(ctx context.Context) error {
 	rawPw, err := v.fetch(ctx, keepass.NtfyAdminPassword)
 	if err != nil {
@@ -413,16 +373,16 @@ func (v *activation) prepareNtfy(ctx context.Context) error {
 	if err := v.stage("observability", "ntfy-environment", env, accRoot, accRoot); err != nil {
 		return err
 	}
-	// @ assert reveal inTable(staged{dir: "observability", name: "ntfy-topic", owner: accObservability, group: accObservability})
-	if err := v.stage("observability", "ntfy-topic", topic, accObservability, accObservability); err != nil {
+	// @ assert reveal inTable(staged{dir: "observability", name: "ntfy-topic", owner: accRoot, group: accRoot})
+	if err := v.stage("observability", "ntfy-topic", topic, accRoot, accRoot); err != nil {
 		return err
 	}
-	// @ assert reveal inTable(staged{dir: "observability", name: "ntfy-admin-password", owner: accObservability, group: accObservability})
-	return v.stage("observability", "ntfy-admin-password", pw, accObservability, accObservability)
+	// @ assert reveal inTable(staged{dir: "observability", name: "ntfy-admin-password", owner: accRoot, group: accRoot})
+	return v.stage("observability", "ntfy-admin-password", pw, accRoot, accRoot)
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareNutWeb(ctx context.Context) error {
 	raw, err := v.fetch(ctx, keepass.NutWebguiServerKey)
 	if err != nil {
@@ -439,7 +399,7 @@ func (v *activation) prepareNutWeb(ctx context.Context) error {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareStorageKey(ctx context.Context) error {
 	raw, err := v.fetch(ctx, keepass.StorageKey)
 	if err != nil {
@@ -456,7 +416,7 @@ func (v *activation) prepareStorageKey(ctx context.Context) error {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareSignIn(ctx context.Context) error {
 	raw, err := v.fetch(ctx, keepass.ApplicationSignInKey)
 	if err != nil {
@@ -473,7 +433,7 @@ func (v *activation) prepareSignIn(ctx context.Context) error {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareVaultwarden(ctx context.Context) error {
 	rawAdmin, err := v.fetch(ctx, keepass.VaultwardenAdmin)
 	if err != nil {
@@ -512,7 +472,7 @@ const (
 // @ requires ctx != nil && e.Valid()
 // @ requires inTable(staged{dir: dir, name: name, owner: accRoot, group: accRoot})
 // @ requires name != "environment" && name != "ntfy-environment"
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareLine(ctx context.Context, e keepass.Entry, label, command, dir, name string) error {
 	raw, ok, err := v.optional(ctx, e)
 	if err != nil {
@@ -534,7 +494,7 @@ func (v *activation) prepareLine(ctx context.Context, e keepass.Entry, label, co
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareBackup(ctx context.Context) error {
 	raw, err := v.fetch(ctx, keepass.BackupSecretsKey)
 	if err != nil {
@@ -551,7 +511,7 @@ func (v *activation) prepareBackup(ctx context.Context) error {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.session().Mem()
 func (v *activation) prepareOptional(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	if err := v.a.createApplicationSecrets(ctx, v.sess); err != nil {
@@ -559,11 +519,6 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 	}
 	// @ unfold acc(v.a.Inv(), _)
 	f := v.a.S.Features
-	if f.Observability && f.Grafana {
-		if err := v.prepareGrafana(ctx); err != nil {
-			return err
-		}
-	}
 	if f.Ntfy {
 		if err := v.prepareNtfy(ctx); err != nil {
 			return err

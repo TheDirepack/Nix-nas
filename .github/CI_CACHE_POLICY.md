@@ -4,11 +4,12 @@
 
 | Job | What it does | Starts after |
 |---|---|---|
+| `scope` | Finds out whether a pull request changes only text: Markdown files in `docs/` and at the top, none removed. | |
 | `checks` | `scripts/ci-qualification.sh` with the sections `source`, `code`, `nix` and `unit`. | |
 | `gobra` | All proofs, in four shards. | |
 | `proofs` | Fails when a package has no proof of the present sources, and keeps the proofs of all shards in one cache. | `gobra` |
 | `frontend` | Builds both frontends, audits the npm packages, and runs the browser tests against a mocked backend. | |
-| `prepare` | Builds the VM systems and the installer image, hands them to the VM jobs, and packages the source release as a test. | `checks` |
+| `prepare` | Builds the VM systems and the installer image, hands them to the VM jobs, and packages the source release as a test. | `checks`, `scope` |
 | `integration` | The NixOS VM test `nas-vm`, with ZFS encryption. | `prepare` |
 | `installer` | Installs from the installer image in legacy BIOS mode, reboots, updates, rolls back, and runs the browser tests against the installed system. | `prepare` |
 | `installer-uefi` | Installs from the same image in UEFI mode and stops after the first boot. | `prepare` |
@@ -19,7 +20,8 @@ A section runs all of its checks and fails once at the end. The job summary show
 ## Which runs start the VM jobs
 
 - A draft pull request and a dispatch with the tier `fast` stop before `prepare` and publish `Basic pipeline summary`.
-- A pull request that is ready for review, a push to `main` and the nightly schedule run everything and publish `Pipeline summary`. Only this check qualifies a merge.
+- A pull request that changes only text stops before `prepare` too, and publishes `Pipeline summary`. The other jobs run, and `source` builds the handbook.
+- Any other pull request that is ready for review, a push to `main` and the nightly schedule run everything and publish `Pipeline summary`. Only this check qualifies a merge.
 - A dispatch with the tier `installer` runs everything and publishes `Dispatch pipeline summary`.
 
 A new commit cancels the running checks of its pull request, and so does closing it (`cancel-closed.yml`). On `main` one run finishes while only the newest commit waits. A release needs the successful run of its exact commit.

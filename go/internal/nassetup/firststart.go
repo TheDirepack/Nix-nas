@@ -3,7 +3,6 @@ package nassetup
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -329,10 +328,8 @@ type (
 		runtimeReady
 		user adminReport
 	}
-	identityDatabasesReady struct{ adminReady }
-	authorityReady         struct{ identityDatabasesReady }
-	servicesActive         struct{ authorityReady }
-	identityBootstrapped   struct {
+	servicesActive       struct{ adminReady }
+	identityBootstrapped struct {
 		servicesActive
 		bootstrap json.RawMessage
 	}
@@ -344,8 +341,7 @@ type (
 		runtimeTokenReady
 		applied json.RawMessage
 	}
-	setupAppRetired   struct{ accountsApplied }
-	bootstrapRetiredH struct{ setupAppRetired }
+	bootstrapRetiredH struct{ accountsApplied }
 	linuxRetired      struct{ bootstrapRetiredH }
 	sharesReady       struct {
 		linuxRetired
@@ -464,43 +460,14 @@ func (r *firstStart) localAdministrator(prev runtimeReady) (adminReady, error) {
 	return adminReady{prev, user}, err
 }
 
-func (r *firstStart) identityDatabases(prev adminReady) (identityDatabasesReady, error) {
-	r.s.progress("rebuilding permanent boot-side Authentik and PostgreSQL databases")
-	_, err := runStage(r.journal, firststartrule.StepIdentityDatabases, stage[regenerated]{postcondition: func(done regenerated) bool {
-		if !done.Regenerated {
-			return false
-		}
-		if info, err := os.Stat(r.s.Cfg.AuthentikEnvironment()); err != nil || !info.Mode().IsRegular() {
-			return false
-		}
-		info, err := os.Stat(filepath.Join(r.s.Cfg.ControlPlaneRoot, "postgresql"))
-		return err == nil && info.IsDir()
-	}}, func() (regenerated, error) { return r.s.regenerateBootIdentityDatabases(r.s.Cfg.ControlPlaneRoot) })
-	return identityDatabasesReady{prev}, err
-}
-
-func (r *firstStart) authority(prev identityDatabasesReady) (authorityReady, error) {
-	_, err := runStage(r.journal, firststartrule.StepPermanentAuthority, stage[adopted]{}, func() (adopted, error) {
-		result, err := r.s.adoptBootstrapAuthentikAuthority(r.keepass)
-		if err != nil || !r.s.runtimeSecretsReady() {
-			return result, err
-		}
-		// Publish the regenerated credentials in place of the active ones.
-		activate, err := r.s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
-		if err != nil {
-			return adopted{}, err
-		}
-		payload := secret.Lines(r.keepass)
-		_, err = r.s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true})
-		return result, err
-	})
-	return authorityReady{prev}, err
-}
-
-func (r *firstStart) activation(prev authorityReady) (servicesActive, error) {
+func (r *firstStart) activation(prev adminReady) (servicesActive, error) {
 	r.s.progress("activating protected services")
 	_, err := runStage(r.journal, firststartrule.StepActivation, stage[activated]{postcondition: func(activated) bool { return r.s.setupIdentityStackReady() }},
 		func() (activated, error) {
+			// Encrypted storage needed its key before this step.
+			if r.s.setupIdentityStackReady() {
+				return activated{true}, nil
+			}
 			activate, err := r.s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 			if err != nil {
 				return activated{}, err
@@ -552,13 +519,7 @@ func (r *firstStart) accounts(prev runtimeTokenReady) (accountsApplied, error) {
 	return accountsApplied{prev, result}, err
 }
 
-func (r *firstStart) retireSetupApplication(prev accountsApplied) (setupAppRetired, error) {
-	_, err := runStage(r.journal, firststartrule.StepSetupApplication, stage[retirementProof]{postcondition: retirementProof.retired},
-		func() (retirementProof, error) { return r.s.retireSetupApplication() })
-	return setupAppRetired{prev}, err
-}
-
-func (r *firstStart) retireBootstrap(prev setupAppRetired) (bootstrapRetiredH, error) {
+func (r *firstStart) retireBootstrap(prev accountsApplied) (bootstrapRetiredH, error) {
 	_, err := runStage(r.journal, firststartrule.StepBootstrapAuthority, stage[bootstrapRetired]{postcondition: func(b bootstrapRetired) bool { return b.BootstrapRetired }},
 		func() (bootstrapRetired, error) {
 			return r.s.retireBootstrapAuthority(r.s.Cfg.ControlPlaneRoot, prev.user.Username, r.keepass)
@@ -679,15 +640,7 @@ func (r *firstStart) execute() (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	databases, err := r.identityDatabases(admin)
-	if err != nil {
-		return nil, err
-	}
-	authority, err := r.authority(databases)
-	if err != nil {
-		return nil, err
-	}
-	active, err := r.activation(authority)
+	active, err := r.activation(admin)
 	if err != nil {
 		return nil, err
 	}
@@ -703,11 +656,7 @@ func (r *firstStart) execute() (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	retired, err := r.retireSetupApplication(accounts)
-	if err != nil {
-		return nil, err
-	}
-	bootstrapGone, err := r.retireBootstrap(retired)
+	bootstrapGone, err := r.retireBootstrap(accounts)
 	if err != nil {
 		return nil, err
 	}

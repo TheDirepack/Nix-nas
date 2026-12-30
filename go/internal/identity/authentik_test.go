@@ -292,25 +292,6 @@ func TestCockpitLauncherUsesForwardSingleProxyProvider(t *testing.T) {
 	}
 }
 
-func TestSetupLauncherIsProviderBackedAndAssignedToEmbeddedOutpost(t *testing.T) {
-	f := newFakeAK(t)
-	f.apps = []ApplicationRecord{{Name: "NAS Setup", Slug: "nas-setup"}}
-	host := must(NewPublicHost("nas-test.local:8443"))
-	_, err := EnsureSetupLauncher(f, host)
-	noError(t, err)
-	app := f.apps[0]
-	if app.Provider == nil || *app.Provider != pk(11) || app.MetaLaunchURL != "https://nas-test.local:8443/setup/" ||
-		app.MetaPublisher != "NAS" || app.OpenInNewTab {
-		t.Fatalf("app = %+v", app)
-	}
-	if !reflect.DeepEqual(f.outposts[0].Providers, []PK{pk(11)}) {
-		t.Fatalf("outpost = %+v", f.outposts[0])
-	}
-	if got := f.called("UpdateApplication nas-setup"); len(got) != 1 {
-		t.Fatalf("calls = %v", f.calls)
-	}
-}
-
 func TestBootstrapIdentityRetriesBlueprintStartupRaces(t *testing.T) {
 	record := noSleep(t)
 	f := newFakeAK(t)
@@ -324,7 +305,7 @@ func TestBootstrapIdentityRetriesBlueprintStartupRaces(t *testing.T) {
 	if len(record.durations) != 1 {
 		t.Fatalf("attempts=%d sleeps=%v", attempts, record.durations)
 	}
-	if result.Portal.Application != "nas-portal" || result.Cockpit.Application != "nas-cockpit" || result.Setup.Application != "nas-setup" {
+	if result.Portal.Application != "nas-portal" || result.Cockpit.Application != "nas-cockpit" {
 		t.Fatalf("result = %+v", result)
 	}
 }
@@ -523,50 +504,6 @@ func (w *roleWaiter) FindRole(name string) (*RoleRecord, error) {
 		return nil, nil
 	}
 	return w.fakeAK.FindRole(name)
-}
-
-func TestRetireSetupApplication(t *testing.T) {
-	f := newFakeAK(t)
-	result, err := RetireSetupApplication(f)
-	noError(t, err)
-	if result != (RetireResult{Slug: "nas-setup", Absent: true}) || len(f.mutations()) != 0 {
-		t.Fatalf("result = %+v", result)
-	}
-
-	f = newFakeAK(t)
-	f.apps = []ApplicationRecord{{Slug: "nas-setup"}}
-	result, err = RetireSetupApplication(f)
-	noError(t, err)
-	if result != (RetireResult{Slug: "nas-setup", Removed: true, Absent: true}) || len(f.apps) != 0 {
-		t.Fatalf("result = %+v", result)
-	}
-
-	// A failed delete is tolerated once the application is provably gone.
-	f = newFakeAK(t)
-	f.apps = []ApplicationRecord{{Slug: "nas-setup"}}
-	f.failAfter = func(op, _ string) error {
-		if op == "DeleteApplication" {
-			return syncErr("lost response")
-		}
-		return nil
-	}
-	result, err = RetireSetupApplication(f)
-	noError(t, err)
-	if !result.Removed {
-		t.Fatalf("result = %+v", result)
-	}
-
-	// A failed delete with the application still present is an error.
-	f = newFakeAK(t)
-	f.apps = []ApplicationRecord{{Slug: "nas-setup"}}
-	f.fail = func(op, _ string) error {
-		if op == "DeleteApplication" {
-			return syncErr("HTTP 500")
-		}
-		return nil
-	}
-	_, err = RetireSetupApplication(f)
-	wantError(t, err, "HTTP 500")
 }
 
 func TestLoadModelReadsUsersAndGroups(t *testing.T) {

@@ -333,7 +333,7 @@ func TestUnit(t *testing.T) {
 	for unit, want := range map[string]bool{
 		"demo.service": true, "demo.timer": false, "tank.mount": false, "zfs.target": false, "nscd.service": false, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
 		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-storage-mount-guard.service": false,
-		"podman-nut-webgui.service": true, "nas-metrics.service": false, "grafana.service": false,
+		"podman-nut-webgui.service": true, "nas-metrics.service": false,
 		"hangar-backup@nas.service": false, "NetworkManager.service": false,
 		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
 		"sshd.service": false, "sshd.socket": false, "sshd@1.service": false, "caddy.service": false, "firewalld.service": false,
@@ -346,7 +346,7 @@ func TestUnit(t *testing.T) {
 		"nas-caddy-bootstrap.service": false, "nas-firewall-baseline.service": false, "nas-management-network-guard.service": false,
 		"nas-installation-input-validation.service": false, "nas-containers-storage-check.service": false,
 		"nas-copyparty-share-root.service": false, "nas-operation-probe.service": false,
-		"nas-identity-bootstrap.service": false, "nas-storage-unlock.service": false, "nas-secrets-activate.service": false,
+		"nas-storage-unlock.service": false, "nas-secrets-activate.service": false,
 		"nas-setup.service": false, "zfs-import.target": false, "user@1000.service": false, "init.scope": false,
 		"nas-v2-demo.service": false, "nas-v2-timer-demo-0.timer": false,
 	} {

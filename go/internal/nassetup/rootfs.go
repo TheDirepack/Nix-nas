@@ -1,7 +1,6 @@
 package nassetup
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -15,16 +14,13 @@ import (
 // rootFS is the set of privileged filesystem changes inside directories that
 // a less-privileged service owns. Every implementation walks the path with
 // O_NOFOLLOW, so a symlink planted by that service is refused instead of
-// being chowned, chmodded or emptied as root.
+// being chowned or chmodded as root.
 type rootFS interface {
 	// MkdirOwned creates or adopts a directory; an existing non-directory or
 	// symlink is an error.
 	MkdirOwned(path, owner, group string, mode uint32) error
 	// Chown changes the owner of a directory or regular file, keeping its mode.
 	Chown(path, owner, group string) error
-	// ClearDir removes everything below a directory but not the directory.
-	// A missing directory is not an error.
-	ClearDir(path string) error
 }
 
 // hostRootFS runs in-process as root and re-executes nas-setup through sudo
@@ -44,14 +40,6 @@ func (h hostRootFS) Chown(path, owner, group string) error {
 		return chownNoFollow(path, owner, group)
 	}
 	_, err := h.s.runRoot([]string{"nas-setup", "root-fs", "chown", "--owner", owner, "--group", group, path}, RunOpts{})
-	return err
-}
-
-func (h hostRootFS) ClearDir(path string) error {
-	if h.s.Euid() == 0 {
-		return clearDir(path)
-	}
-	_, err := h.s.runRoot([]string{"nas-setup", "root-fs", "clear", path}, RunOpts{})
 	return err
 }
 
@@ -106,39 +94,6 @@ func chownNoFollow(path, owner, group string) error {
 	return unix.EINVAL
 }
 
-func clearDir(path string) error {
-	abs, err := syspath.NewAbs(path)
-	if err != nil {
-		return err
-	}
-	if abs.IsRoot() {
-		return unix.EINVAL
-	}
-	root, err := hostfs.OpenRoot(abs)
-	if errors.Is(err, unix.ENOENT) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	dir, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := root.RemoveAll(entry.Name()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // rootFSCommand is the hidden privileged helper behind hostRootFS.
 func (s *Setup) rootFSCommand(args []string, stderr io.Writer) error {
 	if s.Euid() != 0 {
@@ -165,8 +120,6 @@ func (s *Setup) rootFSCommand(args []string, stderr io.Writer) error {
 		return mkdirOwned(positional[0], *owner, *group, uint32(bits))
 	case "chown":
 		return chownNoFollow(positional[0], *owner, *group)
-	case "clear":
-		return clearDir(positional[0])
 	}
 	return &usageError{fmt.Sprintf("root-fs: unknown operation %q", operation)}
 }

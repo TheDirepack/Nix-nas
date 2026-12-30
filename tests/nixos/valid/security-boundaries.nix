@@ -21,7 +21,6 @@ in
   nas.trustedInterfaces = lib.mkForce [ "enp1s0" ];
   nas.syncthing.enable = lib.mkForce true;
   nas.observability.enable = lib.mkForce true;
-  nas.observability.grafana.enable = lib.mkForce true;
   nas.alerting.enable = lib.mkForce true;
   nas.observability.ntfy.enable = lib.mkForce true;
   nas.power.ups.enable = lib.mkForce true;
@@ -57,24 +56,13 @@ in
         && admits config.nas.identity.authentikOutpostPort [ "caddy" ]
         && admits 1017 [ "authentik" ]
         && admits 1019 [ "caddy" ]
-        && admits obs.victoriaMetricsPort [ "caddy" "telegraf" "victoriametrics" "grafana" "vmalert-nas" ]
-        && admits obs.vmalertPort [ ]
-        && admits obs.alertmanagerPort [ "caddy" "vmalert-nas" ]
         && admits config.nas.power.ups.web.port [ "caddy" ]
         && lib.hasInfix "ip daddr 127.128.0.0/9 tcp dport 1000 meta skuid != { 0, ${uid "caddy"} } reject" guard;
       message = "boundary: loopback services without a login must refuse other local users.";
     }
     {
       assertion = lib.all (site: site.logFormat == null) (lib.attrValues config.services.caddy.virtualHosts);
-      message = "boundary: the default log of a Caddy site keeps the setup capability and the ntfy login.";
-    }
-    {
-      # Grafana believes the identity headers of whoever reaches its socket.
-      assertion =
-        config.services.grafana.settings.server.protocol == "socket"
-        && config.services.grafana.settings.server.socket_mode == "0660"
-        && services.caddy.serviceConfig.SupplementaryGroups == [ "grafana" ];
-      message = "boundary: only Caddy may reach Grafana, which has no login of its own.";
+      message = "boundary: the default log of a Caddy site keeps the ntfy login.";
     }
     {
       assertion =

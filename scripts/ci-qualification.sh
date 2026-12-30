@@ -33,6 +33,7 @@ case "$section" in
     nix_check shellcheck shellcheck -x \
       scripts/*.sh scripts/lib/*.sh tests/vm/*.sh
     nix_check actionlint actionlint
+    nix_check handbook ./scripts/check-handbook.sh
     ;;
   code)
     nix_check ruff ruff check tests scripts

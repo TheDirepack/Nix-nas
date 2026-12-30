@@ -27,6 +27,7 @@ import {OperationsPage} from "./pages/operations-page.jsx";
 import {AgentsPage} from "./pages/agents-page.jsx";
 import {ChangesPage} from "./pages/changes-page.jsx";
 import {DisksPage} from "./pages/disks-page.jsx";
+import {MonitoringPage} from "./pages/monitoring-page.jsx";
 import {SourcePage} from "./pages/source-page.jsx";
 import {setupModel} from "./view-model.js";
 import {SetupPage} from "./pages/setup-page.jsx";
@@ -36,6 +37,7 @@ const PAGES = [
   ["services", "Managed services", ServicesPage],
   ["applications", "Applications", ApplicationsPage],
   ["disks", "Disks", DisksPage],
+  ["monitoring", "Monitoring", MonitoringPage],
   ["operations", "Operations", OperationsPage],
   ["agents", "Agents", AgentsPage],
   ["changes", "Changes", ChangesPage],

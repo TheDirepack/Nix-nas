@@ -18,7 +18,6 @@ The base NAS module keeps optional applications disabled. Import the focused pro
 
 - An empty virtualization storage root uses the data pool's default (`<nas.storageRoot>/virtual-machines`).
 - `hardware.cpuVendor = "auto"` selects the portable profile. Declared GPU vendors must match installed hardware and architecture.
-- `memoryProfile` is `balanced`, `performance` or `low-memory`. It sets caches and intervals, not a limit.
 - `networking.applicationVlanParent` names the trunk interface for applications with a `vlanId`.
 - `identity.samlFormActionOrigins` lists external SAML providers that a sign-in form may post to.
 - `desktop.enable` installs a local XFCE session. Nothing needs it.

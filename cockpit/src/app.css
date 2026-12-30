@@ -206,3 +206,119 @@
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+
+/* The order keeps neighbors apart for color-blind readers. */
+:root {
+  --nas-series-1: #257de0;
+  --nas-series-2: #f47230;
+  --nas-series-3: #00b894;
+  --nas-series-4: #f2a600;
+  --nas-series-5: #ee7fac;
+  --nas-series-6: #008a17;
+  --nas-series-7: #6a4ce2;
+  --nas-series-8: #ec4647;
+}
+
+.pf-v6-theme-dark {
+  --nas-series-1: #338ced;
+  --nas-series-2: #e76624;
+  --nas-series-3: #00a888;
+  --nas-series-4: #d28e05;
+  --nas-series-5: #e24d8b;
+  --nas-series-6: #0aac23;
+  --nas-series-7: #9887ef;
+  --nas-series-8: #eb6263;
+}
+
+.nas-charts {
+  display: grid;
+  gap: var(--pf-t--global--spacer--md);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
+.nas-charts--waiting {
+  opacity: 0.5;
+}
+
+.nas-chart {
+  display: block;
+  inline-size: 100%;
+  touch-action: pan-y;
+}
+
+.nas-chart text {
+  fill: var(--pf-t--global--text--color--subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nas-chart-grid {
+  stroke: var(--pf-t--global--border--color--default);
+  stroke-width: 0.5;
+}
+
+.nas-chart-picked {
+  stroke: var(--pf-t--global--text--color--subtle);
+}
+
+.nas-chart-line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.nas-chart-key {
+  block-size: 0.25rem;
+  inline-size: 1rem;
+  margin-inline-end: var(--pf-t--global--spacer--sm);
+  vertical-align: middle;
+}
+
+.nas-chart-values {
+  font-size: var(--pf-t--global--font--size--sm);
+  font-variant-numeric: tabular-nums;
+  inline-size: 100%;
+}
+
+.nas-chart-values :is(th, td) {
+  font-weight: normal;
+  padding-block: var(--pf-t--global--spacer--xs);
+  text-align: end;
+}
+
+.nas-chart-values :is(th, td):first-child {
+  text-align: start;
+}
+
+.nas-series-1 {
+  stroke: var(--nas-series-1);
+}
+
+.nas-series-2 {
+  stroke: var(--nas-series-2);
+}
+
+.nas-series-3 {
+  stroke: var(--nas-series-3);
+}
+
+.nas-series-4 {
+  stroke: var(--nas-series-4);
+}
+
+.nas-series-5 {
+  stroke: var(--nas-series-5);
+}
+
+.nas-series-6 {
+  stroke: var(--nas-series-6);
+}
+
+.nas-series-7 {
+  stroke: var(--nas-series-7);
+}
+
+.nas-series-8 {
+  stroke: var(--nas-series-8);
+}

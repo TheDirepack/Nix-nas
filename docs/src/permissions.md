@@ -21,7 +21,7 @@ Ordinary accounts may always manage their password, MFA, and permitted profile f
 
 Administrator-only surfaces are not implied by the ordinary-user groups: the seeded CopyParty ACL for `/shares/admin/copyparty-config` admits `nas_admin` only, and the global Syncthing UI requires `application.syncthing.admin` or `nas_admin`.
 
-Cockpit, Grafana, VictoriaMetrics and Alertmanager belong to the appliance and admit only `nas_admin`. A Cockpit session is root-equivalent, so give `nas_admin` only to trusted administrators. Every V2 identity route accepts `nas_admin` in addition to its documented capability group; the capability group never replaces that bypass.
+Cockpit belongs to the appliance and admits only `nas_admin`. A Cockpit session is root-equivalent, so give `nas_admin` only to trusted administrators. Every V2 identity route accepts `nas_admin` in addition to its documented capability group; the capability group never replaces that bypass.
 
 ## Administrator capabilities
 

@@ -74,28 +74,6 @@ func TestValidatedTypesValidateWhileDecoding(t *testing.T) {
 	}
 }
 
-func TestRetirementProofIsTypedAndStrict(t *testing.T) {
-	for _, tc := range []struct {
-		doc  string
-		want bool
-	}{
-		{`{"absent":true,"removed":true,"slug":"nas-setup"}`, true},
-		{`{"removed":true,"slug":"nas-setup"}`, true},
-		{`{"absent":true,"removed":false,"slug":"nas-setup"}`, true},
-		{`{"removed":false,"reason":"not-found"}`, false},
-		{`{"slug":"nas-setup"}`, false},
-		{`{"absent":true,"slug":"other"}`, false},
-	} {
-		var proof retirementProof
-		mustOK(t, decodeLenient([]byte(tc.doc), &proof))
-		if proof.retired() != tc.want {
-			t.Errorf("%s: %v", tc.doc, proof.retired())
-		}
-	}
-	var proof retirementProof
-	mustErr(t, decodeLenient([]byte(`{"absent":"true","slug":"nas-setup"}`), &proof), "cannot unmarshal")
-}
-
 func TestSourceNeverGuessesAuthentikAPIPrefixes(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	mustOK(t, err)

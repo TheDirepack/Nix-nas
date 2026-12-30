@@ -7,9 +7,9 @@ const (
 	// ContainerStartSeconds is the start limit of a container unit. Podman
 	// downloads a missing image within that start.
 	ContainerStartSeconds = 900
-	// GuardLimitSeconds bounds the guard timer. Every step of an apply has its
-	// own limit; the timer only has to notice an apply that hangs.
-	GuardLimitSeconds = 7200
+	// ApplyLimitSeconds bounds a whole apply. Every step has its own limit; this
+	// one only has to notice an apply that hangs.
+	ApplyLimitSeconds = 7200
 )
 
 // PythonBuildSeconds bounds one image build, which may download the base image

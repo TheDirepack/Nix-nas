@@ -2,7 +2,6 @@
 
 let
   inherit (nasInternal)
-    adminGroupPattern
     appliancePages
     authentikOutpostRoute
     authentikProxy
@@ -49,16 +48,7 @@ let
       ${lib.optionalString lan ''
         # Keep the setup job of the open wizard page usable across the final Caddy
         # transition. The setup service is absent after the subsequent reboot.
-        ${setupApi.capabilityRoutes}
-        # A page that lost its capability asks for a new one here.
-        handle /setup/api/first-start/resume {
-          route {
-            ${caddyForwardAuth { }}
-            @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-            respond @missingSetupResumeAdmin "This page requires a NAS administrator account." 403
-            ${setupApi.submissionProxy}
-          }
-        }
+        ${setupApi.jobRoutes}
       ''}
       handle /settings/syncthing {
         route {

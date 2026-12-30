@@ -12,6 +12,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -20,27 +21,58 @@ const (
 	// not look like a digit. agetty would interpret a backslash.
 	firstLoginLetters = "bcdefghjknprstuvx"
 	firstLoginLength  = 16
+	setupCodeLength   = 12
 	// firstLoginMarker says that a password was set but maybe not yet expired.
 	firstLoginMarker = "first-login-pending"
 )
 
-// firstLoginPassword is a random password of about 65 bits.
-func firstLoginPassword() (secret.Secret, error) {
-	password := make([]byte, 0, firstLoginLength)
-	raw := make([]byte, 4*firstLoginLength)
+// randomLetters returns length letters with about four random bits each.
+func randomLetters(length int) ([]byte, error) {
+	letters := make([]byte, 0, length)
+	raw := make([]byte, 4*length)
 	limit := byte(256 / len(firstLoginLetters) * len(firstLoginLetters))
-	for len(password) < firstLoginLength {
+	for len(letters) < length {
 		if _, err := rand.Read(raw); err != nil {
-			return secret.Secret{}, err
+			return nil, err
 		}
 		for _, value := range raw {
-			if value < limit && len(password) < firstLoginLength {
-				password = append(password, firstLoginLetters[int(value)%len(firstLoginLetters)])
+			if value < limit && len(letters) < length {
+				letters = append(letters, firstLoginLetters[int(value)%len(firstLoginLetters)])
 			}
 		}
 	}
 	clear(raw)
-	return secret.FromBytes(password), nil
+	return letters, nil
+}
+
+// prepareSetupCode makes the code that the setup page asks for and shows it above the
+// login prompt of the local consoles. Both files are on a RAM disk that only root
+// can read, so each start has a code of its own.
+func (s *Setup) prepareSetupCode() error {
+	code, err := os.ReadFile(s.Cfg.SetupCode)
+	if errors.Is(err, fs.ErrNotExist) {
+		letters, err := randomLetters(setupCodeLength)
+		if err != nil {
+			return err
+		}
+		code = []byte(string(letters[:4]) + "-" + string(letters[4:8]) + "-" + string(letters[8:]))
+		if err := statefile.WritePrivate(s.Cfg.SetupCode, code); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Cfg.SetupCodeIssue), 0o700); err != nil {
+		return err
+	}
+	text := "To set up this NAS, open https://" + s.Cfg.PublicHost + "/setup/ in a browser.\nLeave the user name empty. The password is\n\n    " +
+		string(code) + "\n\n"
+	if err := statefile.WritePrivate(s.Cfg.SetupCodeIssue, []byte(text)); err != nil {
+		return err
+	}
+	// Consoles that already show a login prompt print the text again.
+	_, err = s.run([]string{"agetty", "--reload"}, RunOpts{NoCheck: true})
+	return err
 }
 
 // shadowEntry returns the password hash of an account and the day of its last
@@ -61,6 +93,9 @@ func shadowEntry(shadow, account string) (hash, lastChange string, err error) {
 // first sign-in, and shows it on the local consoles only. It is never written
 // to a disk, and nobody can read it back: a later start replaces it.
 func (s *Setup) prepareFirstLogin() error {
+	if err := s.prepareSetupCode(); err != nil {
+		return err
+	}
 	if _, err := s.LookupUser(SetupAdministrator); errors.As(err, new(user.UnknownUserError)) {
 		if _, err := s.run([]string{"useradd", "--create-home", "--shell", "/run/current-system/sw/bin/bash", SetupAdministrator}, RunOpts{}); err != nil {
 			return err
@@ -91,10 +126,11 @@ func (s *Setup) prepareFirstLogin() error {
 	if !firststartrule.FirstLoginOpen(hash, lastChange, markerErr == nil) {
 		return nil
 	}
-	password, err := firstLoginPassword()
+	letters, err := randomLetters(firstLoginLength)
 	if err != nil {
 		return err
 	}
+	password := secret.FromBytes(letters)
 	defer password.Destroy()
 	// chpasswd records today as the day of the change. Without the marker, an
 	// interruption before chage would look like a password the owner chose.

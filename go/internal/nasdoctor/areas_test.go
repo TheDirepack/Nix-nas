@@ -28,7 +28,7 @@ func runningAppliance() *host {
 			identitySync:                             "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
 		},
 		requires: "nas-storage-mount-guard.service postgresql.service authentik.service caddy.service",
-		wants:    "network-online.target grafana.service nas-doctor.timer nas-managed-services-reconcile.service",
+		wants:    "network-online.target ntfy-sh.service nas-doctor.timer nas-managed-services-reconcile.service",
 		applications: `{"services":[{"id":"files","label":"Files","problems":[],"milestones":{"converged":"yes"}}],
 			"authentikProjection":{"outcome":"converged"}}`,
 	}
@@ -81,7 +81,7 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 		{"locked", func(_ *testing.T, d *Doctor, h *host) {
 			d.cfg.Ready += ".absent"
 			h.units[protectedTarget] = "ActiveState=inactive"
-			h.units["grafana.service"] = "ActiveState=inactive"
+			h.units["ntfy-sh.service"] = "ActiveState=inactive"
 		}, map[string]string{"services": "unknown", "identity": "unknown"}, "The NAS is locked"},
 		{"locked application credential", func(_ *testing.T, d *Doctor, h *host) {
 			d.cfg.Ready += ".absent"
@@ -96,11 +96,11 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 			h.units["nas-authentik-proxy-outpost.service"] = "ActiveState=failed Result=start-limit-hit"
 		}, map[string]string{"access": "failed"}, "used up its start attempts"},
 		{"monitoring down", func(_ *testing.T, _ *Doctor, h *host) {
-			h.units["grafana.service"] = "ActiveState=failed Result=exit-code"
-		}, map[string]string{"services": "attention"}, "grafana.service failed (exit-code)"},
+			h.units["ntfy-sh.service"] = "ActiveState=failed Result=exit-code"
+		}, map[string]string{"services": "attention"}, "ntfy-sh.service failed (exit-code)"},
 		{"monitoring skipped", func(_ *testing.T, _ *Doctor, h *host) {
-			h.units["grafana.service"] = skipped
-		}, map[string]string{"services": "attention"}, "grafana.service was skipped"},
+			h.units["ntfy-sh.service"] = skipped
+		}, map[string]string{"services": "attention"}, "ntfy-sh.service was skipped"},
 		{"schedule stopped", func(_ *testing.T, _ *Doctor, h *host) {
 			h.units["nas-doctor.timer"] = "ActiveState=inactive"
 		}, map[string]string{"services": "attention"}, "nas-doctor.timer is stopped"},

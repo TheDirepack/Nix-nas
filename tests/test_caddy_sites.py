@@ -6,7 +6,14 @@ import pathlib
 import tempfile
 import time
 
-from tests.caddy_site import CADDY_SELECT_NIX, CaddyTestCase, appliance_site, free_ports, nix_string
+from tests.caddy_site import (
+    ADMINISTRATOR_SITE,
+    CADDY_SELECT_NIX,
+    CaddyTestCase,
+    appliance_site,
+    free_ports,
+    nix_string,
+)
 
 
 class LockedSiteTests(CaddyTestCase):
@@ -138,17 +145,13 @@ class LockedSiteTests(CaddyTestCase):
                 self.assertIn("form-action 'none'", response.getheader("Content-Security-Policy") or "")
 
 
-class FirstStartSiteTests(CaddyTestCase):
+class CockpitClosureTests(CaddyTestCase):
     def test_cockpit_obeys_the_closure_of_the_lan(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         stub = self.start_stub()
         (port,) = free_ports(1)
-        site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
-        site = site.split("cat <<'EOCF'\n", 1)[1].split("\nEOCF", 1)[0]
-        self.start_caddy(appliance_site(site, port=port, auth_port=stub, backend_port=stub, root=root), [port])
-        response, _body = self.fetch("/")
-        self.assertEqual(response.status, 303)
-        self.assertEqual(response.getheader("Location"), "/setup/")
+        site = appliance_site(ADMINISTRATOR_SITE, port=port, auth_port=stub, backend_port=stub, root=root)
+        self.start_caddy(site, [port])
         response, _body = self.fetch("/cockpit/")
         self.assertEqual(response.status, 200)
         headers = {name.lower(): value for name, value in self.stub_requests[-1][1]}
@@ -163,20 +166,97 @@ class FirstStartSiteTests(CaddyTestCase):
         self.assertEqual(self.stub_requests, [])
 
 
+def setup_site() -> str:
+    site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
+    return site.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
+
+
+class FirstStartSiteTests(CaddyTestCase):
+    CODE = ("Authorization", "Basic right-code")
+
+    def setUp(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        page = root / "share/nas-portal-wizard/index.html"
+        page.parent.mkdir(parents=True)
+        page.write_text("setup wizard")
+        stub, (port, api) = self.start_stub(), free_ports(2)
+        site = appliance_site(setup_site(), port=port, auth_port=stub, backend_port=api, root=root)
+        # The login of nas-setup-api in front of the stub that stands for its other routes.
+        site += f"""
+http://127.0.0.1:{api} {{
+  @refused {{
+    path /setup/api/login
+    not header Authorization "Basic right-code"
+  }}
+  handle @refused {{
+    header WWW-Authenticate "Basic realm=test"
+    respond "refused" 401
+  }}
+  handle {{
+    reverse_proxy 127.0.0.1:{stub}
+  }}
+}}
+"""
+        self.start_caddy(site, [port, api])
+
+    def paths(self) -> list[str]:
+        return [path for path, _headers in self.stub_requests if path != "/setup/api/login"]
+
+    def test_nothing_of_setup_answers_without_the_code(self) -> None:
+        forged = [("Remote-Groups", "nas_admin"), ("X-Authentik-Groups", "nas_admin")]
+        for headers in ([], forged, [("Authorization", "Basic wrong-code")]):
+            for path, method in (
+                ("/setup/", "GET"),
+                ("/setup/index.html", "GET"),
+                ("/setup/api/first-start", "GET"),
+                ("/setup/api/first-start/job", "GET"),
+                ("/setup/api/first-start/run", "POST"),
+                ("/setup/api/reboot", "POST"),
+            ):
+                with self.subTest(path=path, headers=headers):
+                    response, body = self.fetch(path, method=method, headers=headers, body=b"x" * (method == "POST"))
+                    self.assertEqual((response.status, body), (401, b"refused"))
+                    self.assertEqual(response.getheader("WWW-Authenticate"), "Basic realm=test")
+        self.assertEqual(self.paths(), [])
+
+    def test_the_code_opens_the_wizard_and_reaches_the_api(self) -> None:
+        response, body = self.fetch("/setup/", headers=[self.CODE])
+        self.assertEqual((response.status, body), (200, b"setup wizard"))
+        self.assertIsNotNone(response.getheader("Content-Security-Policy"))
+        response, _body = self.fetch("/setup/api/first-start/run?x=1", method="POST", headers=[self.CODE], body=b"plan")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.paths(), ["/setup/api/first-start/run?x=1"])
+        # The API checks the code of each request itself.
+        self.assertIn(self.CODE, self.stub_requests[-1][1])
+
+    def test_a_body_is_limited(self) -> None:
+        for size, status in ((128 * 1024, 200), (128 * 1024 + 1, 413)):
+            response, _body = self.fetch(
+                "/setup/api/first-start/run", method="POST", headers=[self.CODE], body=b"x" * size
+            )
+            self.assertEqual(response.status, status)
+
+    def test_every_other_address_leads_to_the_wizard(self) -> None:
+        for path in ("/", "/cockpit/", "/identity/if/user/", "/unlock/", "/outpost.goauthentik.io/callback"):
+            with self.subTest(path=path):
+                response, _body = self.fetch(path)
+                self.assertEqual((response.status, response.getheader("Location")), (303, "/setup/"))
+        self.assertEqual(self.stub_requests, [])
+
+
 class LogTests(CaddyTestCase):
     def test_a_failed_request_leaves_no_credential_in_the_log(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         port, closed = free_ports(2)
-        site = nix_string(CADDY_SELECT_NIX.read_text(), 'writeShellScript "setup-caddyfile-gen"')
-        site = site.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
-        self.start_caddy(appliance_site(site, port=port, auth_port=closed, backend_port=closed, root=root), [port])
+        self.start_caddy(
+            appliance_site(setup_site(), port=port, auth_port=closed, backend_port=closed, root=root), [port]
+        )
         response, _body = self.fetch(
             "/setup/api/first-start/run?auth=synthetic-query",
             method="POST",
             headers=[
                 ("Cookie", "authentik_proxy_1a2b3c4d=synthetic-session"),
                 ("Authorization", "Basic synthetic-login"),
-                ("X-Nas-Setup-Capability", "synthetic-capability"),
             ],
             body=b"synthetic-password",
         )

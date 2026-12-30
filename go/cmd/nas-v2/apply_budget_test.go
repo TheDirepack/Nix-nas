@@ -123,7 +123,7 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 		if err := os.WriteFile(desired, []byte(broken), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if budget := read(); budget.TransactionSeconds != appmodel.GuardLimitSeconds || budget.CommandSeconds != 900 ||
+		if budget := read(); budget.TransactionSeconds != appmodel.ApplyLimitSeconds || budget.CommandSeconds != 900 ||
 			budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(broken))) {
 			t.Fatalf("%s: no guard for a refused document: %+v", broken, budget)
 		}

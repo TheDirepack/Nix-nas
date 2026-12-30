@@ -15,7 +15,7 @@ const ConfirmStep = ({
   onRefreshPlan,
   setup,
 }) => {
-  const { phase, request, job, capability, error, interrupted, recovery } = setup.state;
+  const { phase, request, job, error, interrupted, recovery } = setup.state;
   const actions = setupActions(setup.state);
   const problem = submissionProblem({ accountProblem, plan, allowDestructive });
   const recoveryMessage = ['required', 'checking'].includes(recovery.step) ? jobRecoveryMessage(job) : '';
@@ -132,14 +132,6 @@ const ConfirmStep = ({
             Then copy the KeePassXC database to another device. It holds the only copy of every secret
             {encryptStorage ? ', and without its storage key nobody can read the pool after a failure of the system disk' : ''}
             . Use <strong>Download a copy</strong> on the Operations page of Cockpit.
-          </p>
-        </Alert>
-      )}
-      {phase === 'complete' && !capability && (
-        <Alert variant="warning" isInline title="Reboot needs fresh authorization">
-          <p>
-            This page load has no reboot authorization for the completed job. Request reboot access to resume the
-            authorized job, or reboot from the appliance console if browser authorization is unavailable.
           </p>
         </Alert>
       )}

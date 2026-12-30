@@ -78,14 +78,11 @@ type App struct {
 	Hostname      func() (string, error)
 	// Changes reads the audit log.
 	Changes func() (audit.History, error)
-	// Now is a monotonic clock in nanoseconds.
-	Now func() int64
 	// Policy returns the current peer policy for the setup socket.
 	Policy func() PeerPolicy
 	// ProbeTimeout bounds each overview probe.
 	ProbeTimeout time.Duration
 
-	capabilityMu sync.Mutex
 	submissionMu sync.Mutex
 
 	startFirstStartFn      func(request FirstStartRequest) (StartOutcome, error)
@@ -109,7 +106,6 @@ func New(cfg Config) *App {
 
 		Changes: func() (audit.History, error) { return audit.Read(maxAuditEvents) },
 
-		Now:          monotonicNanos,
 		ProbeTimeout: 35 * time.Second,
 		Syslog:       defaultSyslog().write,
 	}

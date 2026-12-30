@@ -12,17 +12,6 @@
       '';
     };
 
-    memoryProfile = lib.mkOption {
-      type = lib.types.enum [ "performance" "balanced" "low-memory" ];
-      default = "balanced";
-      description = ''
-        Resource profile for tunable NAS services. "balanced" preserves the
-        Alpha.4 low-resource defaults, "performance" allows larger caches and
-        faster telemetry, and "low-memory" trades some throughput/cache hit
-        rate for a smaller resident working set. This does not impose a hard
-        global memory limit and does not include ZFS ARC.
-      '';
-    };
     installationReady = lib.mkOption {
       type = lib.types.bool;
       default = false;

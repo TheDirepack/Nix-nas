@@ -44,6 +44,8 @@ type config struct {
 	stateRoot     string
 	cacheDir      string
 	desiredState  []string
+	// settings are the directories that a rollback puts back.
+	settings []string
 
 	storageBackend storageplanrule.Backend
 
@@ -107,6 +109,7 @@ func configFrom(lookup Lookup) (config, error) {
 		cacheDir:       get("NAS_UPDATE_CACHE_DIR", "/var/cache/nas-update"),
 		storageBackend: storage.Selected(),
 		desiredState:   []string{"/var/lib/nas-control/services", "/var/lib/nas-control/services.yaml"},
+		settings:       filepath.SplitList(get("NAS_UPDATE_SETTINGS", "")),
 		allowedSigners: get("NAS_UPDATE_ALLOWED_SIGNERS_FILE", ""),
 		probe:          get("NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON", ""),
 		authentikReady: "http://127.0.0.1:" + get("NAS_AUTHENTIK_PORT", "1021") +

@@ -156,14 +156,3 @@ type exportedAccount struct {
 	Groups     []Group                    `json:"groups"`
 	Attributes map[string]json.RawMessage `json:"attributes"`
 }
-
-// retirementProof is the identity-sync proof that the setup application is gone.
-type retirementProof struct {
-	Slug    string `json:"slug"`
-	Absent  bool   `json:"absent"`
-	Removed bool   `json:"removed"`
-}
-
-func (p retirementProof) retired() bool {
-	return p.Slug == SetupApplicationSlug && (p.Absent || p.Removed)
-}

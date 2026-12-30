@@ -1,54 +1,31 @@
 # Observability and alerts
 
-The observability path is:
+Once a minute, while the NAS is unlocked, `nas-alert` measures the NAS. It reads the processor, the memory, the file systems, the failed units and the UPS, and asks the disks every five minutes. A disk that sleeps stays asleep. `/var/lib/nas-alert/history` keeps the measurements of 31 days, about 6 MB. No other service runs for this.
 
-```text
-Telegraf -> VictoriaMetrics -> vmalert -> Alertmanager -> optional ntfy
-                         \-> optional Grafana
-```
+## Charts
 
-## Metrics collection and storage
+The page **Monitoring** of Cockpit shows how busy the processor was, the memory and space in use, and the temperature of the disks, over 6 hours, 24 hours, 7 days or 30 days. Move over a chart, or use its arrow keys, to read the values of one time in the table below it. ZFS gives its cache back when a program needs memory, so the cache does not count as in use.
 
-Telegraf collects host CPU, memory, filesystems, disk I/O, processes, kernel, systemd units, ZFS, SMART, and optional NUT UPS metrics. It writes directly to the loopback VictoriaMetrics endpoint.
-
-Single-node VictoriaMetrics stores the time-series data and provides the PromQL and MetricsQL query endpoint. Configure retention and ports with `nas.observability.*`.
-
-VictoriaMetrics, vmalert and Alertmanager have no login. A firewall rule on the NAS itself admits only the services that need them and root, so `curl` to their local ports works only with `sudo`. Grafana has no local port; it listens on `/run/grafana/grafana.sock`.
-
-Telegraf normally runs unprivileged. SMART collection is the deliberate exception. The `telegraf` account may run only the immutable Nix-store `smartctl` path through the exact sudo rule installed by the module.
-
-## Dashboards
-
-Grafana is optional and runs while the NAS is unlocked. Its declarative VictoriaMetrics datasource points directly to the local VictoriaMetrics service. Nix generates the baseline dashboards. Dashboards created in the Grafana UI remain in Grafana's mutable state.
+For more, install a monitoring application of your choice under [Applications](applications.md).
 
 ## Alerts
 
-`vmalert` evaluates NAS rules against VictoriaMetrics and sends firing and resolved alerts to Alertmanager. Alertmanager also receives native events from failed units, Hangar jobs, Buddy Backup, SMART and ZFS. It owns grouping, deduplication, inhibition, repeat timing and silences.
+Every minute `nas-alert` looks for problems: failed units, full file systems, hot disks, a UPS on battery, and backup schedules that do not run. A problem must last for some minutes before it sends an alert. The alert repeats every four hours until the problem ends, and then a quiet message says so. Failed units, Hangar jobs, Buddy Backup, SMART and ZFS also report their failures at once, one message each. Critical alerts are urgent on the phone.
 
-Alertmanager groups by the complete label set and waits 30 seconds to collect related firings. Updates to a group can go out once a minute. Metric alerts repeat every four hours until resolved. Native events expire after a day and produce a single firing notification. Critical filesystem alerts suppress warnings for the same host and path. When SMART alerting uses metrics, a failed SMART status suppresses temperature warnings for the same host and disk.
+The page **Monitoring** of Cockpit lists the open alerts.
 
 The metric rule for failed units skips units that report their own failures. A daily check warns when the managed pool is 80% full. The filesystem rules warn about the other mounts, and report critically low space on all of them, the managed storage root included. When smartd is enabled, it reports SMART failures and self-test results, and its own failure is an alert.
-
-When ntfy is enabled, Alertmanager sends its notifications to it over the loopback interface, and signs in with the activated NAS secrets. A template of the NAS makes the title, the text and the priority: critical alerts are urgent, and resolved ones are quiet.
 
 `ntfy-sh.service` waits for its loopback health endpoint before completing startup,
 so health-failure notifications ordered after it do not race the HTTP listener.
 The readiness check is bounded to 15 seconds; failure remains visible in systemd.
 It does not clear failed units or retry notification publication.
 
-Enable `nas.observability.diagnosticsWeb.enable` to add the Alertmanager UI at `/alerts/` and VictoriaMetrics VMUI at `/victoriametrics/` to the administrator's Authentik launcher. Both backends also keep their loopback endpoints. Grafana dashboards are at `/metrics/` when Grafana is enabled.
-
 Notifications use `https://<nas-hostname>.local:2443/`. The `/notifications/` page redirects there. Set `nas.observability.ntfy.publicPort` to change the port. Use this origin as the server in the ntfy app.
 
 The iPhone app shows messages late unless `nas.observability.ntfy.upstreamBaseUrl` names a public ntfy server, such as `https://ntfy.sh`, that wakes it. That server receives a hash of the topic and the message ID.
 
-Native events go through `/var/lib/nas-alert`:
-
-- While `alertmanager.service` does not run, `nas-alert` sends new events directly to ntfy. It always does so for failures of that unit, and for the test alert.
-- While the NAS is locked, events wait there for delivery after unlock.
-- Alertmanager keeps alerts only in memory. Each submitted event therefore stays on disk until it expires, and Alertmanager gets it again after a restart. After a power loss it can repeat a notification of the last minutes.
-- A submission without an answer is repeated with the same alert identity, so a delayed response does not trigger a second delivery path.
-- An event that a receiver refuses as invalid (HTTP 400, 413 or 422) is dropped, with a line in the journal, so that it does not hold up the others.
+An alert is a file in `/var/lib/nas-alert` until ntfy has accepted it. It waits there while the NAS is locked or ntfy does not run. One that ntfy refuses as invalid is dropped, with a line in the journal, so that it does not hold up the others.
 
 ### Get alerts on your phone
 
@@ -63,7 +40,7 @@ Alerts are on with the `observability` profile, which the installer selects. The
    ```
 
 3. In the app add the user `admin` with this password for the server `https://<nas-hostname>.local:2443`, then subscribe to the topic on that server.
-4. Send a test: **Send a test alert** on the **Operations** page of Cockpit, or `sudo systemctl start nas-alert-test.service`. It takes the way that alerts take at that moment and fails if ntfy does not accept the message. Alertmanager itself is not part of the test.
+4. Send a test: **Send a test alert** on the **Operations** page of Cockpit, or `sudo systemctl start nas-alert-test.service`. It fails if ntfy does not accept the message.
 
 `nas-doctor` and the overview warn while alerts are off (`nas.alerting.enable = false`).
 
@@ -77,12 +54,8 @@ nas.alerting.heartbeatUrl = "https://hc-ping.com/<uuid>";
 
 The NAS requests this address every five minutes while it is unlocked. The request carries nothing about the NAS, but the service sees your public IP address. An update that restarts the NAS leaves it locked, so the message also reminds you to unlock it.
 
-## What to check when telemetry looks wrong
+## What to check when measurements or alerts are missing
 
-1. Open **NAS Overview** and check failed services.
-2. Inspect `telegraf.service`, `victoriametrics.service`, `vmalert-nas.service`, and `alertmanager.service` when alerting is enabled.
-3. Use VictoriaMetrics VMUI or the loopback query endpoint to confirm recent `system_uptime` samples exist.
-4. Check `/alerts/` when the diagnostics pages are enabled, or query Alertmanager on loopback as root.
-5. If only push notifications are missing, inspect `alertmanager.service` and `ntfy-sh.service` separately from metric ingestion and rule evaluation.
-
-The external observability drill writes a synthetic metric, queries it back, checks vmalert and Alertmanager, and verifies ntfy delivery when notifications are enabled.
+1. Read `sudo journalctl -u nas-alert-watch.service`. It names each measurement that failed.
+2. Send a test alert on the **Operations** page. If it fails, check `ntfy-sh.service`.
+3. `sudo nas-doctor` shows failed services.

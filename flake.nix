@@ -129,6 +129,7 @@
               ruamel-yaml
             ]))
             pkgs.actionlint
+            pkgs.mdbook
             pkgs.bats
             pkgs.caddy
             pkgs.exhaustive

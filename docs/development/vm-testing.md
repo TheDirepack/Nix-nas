@@ -18,7 +18,7 @@ For work on a host without Nix. The first start downloads the NixOS ISO, install
 - Authentik: `https://nas-test.local:8443/identity/`
 - Cockpit: `https://nas-test.local:8443/cockpit/`
 
-Before setup, sign in as `akadmin` with the password that `vm-dev.sh` tells you how to read. The browser must resolve `nas-test.local` to `127.0.0.1`.
+Before setup, enter the setup code; `vm-dev.sh` tells you how to read it. The browser must resolve `nas-test.local` to `127.0.0.1`.
 
 `vm-pytest.sh` resets both disks first. Save what you need for a diagnosis before you run it again.
 

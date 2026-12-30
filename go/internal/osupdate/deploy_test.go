@@ -1,6 +1,7 @@
 package osupdate
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,7 +29,7 @@ func TestApplyDeploysExactlyTheReviewedRevision(t *testing.T) {
 	place := 0
 	for _, call := range []string{
 		"nixos-rebuild build --flake git+file://" + h.at("checkout") + "?rev=" + revision + "&shallow=1#nas",
-		"nas-v2 validate", "nas-state export",
+		"nas-v2 validate", "tar --create",
 		"nixos-rebuild test --store-path " + h.new, "systemctl restart " + protectedTarget, "probe an argument",
 		"nixos-rebuild switch --store-path " + h.new, "probe an argument",
 	} {
@@ -66,8 +67,7 @@ func TestFailureBeforeActivationLeavesTheSystem(t *testing.T) {
 	}{
 		"build":        {"nixos-rebuild", "exit 9", 9},
 		"applications": {"nas-v2", "exit 8", 8},
-		"snapshot":     {"nas-state", "exit 7", 7},
-		"empty":        {"nas-state", `: > "$2"; exit 0`, 1},
+		"settings":     {"tar", "exit 7", 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHost(t)
@@ -114,7 +114,7 @@ func TestFailureAfterActivationRollsBack(t *testing.T) {
 			h.ended(h.apply(), test.exit, "cancelled", "The update was rolled back.", test.words)
 			h.runs(h.old, h.old)
 			log := h.log()
-			if !strings.Contains(log, "nas-state restore "+h.at("state/pre-activation-")) || !strings.HasSuffix(log, "systemctl restart "+protectedTarget+"\n") {
+			if !strings.Contains(log, "tar --extract") || !strings.HasSuffix(log, "systemctl restart "+protectedTarget+"\n") {
 				t.Errorf("settings or services did not return:\n%s", log)
 			}
 			if h.status().ManualRecovery != nil {
@@ -130,7 +130,7 @@ func TestFailureAfterActivationRollsBack(t *testing.T) {
 
 func TestIncompleteRollbackWaitsForTheAdministrator(t *testing.T) {
 	for name, test := range map[string]struct{ tool, code, reason string }{
-		"settings": {"nas-state", `[ "$1" != restore ] || exit 1`, "settings restore failed"},
+		"settings": {"tar", `[ "$1" != --extract ] || exit 1`, "settings restore failed"},
 		"system":   {"switch-to-configuration", "exit 1", "old generation activation failed"},
 		"services": {"systemctl", `[ "$1" != restart ] || new || exit 1`, "protected stack restart failed"},
 		"profile":  {"nix-env", "exit 1", "nixos generation rollback failed"},
@@ -179,7 +179,7 @@ func TestInterruptedUpdate(t *testing.T) {
 		words  string
 	}{
 		"build":                  {"nixos-rebuild", kill, false, "old", "old", "", true, ""},
-		"snapshot":               {"nas-state", kill, false, "old", "old", "", true, ""},
+		"snapshot":               {"tar", kill, false, "old", "old", "", true, ""},
 		"before activation":      {"nixos-rebuild", `[ "$1" != test ] || { ` + kill + "; }", false, "old", "old", "apply", true, "settings that the new system changed were not restored"},
 		"checks":                 {"probe", kill, false, "new", "old", "verify", false, "Restart the NAS"},
 		"checks, then a start":   {"probe", kill, true, "old", "old", "verify", true, "runs the previous system again"},
@@ -348,12 +348,42 @@ func TestLockedNASIsUpdatedWithoutItsSettings(t *testing.T) {
 	h.hook("probe", "exit 5")
 	h.ended(h.apply("--allow-inactive-protected-stack"), 5, "cancelled", "cannot be captured", "rolled back")
 	h.runs(h.old, h.old)
-	if log := h.log(); strings.Contains(log, "nas-state") || strings.Contains(log, "restart") {
+	if log := h.log(); strings.Contains(log, "tar ") || strings.Contains(log, "restart") {
 		t.Errorf("touched a locked stack:\n%s", log)
 	}
 	h.hook("runuser", "exit 2")
 	h.hook("probe", ":")
 	h.ended(h.apply("--allow-inactive-protected-stack"), 0, "complete", "database cannot be copied")
+}
+
+func TestRollbackPutsTheSettingsBack(t *testing.T) {
+	h := newHost(t)
+	h.write("services/app.yaml", "before")
+	h.write("services/private/key", "secret")
+	if err := os.Chmod(h.at("services/private/key"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	h.hook("nixos-rebuild", `[ "$1" != test ] || {
+		echo after > "$R/services/app.yaml"; echo new > "$R/services/new.yaml"; rm -r "$R/services/private"; mkdir "$R/absent"; }`)
+	h.hook("probe", "exit 5")
+	h.ended(h.apply(), 5, "cancelled", "rolled back")
+	for name, want := range map[string]string{"services/app.yaml": "before", "services/private/key": "secret"} {
+		if got, err := os.ReadFile(h.at(name)); err != nil || string(got) != want {
+			t.Errorf("%s holds %q: %v", name, got, err)
+		}
+	}
+	if info, err := os.Stat(h.at("services/private/key")); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v: %v", info, err)
+	}
+	for _, name := range []string{"services/new.yaml", "absent"} {
+		if _, err := os.Lstat(h.at(name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed", name)
+		}
+	}
+	copies, _ := filepath.Glob(h.at("state/pre-activation-*.tar.gz"))
+	if info, err := os.Stat(copies[0]); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the copy is not private: %v %v", info, err)
+	}
 }
 
 func TestSnapshotsAreLimited(t *testing.T) {

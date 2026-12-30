@@ -68,9 +68,9 @@ The boot files, the configuration of the NAS, the machine and SSH identity, the 
 
 Before each run the job prepares this data. Restic then reads one directory, `/run/nas-backup/tree`, that shows everything read-only at its usual place:
 
-- the databases of Authentik, Vaultwarden, CopyParty, Grafana and ntfy as fresh copies in `/var/lib/nas-backup/staging`;
+- the databases of Authentik, Vaultwarden, CopyParty and ntfy as fresh copies in `/var/lib/nas-backup/staging`;
 - the data of an application as a snapshot or a dump, as [its backup setting](#what-a-backup-of-a-live-database-promises) says;
-- a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of the backup (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, the image that wrote the data of each application, and what it does not contain.
+- a description of the backup (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, the image that wrote the data of each application, and what it does not contain.
 
 After the run the dumps and snapshots are removed. If one part cannot be prepared, the rest is still stored, but the run fails and names the missing part.
 
@@ -283,9 +283,6 @@ These cases need work by hand:
 
 If you remove an application, its data and its credentials stay.
 
-`nas-state` migrates control configuration, not these application databases. A
-bundle restores only on a NAS with the same host name, the same application
-settings registry, the same major and minor version, and the key that made it. For a new or renamed NAS, restore the backup of the job NAS instead.
 Use Restic, storage replication (Syncoid or btrbk), or application-native recovery for bulk state; a
 same-pool snapshot is not independent disaster recovery.
 
@@ -299,70 +296,3 @@ sudo systemctl start hangar-backup@nas.service
 Also verify the scheduled restore-check service. A backup is not considered proven merely because the backup command exited successfully; the restore verifier must be able to reconstruct the protected state in isolated scratch storage. `sudo nas-backup-status status` prints the same observations as the Cockpit card.
 
 For disaster-recovery order and independent-storage requirements, use the [Recovery runbook](../reference/project-RECOVERY.md).
-
-## The key of the state bundles
-
-`nas-state` authenticates each bundle with HMAC-SHA256 and one shared key. That shows that a bundle was made with this key and was not changed since. It is not a signature: whoever has the key can make a bundle that this NAS accepts, and the check does not tell who made it. It also does not hide the content. A bundle made with `--include-sensitive` contains secrets in plain text; keep it as private as the KeePassXC database.
-
-**Where it is.** The key is the entry `state-bundle-signing-key` in the KeePassXC database, 32 random bytes that `nas-secrets init` or the setup creates. While the NAS is unlocked, `/run/nas-secrets/state/bundle-signing-key` holds a copy that only `root` can read. It is on no other disk and in no bundle. So `root` on the unlocked NAS and everybody who can open a copy of the KeePassXC database can make a bundle.
-
-**Without the key** every bundle is refused before any of its content is extracted, including the automatic rollback bundles. To recover, restore the KeePassXC database from its offline copy or from the Restic backup, and run `sudo nas-secrets activate`. If the database is lost, the bundles are lost with it: use the files in the Restic backup instead.
-
-**Replace the key** when somebody else could have read it. Do it while no restore and no update is unfinished, because their rollback bundles need the old key:
-
-1. Rename the old entry, so that its value is kept:
-
-   ```bash
-   sudo keepassxc-cli edit --title state-bundle-key-until-2027-01 \
-     /var/lib/nas-control-plane/nas-secrets/NAS.kdbx '/NixOS NAS/state-bundle-signing-key'
-   ```
-
-   The paths are `nas.secrets.keepassDatabase` and `nas.secrets.keepassGroup`; add `--key-file` when a key file is configured.
-2. Run `sudo nas-secrets init`, which creates the missing entry, and `sudo nas-secrets activate`, which restarts the protected services.
-3. Make a new bundle with `nas-state export` and check it with `nas-state validate`. Update the offline copy of the KeePassXC database.
-4. Delete the old bundles and `/var/lib/nas-state/rollback-*.tar.gz`, unless you need one of them.
-
-The NAS uses exactly one key and refuses bundles of the old one. To open an old bundle that you trust, put the old value back into the entry, activate, restore the bundle, and then return to the new key. If the old key leaked, do not do that with a bundle that left your hands.
-
-## Interrupted control-configuration restore
-
-A failed automatic rollback or an interrupted `nas-state restore` blocks further
-restores. Inspect `/var/lib/nas-state/restore-operation.json` from a local
-administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the
-[key of the state bundles](#the-key-of-the-state-bundles) and `/var/lib/nas-update/journal.json`. `nas-state prune-rollbacks` pins the
-rollback named by an unresolved journal regardless of retention count or age.
-An unreadable or unrecognized journal stops restore and pruning for inspection.
-
-Review `status`, `unitSnapshot`, `primaryError`, `rollbackError` and `outcome`.
-`outcome` separates four facts: `committed` (the bundle is in effect), `rollback`
-(`none`, `attempted` or `confirmed`; confirmed means the previous state was read
-back and compared), `cleanupComplete` and `recoveryRequired`. A restore whose
-clean-up failed is complete and is not rolled back: the command succeeds and
-prints a warning that names what remains. The next restore removes a leftover
-work directory by itself. The authorities are replaced one after the other, so
-a power cut during a restore can leave some replaced and some not; the journal
-then blocks further restores. An interrupted
-`preparing` or `capturing-rollback` phase changed nothing and does not block a
-further restore; `capturing-rollback` may name an incomplete bundle. Validate the rollback with `nas-state validate` before using
-it. Later phases may have stopped services or partially applied state. Repair
-configuration and restore the recorded service state using the recovery plane,
-then verify application health. Acknowledgement itself performs no repair.
-
-After completing manual recovery, archive the evidence and release the restore
-block with the exact `restoreId` from the journal and the current hostname:
-
-```bash
-sudo nas-state acknowledge-recovery --restore-id <restoreId> --confirm-host <hostname>
-```
-
-This saves the original journal under `restore-recovery/<restoreId>.json` beside
-the active journal before marking recovery acknowledged. Subsequent restores
-start a fresh record. Acknowledgement releases the retention pin, so copy any
-rollback you still need to a private directory outside the automatic rollback
-root **before** acknowledging. To recover by replaying that copy, validate it,
-review its diff, ensure out-of-band access and safe service state, acknowledge
-the reviewed interruption, then use the ordinary guarded `nas-state restore`
-command against the copy with the required hostname, sensitive, absence and
-network acknowledgements. Verify application health afterward. Do not delete
-the journal to bypass recovery, or acknowledge a failed update without also
-following its update recovery procedure.

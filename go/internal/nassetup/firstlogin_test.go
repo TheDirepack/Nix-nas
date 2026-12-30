@@ -14,6 +14,7 @@ func TestFirstLoginPasswordIsRandomAndShownOnlyOnTheConsole(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	s.Cfg.ShadowPath = filepath.Join(root, "shadow")
 	s.Cfg.FirstLoginIssue = filepath.Join(root, "issue.d/login.issue")
+	s.Cfg.SetupCode, s.Cfg.SetupCodeIssue = filepath.Join(root, "run/web-code"), filepath.Join(root, "issue.d/code.issue")
 	marker := filepath.Join(root, "setup", firstLoginMarker)
 	shadow := func(entry string) {
 		t.Helper()
@@ -84,5 +85,40 @@ func TestFirstLoginPasswordIsRandomAndShownOnlyOnTheConsole(t *testing.T) {
 	}
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("marker: %v", err)
+	}
+}
+
+func TestSetupCodeStaysForThisStartAndIsShownOnTheConsole(t *testing.T) {
+	s, runner, root := newTestSetup(t)
+	s.Cfg.SetupCode, s.Cfg.SetupCodeIssue = filepath.Join(root, "run/web-code"), filepath.Join(root, "issue.d/code.issue")
+	s.Cfg.PublicHost = "nas.local"
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		mustOK(t, err)
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: %v %v", path, info.Mode(), err)
+		}
+		return string(raw)
+	}
+	mustOK(t, s.prepareSetupCode())
+	code := read(s.Cfg.SetupCode)
+	if !regexp.MustCompile(`^[a-z]{4}-[a-z]{4}-[a-z]{4}$`).MatchString(code) {
+		t.Fatalf("code %q", code)
+	}
+	if text := read(s.Cfg.SetupCodeIssue); !strings.Contains(text, "https://nas.local/setup/") || !strings.Contains(text, "    "+code+"\n") {
+		t.Fatalf("console text %q", text)
+	}
+	mustOK(t, s.prepareSetupCode())
+	if again := read(s.Cfg.SetupCode); again != code {
+		t.Fatalf("a restart of the unit changed the code: %q %q", code, again)
+	}
+	mustOK(t, os.Remove(s.Cfg.SetupCode))
+	mustOK(t, s.prepareSetupCode())
+	if next := read(s.Cfg.SetupCode); next == code {
+		t.Fatal("the next start has the same code")
+	}
+	if strings.Contains(strings.Join(runner.lines(), "\n"), code) {
+		t.Fatalf("the code reached argv: %v", runner.lines())
 	}
 }

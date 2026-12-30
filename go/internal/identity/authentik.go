@@ -20,7 +20,6 @@ var (
 
 const (
 	embeddedOutpostManaged = "goauthentik.io/outposts/embedded"
-	setupApplicationSlug   = identityplan.SetupSlug
 
 	// AutomationRole is the Authentik role granted to the runtime service account.
 	AutomationRole = identityplan.AutomationRole
@@ -41,7 +40,6 @@ type BootstrapResult struct {
 	Groups  GroupsResult   `json:"groups"`
 	Portal  LauncherResult `json:"portal"`
 	Cockpit LauncherResult `json:"cockpit"`
-	Setup   LauncherResult `json:"setup"`
 }
 
 // BootstrapIdentity converges bootstrap objects after Authentik's
@@ -79,9 +77,6 @@ func bootstrapOnce(a Authentik, host PublicHost, authentikPath string) (Bootstra
 		return BootstrapResult{}, err
 	}
 	if result.Cockpit, err = EnsureCockpitLauncher(a, host); err != nil {
-		return BootstrapResult{}, err
-	}
-	if result.Setup, err = EnsureSetupLauncher(a, host); err != nil {
 		return BootstrapResult{}, err
 	}
 	return result, nil

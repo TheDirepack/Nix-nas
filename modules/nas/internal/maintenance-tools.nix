@@ -2,10 +2,11 @@ args:
 let
   inherit (args)
     authentikPort
-    buildNasGoModule
+    nasPrograms
     caddyInternalCaPath
     cfg
     config
+    copypartyUserConfigDir
     siteHost
     lib
     observabilitySecretDir
@@ -14,14 +15,12 @@ let
   ;
   nasAlert = pkgs.writeShellApplication {
     name = "nas-alert";
-    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.systemd pkgs.util-linux ];
     text = ''
-      NAS_ALERT_HOST=${lib.escapeShellArg config.networking.hostName}
-      NAS_ALERT_QUEUE=/var/lib/nas-alert
-      NAS_ALERT_SECRETS=${lib.escapeShellArg observabilitySecretDir}
-      NAS_ALERTMANAGER_URL=http://127.0.0.1:${toString cfg.observability.alertmanagerPort}/api/v2/alerts
-      NAS_ALERT_NTFY_URL=http://127.0.0.1:${toString cfg.observability.ntfy.port}
-      ${builtins.readFile ./nas-alert.sh}
+      export NAS_ALERT_HOST=${lib.escapeShellArg config.networking.hostName}
+      export NAS_ALERT_QUEUE=/var/lib/nas-alert
+      export NAS_ALERT_SECRETS=${lib.escapeShellArg observabilitySecretDir}
+      export NAS_ALERT_NTFY_URL=http://127.0.0.1:${toString cfg.observability.ntfy.port}
+      exec ${nasPrograms}/bin/nas-alert "$@"
     '';
   };
 
@@ -34,12 +33,6 @@ let
     toString (pkgs.writeText "nas-update-allowed-signers" (lib.concatLines cfg.update.allowedSigners))
   );
 
-  nasUpdateBinary = buildNasGoModule {
-    pname = "nas-update-binary";
-    subPackages = [ "cmd/nas-update" ];
-    meta.mainProgram = "nas-update";
-  };
-
   nasUpdate = pkgs.writeShellApplication {
     name = "nas-update";
     runtimeInputs = [
@@ -48,6 +41,8 @@ let
       pkgs.coreutils
       pkgs.cryptsetup
       pkgs.git
+      pkgs.gnutar
+      pkgs.gzip
       pkgs.iproute2
       pkgs.nix
       pkgs.nixos-rebuild-ng
@@ -56,7 +51,7 @@ let
       pkgs.util-linux
       pkgs.zfs
       config.services.postgresql.package
-    ];
+    ] ++ lib.optional cfg.networking.enable pkgs.networkmanager;
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
@@ -69,9 +64,14 @@ let
       export NAS_FIREWALL_ZONE=${lib.escapeShellArg cfg.networking.firewall.zone}
       export NAS_LAN_HOST=${lib.escapeShellArg siteHost}
       export NAS_TRUSTED_INTERFACES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.trustedInterfaces)}
+      export NAS_UPDATE_SETTINGS=${lib.escapeShellArg (lib.concatStringsSep ":" (
+        [ "/var/lib/nas-control/services" copypartyUserConfigDir ]
+        ++ lib.optional cfg.mcp.enable "/var/lib/nas-control/agents"
+        ++ lib.optional cfg.networking.enable "/etc/NetworkManager/system-connections"
+      ))}
       export NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=${lib.escapeShellArg updateExternalProbeJson}
       export NAS_UPDATE_ALLOWED_SIGNERS_FILE=${lib.escapeShellArg updateAllowedSigners}
-      exec ${nasUpdateBinary}/bin/nas-update "$@"
+      exec ${nasPrograms}/bin/nas-update "$@"
     '';
   };
 
@@ -113,7 +113,6 @@ in
     nasAlert
     nasRebuild
     nasUpdate
-    nasUpdateBinary
     updateExternalProbeJson
   ;
 }

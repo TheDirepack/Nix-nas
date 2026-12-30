@@ -74,7 +74,7 @@ class CliSurfaceTests(unittest.TestCase):
 
 
 class GoDiagnosticsCliSurfaceTests(unittest.TestCase):
-    COMMANDS = ("nas-doctor", "nas-state", "nas-identity-sync")
+    COMMANDS = ("nas-doctor", "nas-identity-sync")
 
     def run_go(self, name: str, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

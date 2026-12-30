@@ -29,12 +29,12 @@ readiness probes after activating an affected runtime. Persistent-daemon
 readiness budgets are limited to 150 seconds; longer budgets are rejected during
 projection validation before runtime activation. The generated gate includes
 a finite startup allowance for probe and process overhead. Affected gates run
-together in one systemd job. Before arming rollback, the command derives a finite
+together in one systemd job. Before it starts, the command derives a finite
 budget from the desired dependency graph, declared readiness deadlines and prior
 owned units. It includes allowances for ordered dependency startup, sequential
 owner activation, compensation and other projections. The CLI and Cockpit wait
 beyond that same transaction budget so they can report its result. Large service
-graphs can therefore take longer before the rollback guard fires. A desired edit
+graphs can therefore take longer before a hanging apply is rolled back. A desired edit
 after budgeting rejects the transaction before compilation and runtime mutation;
 retry the edit after the current operation finishes. A probe failure rejects
 the apply. The controller attempts to restore the previous generation's runtime

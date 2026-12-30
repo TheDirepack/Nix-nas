@@ -8,5 +8,5 @@ package backuprule
 func ReservedStagingName(name string) bool {
 	return name == "authentik-database" || name == "copyparty-databases" || name == "vaultwarden-data" ||
 		name == "monitoring-databases" || name == "failures" || name == "applications.json" ||
-		name == "control-state.tar.gz" || name == "recovery-set.json"
+		name == "recovery-set.json"
 }

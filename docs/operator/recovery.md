@@ -28,10 +28,7 @@ Four parts together rebuild the appliance. None of them replaces another:
 3. **The data pool or its replica**: shares, personal folders and all other application data. They are not in Restic.
 4. **The configuration repository or a verified release**, from which Nix builds the system again. The backup holds the configuration, not the packages, so the rebuild needs the network or a cache.
 
-Each Restic backup describes itself in two files under the staging directory (`/var/lib/nas-backup/staging`):
-
-- `recovery-set.json` names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application with the images that wrote it, and what is not included. The digests cover the state bundle, the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
-- `control-state.tar.gz` is a `nas-state` bundle of the control configuration, made and validated in the same run. It contains secrets.
+Each Restic backup describes itself in `recovery-set.json` under the staging directory (`/var/lib/nas-backup/staging`). It names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application with the images that wrote it, and what is not included. The digests cover the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
 
 The digests show that a restored file is the one that was backed up. They do not show who made it: whoever can write to the repository can replace a file and its digest.
 
@@ -40,7 +37,7 @@ The digests show that a restored file is the one that was backed up. They do not
 | Failure | Needed | Newest possible state | Tested by |
 |---|---|---|---|
 | A file was deleted or overwritten | A storage snapshot (ZFS or Btrfs) on the NAS | The last hourly snapshot | Automated test of a snapshot rollback |
-| A wrong setting | A `nas-state` bundle and the key that made it | The last export; `control-state.tar.gz` is as old as the backup | Automated tests on the same host |
+| A wrong setting | The files of the last backup of the job NAS; for applications also the Git history in `nas-control/config-history.git` on the pool | The last backup, or the last applied change of an application | Automated tests on the same host |
 | Broken system generation | The previous generation | No loss, but a database that was migrated needs its dump | Automated test of a rollback to the previous generation |
 | One pool disk, with redundancy | A new disk | No loss | Not tested by the project |
 | System disk | Offline records and a Restic repository that opens without that disk; the pool keeps the files | System and identities: the last backup. Files on the pool: no loss | Not tested by the project; practice it |
@@ -56,11 +53,8 @@ The digests show that a restored file is the one that was backed up. They do not
 
 ## First response
 
-Network-affecting `nas-state restore` rejects changed NetworkManager/firewall
-configuration unless `--allow-network-disconnect` is explicitly supplied. Confirm
-a working local console, hardware KVM, or another recovery path independent of
-the network and firewall being restored before supplying it. The flag acknowledges
-the risk; it does not arm a timed connectivity rollback.
+Restore the profiles of NetworkManager or a firewall configuration only with a working
+local console, hardware KVM, or another recovery path that does not need the network.
 
 1. Stop writes if the failure may involve storage corruption:
 
@@ -315,19 +309,17 @@ Confirm:
 
 The volume flags are in the `--help-flags` text of the CopyParty documentation.
 
-## Grafana and ntfy recovery
+## ntfy recovery
 
-The restored files under `/var/lib/grafana` and `/var/lib/ntfy-sh` can hold a database that was being written during the backup. Replace it with the copy that SQLite made:
+The restored files under `/var/lib/ntfy-sh` can hold a database that was being written during the backup. Replace it with the copy that SQLite made:
 
 ```bash
 staging=/root/restore/files/var/lib/nas-backup/staging/monitoring-databases   # where you restored the backup
-sudo systemctl stop grafana.service ntfy-sh.service
-sudo rm -f /var/lib/grafana/data/grafana.db-{wal,shm} /var/lib/ntfy-sh/user.db-{wal,shm}
-sudo cp --no-preserve=mode,ownership "$staging/grafana.db" /var/lib/grafana/data/grafana.db
-sudo chown grafana:grafana /var/lib/grafana/data/grafana.db
+sudo systemctl stop ntfy-sh.service
+sudo rm -f /var/lib/ntfy-sh/user.db-{wal,shm}
 sudo cp --no-preserve=mode "$staging/user.db" /var/lib/ntfy-sh/user.db
 sudo chown --reference=/var/lib/ntfy-sh/. /var/lib/ntfy-sh/user.db
-sudo systemctl start grafana.service ntfy-sh.service
+sudo systemctl start ntfy-sh.service
 ```
 
 ## Vaultwarden recovery
@@ -358,24 +350,6 @@ sudo systemctl status syncthing.service
 Check that only reserved `nas-` folders/devices were reconciled. The global `/syncthing/` UI is admin-only; ordinary users edit declarations through Authentik at `/settings/syncthing`.
 
 ## Restic boot/system recovery
-
-`nas-state` contains only runtime-editable control configuration: Managed Services
-desired state, CopyParty administrator configuration, enabled NetworkManager
-profiles. It does not contain KeePass,
-Authentik databases/media, Syncthing identity, application databases, or VM data.
-Recover those separately from Restic/native dumps, ZFS snapshots/replication,
-or the application's own backup. Exporting the control bundle does not stop
-application workloads. Perform network-profile restores from an out-of-band
-console because they can interrupt remote access.
-
-Before a full restore, validate and compare a current state bundle when one is available. Each Restic backup holds one as `control-state.tar.gz` in the staging directory. It restores only on a NAS with the same host name and application settings registry, the same major and minor version, and the key from the KeePassXC database of that time, so restore the KeePassXC database first and activate it. When one of these differs, use the files in the backup instead:
-
-```bash
-sudo nas-state validate /path/to/nas-state.tar.gz
-sudo nas-state diff /path/to/nas-state.tar.gz
-```
-
-`nas-state restore` requires an exact hostname confirmation, explicit sensitive-state permission, and creates a rollback bundle before applying authorities. Use `--allow-partial` only when the manifest identifies an understood missing optional authority.
 
 The job NAS stores `/boot`, machine and SSH identity, the Nix configuration, KeePass, Authentik media/database dump, CopyParty mutable configuration plus staged native share-link databases, Syncthing identity, the secrets and settings of Hangar, and selected service state.
 
@@ -591,7 +565,7 @@ btrbk copies read-only snapshots to another Btrfs filesystem, locally or over SS
 
 ## Failed Nix generation or deployment
 
-When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. If the new version changed the tables of Authentik, it also restores the Authentik database of before the update; what was changed there during the update is lost. It does not restore other databases: if the new version changed the one of Vaultwarden, Grafana or an application, restore it from the last backup.
+When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. If the new version changed the tables of Authentik, it also restores the Authentik database of before the update; what was changed there during the update is lost. It does not restore other databases: if the new version changed the one of Vaultwarden or an application, restore it from the last backup.
 
 If the rollback fails, or if a power cut stops the update, `sudo nas-update --status`, `nas-doctor` and Cockpit say so. They compare `/var/lib/nas-update/journal.json` with the running system and the system of the next boot:
 
@@ -604,11 +578,14 @@ If the rollback fails, or if a power cut stops the update, `sudo nas-update --st
 
 Without a reboot the new system can still run although it is not persistent. `--apply` then refuses as well; reboot to return to the previous system.
 
-The journal names the previous system (`previousSystem`), the new one (`candidateSystem`), the captured settings (`stateSnapshot`) and the copy of the Authentik database (`databaseDump`, restored like a [backup](#authentik-postgresql-and-media-restore)). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
+The journal names the previous system (`previousSystem`), the new one (`candidateSystem`), the captured settings (`stateSnapshot`) and the copy of the Authentik database (`databaseDump`, restored like a [backup](#authentik-postgresql-and-media-restore)). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, look at the content of the archive, stop the protected services, and unpack it over the present files. A file that the archive does not hold stays:
 
 ```bash
-sudo nas-state diff /var/lib/nas-update/pre-activation-<...>.tar.gz
-sudo nas-state restore /var/lib/nas-update/pre-activation-<...>.tar.gz --apply --include-sensitive --allow-partial --confirm-host <hostname>
+sudo tar -tvzf /var/lib/nas-update/pre-activation-<...>.tar.gz
+sudo systemctl stop nas-protected-services.target
+sudo tar -xpzf /var/lib/nas-update/pre-activation-<...>.tar.gz --numeric-owner -C /
+sudo nmcli connection reload
+sudo systemctl start nas-protected-services.target
 ```
 
 When the NAS works, close the update. The command repairs nothing:

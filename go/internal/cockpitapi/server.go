@@ -17,8 +17,12 @@ const (
 	routeInspect    = "/setup/api/storage/inspect"
 	routeImport     = "/setup/api/storage/import"
 	routePlan       = "/setup/api/first-start/plan"
-	routeResume     = "/setup/api/first-start/resume"
-	routeRun        = "/setup/api/first-start/run"
+	routeJob        = "/setup/api/first-start/job"
+	routeReboot     = "/setup/api/reboot"
+	// routeLogin only answers whether the code is right. Caddy asks it before it
+	// serves the wizard.
+	routeLogin = "/setup/api/login"
+	routeRun   = "/setup/api/first-start/run"
 )
 
 // routeLabel maps a request target to a log-safe route name without paths or queries.
@@ -27,7 +31,7 @@ func routeLabel(target string) string {
 		target = target[:i]
 	}
 	switch target {
-	case routeFirstStart, routeStorage, routeInspect, routeImport, routePlan, routeJob, routeResume, routeRun, routeReboot:
+	case routeFirstStart, routeStorage, routeInspect, routeImport, routePlan, routeJob, routeRun, routeReboot, routeLogin:
 		return target
 	}
 	return "unknown"
@@ -36,8 +40,7 @@ func routeLabel(target string) string {
 type authorizedKey struct{}
 
 type setupHandler struct {
-	app     *App
-	surface surface
+	app *App
 }
 
 type errorBody struct {
@@ -65,41 +68,20 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth, _ := r.Context().Value(authorizedKey{}).(Authorized)
 	// The server would otherwise wait for a body that nobody will read, and
 	// keep the connection's slot until the deadline.
-	refuse := func(err error) {
+	refuse := func(status int, message string) {
 		_ = control.SetReadDeadline(time.Now())
-		fail(err)
+		send(status, errorBody{message})
 	}
-	switch decision := admit(auth, h.surface, r.Method, r.RequestURI, r.Host, r.Header.Values("Origin")); decision {
+	switch admit(auth, a.signedIn(r), r.Method, r.Host, r.Header.Values("Origin")) {
 	case refusePeer:
 		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
-	case refuseRoute:
-		refuse(statusError(http.StatusNotFound, "Not found"))
+	case refuseLogin:
+		w.Header().Set("WWW-Authenticate", `Basic realm="NAS setup: leave the name empty, the password is the code on the screen of the NAS", charset="UTF-8"`)
+		refuse(http.StatusUnauthorized, "Enter the setup code that the screen of the NAS shows")
 	case refuseMethod:
-		if h.surface == capabilitySurface {
-			refuse(statusError(http.StatusMethodNotAllowed, "Unsupported method"))
-			return
-		}
 		send(http.StatusNotImplemented, errorBody{"Unsupported method"})
 	case refuseOrigin:
-		err := statusError(http.StatusForbidden, "Cross-origin setup requests are not permitted")
-		if h.surface == capabilitySurface {
-			refuse(err)
-			return
-		}
-		fail(err)
-	case admitJob, admitReboot:
-		action, err := a.admitCapability(r, decision)
-		if err != nil {
-			refuse(err)
-			return
-		}
-		_ = control.SetReadDeadline(time.Time{})
-		status, payload, err := action(auth)
-		if err != nil {
-			fail(err)
-			return
-		}
-		send(status, payload)
+		refuse(http.StatusForbidden, "Cross-origin setup requests are not permitted")
 	case admitRead:
 		body, err := readBody(r)
 		if err == nil && len(body) != 0 {
@@ -138,41 +120,6 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(status, payload)
 	}
-}
-
-// admitCapability checks the capability of an admitted request from its head
-// alone. The body is never read: no action of this surface takes one.
-func (a *App) admitCapability(r *http.Request, decision verdict) (func(Authorized) (int, any, error), error) {
-	var action func(Authorized) (int, any, error)
-	if decision == admitJob {
-		authority, err := a.authorizedJob(r)
-		if err != nil {
-			return nil, err
-		}
-		action = func(Authorized) (int, any, error) {
-			status, err := a.liveJobStatus(authority.Job())
-			return 200, status, err
-		}
-	} else {
-		authority, err := a.authorizeReboot(r)
-		if err != nil {
-			return nil, err
-		}
-		action = func(auth Authorized) (int, any, error) {
-			release, err := a.submissionGuard()
-			if err != nil {
-				return 0, nil, err
-			}
-			defer release()
-			return a.handleReboot(auth, authority)
-		}
-	}
-	lengths := r.Header.Values("Content-Length")
-	if r.ContentLength != 0 || hasTransferEncoding(r) || len(lengths) > 1 ||
-		len(lengths) == 1 && (r.Method == http.MethodGet || lengths[0] != "0") {
-		return nil, apiErrorf("This request takes no message body")
-	}
-	return action, nil
 }
 
 func hasTransferEncoding(r *http.Request) bool {
@@ -225,52 +172,4 @@ func objectBody(body []byte) (string, error) {
 		return "", apiErrorf("JSON request must be an object")
 	}
 	return string(body), nil
-}
-
-// emptyBody requires a body-less request or an empty JSON object.
-func emptyBody(body []byte) error {
-	text, err := objectBody(body)
-	if err != nil {
-		return err
-	}
-	var ignored struct{}
-	if !decodeStrict([]byte(text), &ignored) {
-		return apiErrorf("This request takes no fields")
-	}
-	return nil
-}
-
-func capabilityFromRequest(r *http.Request) (Capability, error) {
-	token, err := NewCapability(r.Header.Get(capabilityHeader))
-	if err != nil {
-		return Capability{}, statusError(401, "Setup capability is missing, invalid, or expired")
-	}
-	return token, nil
-}
-
-func (a *App) authorizedJob(r *http.Request) (JobAuthority, error) {
-	token, err := capabilityFromRequest(r)
-	if err != nil {
-		return JobAuthority{}, err
-	}
-	authority, ok := a.LookupSetupCapability(token)
-	if !ok {
-		return JobAuthority{}, statusError(401, "Setup capability is missing, invalid, or expired")
-	}
-	return authority, nil
-}
-
-func (a *App) authorizeReboot(r *http.Request) (RebootAuthority, error) {
-	token, err := capabilityFromRequest(r)
-	if err != nil {
-		return RebootAuthority{}, err
-	}
-	if a.LookupCompletedSetupCapability(token) {
-		return completedReboot(), nil
-	}
-	authority, ok := a.LookupSetupCapability(token)
-	if !ok {
-		return RebootAuthority{}, statusError(401, "Setup capability is missing, invalid, or expired")
-	}
-	return jobReboot(authority), nil
 }

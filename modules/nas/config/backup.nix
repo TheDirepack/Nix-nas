@@ -13,8 +13,7 @@ let
     failureAlert
     hangar
     nasBackupStatus
-    nasControl
-    nasV2
+    nasPrograms
     recordBackupRun
     secretRoot
     storageChoiceFile
@@ -84,9 +83,8 @@ let
   vaultwardenArtifact = "${backupStage}/vaultwarden-data";
   monitoringArtifact = "${backupStage}/monitoring-databases";
   monitoringDatabases =
-    lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) config.services.grafana.settings.database.path
     # systemd keeps the state of a dynamic user behind a link.
-    ++ lib.optional cfg.observability.ntfy.enable (
+    lib.optional cfg.observability.ntfy.enable (
       lib.replaceStrings [ "/var/lib/ntfy-sh/" ] [ "/var/lib/private/ntfy-sh/" ] config.services.ntfy-sh.settings.auth-file
     );
   # Consistent copies of the appliance's own databases, made before each run.
@@ -104,7 +102,6 @@ let
   applicationInventory = "/run/nas-control/backup-resources.json";
   preparedPaths = "/run/nas-control/backup-paths.json";
   backupInventoryCopy = "${backupStage}/applications.json";
-  controlStateBundle = "${backupStage}/control-state.tar.gz";
   recoverySet = "${backupStage}/recovery-set.json";
   backupFailures = "${backupStage}/failures";
   restoreVerifyPath = cfg.backup.restoreVerification.targetPath;
@@ -153,7 +150,7 @@ let
   '';
 
   applicationCleanup = lib.escapeShellArgs [
-    "${nasV2}/bin/nas-v2"
+    "${nasPrograms}/bin/nas-v2"
     "backup-cleanup"
     "--paths"
     preparedPaths
@@ -166,7 +163,7 @@ let
     "--systemctl"
     "${pkgs.systemd}/bin/systemctl"
   ];
-  removeTree = "${nasV2}/bin/nas-v2 backup-tree --remove --root ${lib.escapeShellArg runtime.sourceTree}";
+  removeTree = "${nasPrograms}/bin/nas-v2 backup-tree --remove --root ${lib.escapeShellArg runtime.sourceTree}";
 
   recoveryPaths = [
     "/boot"
@@ -182,6 +179,7 @@ let
     copypartyUserConfigDir
     "${cfg.storageRoot}/nas-control"
     "/var/lib/nas-identity-sync"
+    "/var/lib/nas-audit"
     "/var/lib/nas-setup"
     (dirOf storageChoiceFile)
     # The recovery login of the documented installation.
@@ -194,9 +192,6 @@ let
   ++ lib.optionals (cfg.networking.enable && cfg.networking.firewall.enable) [
     "/var/lib/nas-firewall"
   ]
-  ++ lib.optionals (cfg.observability.enable && cfg.observability.grafana.enable) [
-    "/var/lib/grafana"
-  ]
   ++ lib.optionals cfg.observability.ntfy.enable [
     "/var/lib/ntfy-sh"
   ]
@@ -207,7 +202,7 @@ let
   # Hangar's own configuration. Its secrets are in the database.
   ++ [ "/etc/hangar/jobs" "/etc/hangar/units" "/etc/hangar/config.json" secretsDatabase ]
   # The restore check compares the backup with its own lists.
-  ++ [ backupInventoryCopy controlStateBundle recoverySet ]
+  ++ [ backupInventoryCopy recoverySet ]
   ++ map (dump: dump.artifact) databaseDumps;
 
   prepareTree = pkgs.writeShellScript "nas-backup-tree-prepare" ''
@@ -247,7 +242,7 @@ let
     [[ ! -e ${lib.escapeShellArg applicationInventory} ]] \
       || install -m 0600 ${lib.escapeShellArg applicationInventory} ${lib.escapeShellArg backupInventoryCopy}
     install -m 0600 /dev/null ${lib.escapeShellArg preparedPaths}
-    ${nasV2}/bin/nas-v2 backup-prepare \
+    ${nasPrograms}/bin/nas-v2 backup-prepare \
       --inventory ${lib.escapeShellArg applicationInventory} \
       --paths ${lib.escapeShellArg preparedPaths} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
@@ -256,15 +251,8 @@ let
       --systemctl ${pkgs.systemd}/bin/systemctl \
       || echo "Application data; see the messages above" >> "$failures"
 
-    # The desired state is also in the encrypted dataset, which a new host
-    # cannot open at first. Another operation may hold the lock.
-    rm -f ${lib.escapeShellArg controlStateBundle}
-    { ${pkgs.coreutils}/bin/timeout 30m ${nasInternal.nasState}/bin/nas-state export --wait --include-sensitive ${lib.escapeShellArg controlStateBundle} \
-        | ${pkgs.jq}/bin/jq -e .complete >/dev/null \
-      && ${nasInternal.nasState}/bin/nas-state validate ${lib.escapeShellArg controlStateBundle} >/dev/null; } \
-      || echo "The control state (nas-state)" >> "$failures"
     rm -f ${lib.escapeShellArg recoverySet}
-    ${nasV2}/bin/nas-v2 backup-recovery-set \
+    ${nasPrograms}/bin/nas-v2 backup-recovery-set \
       --output ${lib.escapeShellArg recoverySet} \
       --inventory ${lib.escapeShellArg applicationInventory} \
       --state ${lib.escapeShellArg runtime.runtimeState} \
@@ -272,12 +260,11 @@ let
       --host-name ${lib.escapeShellArg config.networking.hostName} \
       --host-id ${lib.escapeShellArg (toString config.networking.hostId)} \
       --version ${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))} \
-      --part ${lib.escapeShellArg "control-state=${controlStateBundle}"} \
       ${lib.concatMapStringsSep " " (dump: "--part ${lib.escapeShellArg "${baseNameOf dump.artifact}=${dump.artifact}"}") databaseDumps} \
       --live ${lib.escapeShellArg "keepass-database=${cfg.secrets.keepassDatabase}"} \
       --live ${lib.escapeShellArg "backup-secrets=${secretsDatabase}"} \
       || echo "The recovery set; see the messages above" >> "$failures"
-    ${nasV2}/bin/nas-v2 backup-tree --root ${lib.escapeShellArg runtime.sourceTree} \
+    ${nasPrograms}/bin/nas-v2 backup-tree --root ${lib.escapeShellArg runtime.sourceTree} \
       --paths ${lib.escapeShellArg preparedPaths} ${lib.escapeShellArgs recoveryPaths} \
       || echo "Some directories; see the messages above" >> "$failures"
   '';
@@ -422,7 +409,7 @@ let
 
         # Check the restored database copies and every resource that applications
         # declare; ordinary files are only checked for their presence.
-        ${nasV2}/bin/nas-v2 backup-verify \
+        ${nasPrograms}/bin/nas-v2 backup-verify \
           --inventory "$restore_root"${lib.escapeShellArg backupInventoryCopy} \
           --restore-root "$restore_root" \
           --recovery-set "$restore_root"${lib.escapeShellArg recoverySet} \
@@ -484,7 +471,7 @@ in
       };
 
       systemd.services.nas-backup-monitoring-dump = lib.mkIf (monitoringDatabases != [ ]) {
-        description = "Create consistent copies of the databases of Grafana and ntfy";
+        description = "Create consistent copies of the database of ntfy";
         path = [ pkgs.coreutils ];
         serviceConfig = {
           Type = "oneshot";
@@ -558,9 +545,9 @@ in
         environment.HOME = "/run/nas-backup-secrets";
         serviceConfig = {
           Type = "notify";
-          ExecStartPre = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
-          ExecStart = "${nasControl}/bin/nas-backup-secrets serve ${secretsDatabase} ${toString secretDirectories}";
-          ExecStopPost = "${nasControl}/bin/nas-backup-secrets detach ${toString secretDirectories}";
+          ExecStartPre = "${nasPrograms}/bin/nas-backup-secrets detach ${toString secretDirectories}";
+          ExecStart = "${nasPrograms}/bin/nas-backup-secrets serve ${secretsDatabase} ${toString secretDirectories}";
+          ExecStopPost = "${nasPrograms}/bin/nas-backup-secrets detach ${toString secretDirectories}";
           LoadCredential = "backup-secrets-key:${secretRoot}/backup/secrets-key";
           StateDirectory = "nas-control-plane/backup-secrets";
           StateDirectoryMode = "0700";
@@ -645,7 +632,7 @@ in
           # The lock keeps an update, a restore and a setup apart from the run.
           ExecStart = [
             ""
-            "${nasControl}/bin/nas-operation-run --backup -- ${hangar}/libexec/hangar-run %i"
+            "${nasPrograms}/bin/nas-operation-run --backup -- ${hangar}/libexec/hangar-run %i"
           ];
           ExecStopPost = "${treeCommand}/bin/nas-backup-tree release";
           # A stop lets restic remove its lock. That is no failure. Units that an older

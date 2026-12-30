@@ -98,7 +98,7 @@ func TestCapabilityReportUsesCanonicalAuthentikAssignments(t *testing.T) {
 	if report.CapabilityModel != "managed-services-v2" || report.ManagementURL != "/identity/if/user/" {
 		t.Fatalf("report = %+v", report)
 	}
-	for uid, capability := range map[string]string{"admin": "application.grafana.admin", "alice": "application.vaultwarden.access"} {
+	for uid, capability := range map[string]string{"admin": "application.jellyfin.admin", "alice": "application.vaultwarden.access"} {
 		if _, ok := rows[uid].Capabilities[capability]; !ok {
 			t.Errorf("%s lacks %s", uid, capability)
 		}

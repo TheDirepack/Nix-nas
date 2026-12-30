@@ -18,10 +18,6 @@ APPLICATION_NAMES = (
     "copyparty",
     "syncthing",
     "vaultwarden",
-    "grafana",
-    "victoriametrics",
-    "telegraf",
-    "vmalert",
     "ntfy",
     "nut-webgui",
 )
@@ -43,7 +39,7 @@ FOUNDATIONS = {
     "unittext",
 }
 ADAPTERS = {"authentik", "caddy", "firewalld", "libvirt", "nmstate", "platform", "podman", "storage", "systemd"}
-WORKFLOWS = ("appbackup", "projection", "reconcile", "guard", "history", "editor", "apply", "control")
+WORKFLOWS = ("appbackup", "projection", "reconcile", "history", "editor", "apply", "control")
 APPLICATION_PACKAGES = FOUNDATIONS | ADAPTERS | set(WORKFLOWS)
 # What a rule may use beside other rules: strings and paths without effects.
 RULE_IMPORTS = {"errors", "strconv", "strings", "time", "unicode/utf8", "syspath"}

@@ -13,13 +13,10 @@ const (
 	StepStorage            = "storage"
 	StepRuntime            = "storage-runtime-preparation"
 	StepAdministrator      = "local-administrator"
-	StepIdentityDatabases  = "identity-database-regeneration"
-	StepPermanentAuthority = "permanent-authentik-authority"
 	StepActivation         = "protected-service-activation"
 	StepIdentityBootstrap  = "identity-bootstrap"
 	StepToken              = "identity-runtime-token"
 	StepAccounts           = "identity-accounts"
-	StepSetupApplication   = "setup-application-retirement"
 	StepBootstrapAuthority = "bootstrap-authority-retirement"
 	StepFirstLogin         = "first-login-retirement"
 	StepShares             = "share-directories"
@@ -32,7 +29,7 @@ const (
 ghost
 decreases
 pure func ManualRecoverySpec(step string) bool {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
+	return step == StepStorage || step == StepBootstrapAuthority
 }
 
 // CompleteSpec: every step before the final state, plus Syncthing when it is
@@ -41,9 +38,8 @@ ghost
 decreases
 pure func CompleteSpec(done seq[string], syncthing bool) bool {
 	return StepDatabase elem done && StepAuthority elem done && StepSecrets elem done && StepStorage elem done &&
-		StepRuntime elem done && StepAdministrator elem done && StepIdentityDatabases elem done &&
-		StepPermanentAuthority elem done && StepActivation elem done && StepIdentityBootstrap elem done &&
-		StepToken elem done && StepAccounts elem done && StepSetupApplication elem done &&
+		StepRuntime elem done && StepAdministrator elem done && StepActivation elem done && StepIdentityBootstrap elem done &&
+		StepToken elem done && StepAccounts elem done &&
 		StepBootstrapAuthority elem done && StepFirstLogin elem done && StepShares elem done &&
 		StepVerification elem done &&
 		(!syncthing || StepSyncthing elem done)
@@ -57,23 +53,22 @@ pure func CompleteSpec(done seq[string], syncthing bool) bool {
 // @ ensures res == ManualRecoverySpec(step)
 // @ decreases
 func ManualRecovery(step string) (res bool) {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
+	return step == StepStorage || step == StepBootstrapAuthority
 }
 
 // Repeatable reports the steps that may run again on resume when their effect
 // no longer holds, for example because a reboot dropped the runtime secrets or
-// left the pool unimported. The database, the regenerated identity databases,
-// the first tokens and the retired bootstrap authority exist once: losing one
+// left the pool unimported. The database, the first tokens and the retired bootstrap authority exist once: losing one
 // needs an operator.
 //
-// @ ensures res ==> step != StepDatabase && step != StepIdentityDatabases && step != StepToken
-// @ ensures res ==> step != StepAuthority && step != StepSecrets && step != StepPermanentAuthority
+// @ ensures res ==> step != StepDatabase && step != StepToken
+// @ ensures res ==> step != StepAuthority && step != StepSecrets
 // @ ensures res ==> step != StepBootstrapAuthority && step != StepFinal
 // @ decreases
 func Repeatable(step string) (res bool) {
 	switch step {
 	case StepStorage, StepRuntime, StepAdministrator, StepActivation, StepIdentityBootstrap, StepAccounts,
-		StepSetupApplication, StepFirstLogin, StepShares, StepSyncthing, StepVerification:
+		StepFirstLogin, StepShares, StepSyncthing, StepVerification:
 		return true
 	}
 	return false
@@ -130,16 +125,13 @@ func Complete(done []string, syncthing bool) (res bool) {
 	if !hasAll(done, StepDatabase, StepAuthority, StepSecrets, StepStorage) {
 		return false
 	}
-	if !hasAll(done, StepRuntime, StepAdministrator, StepIdentityDatabases, StepPermanentAuthority) {
+	if !hasAll(done, StepRuntime, StepAdministrator, StepActivation, StepIdentityBootstrap) {
 		return false
 	}
-	if !hasAll(done, StepActivation, StepIdentityBootstrap, StepToken, StepAccounts) {
+	if !hasAll(done, StepToken, StepAccounts, StepBootstrapAuthority, StepFirstLogin) {
 		return false
 	}
-	if !hasAll(done, StepSetupApplication, StepBootstrapAuthority, StepFirstLogin, StepShares) {
-		return false
-	}
-	if !contains(done, StepVerification) {
+	if !contains(done, StepShares) || !contains(done, StepVerification) {
 		return false
 	}
 	return !syncthing || contains(done, StepSyncthing)
