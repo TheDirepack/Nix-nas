@@ -167,9 +167,11 @@ let
     "nas-backup-tree-remove"
     "NAS_V2_STORAGE_TOOLS"
   ];
+  # Without the hash, which can contain any three letters.
+  packageName = path: builtins.substring 44 (-1) (builtins.unsafeDiscardStringContext (toString path));
   usesDirectStorage = name: unit:
     lib.any (mark: lib.hasInfix mark (unitText unit)) directStorageMarks
-    || (lib.hasPrefix "nas-" name && lib.any (p: lib.hasInfix "zfs" (builtins.unsafeDiscardStringContext (toString p))) (unit.path or [ ]));
+    || (lib.hasPrefix "nas-" name && lib.any (p: lib.hasInfix "zfs" (packageName p)) (unit.path or [ ]));
   hasStorageChoice = unit:
     lib.elem "-${storageChoiceFile}" (lib.toList (unit.serviceConfig.EnvironmentFile or [ ]))
     || lib.hasInfix storageChoiceFile (unit.script or "")
@@ -206,5 +208,18 @@ let
   earlyClients = map (name: "${name} may start before its database exists; depend on postgresql-setup.service")
     (lib.filter (name: !lib.elem name [ "postgresql-setup.service" "postgresql.target" "nas-protected-services.target" ])
       (startersOf "postgresql.service"));
+  # An unlock stops the target and checks that its members stay stopped. A timer that
+  # keeps running can start one in between.
+  lockTarget = "nas-protected-services.target";
+  strayTimers = map (name: "${name}.timer can start its service while ${lockTarget} is stopped")
+    (lib.filter (name:
+      let
+        timer = systemd.timers.${name};
+        service = lib.removeSuffix ".service" (timer.timerConfig.Unit or name);
+      in
+      (timer.enable or true)
+      && lib.elem lockTarget (systemd.services.${service}.partOf or [ ])
+      && !lib.elem lockTarget (timer.partOf or [ ]))
+      (lib.attrNames systemd.timers));
 in
-earlyClients ++ blindWatches ++ missingStorageChoice ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts
+strayTimers ++ earlyClients ++ blindWatches ++ missingStorageChoice ++ openAfterLock ++ cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

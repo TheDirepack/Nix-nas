@@ -621,7 +621,6 @@ in
       partOf = [ "nas-protected-services.target" ];
       # A change of the clock would skip or repeat an hour.
       environment.TZ = "UTC";
-      startAt = "hourly";
       serviceConfig = {
         # The snapshot check must wait until the snapshots exist.
         Type = "oneshot";
