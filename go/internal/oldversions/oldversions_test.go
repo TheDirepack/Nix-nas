@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -347,34 +348,67 @@ func TestTransfersShareSlotsWithoutBlockingBrowsing(t *testing.T) {
 		close(release)
 		transfers.Wait()
 	}()
-	request := func(path string, signed bool) int {
+	request := func(path, user string) int {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
-		if signed {
-			r.Header.Set("Remote-User", "alice")
+		if user != "" {
+			r.Header.Set("Remote-User", user)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w.Code
 	}
-	for range maxTransfers {
-		transfers.Go(func() {
-			request("/versions/zip?path=docs", true)
-		})
-	}
-	for range maxTransfers {
+	start := func(user string) {
+		transfers.Go(func() { request("/versions/zip?path=docs", user) })
 		select {
 		case <-started:
 		case <-time.After(time.Second):
 			t.Fatal("the archive request did not reach CopyParty")
 		}
 	}
-	if code := request("/versions/download?path=docs/file", false); code != http.StatusServiceUnavailable {
+	for range maxTransfersPerUser {
+		start("alice")
+	}
+	if code := request("/versions/download?path=docs/file", "alice"); code != http.StatusServiceUnavailable {
+		t.Errorf("download at user capacity: %d", code)
+	}
+	for i := range maxTransfers - maxTransfersPerUser {
+		start(strconv.Itoa(i))
+	}
+	if code := request("/versions/download?path=docs/file", "someone-else"); code != http.StatusServiceUnavailable {
 		t.Errorf("download at capacity: %d", code)
 	}
-	if code := request("/versions/", false); code != http.StatusForbidden {
+	if code := request("/versions/", ""); code != http.StatusForbidden {
 		t.Errorf("browse at capacity: %d", code)
 	}
-	if code := request("/versions/style.css", false); code != http.StatusOK {
+	if code := request("/versions/style.css", ""); code != http.StatusOK {
 		t.Errorf("stylesheet at capacity: %d", code)
+	}
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadlines = append(w.deadlines, deadline)
+	return nil
+}
+
+func TestTransferWriteDeadlineAdvancesWithProgress(t *testing.T) {
+	clock := time.Unix(100, 0)
+	recorder := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	writer := transferWriter{recorder, http.NewResponseController(recorder), func() time.Time { return clock }}
+	for _, part := range []string{"one", "two"} {
+		if _, err := writer.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+		if got := recorder.deadlines[len(recorder.deadlines)-1]; got != clock.Add(transferWriteIdle) {
+			t.Errorf("deadline = %v", got)
+		}
+		clock = clock.Add(transferWriteIdle / 2)
+	}
+	if got := recorder.Body.String(); got != "onetwo" {
+		t.Errorf("sent %q", got)
 	}
 }

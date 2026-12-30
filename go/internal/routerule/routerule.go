@@ -220,6 +220,8 @@ decreases
 pure func forwardingHeader(name string) bool {
 	return headerPrefixSpec(name, "Remote-") || headerPrefixSpec(name, "X-Authentik-") ||
 		(len(name) == len("Forwarded") && headerPrefixSpec(name, "Forwarded")) ||
+		(len(name) == len("X-Real-IP") && headerPrefixSpec(name, "X-Real-IP")) ||
+		(len(name) == len("X-Rewrite-Url") && headerPrefixSpec(name, "X-Rewrite-Url")) ||
 		headerPrefixSpec(name, "X-Forwarded-") || headerPrefixSpec(name, "X-Original-")
 }
 
@@ -464,6 +466,8 @@ func headerPrefix(name, prefix string) (res bool) {
 func reservedStaticHeader(registry []string, name string) (res bool) {
 	if headerPrefix(name, "Remote-") || headerPrefix(name, "X-Authentik-") ||
 		len(name) == len("Forwarded") && headerPrefix(name, "Forwarded") ||
+		len(name) == len("X-Real-IP") && headerPrefix(name, "X-Real-IP") ||
+		len(name) == len("X-Rewrite-Url") && headerPrefix(name, "X-Rewrite-Url") ||
 		headerPrefix(name, "X-Forwarded-") || headerPrefix(name, "X-Original-") {
 		return true
 	}

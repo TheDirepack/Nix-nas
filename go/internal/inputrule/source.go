@@ -129,7 +129,7 @@ func Image(s string) (res bool) {
 // cannot be a path, so the volume cannot show a host directory.
 //
 // @ ensures ok ==> 0 < colon && colon+1 < len(s) && s[colon] == ':' && s[colon+1] == '/' && WordInSpec(s, 0, colon, Alnum, FileBytes)
-// @ ensures ok ==> !dotName(s[:colon]) && !strings.HasPrefix(s[:colon], "nas-v2-")
+// @ ensures ok ==> !dotName(s[:colon]) && !strings.HasPrefix(s[:colon], "nas-v2-") && !strings.HasPrefix(s[:colon], "systemd-nas-v2-")
 // @ decreases
 func NamedVolume(s string) (colon int, ok bool) {
 	at := indexFrom(s, ':', 0)
@@ -137,5 +137,5 @@ func NamedVolume(s string) (colon int, ok bool) {
 		return at, false
 	}
 	name := s[:at]
-	return at, !isDotName(name) && !strings.HasPrefix(name, "nas-v2-")
+	return at, !isDotName(name) && !strings.HasPrefix(name, "nas-v2-") && !strings.HasPrefix(name, "systemd-nas-v2-")
 }

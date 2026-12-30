@@ -62,6 +62,10 @@ func TestRouteProjections(t *testing.T) {
 	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", `"authMode":"upstream"`: `"authMode":"identity","requiredCapability":"application.demo.access"`, "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`, `"trustedIdentityHeaders":["Remote-User"]`: `"addPrefix":"/a?b"`} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
 	}
+	for _, header := range []string{"X-Real-IP", "X_Real_IP", "X-Rewrite-Url", "X_Rewrite_Url"} {
+		projectionOutput(t, 1, strings.Replace(routeFixture, "X-Origin", header, 1), args...)
+	}
+
 	for _, socket := range []string{"/run/caddy/admin.sock", "/run/nas-mcp.sock", "/run/nas-setup-api/control.sock"} {
 		projectionOutput(t, 1, strings.Replace(routeFixture, "/run/demo.sock", socket, 1), args...)
 	}

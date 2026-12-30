@@ -77,3 +77,19 @@ func TestStatusNamesACredentialThatIsNotUsable(t *testing.T) {
 	}
 	check("not a file: " + path)
 }
+
+func TestMalformedStatusRows(t *testing.T) {
+	for name, row := range map[string]editor.Object{
+		"wrong list": {"id": "bad", "units": []string{"invalid"}},
+		"wrong unit": {"id": "bad", "units": []editor.Object{{"unit": []int{1}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := statusUnitNames([]editor.Object{row}); err == nil {
+				t.Fatal("collected invalid units")
+			}
+			if err := enrichServiceStatus(row, nil, ""); err == nil {
+				t.Fatal("enriched invalid units")
+			}
+		})
+	}
+}

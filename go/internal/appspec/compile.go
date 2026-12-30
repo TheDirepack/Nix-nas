@@ -20,10 +20,13 @@ func (s *Schema) compile(document map[string]any, capabilities map[string]bool, 
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSemantics(effective, capabilities); err != nil {
+	if err := validateSemantics(effective, capabilities, platform.StoragePaths); err != nil {
 		return nil, err
 	}
 	derive(effective, platform)
+	if platform.StoragePaths != (StoragePaths{}) {
+		effective["derived"].(object)["storagePaths"] = platform.StoragePaths
+	}
 	return effective, nil
 }
 

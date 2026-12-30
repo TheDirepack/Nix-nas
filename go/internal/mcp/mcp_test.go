@@ -28,7 +28,8 @@ var revisionText = strings.Repeat("a", 64)
 
 const files = `{"revision":"REV","split":true,"files":[` +
 	`{"application":"photos","document":{"services":{"photos":{"runtime":{"environment":{"DB_PASSWORD":"hunter2","PORT":"1"}},"credentials":[{"credential":"photos-db"}]}}}},` +
-	`{"application":"shared","document":{"services":{"photos-2":{},"mail":{}}}}]}`
+	`{"application":"shared","document":{"services":{"photos-2":{},"mail":{}}}},` +
+	`{"application":"editable","document":{"credentials":{"db":{"path":"/run/nas-secrets/db","required":false}},"services":{"editable":{"name":"Before","credentials":[{"credential":"db"}]}}}}]}`
 
 const status = `{"ok":true,"services":[{"id":"photos","units":[{"unit":"nas-v2-photos.target","role":"owner"}]},{"id":"mail","units":[]}]}`
 
@@ -528,5 +529,47 @@ func TestDecideOnFreshServer(t *testing.T) {
 	verdict, err := server.decide(from, facts, agents.Waiting{}, time.Now())
 	if err != nil || verdict != agentrule.Wait {
 		t.Fatalf("got verdict %v, error %v", verdict, err)
+	}
+}
+
+func TestCredentialReferencesSurviveDocumentEdit(t *testing.T) {
+	n := start(t, func(agent *agents.Agent) { agent.Applications = []string{"editable"} })
+	var result struct {
+		Revision string
+		Document json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(n.works("applications_document", `{"application":"editable"}`)), &result); err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(result.Document), `"name":"Before"`, `"name":"After"`, 1)
+	if !strings.Contains(edited, `"path":"/run/nas-secrets/db"`) || !strings.Contains(edited, `"required":false`) ||
+		strings.Contains(edited, "[redacted]") {
+		t.Fatalf("credential reference changed: %s", edited)
+	}
+	arguments := fmt.Sprintf(`{"application":"editable","revision":%q,"document":%s}`, result.Revision, edited)
+	if text, failed := n.call("applications_apply", arguments); !failed || !strings.Contains(text, "waits for an administrator") {
+		t.Fatalf("approval: %s", text)
+	}
+	waiting, err := agents.List(n.server.Waiting, n.now)
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("approval: %+v, %v", waiting, err)
+	}
+	if _, err := agents.Decide(n.server.Waiting, waiting[0].ID, true, n.now); err != nil {
+		t.Fatal(err)
+	}
+	n.works("applications_apply", arguments)
+	for i, command := range n.ran {
+		if strings.HasPrefix(command, "nas-managed-services-control replace-json-document") &&
+			strings.Contains(n.inputs[i], `"name":"After"`) && strings.Contains(n.inputs[i], `"path":"/run/nas-secrets/db"`) {
+			return
+		}
+	}
+	t.Fatal("the edited document did not reach the application controller")
+}
+
+func TestRedactKeepsBooleansAndNull(t *testing.T) {
+	raw, err := json.Marshal(redact(object{"secret": object{"allow": true, "missing": nil}, "token": false}))
+	if err != nil || string(raw) != `{"secret":{"allow":true,"missing":null},"token":false}` {
+		t.Fatalf("%s, %v", raw, err)
 	}
 }

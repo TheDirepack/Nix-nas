@@ -110,11 +110,72 @@ var protectedRoots = []string{
 // for a native-dump backup into a directory of its own below it.
 const dumpRoot = "/var/lib/nas-backup/staging"
 
-// CheckWorkloadPath refuses a host path that lies in a protected directory or
-// contains one, by its spelling and after symbolic links are followed.
-func CheckWorkloadPath(path string) error { return checkWorkloadPath(path, nil) }
+// StoragePaths comes from the appliance inventory, never the application document.
+type StoragePaths struct {
+	BackupStaging string `json:"backupStaging,omitempty"`
+	VMImages      string `json:"vmImages,omitempty"`
+}
 
-func checkWorkloadPath(path string, dumpNames []string) error {
+func (paths StoragePaths) vmRoots() []string {
+	roots := []string{"/var/lib/libvirt/images", "/tank/virtual-machines"}
+	if paths.VMImages != "" && !slices.Contains(roots, paths.VMImages) {
+		roots = append([]string{paths.VMImages}, roots...)
+	}
+	return roots
+}
+
+func (paths StoragePaths) stagingRoot() string {
+	if paths.BackupStaging != "" {
+		return paths.BackupStaging
+	}
+	return dumpRoot
+}
+
+func (paths StoragePaths) Validate() error {
+	for _, path := range []string{paths.BackupStaging, paths.VMImages} {
+		if path != "" {
+			if _, err := syspath.NewAbs(path); err != nil || path == "/" {
+				return fmt.Errorf("platform storage root %q must be a clean absolute non-root path", path)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckWorkloadPath refuses host paths that overlap protected appliance storage.
+func (paths StoragePaths) CheckWorkloadPath(path string) error {
+	return paths.checkWorkloadPath(path, nil)
+}
+
+// CheckVMPath confines paths into a VM image tree to the guest's own directory.
+func (paths StoragePaths) CheckVMPath(id, path string) error {
+	resolved, err := ResolveExisting(path)
+	if err != nil {
+		return err
+	}
+	for _, root := range paths.vmRoots() {
+		absolute, err := ResolveExisting(root)
+		if err != nil {
+			return err
+		}
+		if !beneath(root, path) && !beneath(absolute, resolved) {
+			continue
+		}
+		owner, resolvedOwner := filepath.Join(root, id), filepath.Join(absolute, id)
+		if path == owner || resolved == resolvedOwner || !beneath(owner, path) || !beneath(resolvedOwner, resolved) {
+			return fmt.Errorf("VM image path %q must be inside %s", path, owner)
+		}
+		protected := slices.Concat(protectedRoots, []string{dumpRoot, paths.stagingRoot()})
+		protected = slices.DeleteFunc(protected, func(candidate string) bool {
+			return candidate == "/var/lib" && root != candidate ||
+				candidate == "/var/lib/libvirt" && root == "/var/lib/libvirt/images"
+		})
+		return checkProtectedRoots(path, resolved, protected)
+	}
+	return paths.CheckWorkloadPath(path)
+}
+
+func (paths StoragePaths) checkWorkloadPath(path string, dumpNames []string) error {
 	if _, err := syspath.NewAbs(path); err != nil {
 		return err
 	}
@@ -122,23 +183,37 @@ func checkWorkloadPath(path string, dumpNames []string) error {
 	if err != nil {
 		return err
 	}
-	if path == resolved && filepath.Dir(path) == dumpRoot {
-		name := filepath.Base(path)
-		if routerule.ValidID(name) && !backuprule.ReservedStagingName(name) && slices.Contains(dumpNames, name) {
-			return nil
+	stage, name := paths.stagingRoot(), filepath.Base(path)
+	artifact := path == resolved && filepath.Dir(path) == stage && routerule.ValidID(name) &&
+		!backuprule.ReservedStagingName(name) && slices.Contains(dumpNames, name)
+	stagingRoots := []string{dumpRoot, stage}
+	if artifact {
+		stagingRoots = nil
+		if stage != dumpRoot {
+			stagingRoots = []string{dumpRoot}
 		}
 	}
-	roots := slices.Clone(protectedRoots)
-	for _, root := range protectedRoots {
+	roots := slices.Concat(protectedRoots, paths.vmRoots(), stagingRoots)
+	if artifact {
+		roots = slices.DeleteFunc(roots, func(root string) bool {
+			return root == "/var/lib" && stage != "/var/lib" || root == "/var/lib/nas-backup" && stage == dumpRoot
+		})
+	}
+	return checkProtectedRoots(path, resolved, roots)
+}
+
+func checkProtectedRoots(path, resolved string, roots []string) error {
+	all := slices.Clone(roots)
+	for _, root := range roots {
 		target, err := ResolveExisting(root)
 		if err != nil {
 			return err
 		}
-		roots = append(roots, target)
+		all = append(all, target)
 	}
 	for _, name := range []string{path, resolved} {
-		if i := claimrule.Protected(roots, name); i >= 0 {
-			return fmt.Errorf("path %s gives access to %s, which the appliance owns", path, roots[i])
+		if i := claimrule.Protected(all, name); i >= 0 {
+			return fmt.Errorf("path %s gives access to %s, which the appliance owns", path, all[i])
 		}
 	}
 	return nil
@@ -332,7 +407,7 @@ func dumpAttachmentNames(service, resources, artifact object, artifactID string)
 	return append(names, artifactID)
 }
 
-func validateAttachments(location string, service, resources, credentials object) error {
+func validateAttachments(location string, service, resources, credentials object, paths StoragePaths) error {
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	resourceIDs, credentialIDs := slices.Collect(maps.Keys(resources)), slices.Collect(maps.Keys(credentials))
 	var mounts []string
@@ -349,10 +424,10 @@ func validateAttachments(location string, service, resources, credentials object
 			resource := resources[id].(object)
 			host := resource["path"].(string)
 			var dumpNames []string
-			if filepath.Dir(host) == dumpRoot && attachment["access"] == "write" {
+			if filepath.Dir(host) == paths.stagingRoot() && attachment["access"] == "write" {
 				dumpNames = dumpAttachmentNames(service, resources, resource, id)
 			}
-			if err := checkWorkloadPath(host, dumpNames); err != nil {
+			if err := paths.checkWorkloadPath(host, dumpNames); err != nil {
 				return documentError("storage-protected", path+".resource", err)
 			}
 		}
@@ -499,7 +574,10 @@ func requirePorts(location string, service, profiles object, platform Platform) 
 	return nil
 }
 
-func validateSemantics(document object, platform map[string]bool) error {
+func validateSemantics(document object, platform map[string]bool, paths StoragePaths) error {
+	if err := paths.Validate(); err != nil {
+		return err
+	}
 	resources, credentials := document["storageResources"].(object), document["credentials"].(object)
 	if err := validateResources(resources, credentials); err != nil {
 		return err
@@ -529,7 +607,7 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateServicePolicy(location, service, profiles); err != nil {
 			return err
 		}
-		if err := validateAttachments(location, service, resources, credentials); err != nil {
+		if err := validateAttachments(location, service, resources, credentials, paths); err != nil {
 			return err
 		}
 		if err := validateIdentity(location, service, profiles); err != nil {

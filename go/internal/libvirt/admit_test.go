@@ -3,6 +3,8 @@ package libvirt
 import (
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 func TestVMSourceAdmission(t *testing.T) {
@@ -13,15 +15,15 @@ func TestVMSourceAdmission(t *testing.T) {
 		"ordinary source": {`<domain type="kvm" xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0"><name>nas-v2-app</name>
 			<metadata><libosinfo:libosinfo><libosinfo:os id="x"/></libosinfo:libosinfo></metadata><description>/etc is text</description>
 			<os><type>hvm</type><loader readonly="yes" type="pflash">/nix/store/x-OVMF/FV/OVMF_CODE.fd</loader><cmdline>/init quiet</cmdline></os>
-			<devices><disk type="file" device="disk"><source file="/tank/virtual-machines/app.qcow2"/><target dev="vda"/></disk>
+			<devices><disk type="file" device="disk"><source file="/tank/virtual-machines/app/app.qcow2"/><target dev="vda"/></disk>
 			<interface type="bridge"><source bridge="br0"/></interface><console type="pty"/>
 			<tpm model="tpm-crb"><backend type="emulator" version="2.0"/></tpm>
 			<rng model="virtio"><backend model="random">/dev/urandom</backend></rng></devices></domain>`, ""},
 		"libvirt directories": {`<domain type="kvm"><name>app</name><os><nvram>/var/lib/libvirt/qemu/nvram/app_VARS.fd</nvram></os>
 			<devices><disk type="file"><source file="/var/lib/libvirt/images/app/os.qcow2"/></disk></devices></domain>`, ""},
 		"libvirt state":    {devices(`<disk type="file"><source file="/var/lib/libvirt/qemu/nvram/x"/></disk>`), "gives access to /var/lib"},
-		"foreign image":    {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other/os.qcow2"/></disk>`), "gives access to /var/lib"},
-		"shared image":     {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other.qcow2"/></disk>`), "gives access to /var/lib"},
+		"foreign image":    {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other/os.qcow2"/></disk>`), "must be inside"},
+		"shared image":     {devices(`<disk type="file"><source file="/var/lib/libvirt/images/other.qcow2"/></disk>`), "must be inside"},
 		"foreign name":     {`<domain type="kvm"><name>other</name></domain>`, "another owner"},
 		"container domain": {`<domain type="lxc"><name>app</name></domain>`, "must be kvm or qemu"},
 		"host device":      {devices(`<hostdev mode="subsystem" type="pci"/>`), "<hostdev>"},
@@ -46,7 +48,7 @@ func TestVMSourceAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			requireRefusal(t, admitDomain(domain, "app", domain.first("name").text.String()), test.want)
+			requireRefusal(t, admitDomain(domain, "app", domain.first("name").text.String(), appspec.StoragePaths{}), test.want)
 		})
 	}
 }
@@ -55,5 +57,18 @@ func requireRefusal(t *testing.T, err error, want string) {
 	t.Helper()
 	if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 		t.Fatalf("got %v, want %q", err, want)
+	}
+}
+
+func TestConfiguredVMImagesBelongToOneGuest(t *testing.T) {
+	paths := appspec.StoragePaths{VMImages: "/srv/guest-images", BackupStaging: "/srv/staging"}
+	for path, allowed := range map[string]bool{
+		"/srv/guest-images/app/drive.qcow2": true, "/srv/guest-images/other/drive.qcow2": false,
+		"/srv/guest-images/drive.qcow2": false, "/srv/guest-images/app": false, "/srv": false,
+		"/tank/virtual-machines/another.qcow2": false, "/srv/staging/db": false,
+	} {
+		if err := admitPath("source", "app", path, paths); (err == nil) != allowed {
+			t.Errorf("VM path %s: %v", path, err)
+		}
 	}
 }

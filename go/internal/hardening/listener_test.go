@@ -5,11 +5,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestInheritedListenerNeedsTheSocketOfSystemd(t *testing.T) {
@@ -73,7 +76,7 @@ func TestLimitListenerRejectsExcessConnectionsAndReusesSlots(t *testing.T) {
 	}()
 	dial := func() net.Conn {
 		t.Helper()
-		conn, err := net.DialTimeout("tcp", socket.Addr().String(), time.Second)
+		conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,4 +108,59 @@ func TestLimitListenerRejectsExcessConnectionsAndReusesSlots(t *testing.T) {
 	_ = receive().Close()
 	_ = listener.Close()
 	<-stopped
+}
+
+func TestLimitedConnectionForwardsIOAndDeadlines(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := &limitedConn{conn: left, release: func() {}}
+	defer conn.Close()
+	if conn.LocalAddr() != left.LocalAddr() || conn.RemoteAddr() != left.RemoteAddr() {
+		t.Fatal("connection addresses changed")
+	}
+	deadline := time.Now().Add(time.Second)
+	if err := errors.Join(conn.SetDeadline(deadline), conn.SetReadDeadline(deadline), conn.SetWriteDeadline(deadline), right.SetDeadline(deadline)); err != nil {
+		t.Fatal(err)
+	}
+	echo := make(chan error, 1)
+	go func() {
+		data := make([]byte, 4)
+		_, err := io.ReadFull(right, data)
+		if err == nil {
+			_, err = right.Write(data)
+		}
+		echo <- err
+	}()
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 4)
+	if _, err := io.ReadFull(conn, data); err != nil || string(data) != "ping" {
+		t.Fatalf("received %q: %v", data, err)
+	}
+	if err := <-echo; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDisableDumps(t *testing.T) {
+	const child = "NAS_TEST_DISABLE_DUMPS_CHILD"
+	if os.Getenv(child) == "1" {
+		if err := DisableDumps(); err != nil {
+			t.Fatal(err)
+		}
+		var limit unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_CORE, &limit); err != nil || limit.Cur != 0 || limit.Max != 0 {
+			t.Fatalf("core limits %+v: %v", limit, err)
+		}
+		if value, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0); err != nil || value != 0 {
+			t.Fatalf("dumpable = %d: %v", value, err)
+		}
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDisableDumps$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child failed: %v\n%s", err, output)
+	}
 }

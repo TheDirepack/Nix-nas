@@ -31,6 +31,9 @@ let
     ++ lib.attrNames (lib.filterAttrs (_: group: overlapsApplications group.gid 1) config.users.groups);
   withoutParent = path: !(lib.elem ".." (lib.splitString "/" path));
   absolutePath = path: lib.hasPrefix "/" path && withoutParent path;
+  cleanStoragePath = path:
+    absolutePath path && lib.all (component: component != "" && component != ".")
+      (lib.drop 1 (lib.splitString "/" path));
   within = dataset: name: name == dataset || lib.hasPrefix "${dataset}/" name;
   inherit (cfg.networking) overlays;
   existingDatasets = lib.mapAttrsToList (_: entry: entry.dataset) cfg.existingDatasets;
@@ -97,8 +100,9 @@ in
         message = "A dataset in nas.existingDatasets is listed twice or lies below another one, which already shows it.";
       }
       {
-        assertion = !cfg.virtualization.enable || (lib.hasPrefix "${cfg.storageRoot}/" vmStoragePath && withoutParent vmStoragePath);
-        message = "The virtual-machine storage path must be a child of nas.storageRoot so the ZFS mount guard and encryption lifecycle remain authoritative.";
+        assertion = cleanStoragePath vmStoragePath
+          && (!cfg.virtualization.enable || lib.hasPrefix "${cfg.storageRoot}/" vmStoragePath);
+        message = "The virtual-machine storage path must be a clean absolute path and a child of nas.storageRoot when virtualization is enabled.";
       }
       {
         assertion = !cfg.power.ups.enable || absolutePath cfg.power.ups.passwordFile;
@@ -231,8 +235,9 @@ in
         message = "nas.secrets.keepassKeyFile must be null or an absolute path.";
       }
       {
-        assertion = !cfg.backup.enable || (absolutePath cfg.backup.stagingPath && !lib.hasPrefix "/run/" cfg.backup.stagingPath);
-        message = "nas.backup.stagingPath must be an absolute disk-backed path outside /run.";
+        assertion = cleanStoragePath cfg.backup.stagingPath
+          && cfg.backup.stagingPath != "/run" && !lib.hasPrefix "/run/" cfg.backup.stagingPath;
+        message = "nas.backup.stagingPath must be a clean absolute disk-backed path outside /run.";
       }
       {
         assertion = !cfg.backup.enable || !cfg.backup.restoreVerification.enable

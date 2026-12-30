@@ -23,6 +23,7 @@
   request_header -X_Forwarded_*
   request_header -X_Original_*
   request_header -X_Real_Ip
+  request_header -X_Rewrite_Url
 }
 
 # Authentik's cookies sign the browser in everywhere, so an application must not

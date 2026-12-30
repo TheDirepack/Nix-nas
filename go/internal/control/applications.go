@@ -376,23 +376,7 @@ func (caller Caller) Create(ctx context.Context, request CreateRequest) (result 
 func (caller Caller) createInstance(ctx context.Context, state scene, instance *editor.Instance) (err error) {
 	keep := false
 	var finishers []func(bool) error
-	defer func() {
-		var cleanup error
-		for _, finish := range slices.Backward(finishers) {
-			cleanup = errors.Join(cleanup, finish(!keep))
-		}
-		if cleanup == nil {
-			return
-		}
-		switch {
-		case !keep:
-			err = errors.Join(err, fmt.Errorf("could not clean up storage: %w", cleanup))
-		case err == nil:
-			err = outcome.Committed("storage for "+instance.ID, cleanup)
-		default:
-			err = errors.Join(err, fmt.Errorf("could not finish storage preparation: %w", cleanup))
-		}
-	}()
+	defer func() { err = finishInstanceStorage(finishers, instance.ID, keep, err) }()
 	for _, place := range instance.Storage {
 		finish, makeErr := caller.restore.MakeSibling(ctx, place.Previous, place.Next)
 		if finish != nil {
@@ -405,6 +389,23 @@ func (caller Caller) createInstance(ctx context.Context, state scene, instance *
 	err = caller.save(ctx, state, instance.Instantiate)
 	keep = err == nil || errors.As(err, new(editor.UncertainError))
 	return err
+}
+
+func finishInstanceStorage(finishers []func(bool) error, id string, keep bool, err error) error {
+	var cleanup error
+	for _, finish := range slices.Backward(finishers) {
+		cleanup = errors.Join(cleanup, finish(!keep))
+	}
+	switch {
+	case cleanup == nil:
+		return err
+	case !keep:
+		return errors.Join(err, fmt.Errorf("could not clean up storage: %w", cleanup))
+	case err == nil:
+		return outcome.Committed("storage for "+id, cleanup)
+	default:
+		return errors.Join(err, fmt.Errorf("could not finish storage preparation: %w", cleanup))
+	}
 }
 
 // settle applies the desired state if the last apply was not for it.

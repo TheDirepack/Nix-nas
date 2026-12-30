@@ -207,6 +207,28 @@ func enrichServiceStatus(row editor.Object, states map[string]map[string]string,
 	return nil
 }
 
+func statusUnitNames(rows []editor.Object) ([]string, error) {
+	var units []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		rowUnits, ok := row["units"].([]editor.Object)
+		if !ok {
+			return nil, fmt.Errorf("status for %v has invalid units", row["id"])
+		}
+		for _, unit := range rowUnits {
+			name, ok := unit["unit"].(string)
+			if !ok || name == "" {
+				return nil, fmt.Errorf("status for %v has an invalid unit name", row["id"])
+			}
+			if !seen[name] {
+				units = append(units, name)
+				seen[name] = true
+			}
+		}
+	}
+	return units, nil
+}
+
 func (control Control) Status(ctx context.Context) (map[string]any, error) {
 	result, err := editor.Status(control.Options.Spec, control.Options.Schema, control.Effective)
 	if err != nil {
@@ -235,23 +257,9 @@ func (control Control) Status(ctx context.Context) (map[string]any, error) {
 		}
 		row["units"] = rowUnits
 	}
-	var units []string
-	seen := map[string]bool{}
-	for _, row := range rows {
-		rowUnits, ok := row["units"].([]editor.Object)
-		if !ok {
-			return nil, fmt.Errorf("status for %v has invalid units", row["id"])
-		}
-		for _, unit := range rowUnits {
-			name, ok := unit["unit"].(string)
-			if !ok || name == "" {
-				return nil, fmt.Errorf("status for %v has an invalid unit name", row["id"])
-			}
-			if !seen[name] {
-				units = append(units, name)
-				seen[name] = true
-			}
-		}
+	units, err := statusUnitNames(rows)
+	if err != nil {
+		return nil, err
 	}
 	var states map[string]map[string]string
 	if len(units) != 0 {

@@ -132,7 +132,7 @@ func readDocument(s *Server, agent agents.Agent, a arguments) (object, error) {
 	}
 	result := object{"revision": revision, "exists": content != nil}
 	if content != nil {
-		result["document"] = redact(content)
+		result["document"] = redactDocument(content)
 	}
 	return result, nil
 }

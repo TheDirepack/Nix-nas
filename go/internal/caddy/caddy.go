@@ -275,6 +275,15 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 		}
 	}
 	required, static := slices.Sorted(maps.Keys(proxy.RequireHeaders)), slices.Sorted(maps.Keys(proxy.RequestHeaders))
+	realIP := false
+	static = slices.DeleteFunc(static, func(name string) bool {
+		if strings.EqualFold(name, "X-Real-IP") && proxy.RequestHeaders[name] == "{http.request.remote.host}" {
+			// Existing routes may ask the proxy to synthesize the peer address.
+			realIP = true
+			return true
+		}
+		return false
+	})
 	authMode, requiredCapability := route.AuthMode, route.RequiredCapability
 	if placement.basic {
 		authMode = "proxy-basic"
@@ -387,6 +396,9 @@ func (policy Policy) writeRoute(out *strings.Builder, placement routePlacement, 
 			}
 		case routerule.Proxy:
 			fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
+			if realIP {
+				out.WriteString("        header_up X-Real-IP {http.request.remote.host}\n")
+			}
 			for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {
 				fmt.Fprintf(out, "        header_down %s %s\n", name, tokens.quote(proxy.ResponseHeaders[name]))
 			}

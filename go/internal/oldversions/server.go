@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
@@ -31,12 +32,13 @@ import (
 )
 
 const (
-	base                = "/versions/"
-	maxTransfers        = 8
-	maxZipDepth         = 32
-	maxZipEntries       = 100_000
-	maxZipBytes   int64 = 64 << 30
-	zipTimeout          = 15 * time.Minute
+	base                      = "/versions/"
+	maxTransfers              = 8
+	maxTransfersPerUser       = 2
+	maxZipDepth               = 32
+	maxZipEntries             = 100_000
+	maxZipBytes         int64 = 64 << 30
+	transferWriteIdle         = time.Minute
 )
 
 //go:embed page.html style.css
@@ -105,21 +107,9 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+base+"{$}", s.answer(s.browse))
 	mux.HandleFunc("GET "+base+"file", s.answer(s.fileHistory))
-	slots := make(chan struct{}, maxTransfers)
-	transfer := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				http.Error(w, "Too many downloads of previous versions", http.StatusServiceUnavailable)
-				return
-			}
-			next(w, r)
-		}
-	}
-	mux.HandleFunc("GET "+base+"download", transfer(s.answer(s.download)))
-	mux.HandleFunc("GET "+base+"zip", transfer(s.answer(s.zip)))
+	transfers := transferSlots{users: make(map[string]int)}
+	mux.HandleFunc("GET "+base+"download", transfers.limit(s.answer(s.download)))
+	mux.HandleFunc("GET "+base+"zip", transfers.limit(s.answer(s.zip)))
 	mux.HandleFunc("GET "+base+"style.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
@@ -131,6 +121,54 @@ func (s *server) handler() http.Handler {
 		header.Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
 	})
+}
+
+type transferSlots struct {
+	mu     sync.Mutex
+	users  map[string]int
+	active int
+}
+
+func (slots *transferSlots) limit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := remoteUser(r)
+		if !ok {
+			next(w, r)
+			return
+		}
+		slots.mu.Lock()
+		if slots.active >= maxTransfers || slots.users[user] >= maxTransfersPerUser {
+			slots.mu.Unlock()
+			http.Error(w, "Too many downloads of previous versions", http.StatusServiceUnavailable)
+			return
+		}
+		slots.active++
+		slots.users[user]++
+		slots.mu.Unlock()
+		defer func() {
+			slots.mu.Lock()
+			defer slots.mu.Unlock()
+			slots.active--
+			slots.users[user]--
+			if slots.users[user] == 0 {
+				delete(slots.users, user)
+			}
+		}()
+		next(transferWriter{w, http.NewResponseController(w), time.Now}, r)
+	}
+}
+
+type transferWriter struct {
+	http.ResponseWriter
+	controller *http.ResponseController
+	now        func() time.Time
+}
+
+func (w transferWriter) Write(p []byte) (int, error) {
+	if err := w.controller.SetWriteDeadline(w.now().Add(transferWriteIdle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return 0, err
+	}
+	return w.ResponseWriter.Write(p)
 }
 
 // target is what the address of a page names.
@@ -353,12 +391,8 @@ func (s *server) zip(w http.ResponseWriter, r *http.Request, t target) error {
 	}
 	attach(w, path.Base(t.path)+".zip", "application/zip")
 	archive := zip.NewWriter(w)
-	ctx, cancel := context.WithTimeout(r.Context(), zipTimeout)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	remaining := zipBudget{entries: maxZipEntries, bytes: maxZipBytes}
-	err = s.pack(r.WithContext(ctx), archive, past, t, "", now, 0, &remaining)
+	err = s.pack(r, archive, past, t, "", now, 0, &remaining)
 	if err == nil {
 		err = archive.Close()
 	}

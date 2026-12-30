@@ -168,8 +168,34 @@ func secretField(name string) bool {
 // redact replaces the values of fields that hold a secret.
 func redact(value any) any { return redactValue(value, false) }
 
+func redactDocument(document object) object {
+	for name, value := range document {
+		definitions, ok := value.(object)
+		if name != "credentials" || !ok {
+			document[name] = redactValue(value, secretField(name) || secretField(strings.TrimSuffix(name, "s")))
+			continue
+		}
+		for id, entry := range definitions {
+			definition, ok := entry.(object)
+			if !ok {
+				definitions[id] = redactValue(entry, true)
+				continue
+			}
+			for key, field := range definition {
+				if _, path := field.(string); key == "path" && path {
+					continue
+				}
+				definition[key] = redactValue(field, true)
+			}
+		}
+	}
+	return document
+}
+
 func redactValue(value any, sensitive bool) any {
 	switch value := value.(type) {
+	case nil, bool:
+		return value
 	case object:
 		for name, inner := range value {
 			secret := sensitive || secretField(name) || secretField(strings.TrimSuffix(name, "s"))

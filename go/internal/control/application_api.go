@@ -112,16 +112,19 @@ func (e invalidRequest) Error() string { return fmt.Sprintf("invalid request: %v
 
 // Serve answers on the listener until ctx ends or no request came for a while.
 func (caller Caller) Serve(ctx context.Context, listener net.Listener) error {
+	return serveApplicationAPI(ctx, listener, caller.Handler(), apiIdle)
+}
+
+func serveApplicationAPI(ctx context.Context, listener net.Listener, inner http.Handler, idleTimeout time.Duration) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var open atomic.Int64
-	idle := time.AfterFunc(apiIdle, func() {
+	idle := time.AfterFunc(idleTimeout, func() {
 		if open.Load() == 0 {
 			stop()
 		}
 	})
 	defer idle.Stop()
-	inner := caller.Handler()
 	server := &http.Server{
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -129,7 +132,7 @@ func (caller Caller) Serve(ctx context.Context, listener net.Listener) error {
 			idle.Stop()
 			defer func() {
 				if open.Add(-1) == 0 {
-					idle.Reset(apiIdle)
+					idle.Reset(idleTimeout)
 				}
 			}()
 			if count > maxRequests {

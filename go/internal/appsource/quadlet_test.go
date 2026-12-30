@@ -46,3 +46,19 @@ func requireRefusal(t *testing.T, err error, want string) {
 		t.Fatalf("got %v, want %q", err, want)
 	}
 }
+
+func TestQuadletVolumesBelongToTheirApplication(t *testing.T) {
+	const source = "[Container]\nImage=example:1\nVolume=data:/data:ro\nVolume=data.volume:/alt:rw\n"
+	for _, id := range []string{"one", "two"} {
+		got, err := NamespaceQuadletVolumes(source, id, false)
+		if err != nil || !strings.Contains(got, "Volume=nas-v2-qv-"+id+".data-volume:/data:ro") ||
+			!strings.Contains(got, "Volume=nas-v2-qv-"+id+".data.volume-volume:/alt:rw") {
+			t.Fatalf("%s: %s, %v", id, got, err)
+		}
+	}
+	for _, name := range []string{"systemd-nas-v2-media-library", "nas-v2-qv-other.data-volume"} {
+		if err := CheckQuadlet(strings.Replace(source, "data:", name+":", 1), false); err == nil {
+			t.Errorf("accepted reserved volume %s", name)
+		}
+	}
+}
