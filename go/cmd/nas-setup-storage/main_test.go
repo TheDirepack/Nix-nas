@@ -24,6 +24,8 @@ func (h fakeHost) run(stdin *secret.Payload, name string, args ...string) ([]byt
 	return h.command(stdin, name, args...)
 }
 
+func (h fakeHost) signatures() ([]byte, error) { return h.command(nil, "blkid", "-o", "export") }
+
 func (h fakeHost) verify(disks []device) error { return h.check(disks) }
 
 func (h fakeHost) wipe(disks []device, index int) error {
@@ -415,6 +417,51 @@ func TestCommandPreservesReusableStdinPayload(t *testing.T) {
 		if string(output) != "fixture-key" {
 			t.Fatal("child did not receive the complete payload")
 		}
+	}
+}
+
+func TestOnlyExitStatusTwoOfBlkidMeansThatNoDiskHasAPool(t *testing.T) {
+	const found = "echo DEVNAME=/dev/vdb; echo TYPE=btrfs; echo LABEL=tank; "
+	for name, test := range map[string]struct {
+		script           string
+		present, refused bool
+	}{
+		"a pool":                {found + "exit 0", true, false},
+		"nothing on the disks":  {"exit 2", false, false},
+		"wrong use":             {"exit 4", false, true},
+		"an ambiguous probe":    {"exit 8", false, true},
+		"a pool before a fault": {found + "exit 1", false, true},
+		"no program":            {"", false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			if test.script != "" {
+				if err := os.WriteFile(filepath.Join(bin, "blkid"), []byte("#!/bin/sh\n"+test.script+"\n"), 0o700); err != nil { // #nosec G306 -- a program of the test
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+			present, err := btrfsPoolPresent("tank", osHost{})
+			if present != test.present || (err != nil) != test.refused {
+				t.Fatalf("present=%v, %v", present, err)
+			}
+		})
+	}
+}
+
+func TestAFailedBlkidErasesNothing(t *testing.T) {
+	disk := device{Path: "/dev/vdb", MajorMinor: "254:16", SysPath: "/sys/devices/pci/vdb", DiskSeq: "1", Size: "2048"}
+	p := plan{Devices: []device{disk}, Topology: "single", Ashift: 12, WipeDevices: true}
+	cfg := settings{Pool: "tank", Dataset: "tank/nas", Root: "/tank", Backend: storageplanrule.Btrfs}
+	fault := errors.New("input/output error")
+	result, err := applyPlan(p, cfg, nil, fakeHost{func(_ *secret.Payload, name string, args ...string) ([]byte, error) {
+		if name != "blkid" {
+			t.Errorf("%s %v ran", name, args)
+		}
+		return nil, fault
+	}, func([]device) error { return nil }})
+	if !errors.Is(err, fault) || result.CreatedPool {
+		t.Fatalf("%+v, %v", result, err)
 	}
 }
 

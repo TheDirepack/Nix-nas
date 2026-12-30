@@ -70,7 +70,7 @@ type host interface {
 	// run executes every command that cannot destroy a device's contents.
 	//
 	// @ preserves Mem()
-	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage" || name == "nas-secrets" || name == "blkid" || name == "btrfs" || name == "cryptsetup" || name == "mount" || name == "umount" || name == "mktemp" || name == "rmdir" || name == "install"
+	// @ requires name == "zpool" || name == "zfs" || name == "nas-storage" || name == "nas-secrets" || name == "btrfs" || name == "cryptsetup" || name == "mount" || name == "umount" || name == "mktemp" || name == "rmdir" || name == "install"
 	// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ requires name == "zpool" ==> len(args) > 0 && (args[0] == "list" || args[0] == "set")
 	// @ requires name == "zfs" ==> len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "mount")
@@ -81,6 +81,13 @@ type host interface {
 	// @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 	// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 	run(stdin *secret.Payload, name string, args ...string) (output []byte, err error)
+
+	// signatures returns what blkid finds on all block devices, in its export
+	// format. Only a blkid that ran and found nothing gives an empty answer.
+	//
+	// @ preserves Mem()
+	// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
+	signatures() (output []byte, err error)
 
 	// @ preserves Mem()
 	// @ requires acc(diskcheck.Readable(disks), _)
@@ -175,6 +182,21 @@ osHost implements host
 // @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 func (h osHost) run(stdin *secret.Payload, name string, args ...string) (output []byte, err error) {
 	return command(stdin, name, []string(args))
+}
+
+// @ preserves h.Mem()
+// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
+func (h osHost) signatures() (output []byte, err error) {
+	args := []string{"-o", "export"}
+	output, code, err := capture(nil, "blkid", args)
+	if err != nil {
+		return nil, err
+	}
+	// Exit status 2 says that no device has a known signature.
+	if code != 0 && code != 2 {
+		return nil, fmt.Errorf("blkid: exit status %d", code)
+	}
+	return output, nil
 }
 
 // @ preserves h.Mem()
@@ -338,6 +360,23 @@ func createArgs(options []string, disks []device) (args []string) {
 // @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
 // @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
 func command(stdin *secret.Payload, name string, args []string) (output []byte, err error) {
+	output, code, err := capture(stdin, name, args)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("%s %v: exit status %d", name, args, code)
+	}
+	return output, nil
+}
+
+// capture is command for a caller that knows what the exit statuses mean.
+//
+// @ requires stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ ensures stdin != nil ==> acc(stdin, _) && *stdin == old(*stdin) && (*stdin).Inner().Mem()
+// @ ensures forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i])
+func capture(stdin *secret.Payload, name string, args []string) (output []byte, code int, err error) {
 	words := make([]cmdexec.Arg, len(args))
 	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ invariant len(words) == len(args)
@@ -356,12 +395,9 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	outcome, err := cmdexec.NewOS().Run(context.Background(), cmd)
 	// @ unfold cmd.Inv()
 	if err != nil {
-		return nil, fmt.Errorf("%s %v: %w", name, args, err)
+		return nil, 0, fmt.Errorf("%s %v: %w", name, args, err)
 	}
-	if !outcome.OK() {
-		return nil, fmt.Errorf("%s %v: exit status %d", name, args, outcome.Code)
-	}
-	return outcome.Stdout, nil
+	return outcome.Stdout, outcome.Code, nil
 }
 
 // @ ensures res ==> syspath.CleanSpec(path) && strings.HasPrefix(path, prefix)
@@ -488,10 +524,9 @@ func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (out
 // @ requires target != nil && target.Mem()
 // @ ensures target.Mem()
 func btrfsPoolPresent(pool string, target host) (present bool, err error) {
-	out, err := target.run(nil, "blkid", "-o", "export")
+	out, err := target.signatures()
 	if err != nil {
-		// blkid exits 2 when no matching block devices exist yet.
-		return false, nil
+		return false, fmt.Errorf("unable to look for a pool on the disks: %w", err)
 	}
 	entries := storageplanrule.ParseBlkid(string(out))
 	// @ invariant 0 <= i && i <= len(entries)
