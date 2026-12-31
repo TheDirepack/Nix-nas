@@ -120,6 +120,10 @@ set-up)
   for name in nas offsite; do
     install -m 0644 "$fixture/jobs/$name.json" "/etc/hangar/jobs/$name.json"
     install -m 0644 "$fixture/units/hangar-backup@$name".* "$units/"
+    # The jobs are daily. A run at midnight would hold the data of an application that
+    # another test removes, or meet a lock of the NAS.
+    sed -i 's/^OnCalendar=.*/OnCalendar=*-06-15 12:00/' "$units/hangar-backup@$name.timer"
+    grep -qx 'OnCalendar=\*-06-15 12:00' "$units/hangar-backup@$name.timer" || fail "the timer of the job $name has another form"
     ln -sfn "../hangar-backup@$name.timer" "$wants/hangar-backup@$name.timer"
   done
   systemctl daemon-reload
