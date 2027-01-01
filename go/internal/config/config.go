@@ -19,7 +19,6 @@ import (
 
 type rawFeatures struct {
 	Ntfy        bool `json:"ntfy"`
-	NutWeb      bool `json:"nutWeb"`
 	Vaultwarden bool `json:"vaultwarden"`
 	CloudSync   bool `json:"cloudSync"`
 	Tailscale   bool `json:"tailscale"`
@@ -52,7 +51,7 @@ type raw struct {
 
 // Features are the optional secret consumers.
 type Features struct {
-	Ntfy, NutWeb, Vaultwarden, CloudSync, Tailscale, Netbird, Backup bool
+	Ntfy, Vaultwarden, CloudSync, Tailscale, Netbird, Backup bool
 }
 
 // Email is a bootstrap address that renders safely inside single quotes.

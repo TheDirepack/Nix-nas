@@ -19,7 +19,6 @@ APPLICATION_NAMES = (
     "syncthing",
     "vaultwarden",
     "ntfy",
-    "nut-webgui",
 )
 
 # The layers of the application packages. A package imports only layers listed before

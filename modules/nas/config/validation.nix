@@ -118,10 +118,6 @@ in
         message = "NUT netserver mode requires at least one upsd listen address.";
       }
       {
-        assertion = !cfg.power.ups.enable || !cfg.power.ups.web.enable || cfg.power.ups.web.upsdAddress != "";
-        message = "NUT Web GUI requires a non-empty upsd address.";
-      }
-      {
         assertion = !cfg.networking.firewall.enable || cfg.networking.enable;
         message = "nas.networking.firewall.enable requires nas.networking.enable.";
       }
@@ -288,8 +284,6 @@ in
         "Writable CopyParty TFTP is unauthenticated. Enable it only temporarily on a tightly trusted provisioning interface."
       ++ lib.optional cfg.installationReady
         "The ZFS encryption key is unlocked interactively from KeePassXC after boot. Keep an off-host KDBX backup and a separately tested recovery copy."
-      ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.allowControl)
-        "NUT Web GUI control actions are enabled. Treat SET, instant commands, and forced shutdown as privileged destructive operations."
       ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "netserver" && lib.all (address: lib.elem address [ "127.0.0.1" "::1" ]) cfg.power.ups.serverListenAddresses)
         "NUT netserver mode currently listens only on loopback; add the NAS LAN address before expecting remote NUT clients to connect."
       ++ lib.optional cfg.virtualization.enable

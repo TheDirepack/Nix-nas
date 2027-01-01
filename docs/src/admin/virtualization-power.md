@@ -18,7 +18,7 @@ Adjust the destination to the configured storage root; `/tank` is the default.
 
 ## UPS
 
-NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown policy. The optional NUT Web UI is administrative and can remain monitoring-only. It runs as its own user without privileges and may connect only to the UPS server. The monitor credential must be boot-available because safe shutdown cannot depend on the KeePass database already being unlocked. Create it with `sudo nas-ups-init-password` before you enable the UPS on a running NAS; a network client uses the password of its server instead.
+NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown policy. The page **Monitoring** of Cockpit shows the state of the UPS that powers the NAS, its battery and its load; `upsc` in a terminal shows every value. To control a UPS, for example to test its battery, use the tools of NUT with a user that you add under `power.ups.users`. The monitor credential must be boot-available because safe shutdown cannot depend on the KeePass database already being unlocked. Create it with `sudo nas-ups-init-password` before you enable the UPS on a running NAS; a network client uses the password of its server instead.
 
 ## Vaultwarden
 

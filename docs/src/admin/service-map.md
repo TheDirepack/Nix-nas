@@ -22,7 +22,7 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Firewall policy | firewalld/nftables + V2 projection | Cockpit Networking / `firewall-cmd` for host policy; V2 for application listeners/egress | `/var/lib/nas-firewall` + V2 desired state |
 | Containers | Podman | Cockpit Podman + V2 runtime policy | Podman storage + V2 desired state |
 | Virtual machines | libvirt | Cockpit Machines + V2 runtime policy | Data-pool VM storage path + V2 desired state |
-| UPS | NUT | Cockpit + NUT Web UI | NUT config and boot credential |
+| UPS | NUT | Cockpit, page Monitoring | NUT config and boot credential |
 | Schedules of the appliance's own jobs | native systemd timers | Nix options / Cockpit systemd timer view | NixOS configuration |
 | Schedules of application jobs | Managed Services V2 -> native systemd timers | V2 desired state / Cockpit systemd timer view | V2 desired state |
 | Machine secrets and unlock | KeePassXC + `nas-secrets` | `/unlock/` page (locked, `nas_admin`) / CLI | KDBX + `/run/nas-secrets` |

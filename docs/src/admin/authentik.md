@@ -33,7 +33,7 @@ What happens to a session that is already open depends on the application:
 
 | Application | Sign-in | After the person leaves the access group |
 | --- | --- | --- |
-| CopyParty, Syncthing, UPS web | Authentik through Caddy | Keeps the groups it was given for up to one hour, then Authentik refuses the next request. |
+| CopyParty, Syncthing | Authentik through Caddy | Keeps the groups it was given for up to one hour, then Authentik refuses the next request. |
 | Vaultwarden | OpenID Connect | The session lasts until Vaultwarden's refresh token ends. Authentik does not check the group again when the application renews it, and the validity of the refresh token is 30 days. Disabling the account of the person does not end it either; delete the refresh tokens of the person in Authentik to end it earlier. |
 | An application with `sso: ldap` | LDAP | The next LDAP bind is refused immediately because Authentik checks credentials and group membership live (`bind_mode: direct`). Any session or cookie the application already issued ends when the application expires it. |
 | An application with `sso: proxy-basic` | HTTP Basic through Authentik proxy outpost | Keeps the outpost session for up to one hour (just like other proxy routes), after which Authentik refuses the next request; open WebSockets close after 8 hours. End the user's sessions in Authentik to cut access earlier. |

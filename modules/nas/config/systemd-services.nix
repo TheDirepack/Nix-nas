@@ -20,7 +20,6 @@ let
     nasUpdate
     nasStorage
     observabilitySecretDir
-    powerSecretDir
     secretRoot
     shareRoot
     syncthingDataDir
@@ -505,18 +504,6 @@ in
           --retry 15 --retry-delay 1 --retry-connrefused \
           http://127.0.0.1:${toString cfg.observability.ntfy.port}/v1/health >/dev/null
       '';
-    };
-
-    podman-nut-webgui = lib.mkIf (cfg.power.ups.enable && cfg.power.ups.web.enable) {
-      onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
-      partOf = [ "nas-protected-services.target" ];
-      unitConfig.ConditionPathExists = [ "${secretRoot}/ready" "${powerSecretDir}/nut-webgui-server-key" ];
-      serviceConfig = {
-        RestartSec = "5s";
-        TimeoutStartSec = lib.mkOverride 90 "15min";
-        TimeoutStopSec = lib.mkOverride 90 "2min";
-      };
     };
 
     caddy = {

@@ -103,38 +103,6 @@
           default = [ "127.0.0.1" "::1" ];
           description = "Addresses on which upsd listens in standalone or netserver mode.";
         };
-        web = {
-          enable = lib.mkOption {
-            type = lib.types.bool;
-            default = true;
-            description = "Expose the upstream NUT Web GUI through the NAS portal when NUT is enabled.";
-          };
-          image = lib.mkOption {
-            type = lib.types.str;
-            default = "ghcr.io/superioone/nut_webgui:0.11.0@sha256:b5ba23f05c47c79091c7390fa6c62bb55f57a5e0967fab88724dd8c1510bebb3";
-            description = "NUT Web GUI OCI image, pinned by digest. Update deliberately after testing.";
-          };
-          port = lib.mkOption {
-            type = lib.types.port;
-            default = 9005;
-            description = "Loopback NUT Web GUI HTTP port, separate from Authentik.";
-          };
-          upsdAddress = lib.mkOption {
-            type = lib.types.str;
-            default = "127.0.0.1";
-            description = "NUT data server address used by NUT Web GUI. Set this explicitly for netclient mode.";
-          };
-          upsdPort = lib.mkOption {
-            type = lib.types.port;
-            default = 3493;
-            description = "NUT data server port used by NUT Web GUI.";
-          };
-          allowControl = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-            description = "Allow NUT Web GUI SET and instant-command actions. False provides monitoring-only credentials.";
-          };
-        };
       };
     };
   };

@@ -71,12 +71,6 @@
         monitorUser = "nasmon";
         monitorSystem = "";
         serverListenAddresses = [ "127.0.0.1" "::1" ];
-        web = {
-          enable = true;
-          allowControl = false;
-          upsdAddress = "127.0.0.1";
-          upsdPort = 3493;
-        };
       };
     };
 

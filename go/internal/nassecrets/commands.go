@@ -296,9 +296,6 @@ func (a *App) createApplicationSecrets(ctx context.Context, s *keepass.Session) 
 	if err := a.storeRandomIfEnabled(ctx, s, f.Ntfy, keepass.NtfyAlertTopic, "ntfy private alert topic", 16); err != nil {
 		return err
 	}
-	if err := a.storeRandomIfEnabled(ctx, s, f.NutWeb, keepass.NutWebguiServerKey, "NUT Web GUI session signing key", 32); err != nil {
-		return err
-	}
 	if err := a.storeRandomIfMissing(ctx, s, keepass.ApplicationSignInKey, "Key of the application sign-ins", 32); err != nil {
 		return err
 	}

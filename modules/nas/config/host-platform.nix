@@ -7,6 +7,7 @@ let
     hasIntelGpu
     hasNvidiaGpu
     isX86_64
+    nutUpsdPort
     upsMonitorSystem
     upsUsesLocalDriver
   ;
@@ -56,8 +57,6 @@ in
         "${cfg.power.ups.monitorUser}" = {
           passwordFile = cfg.power.ups.passwordFile;
           upsmon = "primary";
-          actions = lib.optionals cfg.power.ups.web.allowControl [ "SET" "FSD" ];
-          instcmds = lib.optionals cfg.power.ups.web.allowControl [ "ALL" ];
         };
       };
       upsmon = {
@@ -82,9 +81,9 @@ in
         };
       };
       upsd.listen = if cfg.power.ups.mode == "netserver" then
-        map (address: { inherit address; port = cfg.power.ups.web.upsdPort; }) cfg.power.ups.serverListenAddresses
+        map (address: { inherit address; port = nutUpsdPort; }) cfg.power.ups.serverListenAddresses
       else
-        [ { address = "127.0.0.1"; port = cfg.power.ups.web.upsdPort; } { address = "::1"; port = cfg.power.ups.web.upsdPort; } ];
+        [ { address = "127.0.0.1"; port = nutUpsdPort; } { address = "::1"; port = nutUpsdPort; } ];
     };
     boot.supportedFilesystems = [ "zfs" "btrfs" ];
     boot.zfs = {

@@ -120,7 +120,7 @@ let
   };
   # The programs of the seed. Managed Services V2 decides whether they run, so
   # only a helper that starts with the program may pull it in.
-  applications = [ "copyparty.service" "syncthing.service" "vaultwarden.service" "podman-nut-webgui.service" ];
+  applications = [ "copyparty.service" "syncthing.service" "vaultwarden.service" ];
   wantedOf = name: units.${name}.wanted ++ (wantedBy.${name} or [ ]);
   startersOf = name: lib.filter (other: lib.elem name (requiredOf other ++ wantedOf other)) (lib.attrNames units);
   roots = lib.filter (root: units ? ${root}) (lib.attrNames essential);

@@ -21,7 +21,7 @@ Rules:
 1. **Applications are data.** No code may test the name of an application. A new application needs a document and its own configuration. New code is right only for a runtime or platform ability that others can use too.
 2. **One schema.** The Cockpit editor is generated from the schema that validates the document. There are no forms for single applications.
 3. **No resident controller.** V2 runs when an administrator saves or applies, when a watched source changes, and when the protected services start.
-4. **Only applications.** A service is something that an administrator can turn off, replace or add. The seed holds CopyParty, Syncthing, Vaultwarden and the UPS web interface. The appliance's own services, timers and pages are plain NixOS configuration.
+4. **Only applications.** A service is something that an administrator can turn off, replace or add. The seed holds CopyParty, Syncthing and Vaultwarden. The appliance's own services, timers and pages are plain NixOS configuration.
 
 ## 2. Files
 

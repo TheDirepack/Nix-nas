@@ -28,6 +28,8 @@ type sample struct {
 	Memory      *float64           `json:"memory,omitempty"`
 	Space       map[string]float64 `json:"space,omitempty"`
 	Temperature map[string]float64 `json:"temperature,omitempty"`
+	Battery     *int64             `json:"battery,omitempty"`
+	Load        *int64             `json:"load,omitempty"`
 }
 
 // store appends a sample to the file of its day and removes the oldest day.
@@ -126,10 +128,11 @@ func (l lines) series(start, step int64, value func(bucket) float64) []Series {
 }
 
 // Charts reads the history from start to end. A point stands for the step before it:
-// the mean of the processor and the memory, and the peak of the others.
+// the mean of the processor, the memory and the UPS, and the peak of the others. Only a
+// NAS that measured a UPS has a chart of it.
 func Charts(directory string, start, end, step int64) ([]Chart, error) {
 	size := int((end - start) / step)
-	cpu, memory, space, temperature := lines{}, lines{}, lines{}, lines{}
+	cpu, memory, space, temperature, ups := lines{}, lines{}, lines{}, lines{}, lines{}
 	for day := time.Unix(start, 0).UTC().Truncate(24 * time.Hour); day.Unix() < end; day = day.AddDate(0, 0, 1) {
 		// #nosec G304 -- a name made of a date in a private directory
 		file, err := os.Open(filepath.Join(directory, historyDirectory, day.Format(dayFormat)+".jsonl"))
@@ -151,6 +154,12 @@ func Charts(directory string, start, end, step int64) ([]Chart, error) {
 			if at.Memory != nil {
 				memory.add("", index, size, *at.Memory)
 			}
+			if at.Battery != nil {
+				ups.add("Battery charge", index, size, float64(*at.Battery))
+			}
+			if at.Load != nil {
+				ups.add("Load", index, size, float64(*at.Load))
+			}
 			for path, value := range at.Space {
 				space.add(path, index, size, value)
 			}
@@ -164,10 +173,14 @@ func Charts(directory string, start, end, step int64) ([]Chart, error) {
 	}
 	mean := func(b bucket) float64 { return b.sum / float64(b.count) }
 	peak := func(b bucket) float64 { return b.highest }
-	return []Chart{
+	charts := []Chart{
 		{"cpu", cpu.series(start, step, mean)}, {"memory", memory.series(start, step, mean)},
 		{"space", space.series(start, step, peak)}, {"temperature", temperature.series(start, step, peak)},
-	}, nil
+	}
+	if len(ups) > 0 {
+		charts = append(charts, Chart{"ups", ups.series(start, step, mean)})
+	}
+	return charts, nil
 }
 
 // one makes a single line of a text from the host.

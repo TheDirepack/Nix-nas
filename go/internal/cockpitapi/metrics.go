@@ -23,9 +23,11 @@ type MetricsReport struct {
 	Charts    []monitor.Chart `json:"charts"`
 	// Problems are those that an alert reported and that last.
 	Problems []monitor.Problem `json:"problems"`
+	// UPS is missing on a NAS without one.
+	UPS *monitor.UPS `json:"ups,omitempty"`
 }
 
-// Metrics reads the history of the measurements and the open alerts.
+// Metrics reads the history of the measurements, the open alerts and the state of the UPS.
 func (a *App) Metrics(span MetricsRange) (MetricsReport, error) {
 	report := MetricsReport{Available: a.Cfg.Monitoring, Charts: []monitor.Chart{}, Problems: []monitor.Problem{}}
 	if !report.Available {
@@ -37,7 +39,7 @@ func (a *App) Metrics(span MetricsRange) (MetricsReport, error) {
 	report.End = (time.Now().Unix()/report.Step + 1) * report.Step
 	report.Start = report.End - int64(size.span/time.Second)
 	var err error
-	if report.Problems, err = monitor.Open(a.Cfg.Alerts); err != nil {
+	if report.Problems, report.UPS, err = monitor.Open(a.Cfg.Alerts); err != nil {
 		return report, err
 	}
 	report.Charts, err = monitor.Charts(a.Cfg.Alerts, report.Start, report.End, report.Step)

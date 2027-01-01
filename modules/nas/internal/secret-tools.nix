@@ -119,7 +119,6 @@ let
     operationRunner = "/run/current-system/sw/bin/nas-operation-run";
     features = {
       ntfy = cfg.observability.ntfy.enable;
-      nutWeb = cfg.power.ups.enable && cfg.power.ups.web.enable;
       vaultwarden = cfg.vaultwarden.enable;
       cloudSync = cfg.cloudSync.tasks != { };
       tailscale = cfg.remoteAccess.tailscale.enable;

@@ -35,7 +35,7 @@ type Settings struct {
 	Celsius         float64 `json:"celsius"`
 	// DiskHealth is false when smartd watches the disks.
 	DiskHealth bool `json:"diskHealth"`
-	// UPS is the address of upsd, or empty.
+	// UPS is the name of the UPS and its server, as upsc takes it, or empty.
 	UPS string `json:"ups"`
 }
 
@@ -43,6 +43,17 @@ type Settings struct {
 type Disk struct {
 	Celsius float64 `json:"celsius,omitempty"`
 	Failing bool    `json:"failing,omitempty"`
+}
+
+// UPS is what the UPS said. One that does not answer has no flags, and a value that it
+// does not know is missing.
+type UPS struct {
+	Read int64 `json:"read"`
+	// Flags are those of NUT, such as OB for a UPS that runs on battery.
+	Flags   []string `json:"flags"`
+	Charge  *int64   `json:"charge,omitempty"`  // of the battery, in percent
+	Load    *int64   `json:"load,omitempty"`    // in percent of what the UPS can supply
+	Minutes *int64   `json:"minutes,omitempty"` // that the battery would last
 }
 
 // counters are the ticks of the processor since the start.
@@ -266,22 +277,31 @@ func (h Host) stoppedTimers(settings Settings) ([]string, error) {
 	return stopped, nil
 }
 
-// upsFlags returns the flags of each UPS, such as OB for one that runs on battery.
-func (h Host) upsFlags(settings Settings) (map[string][]string, error) {
-	if settings.UPS == "" {
-		return nil, nil
-	}
-	names, err := h.run("upsc", "-l", settings.UPS)
+// ups asks the UPS for its state.
+func (h Host) ups(system string) (UPS, error) {
+	text, err := h.run("upsc", system)
 	if err != nil {
-		return nil, err
+		return UPS{Flags: []string{}}, err
 	}
-	flags := map[string][]string{}
-	for name := range strings.FieldsSeq(names) {
-		status, err := h.run("upsc", name+"@"+settings.UPS, "ups.status")
-		if err != nil {
-			return nil, err
+	values := map[string]string{}
+	for line := range strings.Lines(text) {
+		name, value, _ := strings.Cut(line, ":")
+		values[name] = strings.TrimSpace(value)
+	}
+	number := func(name string, unit float64) *int64 {
+		value, err := strconv.ParseFloat(values[name], 64)
+		if err != nil || !(value >= 0 && value < 1e9) { // also refuses NaN
+			return nil
 		}
-		flags[name] = strings.Fields(status)
+		whole := int64(value / unit)
+		return &whole
 	}
-	return flags, nil
+	answer := UPS{
+		Flags:  strings.Fields(values["ups.status"]),
+		Charge: number("battery.charge", 1), Load: number("ups.load", 1), Minutes: number("battery.runtime", 60),
+	}
+	if len(answer.Flags) == 0 {
+		return UPS{Flags: []string{}}, fmt.Errorf("the UPS %s reports no state", system)
+	}
+	return answer, nil
 }

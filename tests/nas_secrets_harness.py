@@ -274,7 +274,6 @@ class Appliance:
                     "operationRunner": str(self.bin / "nas-operation-run"),
                     "features": {
                         "ntfy": False,
-                        "nutWeb": False,
                         "vaultwarden": False,
                         "cloudSync": False,
                         "tailscale": False,
