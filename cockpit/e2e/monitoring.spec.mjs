@@ -27,9 +27,11 @@ test("the charts show their values on a phone, with the keyboard and after a new
         end,
         step,
         problems: [{title: "Disk is hot", text: "<b>sda</b>", critical: true, since: start}],
+        ups: {read: end, flags: ["OB", "LB"], charge: 9, minutes: 3},
         charts: [
           {id: "cpu", series: [line("", operation === "6h" ? 60 : 10)]},
           {id: "memory", series: []},
+          {id: "ups", series: [line("Battery charge", 80), line("Load", 20)]},
           {id: "space", series: [line("/", 20), line("/tank/<b>x</b>", 70)]},
           {
             id: "temperature",
@@ -58,7 +60,9 @@ test("the charts show their values on a phone, with the keyboard and after a new
   await expect(page.getByText("<b>sda</b>")).toBeVisible();
   await expect(page.getByText("No measurements in this time.")).toBeVisible();
   await expect(page.getByRole("rowheader", {name: "/tank/<b>x</b>"})).toBeVisible();
-  await expect(page.locator(".nas-chart .nas-chart-line")).toHaveCount(11);
+  await expect(page.locator(".nas-chart .nas-chart-line")).toHaveCount(13);
+  await expect(page.getByText("On battery, Battery nearly empty")).toBeVisible();
+  await expect(page.getByText("3 minutes")).toBeVisible();
 
   const chart = page.getByRole("img", {name: /Processor/});
   await chart.focus();

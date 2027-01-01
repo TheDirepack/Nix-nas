@@ -24,7 +24,7 @@ The base NAS module keeps optional applications disabled. Import the focused pro
 - Storage encryption (native ZFS encryption, or per-disk LUKS2 beneath Btrfs) stores its key in KeePassXC and stages it under `/run` only while unlocked.
 - Syncthing is LAN-oriented by default. User devices are managed through Authentik; the global Syncthing interface remains administrative.
 - Vaultwarden defaults to sign-in through Authentik only. The Bitwarden apps use the same sign-in: enter `https://<nas-hostname>/vault` as the self-hosted server and choose single sign-on.
-- `syncthing.enable`, `vaultwarden.enable` and `power.ups.web.enable` install the program. The application entry that gives it a route is created only on the first start of the NAS. When you turn one on later, add the application in Cockpit under **Managed services**; before you turn one off, remove its application there.
+- `syncthing.enable` and `vaultwarden.enable` install the program. The application entry that gives it a route is created only on the first start of the NAS. When you turn one on later, add the application in Cockpit under **Managed services**; before you turn one off, remove its application there.
 - TFTP is anonymous and disabled by default. Enabling writes is appropriate only on an isolated provisioning network.
 - The NUT monitor password must be readable at boot because UPS shutdown cannot depend on KeePassXC activation.
 - `autoUpdate.apply = false` fetches and validates reviewed revisions without deploying them automatically.

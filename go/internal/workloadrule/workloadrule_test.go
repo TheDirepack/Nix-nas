@@ -333,7 +333,7 @@ func TestUnit(t *testing.T) {
 	for unit, want := range map[string]bool{
 		"demo.service": true, "demo.timer": false, "tank.mount": false, "zfs.target": false, "nscd.service": false, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
 		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-storage-mount-guard.service": false,
-		"podman-nut-webgui.service": true, "nas-metrics.service": false,
+		"nas-metrics.service":       false,
 		"hangar-backup@nas.service": false, "NetworkManager.service": false,
 		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
 		"sshd.service": false, "sshd.socket": false, "sshd@1.service": false, "caddy.service": false, "firewalld.service": false,

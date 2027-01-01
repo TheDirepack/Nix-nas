@@ -37,12 +37,12 @@ type machine struct {
 
 var settings = Settings{
 	Alerts: true, Units: []string{"nas-*"}, Reported: []string{"nas-doctor", "nas-disk-test@"}, Timers: []string{"b.timer"},
-	StorageRoot: "/tank", WarningPercent: 15, CriticalPercent: 8, Celsius: 50, DiskHealth: true, UPS: "localhost",
+	StorageRoot: "/tank", WarningPercent: 15, CriticalPercent: 8, Celsius: 50, DiskHealth: true, UPS: "office@localhost",
 }
 
 func newMachine(t *testing.T) *machine {
 	m := &machine{t: t, now: time.Unix(1_800_000_000, 0), free: map[string]uint64{"/": 500, "/tank": 900}, answers: map[string]nascommon.CommandResult{
-		"upsc -l localhost": {Stdout: "office\n"}, "upsc office@localhost ups.status": {Stdout: "OL CHRG\n"},
+		"upsc office@localhost": {Stdout: "battery.charge: 90.5\nbattery.runtime: 1830\nups.load: nan\nups.status: OL CHRG\n"},
 	}}
 	root := t.TempDir()
 	m.host = Host{Root: root, Run: func(argv []string, _ nascommon.RunOptions) (nascommon.CommandResult, error) {
@@ -167,7 +167,7 @@ func TestAProblemIsReportedOnceItLastsAndWhenItEnds(t *testing.T) {
 	if got[0].Priority != alert.High || !strings.HasPrefix(got[0].Text, "sda has 60 °C.") {
 		t.Fatalf("%+v", got)
 	}
-	if open, err := Open(m.sender.Directory); err != nil || len(open) != 1 || open[0].Text != "sda has 60 °C." {
+	if open, _, err := Open(m.sender.Directory); err != nil || len(open) != 1 || open[0].Text != "sda has 60 °C." {
 		t.Fatalf("%+v %v", open, err)
 	}
 	m.expect(m.after(230))
@@ -178,7 +178,7 @@ func TestAProblemIsReportedOnceItLastsAndWhenItEnds(t *testing.T) {
 	if got[0].Priority != alert.Quiet {
 		t.Fatalf("%+v", got)
 	}
-	if open, err := Open(m.sender.Directory); err != nil || len(open) != 0 {
+	if open, _, err := Open(m.sender.Directory); err != nil || len(open) != 0 {
 		t.Fatalf("%+v %v", open, err)
 	}
 }
@@ -189,7 +189,7 @@ func TestEveryKindOfProblem(t *testing.T) {
 	m.free = map[string]uint64{"/": 100, "/tank": 50}
 	m.disk(40, false)
 	m.failed("nas-doctor.service loaded failed failed X\nnas-disk-test@sda.service loaded failed failed X\nnas-other.service loaded failed failed X\n")
-	m.answers["upsc office@localhost ups.status"] = nascommon.CommandResult{Stdout: "OB LB RB\n"}
+	m.answers["upsc office@localhost"] = nascommon.CommandResult{Stdout: "ups.status: OB LB RB\n"}
 	m.answers["systemctl is-active --quiet b.timer"] = nascommon.CommandResult{ReturnCode: 3}
 	got := m.after(60)
 	m.expect(got, "A systemd unit failed", "Filesystem space is critically low", "Filesystem space is low", "SMART health check failed",
@@ -251,7 +251,7 @@ func TestChartsReadTheHistory(t *testing.T) {
 	}
 	end := begin + 10_800
 	charts, err := Charts(m.sender.Directory, begin, end, 600)
-	if err != nil || len(charts) != 4 {
+	if err != nil || len(charts) != 5 {
 		t.Fatalf("%+v %v", charts, err)
 	}
 	memory := charts[1].Series[0].Points
@@ -264,8 +264,33 @@ func TestChartsReadTheHistory(t *testing.T) {
 	if heat := charts[3].Series; len(heat) != 1 || heat[0].Name != "sda" || heat[0].Points[0][1] != 400 {
 		t.Errorf("temperature: %+v", heat)
 	}
-	if empty, err := Charts(t.TempDir(), begin, end, 600); err != nil || empty[0].Series == nil {
+	if ups := charts[4].Series; len(ups) != 1 || ups[0].Name != "Battery charge" || ups[0].Points[0][1] != 900 {
+		t.Errorf("UPS: %+v", ups)
+	}
+	if empty, err := Charts(t.TempDir(), begin, end, 600); err != nil || empty[0].Series == nil || len(empty) != 4 {
 		t.Errorf("no history: %+v %v", empty, err)
+	}
+}
+
+func TestTheStateOfTheUPS(t *testing.T) {
+	m := newMachine(t)
+	m.after(1)
+	_, ups, err := Open(m.sender.Directory)
+	if err != nil || ups == nil || ups.Read != m.now.Unix() || strings.Join(ups.Flags, " ") != "OL CHRG" || *ups.Charge != 90 || *ups.Minutes != 30 || ups.Load != nil {
+		t.Fatalf("%+v %v", ups, err)
+	}
+	m.answers["upsc office@localhost"] = nascommon.CommandResult{Stdout: "ups.status: OB\n"}
+	m.expect(m.after(2), "The power is out and the UPS runs on battery")
+	// A UPS that stops to answer shows no old state but an empty list, which Cockpit needs, and its problem does not end.
+	for _, answer := range []nascommon.CommandResult{{ReturnCode: 1, Stderr: "Error: Data stale"}, {Stdout: "ups.load: 5\n"}} {
+		m.answers["upsc office@localhost"] = answer
+		m.now = m.now.Add(time.Minute)
+		if err := Watch(m.host, settings, m.sender); err == nil {
+			t.Fatal("the failure is not reported")
+		}
+		if open, ups, err := Open(m.sender.Directory); err != nil || ups == nil || ups.Flags == nil || len(ups.Flags) != 0 || ups.Load != nil || len(open) != 1 {
+			t.Fatalf("%+v %+v %v", open, ups, err)
+		}
 	}
 }
 

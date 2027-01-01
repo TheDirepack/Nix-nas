@@ -4,6 +4,7 @@ import {
   chartModel,
   linePath,
   timeAt,
+  upsModel,
   valueAt,
   valueText,
   valueTicks,
@@ -35,6 +36,26 @@ test("percentages use the whole scale and temperatures the measured one", () => 
   assert.deepEqual([flat.low, flat.high, valueTicks(flat).at(-1)], [40, 50, 50]);
   assert.deepEqual(chart("temperature").lines, []);
   assert.equal(chart("unknown"), null);
+  assert.deepEqual(
+    [chart("ups", ["Load", [0, 30]]).high, chart("ups", ["Load", [0, 112]]).high],
+    [100, 120],
+  );
+});
+
+test("the UPS shows its state and only the values that it knows", () => {
+  const ups = (flags, values) => upsModel({flags, ...values});
+  assert.deepEqual(ups(["OL", "CHRG"], {charge: 90, load: 0, minutes: 30}), {
+    alarm: false,
+    state: "On mains power, Charging",
+    rows: [
+      ["Battery", "90 %"],
+      ["Battery lasts", "30 minutes"],
+      ["Load", "0 %"],
+    ],
+  });
+  assert.deepEqual(ups(["OB", "DISCHRG"]), {alarm: true, state: "On battery", rows: []});
+  assert.deepEqual([ups([]).alarm, ups([]).state], [true, "No answer"]);
+  assert.equal(ups(["TEST"]).state, "TEST");
 });
 
 test("a time without a measurement breaks the line", () => {

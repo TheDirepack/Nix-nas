@@ -19,7 +19,7 @@ let
             spinDown.enable = lib.mkForce true;
             night.enable = lib.mkForce true;
           };
-          power.ups = { enable = lib.mkForce true; mode = lib.mkForce "standalone"; driver = "usbhid-ups"; web.enable = lib.mkForce true; };
+          power.ups = { enable = lib.mkForce true; mode = lib.mkForce "standalone"; driver = "usbhid-ups"; };
           zfsReplication = { enable = lib.mkForce true; target = lib.mkForce "backup@example:tank/nas"; };
         };
       })

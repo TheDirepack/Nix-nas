@@ -85,7 +85,6 @@ const (
 	AuthentikOutpostToken
 	NtfyAdminPassword
 	NtfyAlertTopic
-	NutWebguiServerKey
 	StorageKey
 	ApplicationSignInKey
 	VaultwardenAdmin
@@ -104,7 +103,7 @@ const (
 // @ ghost
 // @ pure
 // @ decreases
-// @ func (e Entry) KeySpec() string { return e == 0 ? "authentik-secret-key" : e == 1 ? "authentik-bootstrap-token" : e == 2 ? "authentik-api-token" : e == 3 ? "authentik-bootstrap-password" : e == 4 ? "authentik-outpost-token" : e == 5 ? "ntfy-admin-password" : e == 6 ? "ntfy-alert-topic" : e == 7 ? "nut-webgui-server-key" : e == 8 ? "storage-key" : e == 9 ? "application-sign-in-key" : e == 10 ? "vaultwarden-admin" : e == 11 ? "cloud-sync-rclone-config" : e == 12 ? "backup-secrets-key" : e == 13 ? "tailscale-auth-key" : e == 14 ? "netbird-setup-key" : e == 15 ? "storage-layout" : "" }
+// @ func (e Entry) KeySpec() string { return e == 0 ? "authentik-secret-key" : e == 1 ? "authentik-bootstrap-token" : e == 2 ? "authentik-api-token" : e == 3 ? "authentik-bootstrap-password" : e == 4 ? "authentik-outpost-token" : e == 5 ? "ntfy-admin-password" : e == 6 ? "ntfy-alert-topic" : e == 7 ? "storage-key" : e == 8 ? "application-sign-in-key" : e == 9 ? "vaultwarden-admin" : e == 10 ? "cloud-sync-rclone-config" : e == 11 ? "backup-secrets-key" : e == 12 ? "tailscale-auth-key" : e == 13 ? "netbird-setup-key" : e == 14 ? "storage-layout" : "" }
 
 // KeysDistinct is the KP-01 lemma: titles of distinct entries differ.
 //
@@ -134,8 +133,6 @@ func (e Entry) Key() (res string) {
 		return "ntfy-admin-password"
 	case NtfyAlertTopic:
 		return "ntfy-alert-topic"
-	case NutWebguiServerKey:
-		return "nut-webgui-server-key"
 	case StorageKey:
 		return "storage-key"
 	case ApplicationSignInKey:

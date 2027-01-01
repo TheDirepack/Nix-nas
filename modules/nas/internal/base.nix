@@ -89,13 +89,12 @@ let
   caddyLoopbackAddress = "127.0.0.2";
   cockpitPort = 9092;
 
-  v2Ports = import ./v2-ports.nix { inherit lib config; };
+  v2Ports = import ./v2-ports.nix;
   inherit (v2Ports) syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort;
 
   vaultwardenSecretDir = "${secretRoot}/vaultwarden";
   storageSecretDir = "${secretRoot}/storage";
   observabilitySecretDir = "${secretRoot}/observability";
-  powerSecretDir = "${secretRoot}/power";
   storageKeyPath = "${storageSecretDir}/key";
   zfsKeyFingerprintProperty = "org.nixos:keystore-sha256";
   caddyAdminAddress = "unix//run/caddy/admin.sock";
@@ -147,7 +146,6 @@ let
 
   managementPorts =
     lib.optional (cfg.observability.ntfy.enable) cfg.observability.ntfy.port
-    ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.enable) cfg.power.ups.web.port
     ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.mode == "standalone") nutUpsdPort;
   loopbackServicePorts = [
     authentikPort
@@ -224,7 +222,7 @@ in
     controlPlaneRoot controlPlaneAuthentikDir authentikCredentialDir controlPlanePostgresqlDir
     setupAdministrator
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
-    vaultwardenSecretDir storageSecretDir observabilitySecretDir powerSecretDir
+    vaultwardenSecretDir storageSecretDir observabilitySecretDir
     storageKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath
     shareRoot copypartyMountRoot tftpMountRoot

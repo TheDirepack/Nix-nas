@@ -30,7 +30,6 @@ let
   ;
   uidOf = name: toString config.users.users.${name}.uid;
   obs = cfg.observability;
-  upsWeb = cfg.power.ups.web;
   caddyUser = config.services.caddy.user;
   # These listeners ask no local client for a credential, or believe what it says
   # about the original request. Only the listed users may connect. Root stays
@@ -46,20 +45,13 @@ let
     ++ [ { port = nasInternal.scimDoor; users = [ "authentik" ]; } ]
     # Only Caddy asks the proxy-basic outpost for HTTP Basic credentials.
     ++ [ { port = nasInternal.proxyBasicDoor; users = [ caddyUser ]; } ]
-    ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; }
-    ++ lib.optional (cfg.power.ups.enable && upsWeb.enable) { port = upsWeb.port; users = [ caddyUser ]; };
+    ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; };
   loopbackGuardRule = guard: ''
     oifname "lo" tcp dport ${toString guard.port} meta skuid != { ${lib.concatStringsSep ", " ([ "0" ] ++ map uidOf guard.users)} } reject with tcp reset
   '';
   # Authentik believes the forwarding headers of this source address alone.
   authentikProxyRule = ''
     oifname "lo" ip saddr ${caddyLoopbackAddress} tcp dport ${toString authentikPort} meta skuid != { 0, ${uidOf caddyUser} } reject with tcp reset
-  '';
-  # The NUT web interface shares the host network, because upsd listens on
-  # loopback only. It may open connections to upsd and to nothing else.
-  upsWebNeedsDns = builtins.match "[0-9.]+|[0-9a-fA-F:]+" upsWeb.upsdAddress == null;
-  upsWebRules = lib.optionalString (cfg.power.ups.enable && upsWeb.enable) ''
-    meta skuid ${uidOf "nut-webgui"} ct state new meta l4proto . th dport != { tcp . ${toString upsWeb.upsdPort}${lib.optionalString upsWebNeedsDns ", udp . 53, tcp . 53"} } reject
   '';
   # Caddy reaches a V2 container on a loopback address that appspec.Publication
   # derives in Go. That address and the container's own skip the sign-in, so no
@@ -153,7 +145,6 @@ in
           type filter hook output priority filter; policy accept;
           ${lib.concatMapStrings loopbackGuardRule loopbackClientGuards}
           ${authentikProxyRule}
-          ${upsWebRules}
         }
         ${publicationRules}
         ${publishedPortRules}

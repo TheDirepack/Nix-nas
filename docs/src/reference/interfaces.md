@@ -19,7 +19,6 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/shares/dav/` | `application.copyparty.webdav` | CopyParty WebDAV endpoint. `/shares/dav/admin` needs `application.copyparty.admin` or `nas_admin` instead. |
 | `/syncthing/` | `application.syncthing.admin` or `nas_admin` | Global upstream Syncthing UI. |
 | `/vault/` | Vaultwarden's own sign-in through Authentik, for `application.vaultwarden.access` or `nas_admin` | Vaultwarden web vault and the Bitwarden apps. `/vault/admin` needs `application.vaultwarden.admin` or `nas_admin` instead. |
-| `/ups/` | `application.ups-web.admin` or `nas_admin` | NUT web interface, when enabled. |
 | `/notifications/` | Native ntfy credentials | Redirects to the ntfy UI and client API on port 2443. |
 | `/mcp/<name>` | Token of Authentik for this agent, from an administrator | [Agents](../admin/agents.md), with `nas.mcp.enable`. `/.well-known/oauth-protected-resource/mcp/<name>` names the sign-in and needs no token. |
 | `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |

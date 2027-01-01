@@ -21,7 +21,7 @@ func TestMetricsShowTheHistoryAndTheOpenAlerts(t *testing.T) {
 	env.app.Cfg.Monitoring = ConfigFromLookup(func(key string) (string, bool) { return "1", key == "NAS_MONITORING" }).Monitoring
 	now := time.Now()
 	for name, text := range map[string]string{
-		"problems.json": `{"problems":{"a":{"title":"Hot","since":5,"told":6},"b":{"title":"Not told yet","since":7}}}`,
+		"problems.json": `{"problems":{"a":{"title":"Hot","since":5,"told":6},"b":{"title":"Not told yet","since":7}},"ups":{"read":9,"flags":["OB"],"charge":40}}`,
 		"history/" + now.UTC().Format("2006-01-02") + ".jsonl": fmt.Sprintf("{\"t\":%d,\"cpu\":12.34}\n", now.Unix()),
 	} {
 		path := filepath.Join(env.app.Cfg.Alerts, name)
@@ -39,6 +39,9 @@ func TestMetricsShowTheHistoryAndTheOpenAlerts(t *testing.T) {
 	// The newest measurement is in the last step, which has not ended yet.
 	if cpu := report.Charts[0].Series; len(cpu) != 1 || cpu[0].Points[0] != [2]int64{report.End, 123} {
 		t.Errorf("cpu: %+v", cpu)
+	}
+	if ups := report.UPS; ups == nil || ups.Read != 9 || *ups.Charge != 40 {
+		t.Errorf("UPS: %+v", ups)
 	}
 	if len(report.Problems) != 1 || report.Problems[0].Title != "Hot" {
 		t.Errorf("problems: %+v", report.Problems)

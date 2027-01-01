@@ -107,17 +107,6 @@ let
         };
       };
     };
-  }
-  // lib.optionalAttrs (cfg.power.ups.enable && cfg.power.ups.web.enable) {
-    ups-web = (daemon "podman-nut-webgui.service" "NUT web interface") // {
-      workload = { kind = "daemon"; activation = "on-demand"; idleSeconds = 600; };
-      authorization.capabilities = [ (capability "admin" "Administer UPS monitoring") ];
-      readiness.probes = [ { type = "tcp"; port = cfg.power.ups.web.port; } ];
-      routes.web = (pathRoute [ "/ups/" ] (httpTarget cfg.power.ups.web.port) (identity "admin")) // {
-        proxy.responseHeaders."X-Frame-Options" = "SAMEORIGIN";
-        portal = portal "UPS" "Monitoring" "battery" 90;
-      };
-    };
   };
 
   seedFile = (pkgs.formats.yaml { }).generate "managed-services-seed-v2.yaml" {

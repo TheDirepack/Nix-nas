@@ -21,7 +21,39 @@ const CHARTS = {
     note: "The 8 warmest disks. A sleeping disk is not measured.",
     empty: "No disk reported a temperature in this time.",
   },
+  // The NAS sends this chart only when it has values.
+  ups: {title: "UPS battery and load", unit: "%"},
 };
+
+const UPS_STATES = {
+  OL: "On mains power",
+  OB: "On battery",
+  LB: "Battery nearly empty",
+  RB: "Battery must be replaced",
+  CHRG: "Charging",
+  OVER: "Overloaded",
+  BYPASS: "Bypass, so no protection",
+  OFF: "Turned off",
+  FSD: "Shutting down",
+};
+const UPS_ALARMS = ["OB", "LB", "RB", "OVER", "BYPASS", "OFF", "FSD"];
+
+// The state of the UPS. One that does not answer has no flags, and a value that it does not report has no row.
+export function upsModel(ups) {
+  const states = ups.flags.map((flag) => UPS_STATES[flag]).filter(Boolean);
+  const rows = [
+    ["Battery", ups.charge, "%"],
+    ["Battery lasts", ups.minutes, "minutes"],
+    ["Load", ups.load, "%"],
+  ];
+  return {
+    alarm: ups.flags.length === 0 || ups.flags.some((flag) => UPS_ALARMS.includes(flag)),
+    state: ups.flags.length === 0 ? "No answer" : states.join(", ") || ups.flags.join(" "),
+    rows: rows
+      .filter(([, value]) => Number.isFinite(value))
+      .map(([name, value, unit]) => [name, `${value} ${unit}`]),
+  };
+}
 
 export const PLOT = {width: 480, height: 200, left: 44, right: 8, top: 10, bottom: 24};
 
@@ -44,7 +76,9 @@ export function chartModel(chart, report) {
   });
   const percent = about.unit === "%";
   const low = percent ? 0 : Math.floor(Math.min(...lines.map((line) => line.lowest)) / 10) * 10;
-  const high = percent ? 100 : Math.ceil(Math.max(...lines.map((line) => line.highest)) / 10) * 10;
+  const top = Math.ceil(Math.max(...lines.map((line) => line.highest)) / 10) * 10;
+  // An overloaded UPS reports more than 100 %.
+  const high = percent ? Math.max(100, top) : top;
   return {
     ...about,
     id: chart.id,

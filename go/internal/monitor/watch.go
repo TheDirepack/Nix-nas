@@ -41,6 +41,7 @@ type state struct {
 	Disks     map[string]Disk    `json:"disks"`
 	DisksRead int64              `json:"disksRead"`
 	Problems  map[string]Problem `json:"problems"`
+	UPS       *UPS               `json:"ups,omitempty"` // missing without a UPS
 }
 
 // rule is one kind of problem. found holds a text for each thing that has it.
@@ -91,10 +92,18 @@ func Watch(host Host, settings Settings, sender *alert.Sender) error {
 			}
 		}
 	}
+	var upsErr error
+	if settings.UPS != "" {
+		var ups UPS
+		ups, upsErr = host.ups(settings.UPS)
+		ups.Read = now
+		after.UPS = &ups
+		measured.Battery, measured.Load = ups.Charge, ups.Load
+	}
 	failure = errors.Join(failure, err, store(sender.Directory, measured))
 
 	if settings.Alerts {
-		rules := settings.rules(host, space, spaceErr, after.Disks, disksErr)
+		rules := settings.rules(host, space, spaceErr, after.Disks, disksErr, after.UPS, upsErr)
 		paused := now-earlier.Checked > int64(maxPause/time.Second) || now < earlier.Checked
 		for _, rule := range rules {
 			failure = errors.Join(failure, rule.err)
@@ -144,7 +153,7 @@ func Watch(host Host, settings Settings, sender *alert.Sender) error {
 }
 
 // rules compares the measurements with the limits.
-func (s Settings) rules(host Host, space map[string]float64, spaceErr error, disks map[string]Disk, disksErr error) []rule {
+func (s Settings) rules(host Host, space map[string]float64, spaceErr error, disks map[string]Disk, disksErr error, ups *UPS, upsErr error) []rule {
 	scarce, full, hot, failing := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for path, used := range space {
 		text := fmt.Sprintf("%s has %.0f%% available.", path, 100-used)
@@ -165,15 +174,12 @@ func (s Settings) rules(host Host, space map[string]float64, spaceErr error, dis
 	}
 	units, unitsErr := host.failedUnits(s)
 	timers, timersErr := host.stoppedTimers(s)
-	ups, upsErr := host.upsFlags(s)
 	flagged := func(flag, text string) map[string]string {
-		found := map[string]string{}
-		for name, flags := range ups {
-			if slices.Contains(flags, flag) {
-				found[name] = "The UPS " + name + " " + text
-			}
+		if ups == nil || !slices.Contains(ups.Flags, flag) {
+			return nil
 		}
-		return found
+		name, _, _ := strings.Cut(s.UPS, "@")
+		return map[string]string{name: "The UPS " + name + " " + text}
 	}
 	texts := func(names []string, prefix, suffix string) map[string]string {
 		found := map[string]string{}
@@ -210,17 +216,18 @@ func (p Problem) message() alert.Message {
 	return alert.Message{Title: p.Title, Text: p.Text, Priority: priority}
 }
 
-// Open returns the problems that an alert has reported, the oldest first.
-func Open(directory string) ([]Problem, error) {
+// Open returns the problems that an alert has reported, the oldest first, and the last
+// state of the UPS, or nil without one.
+func Open(directory string) ([]Problem, *UPS, error) {
 	raw, err := os.ReadFile(filepath.Join(directory, stateName)) // #nosec G304 -- a fixed name in the private directory
 	if errors.Is(err, os.ErrNotExist) {
-		return []Problem{}, nil
+		return []Problem{}, nil, nil
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var present state
 	if err := json.Unmarshal(raw, &present); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	told := make([]Problem, 0, len(present.Problems))
 	for _, problem := range present.Problems {
@@ -234,5 +241,5 @@ func Open(directory string) ([]Problem, error) {
 		}
 		return strings.Compare(x.Title+x.Text, y.Title+y.Text)
 	})
-	return told, nil
+	return told, present.UPS, nil
 }

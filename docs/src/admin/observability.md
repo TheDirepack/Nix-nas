@@ -4,7 +4,7 @@ Once a minute, while the NAS is unlocked, `nas-alert` measures the NAS. It reads
 
 ## Charts
 
-The page **Monitoring** of Cockpit shows how busy the processor was, the memory and space in use, and the temperature of the disks, over 6 hours, 24 hours, 7 days or 30 days. Move over a chart, or use its arrow keys, to read the values of one time in the table below it. ZFS gives its cache back when a program needs memory, so the cache does not count as in use.
+The page **Monitoring** of Cockpit shows how busy the processor was, the memory and space in use, and the temperature of the disks, over 6 hours, 24 hours, 7 days or 30 days. Move over a chart, or use its arrow keys, to read the values of one time in the table below it. With a UPS the page also shows its state, and a chart of its battery and its load. ZFS gives its cache back when a program needs memory, so the cache does not count as in use.
 
 For more, install a monitoring application of your choice under [Applications](applications.md).
 

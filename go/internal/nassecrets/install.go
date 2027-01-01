@@ -76,11 +76,6 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 			return err
 		}
 	}
-	if f.NutWeb {
-		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("power")), 0o700, accRoot); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

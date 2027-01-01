@@ -56,7 +56,6 @@ in
         && admits config.nas.identity.authentikOutpostPort [ "caddy" ]
         && admits 1017 [ "authentik" ]
         && admits 1019 [ "caddy" ]
-        && admits config.nas.power.ups.web.port [ "caddy" ]
         && lib.hasInfix "ip daddr 127.128.0.0/9 tcp dport 1000 meta skuid != { 0, ${uid "caddy"} } reject" guard;
       message = "boundary: loopback services without a login must refuse other local users.";
     }

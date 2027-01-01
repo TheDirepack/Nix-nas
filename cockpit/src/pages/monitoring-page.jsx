@@ -5,6 +5,11 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
+  Label,
   Spinner,
   Title,
   ToggleGroup,
@@ -13,7 +18,7 @@ import {
 import {apiInput} from "../api.js";
 import {LineChart} from "../components/line-chart.jsx";
 import {usePoll} from "../hooks/use-poll.js";
-import {chartModel, SPANS} from "../metrics-model.js";
+import {chartModel, SPANS, upsModel} from "../metrics-model.js";
 
 const REFRESH_MS = 60_000;
 
@@ -30,6 +35,33 @@ function Problems({problems}) {
       <p>Since {new Date(problem.since * 1000).toLocaleString()}.</p>
     </Alert>
   ));
+}
+
+function Ups({ups}) {
+  const {alarm, state, rows} = upsModel(ups);
+  return (
+    <Card className="nas-section">
+      <CardHeader>
+        <CardTitle component="h3">UPS</CardTitle>
+      </CardHeader>
+      <CardBody>
+        <DescriptionList isHorizontal isCompact>
+          <DescriptionListGroup>
+            <DescriptionListTerm>State</DescriptionListTerm>
+            <DescriptionListDescription>
+              <Label status={alarm ? "warning" : "success"}>{state}</Label>
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+          {[...rows, ["Read", new Date(ups.read * 1000).toLocaleString()]].map(([name, value]) => (
+            <DescriptionListGroup key={name}>
+              <DescriptionListTerm>{name}</DescriptionListTerm>
+              <DescriptionListDescription>{value}</DescriptionListDescription>
+            </DescriptionListGroup>
+          ))}
+        </DescriptionList>
+      </CardBody>
+    </Card>
+  );
 }
 
 function Chart({model}) {
@@ -58,6 +90,7 @@ export function MonitoringPage() {
     <>
       <Title headingLevel="h2">Monitoring</Title>
       {report?.available ? <Problems problems={report.problems} /> : null}
+      {report?.ups ? <Ups ups={report.ups} /> : null}
       <ToggleGroup aria-label="Time span" className="nas-section">
         {SPANS.map(([id, label]) => (
           <ToggleGroupItem

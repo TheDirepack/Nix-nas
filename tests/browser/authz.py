@@ -216,7 +216,8 @@ def transient_authentik_login_error(diagnostics: dict[str, Any]) -> bool:
     if any("ERR_CERT_VERIFIER_CHANGED" in str(diagnostics.get(source, "")) for source in ("body", "error")):
         return True
     location = urllib.parse.urlsplit(str(diagnostics.get("url", "")))
-    if location.path == "/identity/if/user/" and not str(diagnostics.get("body", "")).strip():
+    pages = ("/identity/if/user/", "/identity/if/flow/default-authentication-flow/")
+    if location.path in pages and not str(diagnostics.get("body", "")).strip():
         asset_prefix = urllib.parse.urlunsplit((location.scheme, location.netloc, "/identity/static/", "", ""))
         for entry in diagnostics.get("console", []):
             message = str(entry.get("message", ""))

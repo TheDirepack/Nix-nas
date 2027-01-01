@@ -69,7 +69,6 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | `authentik-outpost-token` | Caddy's forward-auth check, including while locked | Follow [service token](authentik.md#service-token) | Sign-in stops working until it matches Authentik again |
 | `backup-secrets-key` | The database holding backup passwords | Do not replace it; see [Backups](backups.md#where-the-passwords-are) | Repositories must be entered again in Hangar |
 | `ntfy-admin-password`, `ntfy-alert-topic` | ntfy and the alerts | New entry | Subscribe your devices again |
-| `nut-webgui-server-key` | The UPS page | New entry | Its sessions end |
 | `application-sign-in-key` | Applications that sign users in through Authentik (OIDC, LDAP outpost, HTTP Basic proxy outpost) and applications that take their accounts through SCIM | New entry | None after the activation; the secrets of all these applications and the V2 outpost tokens change together |
 | `cloud-sync-rclone-config` | [Cloud sync](cloud-sync.md) | `sudo nas-secrets set-cloud-sync-config` | Tasks refuse to run while it is missing. Revoke the old keys at the provider. |
 | `tailscale-auth-key`, `netbird-setup-key` | [Remote access](remote-access.md), once, to register the NAS | `sudo nas-secrets set-tailscale-auth-key` or `set-netbird-setup-key` | None while the NAS is registered. Revoke the old key at the control server. |
