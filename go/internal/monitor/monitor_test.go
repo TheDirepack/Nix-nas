@@ -285,13 +285,21 @@ func TestTheStateOfTheUPS(t *testing.T) {
 	for _, answer := range []nascommon.CommandResult{{ReturnCode: 1, Stderr: "Error: Data stale"}, {Stdout: "ups.load: 5\n"}} {
 		m.answers["upsc office@localhost"] = answer
 		m.now = m.now.Add(time.Minute)
-		if err := Watch(m.host, settings, m.sender); err == nil {
-			t.Fatal("the failure is not reported")
+		if err := Watch(m.host, settings, m.sender); err != nil {
+			t.Fatal(err) // it would stop the heartbeat, although alerts work
 		}
 		if open, ups, err := Open(m.sender.Directory); err != nil || ups == nil || ups.Flags == nil || len(ups.Flags) != 0 || ups.Load != nil || len(open) != 1 {
 			t.Fatalf("%+v %+v %v", open, ups, err)
 		}
 	}
+	m.expect(m.after(3))
+	got := m.after(1)
+	m.expect(got, "The UPS does not answer")
+	if !strings.Contains(got[0].Text, "the UPS office@localhost reports no state") {
+		t.Errorf("%+v", got)
+	}
+	m.answers["upsc office@localhost"] = nascommon.CommandResult{Stdout: "ups.status: OL\n"}
+	m.expect(m.after(1), "Resolved: The UPS does not answer", "Resolved: The power is out and the UPS runs on battery")
 }
 
 func TestAChartShowsTheHighestLines(t *testing.T) {

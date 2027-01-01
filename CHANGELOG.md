@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A preset can let the NAS create the first administrator of an application, so that nobody else in the network can do it first. `nas-preset administrator NAME` shows the account.
 
 - Cockpit has a page **Monitoring** with charts of the processor, the memory, the space in use and the disk temperatures, over 6 hours to 30 days. With a UPS it also shows its state, its battery and its load.
+- An alert says when the UPS does not answer for five minutes.
 
 ### Removed
 

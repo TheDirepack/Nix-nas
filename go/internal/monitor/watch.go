@@ -51,12 +51,14 @@ type rule struct {
 	urgent bool
 	title  string
 	found  map[string]string
-	err    error
+	// unknown means that the measurement failed, so a known problem goes on.
+	unknown bool
 }
 
 // Watch measures the host, adds a sample to the history in the directory of the
 // sender, and stores an alert for each problem that has lasted long enough, that lasts
-// on, or that ended. A measurement that fails neither begins nor ends a problem.
+// on, or that ended. A measurement that fails neither begins nor ends a problem, except
+// for a UPS that does not answer, which is a problem itself.
 func Watch(host Host, settings Settings, sender *alert.Sender) error {
 	path := filepath.Join(sender.Directory, stateName)
 	var earlier state
@@ -103,10 +105,10 @@ func Watch(host Host, settings Settings, sender *alert.Sender) error {
 	failure = errors.Join(failure, err, store(sender.Directory, measured))
 
 	if settings.Alerts {
-		rules := settings.rules(host, space, spaceErr, after.Disks, disksErr, after.UPS, upsErr)
+		rules, err := settings.rules(host, space, spaceErr, after.Disks, disksErr, after.UPS, upsErr)
+		failure = errors.Join(failure, err)
 		paused := now-earlier.Checked > int64(maxPause/time.Second) || now < earlier.Checked
 		for _, rule := range rules {
-			failure = errors.Join(failure, rule.err)
 			for thing, text := range rule.found {
 				key := rule.name + " " + thing
 				problem := Problem{Title: rule.title, Text: one(text), Critical: rule.urgent, Since: now}
@@ -119,7 +121,7 @@ func Watch(host Host, settings Settings, sender *alert.Sender) error {
 				after.Problems[key] = problem
 			}
 			for key, problem := range earlier.Problems {
-				if _, still := after.Problems[key]; !still && rule.err != nil && strings.HasPrefix(key, rule.name+" ") {
+				if _, still := after.Problems[key]; !still && rule.unknown && strings.HasPrefix(key, rule.name+" ") {
 					after.Problems[key] = problem
 				}
 			}
@@ -152,8 +154,9 @@ func Watch(host Host, settings Settings, sender *alert.Sender) error {
 	return errors.Join(failure, statefile.WritePrivate(path, raw))
 }
 
-// rules compares the measurements with the limits.
-func (s Settings) rules(host Host, space map[string]float64, spaceErr error, disks map[string]Disk, disksErr error, ups *UPS, upsErr error) []rule {
+// rules compares the measurements with the limits. Its error is that of the measurements
+// without a rule for their failure.
+func (s Settings) rules(host Host, space map[string]float64, spaceErr error, disks map[string]Disk, disksErr error, ups *UPS, upsErr error) ([]rule, error) {
 	scarce, full, hot, failing := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for path, used := range space {
 		text := fmt.Sprintf("%s has %.0f%% available.", path, 100-used)
@@ -174,12 +177,16 @@ func (s Settings) rules(host Host, space map[string]float64, spaceErr error, dis
 	}
 	units, unitsErr := host.failedUnits(s)
 	timers, timersErr := host.stoppedTimers(s)
+	name, _, _ := strings.Cut(s.UPS, "@")
 	flagged := func(flag, text string) map[string]string {
 		if ups == nil || !slices.Contains(ups.Flags, flag) {
 			return nil
 		}
-		name, _, _ := strings.Cut(s.UPS, "@")
 		return map[string]string{name: "The UPS " + name + " " + text}
+	}
+	silent := map[string]string{}
+	if upsErr != nil {
+		silent[name] = fmt.Sprintf("The NAS cannot read the UPS %s and may not turn off in time when the power fails: %v", name, upsErr)
 	}
 	texts := func(names []string, prefix, suffix string) map[string]string {
 		found := map[string]string{}
@@ -189,16 +196,17 @@ func (s Settings) rules(host Host, space map[string]float64, spaceErr error, dis
 		return found
 	}
 	return []rule{
-		{"unit", 2 * time.Minute, true, "A systemd unit failed", texts(units, "", " is in the failed state."), unitsErr},
-		{"space", 15 * time.Minute, false, "Filesystem space is low", scarce, spaceErr},
-		{"full", 5 * time.Minute, true, "Filesystem space is critically low", full, spaceErr},
-		{"hot", 10 * time.Minute, false, "Disk temperature is high", hot, disksErr},
-		{"smart", 2 * time.Minute, true, "SMART health check failed", failing, disksErr},
-		{"battery", time.Minute, false, "The power is out and the UPS runs on battery", flagged("OB", "runs on battery."), upsErr},
-		{"empty", 0, true, "The UPS battery is nearly empty", flagged("LB", "reports a low battery."), upsErr},
-		{"replace", 10 * time.Minute, false, "The UPS battery must be replaced", flagged("RB", "asks for a new battery."), upsErr},
-		{"schedule", time.Hour, true, "A backup schedule stopped", texts(timers, "No run of ", " is scheduled. For hangar-backup@nas.timer choose a repository in the job NAS of Hangar and enable the job. For another one read its status with systemctl, and nas-doctor."), timersErr},
-	}
+		{"unit", 2 * time.Minute, true, "A systemd unit failed", texts(units, "", " is in the failed state."), unitsErr != nil},
+		{"space", 15 * time.Minute, false, "Filesystem space is low", scarce, spaceErr != nil},
+		{"full", 5 * time.Minute, true, "Filesystem space is critically low", full, spaceErr != nil},
+		{"hot", 10 * time.Minute, false, "Disk temperature is high", hot, disksErr != nil},
+		{"smart", 2 * time.Minute, true, "SMART health check failed", failing, disksErr != nil},
+		{"battery", time.Minute, false, "The power is out and the UPS runs on battery", flagged("OB", "runs on battery."), upsErr != nil},
+		{"empty", 0, true, "The UPS battery is nearly empty", flagged("LB", "reports a low battery."), upsErr != nil},
+		{"replace", 10 * time.Minute, false, "The UPS battery must be replaced", flagged("RB", "asks for a new battery."), upsErr != nil},
+		{"silent", 5 * time.Minute, false, "The UPS does not answer", silent, false},
+		{"schedule", time.Hour, true, "A backup schedule stopped", texts(timers, "No run of ", " is scheduled. For hangar-backup@nas.timer choose a repository in the job NAS of Hangar and enable the job. For another one read its status with systemctl, and nas-doctor."), timersErr != nil},
+	}, errors.Join(unitsErr, spaceErr, disksErr, timersErr)
 }
 
 func (p Problem) due(now int64, after time.Duration) bool {
