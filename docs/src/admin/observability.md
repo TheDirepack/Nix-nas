@@ -10,7 +10,7 @@ For more, install a monitoring application of your choice under [Applications](a
 
 ## Alerts
 
-Every minute `nas-alert` looks for problems: failed units, full file systems, hot disks, a UPS on battery, and backup schedules that do not run. A problem must last for some minutes before it sends an alert. The alert repeats every four hours until the problem ends, and then a quiet message says so. Failed units, Hangar jobs, Buddy Backup, SMART and ZFS also report their failures at once, one message each. Critical alerts are urgent on the phone.
+Every minute `nas-alert` looks for problems: failed units, full file systems, hot disks, a UPS that runs on battery or does not answer, and backup schedules that do not run. A problem must last for some minutes before it sends an alert. The alert repeats every four hours until the problem ends, and then a quiet message says so. Failed units, Hangar jobs, Buddy Backup, SMART and ZFS also report their failures at once, one message each. Critical alerts are urgent on the phone.
 
 The page **Monitoring** of Cockpit lists the open alerts.
 
