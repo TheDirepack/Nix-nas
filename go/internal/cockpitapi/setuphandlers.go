@@ -14,6 +14,10 @@ func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
 	case routeFirstStart:
 		status, err := a.firstStartStatus()
 		return 200, status, err
+	case routeLogin:
+		return 200, map[string]bool{"ok": true}, nil
+	case routeJob:
+		return a.handleJob()
 	case routeStorage:
 		options, err := a.commandDocument([]string{a.setupEntry(), "storage-options"}, false, seconds(60), nil)
 		return 200, options, err
@@ -86,7 +90,7 @@ func validatePlanNames(input string) error {
 
 const storageHostBusy = "A storage-host operation is still active; retry after it exits"
 
-func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, any, error) {
+func (a *App) handlePost(_ Authorized, r *http.Request, body []byte) (int, any, error) {
 	switch r.RequestURI {
 	case routePlan:
 		input, err := objectBody(body)
@@ -117,12 +121,12 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		if err != nil {
 			return 0, nil, err
 		}
-		return a.handleRun(auth, request)
-	case routeResume:
-		if err := emptyBody(body); err != nil {
-			return 0, nil, err
+		return a.handleRun(request)
+	case routeReboot:
+		if len(body) != 0 {
+			return 0, nil, apiErrorf("This request takes no message body")
 		}
-		return a.handleResume(auth)
+		return a.handleReboot()
 	}
 	if _, err := objectBody(body); err != nil {
 		return 0, nil, err
@@ -130,7 +134,7 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 	return 404, errorBody{"Not found"}, nil
 }
 
-func (a *App) handleRun(_ Authorized, request FirstStartRequest) (int, any, error) {
+func (a *App) handleRun(request FirstStartRequest) (int, any, error) {
 	if active, ok := a.readActiveSetupJob(); ok {
 		saved, err := a.firstStartJobStatus(active)
 		if err != nil {
@@ -157,31 +161,10 @@ func (a *App) handleRun(_ Authorized, request FirstStartRequest) (int, any, erro
 	if err != nil {
 		return 0, nil, err
 	}
-	switch {
-	case outcome.submitted != nil:
-		job := *outcome.submitted
-		a.RevokeAllSetupCapabilities()
-		capability, err := a.IssueSetupCapability(job)
-		if err != nil {
-			return 0, nil, err
-		}
-		raw, err := marshalPlain(outcome)
-		if err != nil {
-			return 0, nil, err
-		}
-		response, err := withFields(raw, field{"capability", capability.String()})
-		return 200, response, err
-	case outcome.complete != nil:
-		a.RevokeAllSetupCapabilities()
+	if outcome.complete != nil {
 		a.clearActiveSetupJob()
-		capability, err := a.IssueCompletedSetupCapability(*outcome.complete)
-		if err != nil {
-			return 0, nil, err
-		}
-		response, err := withFields(outcome.complete.raw, field{"capability", capability.String()})
-		return 200, response, err
 	}
-	return 0, nil, errors.New("first-start produced no outcome")
+	return 200, outcome, nil
 }
 
 // liveJobStatus reads the job's report and marks a job whose worker is gone as
@@ -215,46 +198,30 @@ func (a *App) liveJobStatus(job JobID) (JobStatus, error) {
 	)
 }
 
-func (a *App) handleResume(_ Authorized) (int, any, error) {
+// handleJob reports the job of this start of the NAS, or that setup is complete.
+func (a *App) handleJob() (int, any, error) {
 	job, ok := a.readActiveSetupJob()
 	if !ok {
 		status, err := a.firstStartStatus()
 		if err != nil || !status.Complete() {
-			return 404, errorBody{"No resumable setup state"}, nil
+			return 404, errorBody{"No setup job"}, nil
 		}
-		a.RevokeAllSetupCapabilities()
-		capability, err := a.IssueCompletedSetupCapability(status)
-		if err != nil {
-			return 0, nil, err
-		}
-		response, err := withFields(status.raw, field{"capability", capability.String()})
-		return 200, response, err
+		return 200, status, nil
 	}
 	status, err := a.liveJobStatus(job)
 	if errors.Is(err, errJobMalformed) {
 		a.clearActiveSetupJob()
-		a.RevokeJobCapabilities(job)
-		return 404, errorBody{"No active setup job"}, nil
+		return 404, errorBody{"No setup job"}, nil
 	}
-	if err != nil {
-		// A live worker may still own the job, so keep its record.
-		return 0, nil, err
-	}
-	a.RevokeJobCapabilities(job)
-	capability, err := a.IssueSetupCapability(job)
-	if err != nil {
-		return 0, nil, err
-	}
-	response, err := withFields(status.raw, field{"capability", capability.String()})
-	return 200, response, err
+	// On another error a live worker may still own the job, so its record stays.
+	return 200, status, err
 }
 
-func (a *App) handleReboot(_ Authorized, authority RebootAuthority) (int, any, error) {
-	result, err := a.reboot(authority)
+func (a *App) handleReboot() (int, any, error) {
+	result, err := a.reboot()
 	if err != nil {
 		return 0, nil, err
 	}
-	a.RevokeAllSetupCapabilities()
 	a.clearActiveSetupJob()
 	return 200, result, nil
 }

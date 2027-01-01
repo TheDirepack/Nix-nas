@@ -369,54 +369,6 @@ authentik_api() {
   fi
 }
 
-verify_bootstrap_authentik_proxy() {
-  local provider_id setup_provider_id outpost_id code provider_response application_response group_response outpost_response
-  provider_response="$(authentik_api GET 'providers/proxy/?page_size=100')" || fail 'Authentik provider API was not ready'
-  provider_id="$(printf '%s' "$provider_response" | jq -er '.results[] | select(.name == "NAS Portal") | .pk')" || \
-    fail 'Authentik bootstrap portal provider was not present'
-  printf '%s' "$provider_response" | jq -e --arg provider "$provider_id" --arg host "https://$AUTHENTIK_PUBLIC_HOST" \
-    '.results[] | select((.pk | tostring) == $provider and .external_host == $host and .mode == "forward_single")' >/dev/null || {
-    printf '%s\n' "--- NAS Portal provider response (expected external_host https://$AUTHENTIK_PUBLIC_HOST, mode forward_single) ---" >&2
-    printf '%s' "$provider_response" | jq '.results[] | select((.pk | tostring) == $provider)' >&2
-    fail 'Authentik bootstrap portal provider has unexpected settings'
-  }
-  application_response="$(authentik_api GET 'core/applications/?page_size=100')" || fail 'Authentik application API was not ready'
-  printf '%s' "$application_response" | jq -e --arg provider "$provider_id" --arg host "https://$AUTHENTIK_PUBLIC_HOST" \
-    '.results[] | select(.slug == "nas-portal" and (.provider | tostring) == $provider and .meta_launch_url == $host)' >/dev/null || \
-    fail 'Authentik bootstrap portal application was not present'
-  setup_provider_id="$(printf '%s' "$provider_response" | jq -er '.results[] | select(.name == "NAS Setup") | .pk')" || \
-    fail 'Authentik bootstrap setup provider was not present'
-  printf '%s' "$provider_response" | jq -e --arg provider "$setup_provider_id" --arg host "https://$AUTHENTIK_PUBLIC_HOST/setup/" \
-    '.results[] | select((.pk | tostring) == $provider and .external_host == $host and .mode == "forward_single")' >/dev/null || \
-    fail 'Authentik bootstrap setup provider has unexpected settings'
-  printf '%s' "$application_response" | jq -e --arg provider "$setup_provider_id" --arg host "https://$AUTHENTIK_PUBLIC_HOST/setup/" \
-    '.results[] | select(.slug == "nas-setup" and (.provider | tostring) == $provider and .meta_launch_url == $host)' >/dev/null || \
-    fail 'Authentik bootstrap setup application was not provider-backed'
-  group_response="$(authentik_api GET 'core/groups/?include_users=true&page_size=100')" || fail 'Authentik group API was not ready'
-  printf '%s' "$group_response" | jq -e \
-    '.results[] | select(.name == "nas_admin") | (.users_obj // .users // []) | any(.username == "akadmin")' >/dev/null || \
-    fail 'Authentik bootstrap administrator membership was not present'
-  outpost_response="$(authentik_api GET 'outposts/instances/?page_size=100')" || fail 'Authentik outpost API was not ready'
-  outpost_id="$(printf '%s' "$outpost_response" | jq -er '.results[] | select(.managed == "goauthentik.io/outposts/embedded") | .pk')" || \
-    fail 'Authentik embedded outpost was not present'
-  outpost_response="$(authentik_api GET "outposts/instances/$outpost_id/")" || fail 'Authentik embedded outpost API was not ready'
-  printf '%s' "$outpost_response" | jq -e --arg provider "$provider_id" \
-    '(.providers | map(tostring) | index($provider)) != null' >/dev/null || \
-    fail 'Authentik embedded outpost was not assigned the portal provider'
-  printf '%s' "$outpost_response" | jq -e --arg provider "$setup_provider_id" \
-    '(.providers | map(tostring) | index($provider)) != null' >/dev/null || \
-    fail 'Authentik embedded outpost was not assigned the setup provider'
-  printf '%s' "$outpost_response" | jq -e \
-    --arg host "https://$AUTHENTIK_PUBLIC_HOST/identity/" \
-    --arg browser_host "https://$AUTHENTIK_PUBLIC_HOST/identity/" \
-    '.config.authentik_host == $host and .config.authentik_host_browser == $browser_host' >/dev/null || \
-    fail 'Authentik embedded outpost has unexpected host settings'
-  wait_http "http://127.0.0.1:$AUTHENTIK_OUTPOST_PORT/outpost.goauthentik.io/ping" -H "Host: $PUBLIC_HOST"
-  code="$(http_code -H "Host: $PUBLIC_HOST" "http://127.0.0.1:$AUTHENTIK_OUTPOST_PORT/outpost.goauthentik.io/ping" || true)"
-  [[ "$code" == 204 ]] || fail "Authentik bootstrap proxy outpost did not become reachable (HTTP ${code:-none})"
-  pass 'bootstrap Authentik portal provider, application, and outpost assignment are ready'
-}
-
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
   nas-identity-sync nas-operation-run nas-secrets nas-setup nas-update nas-ups-init-password \
@@ -473,10 +425,10 @@ pass "first-start oneshot remains active and republishes readiness across restar
 wait_active caddy.service
 ! systemctl is-active --quiet copyparty.service || fail "CopyParty must remain stopped while locked"
 ! systemctl start nas-cloud-sync-push.service 2>/dev/null || fail "a cloud sync task ran while the NAS was locked"
-wait_active authentik.service
-[[ "$(systemctl show nas-identity-bootstrap.service --property=NRestarts --value)" == 0 ]] || \
-  fail "identity bootstrap retried before Authentik's default flows were ready"
-wait_active nas-authentik-proxy-outpost.service
+nas-alert 'alert of the locked NAS' 'This alert waits for the unlock.' || fail "a locked NAS does not store an alert"
+for unit in authentik-migrate authentik-worker authentik nas-authentik-proxy-outpost; do
+  [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]] || fail "$unit runs before setup"
+done
 [[ ! -e /run/nas-control/effective.json ]] || fail "managed state was compiled before unlock"
 systemctl start nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == no ]] || \
@@ -485,7 +437,6 @@ systemctl start nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection executed before unlock"
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
-wait_http http://127.0.0.1:1021/identity/-/health/ready/
 # The console shows a random password for the first login and nothing else may
 # hold it. It is expired, so the first login must complete the forced change
 # before the command runs.
@@ -567,48 +518,32 @@ fi
 first_login_change="$(getent shadow akadmin | cut -d: -f3)"
 [[ "$first_login_change" =~ ^[0-9]+$ && "$first_login_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
-# A restart of the unit would also restart Authentik, which depends on it.
 nas-setup prepare-first-login
 [[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$first_login_change" ]] || \
   fail "a later start replaced the password that the owner of akadmin chose"
 pass "the first-login password works once and its forced change succeeds"
-AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
-# This credential is created at runtime, never stored in a fixed development
-# or release artifact. Read only the password and never expose the other
-# private environment entries in browser logs or command arguments.
-bootstrap_authentik_password="$(sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment)"
-[[ "$bootstrap_authentik_password" =~ ^[[:xdigit:]]{48}$ ]] || fail "missing secure Authentik first-boot password"
-verify_bootstrap_authentik_proxy
 [[ -f /var/lib/nas-control-plane/authentik-credentials/environment ]] || fail "first-boot Authentik environment is missing"
 [[ -f /var/lib/nas-control-plane/authentik-credentials/api-token ]] || fail "first-boot Authentik API token is missing"
-[[ "$(readlink -f /run/nas-authentik/environment)" == "/var/lib/nas-control-plane/authentik-credentials/environment" ]] || \
-  fail "Authentik did not select the first-boot environment"
-wait_http http://127.0.0.1:1021/identity/-/health/ready/
-root_response="$(curl --silent --show-error --insecure --output /dev/null \
-  --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
-  --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/")"
-[[ "$root_response" == "303 https://$PUBLIC_HOST/setup/" ]] || fail "first boot did not lead to setup ($root_response)"
-pass "the first-boot homepage leads to setup"
-assert_no_502_authentik_redirect /setup/ "first-boot setup route"
-assert_no_502_authentik_redirect /cockpit "locked console route"
-start_browser_port_forward
-bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
-cleanup_bootstrap_authz_secrets() {
-  [[ -n "${bootstrap_authz_secret_dir:-}" ]] || return 0
-  rm -rf -- "$bootstrap_authz_secret_dir"
+setup_code_file=/run/nas-first-start/web-code
+[[ "$(stat -c '%a %U' "$setup_code_file")" == "600 root" ]] || fail "the setup code is readable by others"
+setup_code="$(<"$setup_code_file")"
+[[ "$setup_code" =~ ^[a-z]{4}-[a-z]{4}-[a-z]{4}$ ]] || fail "the setup code has another form"
+grep -Fx "    $setup_code" /run/issue.d/95-nas-setup-code.issue >/dev/null || fail "the console does not show the setup code"
+setup_page() {
+  curl --silent --show-error --insecure --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+    --connect-timeout 3 --max-time 20 --resolve "$PUBLIC_HOST:443:127.0.0.1" "$@"
 }
-nas_vm_cleanup_add cleanup_bootstrap_authz_secrets
-chmod 0700 "$bootstrap_authz_secret_dir"
-printf '%s\n' "$bootstrap_authentik_password" > "$bootstrap_authz_secret_dir/akadmin"
-chmod 0600 "$bootstrap_authz_secret_dir/akadmin"
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
-  --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --bootstrap-only \
-  --bootstrap-password-file "$bootstrap_authz_secret_dir/akadmin"
-cleanup_bootstrap_authz_secrets
-bootstrap_authz_secret_dir=""
-pass "locked first boot runs isolated Authentik and routes browser access through the public Authentik host"
+for path in / /cockpit/ /identity/if/user/; do
+  response="$(setup_page "https://$PUBLIC_HOST$path")"
+  [[ "$response" == "303 https://$PUBLIC_HOST/setup/" ]] || fail "$path does not lead to setup ($response)"
+done
+for path in /setup/ /setup/api/first-start /setup/api/first-start/job; do
+  [[ "$(setup_page "https://$PUBLIC_HOST$path")" == 401* ]] || fail "$path answers without the setup code"
+  [[ "$(setup_page --user ":aaaa-aaaa-aaaa" "https://$PUBLIC_HOST$path")" == 401* ]] || fail "$path takes a wrong setup code"
+done
+[[ "$(setup_page --user ":$setup_code" "https://$PUBLIC_HOST/setup/")" == 200* ]] || fail "the setup code does not open the wizard"
+pass "every address leads to setup, which asks for the code on the console"
+start_browser_port_forward
 
 [[ -d "$CONFIG_DIR" ]] || fail "test configuration checkout is missing: $CONFIG_DIR"
 json="$(nas-update --status --json)"
@@ -649,10 +584,10 @@ cleanup_wizard_secrets() {
 }
 nas_vm_cleanup_add cleanup_wizard_secrets
 chmod 0700 "$wizard_secret_dir"
-printf '%s\n' "$bootstrap_authentik_password" >"$wizard_secret_dir/akadmin"
+printf '%s\n' "$setup_code" >"$wizard_secret_dir/code"
 printf '%s\n' "$KEEPASS_PASSWORD" >"$wizard_secret_dir/keepass"
 cp /var/lib/nas-test/setup/nasadmin.password "$wizard_secret_dir/nasadmin"
-chmod 0600 "$wizard_secret_dir/akadmin" "$wizard_secret_dir/keepass" "$wizard_secret_dir/nasadmin"
+chmod 0600 "$wizard_secret_dir/code" "$wizard_secret_dir/keepass" "$wizard_secret_dir/nasadmin"
 setup_sock=/run/nas-setup-api/setup.sock
 setup_api=http://localhost/setup/api
 if runuser -u nobody -- curl --silent --show-error --max-time 10 \
@@ -664,7 +599,7 @@ if systemd-run --collect --pipe --wait -p DynamicUser=yes -p RestrictAddressFami
   fail "sandboxed service identity reached the setup API directly"
 fi
 [[ "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
-  --unix-socket "$setup_sock" "$setup_api/first-start/job/aaaaaaaaaaaaaaaaaaaaaaaa")" == 404 ]] || \
+  --user ":$setup_code" --unix-socket "$setup_sock" "$setup_api/first-start/job/aaaaaaaaaaaaaaaaaaaaaaaa")" == 404 ]] || \
   fail "legacy job-id URL did not fail closed"
 pass "setup API rejects local unprivileged peers and legacy job-id URLs"
 first_start_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
@@ -672,7 +607,7 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   "${first_start_phase_budget#*$'\t'}" \
   python3 /var/lib/nas-test/repo/tests/browser/first-start-wizard.py \
   --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --bootstrap-password-file "$wizard_secret_dir/akadmin" \
+  --setup-code-file "$wizard_secret_dir/code" \
   --keepass-password-file "$wizard_secret_dir/keepass" \
   --admin-username nasadmin \
   --admin-name 'NAS Administrator' \
@@ -706,14 +641,11 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
 [[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
-# Capability bytes must never reach backend or proxy logs.
-if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
-  fail "setup capability bytes reached the backend log"
-fi
-if grep '/setup/api' /var/log/caddy/access.log 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
-  fail "setup capability bytes reached the proxy log"
-fi
-pass "setup capability bytes are absent from backend and proxy logs"
+for code in "$setup_code" "$(printf ':%s' "$setup_code" | base64)"; do
+  ! journalctl --boot --no-pager 2>/dev/null | grep -F "$code" >/dev/null || fail "the setup code reached the journal"
+  ! grep -F "$code" /var/log/caddy/access.log >/dev/null 2>&1 || fail "the setup code reached the proxy log"
+done
+pass "the setup code is absent from the journal and the proxy log"
 [[ -d /var/lib/nas-control-plane/authentik ]] || fail "Authentik moved off the system control partition"
 [[ -d /var/lib/nas-control-plane/postgresql ]] || fail "PostgreSQL moved off the system control partition"
 [[ -f /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "KeePassXC database moved off the system control partition"
@@ -726,10 +658,6 @@ curl --fail --silent --show-error \
   -H "Authorization: Bearer $runtime_authentik_token" \
   'http://127.0.0.1:1021/identity/api/v3/core/users/?username=akadmin' \
   | jq -e '.pagination.count == 0' >/dev/null || fail "Authenik bootstrap account still exists after setup"
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer $runtime_authentik_token" \
-  'http://127.0.0.1:1021/identity/api/v3/core/applications/?slug=nas-setup' \
-  | jq -e '.pagination.count == 0' >/dev/null || fail "one-time Authentik setup application still exists after setup"
 [[ "$(getent passwd nasadmin | cut -d: -f6)" == "/tank/homes/nasadmin" ]] || \
   fail "permanent administrator home is not on the ZFS data root"
 [[ -d /tank/homes/nasadmin ]] || fail "permanent administrator ZFS home is missing"
@@ -776,7 +704,7 @@ printf '%s\n' "$KEEPASS_PASSWORD" |
 keepass_listing="$(printf '%s\n' "$KEEPASS_PASSWORD" |
   runuser -u nasadmin -- env HOME=/tank/homes/nasadmin keepassxc-cli ls --quiet --flatten \
     "$keepass_database" 'NixOS NAS')"
-for required_keepass_entry in authentik-secret-key authentik-api-token state-bundle-signing-key; do
+for required_keepass_entry in authentik-secret-key authentik-api-token storage-key; do
   grep -Fxq "$required_keepass_entry" <<<"$keepass_listing" || \
     fail "fresh KeePass database is missing $required_keepass_entry"
 done
@@ -1123,7 +1051,7 @@ sign_in="$(curl --silent --show-error --insecure --output /dev/null --write-out 
 [[ "$sign_in" == https://"$PUBLIC_HOST"*/identity/application/o/authorize/*client_id=sso-vaultwarden* ]] \
   || fail "Vaultwarden does not offer the Authentik sign-in: ${sign_in:-no redirect}"
 
-for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
+for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin; do
   assert_blocked "unauthenticated" "$protected_path"
   assert_spoof_blocked "$protected_path"
 done
@@ -1163,8 +1091,6 @@ outage_preserved_units=(
   copyparty.service
   syncthing.service
   vaultwarden.service
-  victoriametrics.service
-  alertmanager.service
 )
 systemctl stop --job-mode=ignore-dependencies authentik.service
 wait_inactive authentik.service
@@ -1395,32 +1321,6 @@ jq -e '.pool | .backend == "zfs" and .capabilities.snapshots == "zfs-snapshot" a
   jq .pool /tmp/nas-doctor.json >&2
   fail "nas-doctor does not describe the pool"
 }
-nas-state authorities >/tmp/nas-state-authorities.json
-jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-authorities.json >/dev/null
-rm -f /tmp/nas-qemu-state.tar.gz
-nas-state export /tmp/nas-qemu-state.tar.gz --include-sensitive >/tmp/nas-state-export.json
-[[ "$(stat -c '%a:%U:%G' /tmp/nas-qemu-state.tar.gz)" == "600:root:root" ]] || fail "state bundle permissions are unsafe"
-wait_active nas-authentik-proxy-outpost.service
-wait_http "http://127.0.0.1:$AUTHENTIK_OUTPOST_PORT/outpost.goauthentik.io/ping"
-nas-state validate /tmp/nas-qemu-state.tar.gz >/tmp/nas-state-validate.json
-jq -e '.schemaVersion >= 1' /tmp/nas-state-validate.json >/dev/null
-nas-state diff /tmp/nas-qemu-state.tar.gz --json >/tmp/nas-state-diff.json || { cat /tmp/nas-state-diff.json >&2; fail "the state differs right after its export"; }
-jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-diff.json >/dev/null
-! nas-state restore /tmp/nas-qemu-state.tar.gz --confirm-host "$PUBLIC_HOST" >/tmp/nas-state-dry-restore.log 2>&1 || \
-  fail "state restore mutated without --apply"
-grep -q 'Restore requires --apply' /tmp/nas-state-dry-restore.log
-# The rollback of an update depends on this command.
-state_drift=/var/lib/copyparty/user.d/90-vm-drift.conf
-printf '# written after the export\n' >"$state_drift"
-nas-state restore /tmp/nas-qemu-state.tar.gz --apply --confirm-host "$(uname -n)" --include-sensitive \
-  >/tmp/nas-state-restore.json || fail "state restore failed"
-[[ ! -e "$state_drift" ]] || fail "state restore kept a file that is not in the bundle"
-wait_active nas-protected-services.target
-wait_active authentik.service
-wait_active nas-authentik-proxy-outpost.service
-wait_active copyparty.service
-wait_active caddy.service
-rm -f /tmp/nas-qemu-state.tar.gz
 pass "all custom command surfaces succeeded"
 
 log "Backups with Hangar"
@@ -2782,37 +2682,20 @@ pass "every preset installs unchanged, and its application works"
 
 log "Observability and notifications"
 for unit in \
-  victoriametrics.service telegraf.service vmalert-nas.service \
-  alertmanager.service grafana.service ntfy-sh.service; do
+  ntfy-sh.service nas-alert-watch.timer; do
   systemctl cat "$unit" >/dev/null 2>&1 || fail "expected enabled unit is missing: $unit"
   wait_active "$unit"
 done
-wait_http http://127.0.0.1:8428/victoriametrics/ping
-wait_http http://127.0.0.1:9093/-/ready
-wait_http http://grafana/api/health --unix-socket /run/grafana/grafana.sock
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:2586/v1/health || fail "ntfy is not healthy"
 curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
   "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \
   fail "ntfy is not reachable through its HTTPS origin"
 log "Notification dependency failure and recovery"
-alert_payload='[{"labels":{"alertname":"QemuNtfyDependency","severity":"warning","instance":"qemu"},"annotations":{"summary":"ntfy outage test"}}]'
 systemctl stop ntfy-sh.service
 wait_inactive ntfy-sh.service
-ntfy_down_code="$(curl --silent --output /tmp/nas-alert-ntfy-down.json --write-out '%{http_code}' \
-  -H 'Content-Type: application/json' --data-binary "$alert_payload" \
-  http://127.0.0.1:9093/api/v2/alerts || true)"
-[[ "$ntfy_down_code" == 200 ]] || fail "Alertmanager did not accept an alert during ntfy outage (HTTP $ntfy_down_code)"
-systemctl is-active --quiet alertmanager.service || fail "Alertmanager stopped during ntfy outage"
-curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts | \
-  jq -e '.[] | select(.labels.alertname == "QemuNtfyDependency")' >/dev/null || \
-  fail "Alertmanager did not retain the alert during ntfy outage"
+nas-alert 'ntfy outage test' 'This alert waits for ntfy.' || fail "nas-alert did not store an alert during an outage of ntfy"
 systemctl start ntfy-sh.service
 wait_active ntfy-sh.service
-wait_http http://127.0.0.1:2586/v1/health
-ntfy_recovered_code="$(curl --silent --output /tmp/nas-alert-ntfy-recovered.json --write-out '%{http_code}' \
-  -H 'Content-Type: application/json' --data-binary "$alert_payload" \
-  http://127.0.0.1:9093/api/v2/alerts)"
-[[ "$ntfy_recovered_code" == 200 ]] || fail "Alertmanager did not accept an alert after ntfy restart (HTTP $ntfy_recovered_code)"
 python3 - "$TEST_TIMEOUT" <<'VERIFY_NTFY'
 import base64
 import json
@@ -2834,35 +2717,35 @@ while time.monotonic() < deadline:
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             messages = [json.loads(line) for line in response if line.strip()]
-        if any(message.get('title') == 'ntfy outage test' for message in messages):
+        titles = [message.get('title') for message in messages]
+        counts = [titles.count(title) for title in ('ntfy outage test', 'alert of the locked NAS')]
+        if max(counts) > 1:
+            raise SystemExit('FAIL: an alert arrived twice')
+        if counts == [1, 1]:
             break
     except (urllib.error.URLError, TimeoutError):
         pass
     time.sleep(2)
 else:
-    raise SystemExit('FAIL: Alertmanager retry did not deliver the retained alert to ntfy')
+    raise SystemExit('FAIL: an alert from an outage of ntfy or from before the unlock was not delivered')
 VERIFY_NTFY
-pass "Alertmanager remains available during ntfy outage and delivers the alert afterwards"
+pass "an alert waits for the unlock and for ntfy, and arrives once"
 ! nas-alert $'Injected title\r\nX-NAS-Test: injected' 'must not send' >/tmp/nas-alert-header-injection.log 2>&1 || \
   fail "nas-alert accepted a CRLF header-injection title"
 grep -q 'one line' /tmp/nas-alert-header-injection.log
-nas-alert 'QEMU integration test' 'NixOS NAS notification path is healthy.'
-curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
-  jq -e 'any(.[]; .labels.alertname == "NasEvent" and .annotations.summary == "QEMU integration test")' >/dev/null ||
-  fail "nas-alert did not submit a native event to Alertmanager"
-systemctl restart alertmanager.service
-wait_http http://127.0.0.1:9093/-/ready
-systemctl restart nas-alert-pending.service
-curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts |
-  jq -e 'any(.[]; .annotations.summary == "QEMU integration test")' >/dev/null ||
-  fail "Alertmanager lost a native event in a restart"
+systemctl start nas-alert-watch.service || fail "the rules for alerts were not checked"
+[[ "$(systemctl show nas-alert-watch.service --property=Result --value)" == success ]] || fail "a measurement failed"
+[[ -n "$(find /run/nas-alert/works -mmin -2)" ]] || fail "a success of nas-alert leaves no sign for nas-doctor and the heartbeat"
+jq -e --argjson now "$(date +%s)" '.checked > $now - 120' /var/lib/nas-alert/problems.json >/dev/null || fail "the measurements are not current"
+printf '%s' '{"operation":"6h"}' | nas-cockpit-api metrics |
+  jq -e '.available and (.charts | map(select(.id != "temperature")) | length == 3 and all(.series | length > 0))' >/dev/null ||
+  fail "the charts of Cockpit have no measurements"
 systemctl start nas-alert-test.service || fail "the test alert was not delivered"
 find /nix/store -maxdepth 4 -type d -path '/nix/store/*-cockpit-zfs-*/share/cockpit/zfs' -print -quit | grep . >/dev/null
 find /nix/store -maxdepth 8 -type f \
   -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep . >/dev/null
 pass "observability stack, notification delivery, and Cockpit assets are present"
 
-# ZED reports a failed disk through Alertmanager.
 wait_active zfs-zed.service
 truncate -s 128M /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
 zpool create -f -m none vmzed mirror /var/tmp/nas-vm-zed-a /var/tmp/nas-vm-zed-b
@@ -2877,7 +2760,7 @@ until curl --silent --config - "http://127.0.0.1:2586/$zed_topic/json?poll=1&sin
     zpool status vmzed >&2 || true
     zpool events vmzed >&2 || true
     journalctl --boot --no-pager --lines=40 --unit=zfs-zed.service >&2 || true
-    fail "a failed disk did not reach ntfy through Alertmanager"
+    fail "a failed disk did not reach ntfy"
   }
   sleep 1
 done
@@ -2994,7 +2877,7 @@ nas-cockpit-api audit >/tmp/nas-audit.json
 jq -e '[.events[] | select(.action == "action" and .target == "protected-restart" and .via == "cockpit" and .users == ["nasadmin"])] | length > 0' \
   /tmp/nas-audit.json >/dev/null || { jq '.events[:10]' /tmp/nas-audit.json >&2; fail "the audit log does not name the administrator of the page"; }
 jq -e '.damaged == 0 and (.authentik.events | type == "array")
-  and any(.events[]; .action == "state-restore" and .outcome == "done")
+  and any(.events[]; .action == "vm-operation-run-smoke" and .outcome == "done")
   and any(.events[]; .action == "applications-revision" and (.target | test("^[0-9a-f]{40,64}$")))' \
   /tmp/nas-audit.json >/dev/null || { jq '{damaged, authentik, actions: [.events[].action]}' /tmp/nas-audit.json >&2; fail "the audit log is incomplete"; }
 pass "the audit log names who changed the NAS"

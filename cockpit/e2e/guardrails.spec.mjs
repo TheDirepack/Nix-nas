@@ -359,7 +359,7 @@ test("the wipe warning is shown for the review and gone during the run", async (
   });
   await page.route("**/setup/api/first-start/run", async (route) => {
     await answered;
-    await route.fulfill({json: {jobId: "b".repeat(24), status: "running", capability: "c"}});
+    await route.fulfill({json: {jobId: "b".repeat(24), status: "running"}});
   });
   await page.getByRole("button", {name: "Next"}).click();
   await page.locator("#wizard-destructive").check();

@@ -134,12 +134,6 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (result any, err
 			return nil, err
 		}
 		return identity.RetireBootstrapAdministrator(a, cmd.positional)
-	case "retire-setup-application":
-		a, err := bootstrapClient()
-		if err != nil {
-			return nil, err
-		}
-		return identity.RetireSetupApplication(a)
 	case "apply-accounts":
 		a, err := runtimeClient()
 		if err != nil {

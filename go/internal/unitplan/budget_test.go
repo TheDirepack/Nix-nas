@@ -15,7 +15,7 @@ func TestBudgetCountsImagesButBoundsTheGuard(t *testing.T) {
 		services[id] = service
 	}
 	budget, err := CalculateBudget(services, PreviousBudget{})
-	if err != nil || budget.CommandSeconds < appmodel.ContainerStartSeconds || budget.TransactionSeconds != appmodel.GuardLimitSeconds {
+	if err != nil || budget.CommandSeconds < appmodel.ContainerStartSeconds || budget.TransactionSeconds != appmodel.ApplyLimitSeconds {
 		t.Fatalf("%+v %v", budget, err)
 	}
 	disabled := BudgetService{Enabled: new(bool)}

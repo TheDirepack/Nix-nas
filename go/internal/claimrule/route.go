@@ -166,8 +166,8 @@ decreases
 pure func ApplianceSpec(canonical string) bool {
 	return canonical == "/" || BeneathSpec("/identity", canonical) || BeneathSpec("/flows", canonical) ||
 		BeneathSpec("/setup", canonical) || BeneathSpec("/settings", canonical) || BeneathSpec("/unlock", canonical) ||
-		BeneathSpec("/cockpit", canonical) || BeneathSpec("/metrics", canonical) || BeneathSpec("/victoriametrics", canonical) ||
-		BeneathSpec("/alerts", canonical) || BeneathSpec("/notifications", canonical) ||
+		BeneathSpec("/cockpit", canonical) ||
+		BeneathSpec("/notifications", canonical) ||
 		BeneathSpec("/mcp", canonical) || BeneathSpec("/.well-known/oauth-protected-resource", canonical)
 }
 @*/
@@ -185,16 +185,13 @@ func Appliance(canonical string) (res bool) {
 	_ = syspath.MustAbs("/settings")
 	_ = syspath.MustAbs("/unlock")
 	_ = syspath.MustAbs("/cockpit")
-	_ = syspath.MustAbs("/metrics")
-	_ = syspath.MustAbs("/victoriametrics")
-	_ = syspath.MustAbs("/alerts")
 	_ = syspath.MustAbs("/notifications")
 	_ = syspath.MustAbs("/mcp")
 	_ = syspath.MustAbs("/.well-known/oauth-protected-resource")
 	return canonical == "/" || Beneath("/identity", canonical) || Beneath("/flows", canonical) ||
 		Beneath("/setup", canonical) || Beneath("/settings", canonical) || Beneath("/unlock", canonical) ||
-		Beneath("/cockpit", canonical) || Beneath("/metrics", canonical) || Beneath("/victoriametrics", canonical) ||
-		Beneath("/alerts", canonical) || Beneath("/notifications", canonical) ||
+		Beneath("/cockpit", canonical) ||
+		Beneath("/notifications", canonical) ||
 		Beneath("/mcp", canonical) || Beneath("/.well-known/oauth-protected-resource", canonical)
 }
 
@@ -217,7 +214,7 @@ func ApplianceSocketRoots() []string {
 	return []string{
 		CockpitSocketRoot, "/run/caddy", "/run/nas-mcp.sock", "/run/nas-unlock", "/run/nas-setup-api",
 		"/run/nas-application-api", "/run/podman", "/run/libvirt", "/run/postgresql", "/run/systemd",
-		"/run/grafana", "/run/nas-control/activate", "/run/authentik-server", "/run/tailscale",
+		"/run/nas-control/activate", "/run/authentik-server", "/run/tailscale",
 	}
 }
 

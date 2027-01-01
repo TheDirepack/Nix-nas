@@ -107,42 +107,6 @@ func TestChownNoFollowKeepsModeAndRefusesSymlinks(t *testing.T) {
 	}
 }
 
-func TestClearDirEmptiesWithoutFollowing(t *testing.T) {
-	root := realTemp(t)
-	outside := filepath.Join(root, "outside")
-	mustOK(t, os.Mkdir(outside, 0o755))
-	mustOK(t, os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600))
-	target := filepath.Join(root, "target")
-	mustOK(t, os.MkdirAll(filepath.Join(target, "sub", "deeper"), 0o755))
-	mustOK(t, os.WriteFile(filepath.Join(target, "sub", "deeper", "f"), nil, 0o600))
-	mustOK(t, os.Symlink(outside, filepath.Join(target, "link")))
-	mustOK(t, clearDir(target))
-	if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
-		t.Fatalf("%v %v", entries, err)
-	}
-	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
-		t.Fatal("a symlink target was emptied")
-	}
-	mustOK(t, clearDir(filepath.Join(root, "missing")))
-
-	planted := filepath.Join(root, "planted")
-	mustOK(t, os.Symlink(outside, planted))
-	if err := clearDir(planted); err == nil {
-		t.Fatal("a symlinked directory was emptied")
-	}
-	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
-		t.Fatal("a symlink target was emptied")
-	}
-	file := filepath.Join(root, "file")
-	mustOK(t, os.WriteFile(file, nil, 0o600))
-	if err := clearDir(file); err == nil {
-		t.Fatal("a regular file was accepted as a directory")
-	}
-	if clearDir("/") == nil || clearDir("relative") == nil {
-		t.Fatal("root or a relative path was accepted")
-	}
-}
-
 func TestRootFSCommandDispatch(t *testing.T) {
 	owner, group := currentAccount(t)
 	s, _, _ := newTestSetup(t)
@@ -155,10 +119,6 @@ func TestRootFSCommandDispatch(t *testing.T) {
 	}
 	mustOK(t, os.WriteFile(filepath.Join(dir, "f"), nil, 0o600))
 	mustOK(t, s.rootFSCommand([]string{"chown", "--owner", owner, "--group", group, dir}, &stderr))
-	mustOK(t, s.rootFSCommand([]string{"clear", dir}, &stderr))
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Fatal("not cleared")
-	}
 	for _, args := range [][]string{
 		nil, {"mkdir"}, {"mkdir", dir}, {"mkdir", "--mode", "zz", dir}, {"mkdir", "--mode", "77777", dir}, {"explode", dir},
 	} {
@@ -167,7 +127,7 @@ func TestRootFSCommandDispatch(t *testing.T) {
 		}
 	}
 	s.Euid = func() int { return 1000 }
-	mustErr(t, s.rootFSCommand([]string{"clear", dir}, io.Discard), "requires root")
+	mustErr(t, s.rootFSCommand([]string{"chown", dir}, io.Discard), "requires root")
 }
 
 func TestHostRootFSEscalatesWhenUnprivileged(t *testing.T) {
@@ -176,7 +136,6 @@ func TestHostRootFSEscalatesWhenUnprivileged(t *testing.T) {
 	fs := hostRootFS{s}
 	mustOK(t, fs.MkdirOwned("/srv/x", "copyparty", "copyparty", 0o2770))
 	mustOK(t, fs.Chown("/srv/x", "nasadmin", "users"))
-	mustOK(t, fs.ClearDir("/srv/x"))
 	var got []string
 	for _, line := range runner.lines() {
 		if strings.Contains(line, "root-fs") {
@@ -186,7 +145,6 @@ func TestHostRootFSEscalatesWhenUnprivileged(t *testing.T) {
 	want := []string{
 		"sudo -n -- nas-setup root-fs mkdir --owner copyparty --group copyparty --mode 2770 /srv/x",
 		"sudo -n -- nas-setup root-fs chown --owner nasadmin --group users /srv/x",
-		"sudo -n -- nas-setup root-fs clear /srv/x",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("%q", got)
@@ -200,7 +158,6 @@ func TestHostRootFSActsInProcessAsRoot(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "d")
 	mustOK(t, fs.MkdirOwned(dir, owner, group, 0o700))
 	mustOK(t, fs.Chown(dir, owner, group))
-	mustOK(t, fs.ClearDir(dir))
 	if len(runner.calls) != 0 {
 		t.Fatalf("a root setup must not spawn: %v", runner.lines())
 	}

@@ -46,108 +46,42 @@ func (p PeerPolicy) Authorize(c PeerCredential) (res Authorized, ok bool) {
 	return Authorized{}, false
 }
 
-const (
-	routeJob    = "/setup/api/first-start/job"
-	routeReboot = "/setup/api/reboot"
-)
-
-// surface is what one socket of the setup API serves.
-type surface int
-
-const (
-	// forwardAuthSurface takes the requests that Authentik admitted.
-	forwardAuthSurface surface = iota
-	// capabilitySurface takes requests from anyone; the capability in the
-	// request is their only authority. Its connections are counted apart, so
-	// they cannot take a slot from the other surface.
-	capabilitySurface
-)
-
-// serves assigns every request target to exactly one surface.
-//
-// @ ensures res == ((s == capabilitySurface) == (target == routeJob || target == routeReboot))
-// @ decreases
-func (s surface) serves(target string) (res bool) {
-	return (s == capabilitySurface) == (target == routeJob || target == routeReboot)
-}
-
-// JobAuthority proves a valid, unexpired job capability for one job.
-type JobAuthority struct{ job JobID }
-
-func (a JobAuthority) Job() JobID { return a.job }
-
-// RebootAuthority is the proof the reboot route requires: either a job
-// capability or a completed-plan capability.
-type RebootAuthority struct {
-	job       JobID
-	completed bool
-}
-
-func jobReboot(a JobAuthority) RebootAuthority { return RebootAuthority{job: a.job} }
-
-func completedReboot() RebootAuthority { return RebootAuthority{completed: true} }
-
 // verdict is the decision on one request from its head and its peer.
 type verdict int
 
 const (
 	admitRead verdict = iota
 	admitWrite
-	// admitJob and admitReboot still need the capability in the request.
-	admitJob
-	admitReboot
 	refusePeer
-	refuseRoute
+	refuseLogin
 	refuseMethod
 	refuseOrigin
 )
 
-// admit decides which requests may go on. A request that changes something
-// needs a permitted origin, and only the capability surface serves the job and
-// reboot routes.
+// admit decides which requests may go on. signedIn says that the request has the
+// code from the screen of the NAS. A request that changes something also needs a
+// permitted origin, because a browser adds the code to every request.
 //
-// @ requires s == forwardAuthSurface || s == capabilitySurface
 // @ preserves forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
 // @ ensures (res == refusePeer) == !peer.valid
-// @ ensures (res == admitRead) == (peer.valid && s == forwardAuthSurface && target != routeJob && target != routeReboot && method == http.MethodGet)
-// @ ensures (res == admitWrite) == (peer.valid && s == forwardAuthSurface && target != routeJob && target != routeReboot && method == http.MethodPost && OriginSpec(host, seq(origins)))
-// @ ensures (res == admitJob) == (peer.valid && s == capabilitySurface && target == routeJob && method == http.MethodGet)
-// @ ensures (res == admitReboot) == (peer.valid && s == capabilitySurface && target == routeReboot && method == http.MethodPost && OriginSpec(host, seq(origins)))
+// @ ensures (res == refuseLogin) == (peer.valid && !signedIn)
+// @ ensures (res == admitRead) == (peer.valid && signedIn && method == http.MethodGet)
+// @ ensures (res == admitWrite) == (peer.valid && signedIn && method == http.MethodPost && OriginSpec(host, seq(origins)))
 // @ decreases
-func admit(peer Authorized, s surface, method, target, host string, origins []string) (res verdict) {
+func admit(peer Authorized, signedIn bool, method, host string, origins []string) (res verdict) {
 	switch {
 	case !peer.valid:
 		return refusePeer
-	case !s.serves(target):
-		return refuseRoute
-	case s == forwardAuthSurface && method == http.MethodGet:
+	case !signedIn:
+		return refuseLogin
+	case method == http.MethodGet:
 		return admitRead
-	case s == capabilitySurface && target == routeJob && method == http.MethodGet:
-		return admitJob
-	case method != http.MethodPost || target == routeJob:
+	case method != http.MethodPost:
 		return refuseMethod
 	case !originPermitted(host, origins):
 		return refuseOrigin
-	case s == capabilitySurface:
-		return admitReboot
 	}
 	return admitWrite
-}
-
-const (
-	capabilityInactivity = 30 * 60 * 1000000000
-	capabilityLifetime   = 24 * 60 * 60 * 1000000000
-)
-
-// capabilityLive limits a capability to its scope, its lifetime and the time
-// since its last use. All times are nanoseconds of the monotonic clock, so a
-// time in the future means a damaged record.
-//
-// @ ensures res == (scope == wanted && 0 <= issued && issued <= used && used <= now && now-issued <= capabilityLifetime && now-used <= capabilityInactivity)
-// @ decreases
-func capabilityLive(scope, wanted string, now, issued, used int64) (res bool) {
-	return scope == wanted && 0 <= issued && issued <= used && used <= now &&
-		now-issued <= capabilityLifetime && now-used <= capabilityInactivity
 }
 
 /*@

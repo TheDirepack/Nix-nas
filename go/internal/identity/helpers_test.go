@@ -415,17 +415,7 @@ func (f *fakeAK) ApplicationPresent(slug string) (bool, error) {
 }
 
 func applicationRecord(s ApplicationSettings) ApplicationRecord {
-	record := ApplicationRecord{Name: s.Name, Slug: s.Slug, Provider: s.Provider, MetaLaunchURL: s.MetaLaunchURL}
-	if s.MetaDescription != nil {
-		record.MetaDescription = *s.MetaDescription
-	}
-	if s.MetaPublisher != nil {
-		record.MetaPublisher = *s.MetaPublisher
-	}
-	if s.OpenInNewTab != nil {
-		record.OpenInNewTab = *s.OpenInNewTab
-	}
-	return record
+	return ApplicationRecord(s)
 }
 
 func (f *fakeAK) CreateApplication(ap *identityplan.Approval, s ApplicationSettings) error {

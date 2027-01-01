@@ -21,11 +21,11 @@ NixOS NAS is designed as a single-host appliance with explicit authorities rathe
 users ---> Authentik ---> Caddy authorization ---> application UIs
                     \                         \
                      \                         +--> CopyParty / Syncthing /
-                      +--> capability policy        Vaultwarden / Grafana
+                      +--> capability policy        Vaultwarden
 
 KeePassXC ---> nas-secrets ---> /run/nas-secrets ---> protected services
 
-Telegraf ---> VictoriaMetrics ---> vmalert ---> Alertmanager ---> ntfy
+nas-alert (every minute) ---> ntfy
 ```
 
 The arrows describe authority or controlled data flow, not unrestricted write access.
@@ -84,7 +84,7 @@ A failed `Condition…=` leaves a unit inactive with the result `success`, and a
 
 | Unit | Defined in (`modules/nas/config/`) | Extended by |
 |---|---|---|
-| `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-select.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
+| `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-select.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile |
 | `postgresql`, `authentik-migrate`, `authentik-worker`, `authentik` | `application-services.nix` | `systemd-services.nix`: target, assertions, alert; `managed-services-authentik-blueprint.nix`: blueprints |
 | `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply |
 | `nas-managed-services-authentik-reconcile` | `managed-services-authentik-blueprint.nix` | `managed-services-transactions.nix`: start after an apply |
@@ -105,9 +105,8 @@ Only the first start skips dependencies on purpose. In setup mode `nas-secrets` 
 | Application desired state | V2 `/var/lib/nas-control/services/`, one YAML file per application (mutable, seed-once from Nix, one revision for all files) |
 | Application runtime topology | V2 effective-state compiler + native systemd/Podman/Caddy/Authentik/firewalld projections (finite, no daemon) |
 | ZFS pool/dataset state | ZFS, with Sanoid/Syncoid for snapshot/replication policy |
-| Appliance-state bundles | `nas-state` registry and manifests authenticated with a shared key |
-| Metrics | Telegraf + VictoriaMetrics |
-| Alert rule evaluation/routing | vmalert + Alertmanager |
+| Metrics | `nas-alert`, every minute |
+| Alert rule evaluation/routing | `nas-alert`, every minute |
 
 A new feature should extend an existing authority whenever possible. It should not create a second user database, share database, secret store, feature-state file, or authorization policy simply because that representation is convenient locally.
 
@@ -125,7 +124,7 @@ Capability definitions come from V2 `application.<service>.<capability>` objects
 
 ## Locked boot and secrets
 
-The machine can boot before KeePassXC is unlocked. Local console, SSH with a provisioned recovery key, or hardware KVM form the recovery plane; browser management is unavailable while locked. Before setup completes, Caddy serves the Authentik-gated first-start wizard.
+The machine can boot before KeePassXC is unlocked. Local console, SSH with a provisioned recovery key, or hardware KVM form the recovery plane; browser management is unavailable while locked. Before setup completes, Caddy serves only the first-start wizard, which asks for the setup code on the console; Authentik starts during setup.
 
 After setup, a locked boot runs Authentik in two stages:
 
@@ -145,8 +144,7 @@ moves them to ZFS. Permanent Linux homes and user/application data are ZFS-backe
 
 Mutable application state remains with the owning service, and each kind has one way back:
 
-- `nas-state` moves the small configuration that can be edited at run time: the desired state of the applications, the CopyParty configuration of the administrator, and the NetworkManager profiles. It authenticates the bundle with a shared key, validates and compares it before a restore, and keeps rollback material. Databases, caches, secrets and VM disks do not belong in it. Changed network settings need `--allow-network-disconnect`.
-- The job NAS of Hangar saves the boot and recovery files and what V2 applications declare ([ADR-0007](adr-0007-hangar.md)).
+- The job NAS of Hangar saves the boot and recovery files, the settings that can be edited at run time, and what V2 applications declare ([ADR-0007](adr-0007-hangar.md)).
 - Native dumps save the databases.
 - ZFS snapshots and replication save the datasets.
 
@@ -163,7 +161,6 @@ A change goes through the steps plan, validate, capture, apply, observe, verify,
 | Applications (`nas-v2`) | Compiled and validated offline; units, firewall and routes captured; guard armed | Readiness gates; a failure returns to the applied generation and reports what it could not restore | Deleting a capability group with its members; effects of a program on its own data |
 | Accounts (`nas-identity-sync`) | Plan from the live accounts, approval for each kind of deletion | Each object is read again; no compensation, a new run converges | Passwords and deleted accounts in Authentik |
 | Syncthing | Desired set in a journal | Read back; a new run converges | Deleting a `nas-*` folder from its configuration (the files stay) |
-| Restore (`nas-state`) | Authenticated bundle checked, writers stopped, rollback bundle made | Digests compared; a failure restores the rollback bundle | A cut connection after a network change |
 | Update (`nas-update`) | Candidate built from the verified revision, settings captured, probe required, journal for each step | Health checks and an outside probe; a failure returns to the old system; after an interruption the next start compares the journal with the systems | Migration of a database |
 | Snapshot rollback in Cockpit | ZFS only | ZFS reports it; a marker snapshot follows | All data written after the snapshot |
 
@@ -185,9 +182,11 @@ Most long-running helpers run without privileges and are hardened with systemd. 
 
 ## Observability
 
-Telegraf is the single host collector and writes directly to single-node VictoriaMetrics. Grafana is optional. vmalert evaluates rules against VictoriaMetrics. Alertmanager owns grouping, deduplication, inhibition, and retries, and sends to ntfy with systemd credentials from the activated secrets.
+`nas-alert --watch` (`internal/monitor`) runs once a minute while the NAS is unlocked. It reads the processor, the memory and the file systems from the kernel, asks the disks every five minutes, and appends one line to the file of the day in `/var/lib/nas-alert/history`. The page **Monitoring** of Cockpit reads these files through `nas-cockpit-api metrics`.
 
-The design does not require a Prometheus server, Loki, or a service mesh.
+The same run compares the measurements, the failed units, the UPS and the backup timers with the limits, and with the problems of the last run in `problems.json`. A problem that lasts, lasts on or ended becomes an alert. Every alert, also that of a failed unit, is a file in `/var/lib/nas-alert` until ntfy has accepted it (`internal/alert`).
+
+No service for metrics runs. A NAS that needs more can add Prometheus or Grafana as an application.
 
 ## Where to make changes
 

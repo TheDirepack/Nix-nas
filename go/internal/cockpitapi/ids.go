@@ -1,6 +1,6 @@
 // +gobra
 
-// @ dup pkgInvariant errJobID != nil && errPlanDigest != nil && errCapability != nil && errServiceID != nil && errActionName != nil && errDevices != nil && errSourceOperation != nil && errUpdateOperation != nil && errNoteMissing != nil && errNote != nil
+// @ dup pkgInvariant errJobID != nil && errPlanDigest != nil && errServiceID != nil && errActionName != nil && errDevices != nil && errSourceOperation != nil && errUpdateOperation != nil && errMetricsRange != nil && errNoteMissing != nil && errNote != nil
 
 package cockpitapi
 
@@ -13,18 +13,18 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-// Identifiers are distinct validated types so a job, a plan digest, a
-// capability and a service name can never be exchanged by accident.
+// Identifiers are distinct validated types so a job, a plan digest
+// and a service name can never be exchanged by accident.
 
 var (
 	errJobID      = errors.New("Invalid first-start job identifier")
 	errPlanDigest = errors.New("Invalid first-start plan digest")
-	errCapability = errors.New("Invalid setup capability")
 	errServiceID  = errors.New("Invalid Managed Services V2 service identifier")
 	errActionName = errors.New("Unknown action: invalid V2 job identifier")
 
 	errSourceOperation = errors.New("Unsupported source-control operation")
 	errUpdateOperation = errors.New("Unsupported update operation")
+	errMetricsRange    = errors.New("Unsupported time range")
 	errNoteMissing     = errors.New("note is required")
 	errNote            = errors.New("note must be a string no longer than 2048 characters")
 )
@@ -72,28 +72,6 @@ func NewPlanDigest(s string) (res PlanDigest, err error) {
 // @ pure
 // @ decreases
 func (d PlanDigest) String() string { return d.s }
-
-// Capability is the bearer token for setup job polling and reboot: 48 hex digits.
-type Capability struct{ s string }
-
-// NewCapability validates an encoded setup capability.
-//
-// @ ensures (err == nil) == inputrule.ExactSpec(s, inputrule.LowerHex, 48)
-// @ ensures err == nil ==> res.String() == s
-// @ decreases
-func NewCapability(s string) (res Capability, err error) {
-	// @ openDupPkgInv
-	if !inputrule.Exact(s, inputrule.LowerHex, 48) {
-		return Capability{}, errCapability
-	}
-	return Capability{s}, nil
-}
-
-// String returns the encoded setup capability.
-//
-// @ pure
-// @ decreases
-func (c Capability) String() string { return c.s }
 
 // ServiceID is a Managed Services V2 identifier: [a-z][a-z0-9-]{0,63}.
 type ServiceID struct{ s string }
@@ -167,6 +145,28 @@ func NewSourceOperation(s string) (res SourceOperation, err error) {
 // @ pure
 // @ decreases
 func (o SourceOperation) String() string { return o.s }
+
+// MetricsRange is a time span that the charts can show.
+type MetricsRange struct{ s string }
+
+// NewMetricsRange admits the spans that the page offers.
+//
+// @ ensures (err == nil) == (s == "6h" || s == "24h" || s == "7d" || s == "30d")
+// @ ensures err == nil ==> res.String() == s
+// @ decreases
+func NewMetricsRange(s string) (res MetricsRange, err error) {
+	// @ openDupPkgInv
+	if s != "6h" && s != "24h" && s != "7d" && s != "30d" {
+		return MetricsRange{}, errMetricsRange
+	}
+	return MetricsRange{s}, nil
+}
+
+// String returns the span.
+//
+// @ pure
+// @ decreases
+func (r MetricsRange) String() string { return r.s }
 
 // UpdateOperation selects one guarded nas-update unit.
 type UpdateOperation struct{ s string }

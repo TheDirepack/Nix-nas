@@ -47,50 +47,40 @@ root-owned plan. After setup starts, the original plan remains required for reco
 component authorities in their required order. It does not replace NixOS,
 KeePassXC, Authentik, CopyParty, or ZFS.
 
-## First-boot Authentik access
+## The setup code
 
-The setup wizard and its submission and resume APIs require an authenticated
-member of `nas_admin`, including when a failed Managed Services reconciliation
-returns the appliance to its setup pages. Job polling and the completed-job
-reboot action use the wizard's temporary capability so setup can finish while
-Authentik's bootstrap identity is being replaced.
+Until setup is complete, every address of the NAS leads to the setup wizard, and
+the browser asks for a user name and a password. The password is the **setup
+code**: 12 letters, which the NAS shows on its console (monitor or serial line)
+above the login prompt. Leave the user name empty or write anything. Dashes,
+spaces and capital letters in the code make no difference.
 
-Group names are case sensitive. Cockpit admits only members of
-`nas_admin`, before and after setup.
-
-The first-boot Authentik setup identity is `akadmin`. Its **Authentik password is
-randomly generated on first boot**, independently of the first Linux login.
-It is kept in a private, root-owned boot-side environment file rather than in the
-Nix store, release notes, or the installer image. From a trusted local console or
-a previously authorized SSH recovery session, retrieve only the password:
+Every start of the NAS makes a new code until setup is complete. The code is only in
+memory; root can read it over SSH too:
 
 ```bash
-sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
+sudo cat /run/nas-first-start/web-code
 ```
 
-Do not share the full environment file: it also contains the signing secret and
-bootstrap API token. Setup replaces this password while it runs. If setup stops
-and asks you to sign in again, read the password again with the same command.
-Setup retires the bootstrap identity at the end.
+Whoever has the code can set up the NAS and erase its data disks. After setup it
+opens nothing. Authentik does not run before setup; setup creates it.
 
-The separate **first Linux login** also uses username `akadmin`. Its
-password is random and appears only on the local console (monitor or serial
-line), above the login prompt. Linux requires a new password at that first
+The separate **first Linux login** uses the username `akadmin`. Its
+password is random and appears only on the local console, above the login prompt.
+Linux requires a new password at that first
 login. Until you choose one, every start of the NAS replaces the random password,
 so read it from the screen again after a restart. It is not in the release, the
 Nix store, the journal or a file on the disk; root can read it in
-`/run/issue.d/90-nas-first-login.issue`, which is in memory. Do not use the Linux
-password to sign in to Authentik.
+`/run/issue.d/90-nas-first-login.issue`, which is in memory.
 
 The setup workflow creates the administrator you choose, verifies that account
 as the first permanent Linux recovery administrator and as an enabled
 Authentik `nas_admin` member. Its Linux home is
 `<nas.storageRoot>/homes/<username>`, never `/home/<username>`. Setup then removes
-the disposable local account and retires the bootstrap Authentik
-identity. Do not use either `akadmin` for normal administration.
+the disposable local account and the identity with which Authentik starts, which is
+also named `akadmin`. After setup, only the administrator that you chose remains.
 
-The first Linux login and the Authentik bootstrap identity have separate passwords. The
-wizard asks separately for the KeePassXC database password because it only
+The wizard asks separately for the KeePassXC database password because it only
 unlocks the appliance secret database; it is not an account credential.
 KeePassXC, Authentik, and PostgreSQL remain under
 `/var/lib/nas-control-plane` on the system partition so they are available at
@@ -106,8 +96,7 @@ names the kept file as `database.preserved`. To go back to it, move it to
 to a name of its own. If the managed ZFS dataset is already encrypted, as after an
 interrupted run, setup keeps the existing database because it holds the only
 copy of the dataset key, and refuses to continue unless you enter that
-database's password. Setup also discards the temporary Authentik/PostgreSQL
-state and regenerates clean databases there; it never moves them onto ZFS.
+database's password.
 
 The KeePassXC database password is the only protection for the storage
 encryption key and every service secret, and the database is part of
@@ -121,8 +110,7 @@ encryption beneath Btrfs (with compressed LUKS2 header backups saved in
 `/var/lib/nas-storage/luks-headers/`). Turning the toggle off is an explicit
 choice for that installation and is recorded in setup state.
 
-The browser wizard keeps this boundary out of the setup form: Authentik is the
-temporary access gate, not a separate configuration step. The wizard focuses
+The wizard focuses
 on the administrator account, storage plan, and final confirmation. Host locale
 remains declarative NixOS configuration rather than a second mutable setup
 authority.
@@ -170,9 +158,8 @@ sudo nas-setup validate-config /var/lib/nas-first-start/first-start.json
 
 ## Complete first start
 
-On the first installed boot, complete setup through the browser wizard: sign
-in at the appliance address with the bootstrap Authentik identity above and
-open the First start wizard. The wizard shows the exact pool, dataset,
+On the first installed boot, open the address of the NAS and enter the setup code.
+The wizard shows the exact pool, dataset,
 topology, and stable device paths prepared from the
 configuration file; it collects the KeePassXC database password and the
 administrator account, submits the guarded first-start job, and reports
@@ -181,27 +168,26 @@ progress until the appliance is complete.
 Only one first-start submission can own the wizard's active-job tracking at a
 time. A second submission returns HTTP 409 while the matching systemd worker
 or detached storage-host work is still active, without replacing the tracked
-job or its capability. Submission, resume and reboot requests also return
+job. Submission and reboot requests also return
 HTTP 409 while another tracking transition is in progress.
 
 If the browser gets no answer after **Run setup**, the wizard says that setup may
 have started and looks for the running job. It offers **Run setup** again only
 when the appliance confirms that no job exists.
 
-Refresh and resume through the reauthorized wizard after an interruption.
+Reload the page to see the progress after an interruption.
 If systemd confirms the worker stopped and no detached storage-host work
-remains, resume reports the interrupted job as failed instead of polling a
+remains, the wizard reports the interrupted job as failed instead of polling a
 stale `pending` or `running` record forever. The original durable progress
 and diagnostics are retained. Review the setup journal before choosing
 **Retry setup**; this does not acknowledge or bypass a `manual-recovery-required` journal. An unavailable or
-ambiguous systemd query returns HTTP 503 and preserves the existing job and
-capability; repair the query failure rather than deleting tracking files.
+ambiguous systemd query returns HTTP 503 and preserves the existing job; repair the query failure rather than deleting tracking files.
 
 The setup API gives clients 30 seconds to send the complete request headers and
 body. After a valid request arrives, status preparation and job submission use
 their existing command timeouts; the request-read deadline does not discard a
 legitimate processing response. A disconnected browser still does not cancel
-the detached worker. Refresh and resume to recover its progress.
+the detached worker. Reload the page to see its progress.
 
 The browser wizard is the primary first-start interface. Cockpit links to this
 same wizard instead of maintaining a second setup form. CLI commands own plan,
@@ -253,15 +239,6 @@ stays as it is, and the next run can use it.
 An encrypted dataset opens only with the KeePassXC database of the system that
 created it. Setup refuses such a pool until you copy that database to the path
 it names.
-
-Identity database regeneration pauses the timers that trigger identity and
-Syncthing synchronization and drains their pending jobs before stopping
-Authentik/PostgreSQL. Previously active timers resume only after regeneration
-succeeds. If this stage fails, leave those timers stopped while repairing the
-identity stack; their names are logged in the first-start worker's journal.
-After recovery and successful setup, use `sudo systemctl start EXACT.timer`
-for each previously active timer still paused. Do not start synchronization
-against partially regenerated databases.
 
 The workflow prompts once for the KeePass database password. It then:
 

@@ -165,7 +165,7 @@ const FAILED = {
   status: "failed",
   manualRecovery: {required: true, message: "stopped at storage"},
 };
-const found = (job, capability = "first") => ({type: "found", job, capability});
+const found = (job) => ({type: "found", job});
 const look = {type: "request", request: "look"};
 const submit = {type: "request", request: "submit"};
 
@@ -206,21 +206,12 @@ test("polling survives interruptions and ignores answers that are out of date", 
   const interrupted = run(...running, {type: "poll-failed"});
   assert.equal(interrupted.phase, "running");
   assert.equal(interrupted.interrupted, true);
-  const answer = {type: "polled", job: {...JOB, status: "complete"}, capability: "first"};
+  const answer = {type: "polled", job: {...JOB, status: "complete"}};
   const complete = run(...running, {type: "poll-failed"}, answer);
   assert.equal(complete.phase, "complete");
   assert.equal(complete.interrupted, false);
-  const replaced = [...running, look, found({...JOB, jobId: "b".repeat(24)}, "second")];
+  const replaced = [...running, look, found({...JOB, jobId: "b".repeat(24)})];
   assert.equal(run(...replaced, answer).phase, "running");
-  assert.equal(
-    run(...replaced, {type: "poll-refused", capability: "first"}).capability,
-    "second",
-    "a refusal of the old authorization keeps the new one",
-  );
-  assert.equal(
-    actions(...running, {type: "poll-refused", capability: "first"}).look[0],
-    "Check for running setup",
-  );
 });
 
 test("a failed job is retried only after its recovery was checked again", async () => {
@@ -252,18 +243,16 @@ test("a reboot is final once accepted and stays available after a lost answer", 
   const lost = {type: "reboot-failed", refused: false, message: "network"};
   assert.equal(actions(...complete, reboot, lost).reboot, true);
   assert.match(run(...complete, reboot, lost).error, /got no answer/);
-  const expired = {type: "reboot-failed", refused: true, status: 401, message: "expired"};
-  assert.equal(actions(...complete, reboot, expired).look[0], "Request reboot access");
   const restarting = [...complete, reboot, {type: "reboot-accepted"}];
   assert.equal(run(...restarting, {type: "poll-failed"}, found(JOB)).phase, "restarting");
   assert.deepEqual(actions(...restarting), {back: false, submit: null, look: null, reboot: false});
 });
 
 test("a job document with an unknown status is not a job", async () => {
-  const {splitJobDocument} = await machine();
-  assert.throws(() => splitJobDocument({...JOB, status: "cancelled"}), /unusable/);
-  assert.throws(() => splitJobDocument({}), /unusable/);
-  assert.throws(() => splitJobDocument({status: "toString"}), /unusable/);
+  const {jobDocument} = await machine();
+  assert.throws(() => jobDocument({...JOB, status: "cancelled"}), /unusable/);
+  assert.throws(() => jobDocument({}), /unusable/);
+  assert.throws(() => jobDocument({status: "toString"}), /unusable/);
 });
 
 test("the review names the backend and layout and warns before disks are wiped", async () => {

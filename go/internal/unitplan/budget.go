@@ -110,7 +110,7 @@ func CalculateBudget(services map[string]BudgetService, previous PreviousBudget)
 	transaction := int64(480) + 2*total + appmodel.MinimumActivationSeconds*(priorUnits+2*schedules) +
 		command + 2*probes + priorUnits*previousCommand
 	command = max(command+probes, previousCommand)
-	transaction = min(transaction, max(appmodel.GuardLimitSeconds, 780+2*command))
+	transaction = min(transaction, max(appmodel.ApplyLimitSeconds, 780+2*command))
 	if transaction > maxSeconds {
 		return Budget{}, errors.New("desired apply budget exceeds the supported duration")
 	}

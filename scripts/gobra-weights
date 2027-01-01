@@ -26,15 +26,13 @@ internal/nativerule 13
 internal/opjournalrule 8
 internal/oplockrule 40
 internal/osupdaterule 7
-internal/restorerule 41
+internal/restorerule 10
 internal/rootedfs 18
 internal/routerule 14
 internal/secret 170
 internal/setupkp 37
 internal/setuprule 134
 internal/statefile 8
-internal/stateio 31
-internal/staterule 16
 internal/storagelife 97
 internal/storageplanrule 54
 internal/syspath 13

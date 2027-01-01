@@ -78,11 +78,7 @@ func Run(args []string, getenv Getenv, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	cfg, err := ConfigFromEnv(getenv)
-	if err != nil {
-		fmt.Fprintf(stderr, "nas-doctor: %v\n", err)
-		return 1
-	}
+	cfg := ConfigFromEnv(getenv)
 	doctor := New(cfg)
 	if wait {
 		doctor.awaitOperation(30*time.Minute, 5*time.Second)

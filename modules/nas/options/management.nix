@@ -108,51 +108,13 @@
       enable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Install single-node VictoriaMetrics, Telegraf, optional Grafana, vmalert, Alertmanager, and native ntfy notification components.";
-      };
-      retentionTime = lib.mkOption {
-        type = lib.types.str;
-        default = "30d";
-        description = "VictoriaMetrics local time-series retention duration.";
-      };
-      serviceUid = lib.mkOption {
-        type = lib.types.int;
-        default = 955;
-        description = "Fixed host UID used for writable observability application state.";
-      };
-      serviceGid = lib.mkOption {
-        type = lib.types.int;
-        default = 955;
-        description = "Fixed host GID used for writable observability application state.";
-      };
-      victoriaMetricsPort = lib.mkOption {
-        type = lib.types.port;
-        default = 8428;
-        description = "Loopback single-node VictoriaMetrics web/API port.";
-      };
-      vmalertPort = lib.mkOption {
-        type = lib.types.port;
-        default = 8880;
-        description = "Loopback vmalert health and status port.";
-      };
-      alertmanagerPort = lib.mkOption {
-        type = lib.types.port;
-        default = 9093;
-        description = "Loopback Alertmanager web/API port.";
-      };
-      diagnosticsWeb.enable = lib.mkEnableOption "the administrator pages and launcher entries for VictoriaMetrics and Alertmanager";
-      grafana = {
-        enable = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-          description = "Enable Grafana for historical NAS dashboards.";
-        };
+        description = "Measure the processor, the memory, the file systems and the disks each minute for the page Monitoring of Cockpit, and keep 31 days.";
       };
       ntfy = {
         enable = lib.mkOption {
           type = lib.types.bool;
           default = false;
-          description = "Enable the native ntfy push-notification server and Alertmanager notification delivery.";
+          description = "Enable the native ntfy push-notification server.";
         };
         port = lib.mkOption {
           type = lib.types.port;

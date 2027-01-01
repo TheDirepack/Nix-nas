@@ -3,9 +3,9 @@
 # Copies folders of the share tree to a cloud and back. The rules are in
 # go/internal/cloudsyncrule; schedules.nix has the timers.
 let
-  inherit (nasInternal) cfg cloudSyncUnit failureAlert nasControl secretRoot shareRoot storageChoiceFile storageDefaults;
+  inherit (nasInternal) cfg cloudSyncUnit failureAlert nasPrograms secretRoot shareRoot storageChoiceFile storageDefaults;
   inherit (cfg.cloudSync) tasks;
-  command = "${nasControl}/bin/nas-cloud-sync";
+  command = "${nasPrograms}/bin/nas-cloud-sync";
   recordDirectory = "/var/lib/nas-cloud-sync";
 
   # The full privileges are for the result, which the task itself must not

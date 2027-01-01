@@ -49,6 +49,7 @@ func (l layout) adjust(cfg *config) {
 	cfg.stateRoot = at("state")
 	cfg.cacheDir = at("cache")
 	cfg.desiredState = []string{at("services")}
+	cfg.settings = []string{at("services"), at("absent")}
 	cfg.allowedSigners = l.Signers
 	cfg.probe = l.Probe
 	cfg.authentikReady = l.Ready
@@ -106,6 +107,8 @@ echo "$state"; [ "$state" = active ]`,
 	"ss":           `cat "$R/sockets"`,
 	"firewall-cmd": `cat "$R/zone"`,
 	"probe":        `:`,
+	// The real program, behind this directory.
+	"tar": `PATH=${PATH#*:} exec tar "$@"`,
 }
 
 func newHost(t *testing.T) *host {
@@ -122,7 +125,6 @@ func newHost(t *testing.T) *host {
 	}
 	for _, name := range []string{"old", "new"} {
 		h.tool("store/"+name+"/bin/switch-to-configuration", `ln -sfn "$R/store/`+name+`" "$R/current"`)
-		h.tool("store/"+name+"/sw/bin/nas-state", `[ "$1" != export ] || echo settings > "$2"`)
 		h.tool("store/"+name+"/sw/bin/nas-v2", `:`)
 	}
 	h.link("store/old", "current")

@@ -7,24 +7,20 @@ let
     copypartyDataDir
     copypartyMountRoot
     copypartyUserConfigDir
-    nasAuthentikBlueprints
     nasAlert
     nasCockpitApi
-    nasControl
+    nasCommands
     nasDoctor
     nasIdentitySync
-    nasKeepass
     nasManagedSession
     nasPreset
     nasManagedServicesControl
     nasSecrets
     storageChoiceFile
     nasSetup
-    nasState
     nasRebuild
     nasUpdate
     nasUpsInitPassword
-    nasV2
     nasStorage
     syncthingGuiPort
     authentikOutpostPort
@@ -51,16 +47,6 @@ let
     # Only Caddy asks the proxy-basic outpost for HTTP Basic credentials.
     ++ [ { port = nasInternal.proxyBasicDoor; users = [ caddyUser ]; } ]
     ++ lib.optional cfg.vaultwarden.enable { port = vaultwardenPort; users = [ caddyUser ]; }
-    ++ lib.optional obs.enable {
-      port = obs.victoriaMetricsPort;
-      users = [ caddyUser "telegraf" "victoriametrics" ]
-        ++ lib.optional obs.grafana.enable "grafana"
-        ++ lib.optional cfg.alerting.enable "vmalert-nas";
-    }
-    ++ lib.optionals (obs.enable && cfg.alerting.enable) [
-      { port = obs.vmalertPort; users = [ ]; }
-      { port = obs.alertmanagerPort; users = [ caddyUser "vmalert-nas" ]; }
-    ]
     ++ lib.optional (cfg.power.ups.enable && upsWeb.enable) { port = upsWeb.port; users = [ caddyUser ]; };
   loopbackGuardRule = guard: ''
     oifname "lo" tcp dport ${toString guard.port} meta skuid != { ${lib.concatStringsSep ", " ([ "0" ] ++ map uidOf guard.users)} } reject with tcp reset
@@ -192,23 +178,19 @@ in
       "d /run/nas-secret-runtime 0711 root root -"
       "L+ /run/nas-secrets - - - - /run/nas-secret-runtime/live"
       "d /run/nas-first-start 0700 root root -"
-      "d /run/nas-state 0700 root root -"
       "d /var/log/journal 2755 root systemd-journal -"
       "f /run/lock/nas-secrets.lock 0660 root wheel -"
     ];
 
     environment.systemPackages = with pkgs; [
       copyparty
-      nasControl
-      (lib.lowPrio nasKeepass)
+      nasCommands
       keepassxc
       nasManagedSession
       nasManagedServicesControl
       nasPreset
-      nasV2
       nasSecrets
       nasSetup
-      nasState
       nasDoctor
       nasIdentitySync
       nasCockpitApi

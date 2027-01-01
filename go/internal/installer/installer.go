@@ -652,7 +652,7 @@ func (i *Installer) finish(host, hostID string) error {
 	i.say("\nThe NAS is installed.\n")
 	i.say("  1. Remove the installer stick and press Enter to restart.")
 	i.say("  2. Use the Linux akadmin password on the NAS console. Record the ZFS host ID %s.", hostID)
-	i.say("  3. Open https://%s.local/setup/. Follow the guide to trust the NAS certificate and read the separate Authentik akadmin password.", host)
+	i.say("  3. Open https://%s.local/setup/. Follow the guide to trust the NAS certificate and enter the setup code that the console shows.", host)
 	i.say("  4. Go on with \"Complete guided setup\" in the installation guide.\n")
 	return nil
 }

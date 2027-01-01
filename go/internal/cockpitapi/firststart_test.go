@@ -280,9 +280,6 @@ func TestStartFirstStartGoesOnWithARecordThatIsInPlace(t *testing.T) {
 	if len(env.host.callsFor("systemd-run")) != 1 {
 		t.Error("no worker started")
 	}
-	if token, err := env.app.IssueSetupCapability(active); err != nil || token.String() == "" {
-		t.Errorf("capability: %v", err)
-	}
 }
 
 func TestStartFirstStartRechecksRecoveryAfterTheLockProbe(t *testing.T) {

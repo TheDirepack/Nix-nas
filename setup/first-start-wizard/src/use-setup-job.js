@@ -1,29 +1,22 @@
 import React from 'react';
 import { fetchJson } from './http.js';
-import { initialSetup, setupReducer, splitJobDocument } from './setup-machine.js';
+import { initialSetup, setupReducer, jobDocument } from './setup-machine.js';
 
-const CAPABILITY_HEADER = 'X-NAS-Setup-Capability';
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 30000;
-// The appliance forgets an authorization that is unused for 30 minutes.
-const KEEP_ALIVE_MS = 5 * 60 * 1000;
 
 // The setup job belongs to the whole wizard: leaving a step must not lose a
 // job that is writing to disks.
 export const useSetupJob = () => {
   const [state, dispatch] = React.useReducer(setupReducer, initialSetup);
-  const reclaimed = React.useRef(false);
-  const { phase, capability } = state;
+  const { phase } = state;
   const jobId = state.job?.jobId;
 
   const resume = React.useCallback(async () => {
     dispatch({ type: 'request', request: 'look' });
     try {
-      const value = await fetchJson('api/first-start/resume', {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-      });
-      dispatch({ type: 'found', ...splitJobDocument(value) });
+      const value = await fetchJson('api/first-start/job', { headers: { Accept: 'application/json' } });
+      dispatch({ type: 'found', job: jobDocument(value) });
     } catch (reason) {
       dispatch({ type: 'look-failed', status: reason.status, message: reason.message });
     }
@@ -36,9 +29,7 @@ export const useSetupJob = () => {
   }, [resume]);
 
   React.useEffect(() => {
-    if (!capability || !jobId || (phase !== 'running' && phase !== 'complete')) return undefined;
-    // A completed job is polled only to keep the reboot authorization alive.
-    const interval = phase === 'complete' ? KEEP_ALIVE_MS : POLL_MS;
+    if (!jobId || phase !== 'running') return undefined;
     let cancelled = false;
     let timer;
     let inFlight;
@@ -49,42 +40,29 @@ export const useSetupJob = () => {
       inFlight = controller;
       const deadline = window.setTimeout(() => controller.abort(), 15000);
       try {
-        const { job } = splitJobDocument(
-          await fetchJson('api/first-start/job', {
-            headers: { Accept: 'application/json', [CAPABILITY_HEADER]: capability },
-            signal: controller.signal,
-          }),
+        const job = jobDocument(
+          await fetchJson('api/first-start/job', { headers: { Accept: 'application/json' }, signal: controller.signal }),
         );
         if (cancelled) return;
-        dispatch({ type: 'polled', job, capability });
+        dispatch({ type: 'polled', job });
         failures = 0;
-      } catch (reason) {
+      } catch (_error) {
         if (cancelled) return;
-        if (reason?.status === 401) {
-          // Expired, or another tab took the job over. Two open tabs would take
-          // it from each other forever, so the second time the user must ask.
-          dispatch({ type: 'poll-refused', capability });
-          if (!reclaimed.current) {
-            reclaimed.current = true;
-            resume();
-          }
-          return;
-        }
         dispatch({ type: 'poll-failed' });
         failures = Math.min(failures + 1, 4);
       } finally {
         window.clearTimeout(deadline);
         if (inFlight === controller) inFlight = undefined;
-        if (!cancelled) timer = window.setTimeout(poll, Math.max(interval, Math.min(POLL_LIMIT_MS, POLL_MS * 2 ** failures)));
+        if (!cancelled) timer = window.setTimeout(poll, Math.min(POLL_LIMIT_MS, POLL_MS * 2 ** failures));
       }
     };
-    timer = window.setTimeout(poll, interval);
+    timer = window.setTimeout(poll, POLL_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       inFlight?.abort();
     };
-  }, [capability, jobId, phase, resume]);
+  }, [jobId, phase]);
 
   const submit = async (submission) => {
     dispatch({ type: 'request', request: 'submit' });
@@ -94,7 +72,7 @@ export const useSetupJob = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(submission),
       });
-      dispatch({ type: 'found', ...splitJobDocument(value) });
+      dispatch({ type: 'found', job: jobDocument(value) });
     } catch (reason) {
       const refused = reason.refused === true;
       dispatch({ type: 'submit-failed', refused, message: reason.message });
@@ -106,15 +84,11 @@ export const useSetupJob = () => {
   const reboot = async () => {
     dispatch({ type: 'request', request: 'reboot' });
     try {
-      await fetchJson('api/reboot', {
-        method: 'POST',
-        headers: { [CAPABILITY_HEADER]: capability },
-      });
+      await fetchJson('api/reboot', { method: 'POST' });
       dispatch({ type: 'reboot-accepted' });
     } catch (reason) {
       dispatch({
         type: 'reboot-failed',
-        status: reason.status,
         refused: reason.refused === true,
         message: reason.message,
       });

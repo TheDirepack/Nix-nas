@@ -18,15 +18,13 @@ import (
 )
 
 type rawFeatures struct {
-	Observability bool `json:"observability"`
-	Grafana       bool `json:"grafana"`
-	Ntfy          bool `json:"ntfy"`
-	NutWeb        bool `json:"nutWeb"`
-	Vaultwarden   bool `json:"vaultwarden"`
-	CloudSync     bool `json:"cloudSync"`
-	Tailscale     bool `json:"tailscale"`
-	Netbird       bool `json:"netbird"`
-	Backup        bool `json:"backup"`
+	Ntfy        bool `json:"ntfy"`
+	NutWeb      bool `json:"nutWeb"`
+	Vaultwarden bool `json:"vaultwarden"`
+	CloudSync   bool `json:"cloudSync"`
+	Tailscale   bool `json:"tailscale"`
+	Netbird     bool `json:"netbird"`
+	Backup      bool `json:"backup"`
 }
 
 type raw struct {
@@ -54,7 +52,7 @@ type raw struct {
 
 // Features are the optional secret consumers.
 type Features struct {
-	Observability, Grafana, Ntfy, NutWeb, Vaultwarden, CloudSync, Tailscale, Netbird, Backup bool
+	Ntfy, NutWeb, Vaultwarden, CloudSync, Tailscale, Netbird, Backup bool
 }
 
 // Email is a bootstrap address that renders safely inside single quotes.

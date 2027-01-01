@@ -12,10 +12,8 @@ const (
 	ServiceAccountType = "service_account"
 	PortalSlug         = "nas-portal"
 	CockpitSlug        = "nas-cockpit"
-	SetupSlug          = "nas-setup"
 	PortalProvider     = "NAS Portal"
 	CockpitProvider    = "NAS Cockpit"
-	SetupProvider      = "NAS Setup"
 )
 
 // member reports whether s is an element of list.
@@ -296,14 +294,14 @@ func (r *Read) ApproveToken(create bool, identifier, username, userType, userRef
 // @ ensures ap == nil ==> r.spent == old(r.spent)
 // @ ensures ap != nil ==> !old(r.spent) && r.spent && acc(ap) && ap.target.kind == kind && ap.target.subject == name && ap.target.ref == ref
 // @ ensures ap != nil ==> kind == CreateProvider || kind == UpdateProvider || kind == DeleteProvider
-// @ ensures ap != nil ==> name == PortalProvider || name == CockpitProvider || name == SetupProvider
+// @ ensures ap != nil ==> name == PortalProvider || name == CockpitProvider
 // @ ensures ap != nil && kind != CreateProvider ==> identityrule.ValidKeySpec(ref)
 // @ decreases
 func (r *Read) ApproveProvider(kind Kind, name, ref string) (ap *Approval, refusal Refusal) {
 	if kind != CreateProvider && kind != UpdateProvider && kind != DeleteProvider {
 		return nil, Policy
 	}
-	if name != PortalProvider && name != CockpitProvider && name != SetupProvider {
+	if name != PortalProvider && name != CockpitProvider {
 		return nil, Policy
 	}
 	if kind != CreateProvider && !identityrule.ValidKey(ref) {
@@ -321,13 +319,13 @@ func (r *Read) ApproveProvider(kind Kind, name, ref string) (ap *Approval, refus
 // @ ensures ap == nil ==> r.spent == old(r.spent)
 // @ ensures ap != nil ==> !old(r.spent) && r.spent && acc(ap) && ap.target.kind == kind && ap.target.subject == slug
 // @ ensures ap != nil ==> kind == CreateApplication || kind == UpdateApplication || kind == DeleteApplication
-// @ ensures ap != nil ==> slug == PortalSlug || slug == CockpitSlug || slug == SetupSlug
+// @ ensures ap != nil ==> slug == PortalSlug || slug == CockpitSlug
 // @ decreases
 func (r *Read) ApproveApplication(kind Kind, slug string) (ap *Approval, refusal Refusal) {
 	if kind != CreateApplication && kind != UpdateApplication && kind != DeleteApplication {
 		return nil, Policy
 	}
-	if slug != PortalSlug && slug != CockpitSlug && slug != SetupSlug {
+	if slug != PortalSlug && slug != CockpitSlug {
 		return nil, Policy
 	}
 	return r.grant(kind, slug, "", "", false)

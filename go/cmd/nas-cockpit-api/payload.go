@@ -160,16 +160,17 @@ type reconcilePayload struct {
 func (operationPayload) isPayload() {}
 func (reconcilePayload) isPayload() {}
 
-// operationAllowed lists the operations of the two actions that take one.
+// operationAllowed lists the operations of the actions that take one.
 //
 // @ pure
 // @ decreases
 func operationAllowed(name, operation string) bool {
 	return name == "source-control" && (operation == "status" || operation == "diff" || operation == "log") ||
-		name == "update-control" && (operation == "preview" || operation == "sync" || operation == "apply")
+		name == "update-control" && (operation == "preview" || operation == "sync" || operation == "apply") ||
+		name == "metrics" && (operation == "6h" || operation == "24h" || operation == "7d" || operation == "30d")
 }
 
-// @ requires name == "source-control" || name == "update-control"
+// @ requires name == "source-control" || name == "update-control" || name == "metrics"
 // @ ensures err == nil ==> admits(name, res)
 func parseOperation(name string, input io.Reader) (res payload, err error) {
 	o, err := readObject(input, maxJSONInput)
@@ -395,7 +396,7 @@ func admits(name string, request payload) bool {
 		name == "first-start-job-status" ? typeOf(request) == type[jobPayload] && inputrule.ExactSpec(request.(jobPayload).id, inputrule.LowerHex, 24) :
 		name == "first-start-reconcile" ? typeOf(request) == type[reconcilePayload] :
 		name == "action" ? typeOf(request) == type[jobActionPayload] && routerule.IDSpec(request.(jobActionPayload).name) :
-		(name == "source-control" || name == "update-control") ? typeOf(request) == type[operationPayload] && operationAllowed(name, request.(operationPayload).Operation) :
+		(name == "source-control" || name == "update-control" || name == "metrics") ? typeOf(request) == type[operationPayload] && operationAllowed(name, request.(operationPayload).Operation) :
 		(name == "services-set" || name == "services-update") ? typeOf(request) == type[modePayload] :
 		(name == "services-replace" || name == "services-review") ? typeOf(request) == type[replacePayload] :
 		name == "services-remove" ? typeOf(request) == type[removePayload] :
@@ -426,7 +427,7 @@ func parseRequest(name string, args []string, stdin io.Reader) (res payload, err
 		return parseSocket(args)
 	case "first-start-reconcile":
 		return parseReconcile(stdin)
-	case "source-control", "update-control":
+	case "source-control", "update-control", "metrics":
 		return parseOperation(name, stdin)
 	case "services-set", "services-update":
 		return parseServicesMode(stdin)

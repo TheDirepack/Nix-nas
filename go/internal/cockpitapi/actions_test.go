@@ -249,39 +249,6 @@ func TestReconcileFirstStartParsesObjectAndErrors(t *testing.T) {
 	}
 }
 
-func TestRebootRequiresCompletedSetupAndMatchingJob(t *testing.T) {
-	env := newTestEnv(t)
-	job := jobID("a")
-	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
-	_, err := env.app.reboot(jobReboot(JobAuthority{job}))
-	wantError(t, err, "after first-start setup completes")
-	_, err = env.app.reboot(completedReboot())
-	if errorStatus(err) != 401 {
-		t.Fatalf("completed authority without durable state: %v", err)
-	}
-
-	if err := os.WriteFile(env.app.Cfg.SetupState, []byte(`{"status":"complete","planDigest":"`+repeat("c", 64)+`","completedAt":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env.writeJob(t, job.String(), "running")
-	_, err = env.app.reboot(jobReboot(JobAuthority{job}))
-	wantError(t, err, "completed first-start job")
-	if len(env.host.callsFor("systemctl")) != 0 {
-		t.Fatal("rebooted without a completed job")
-	}
-	env.writeJob(t, job.String(), "complete")
-	result, err := env.app.reboot(jobReboot(JobAuthority{job}))
-	if err != nil || !result.Rebooting {
-		t.Fatalf("%v %v", result, err)
-	}
-	if reboot := env.host.callsFor("systemctl", "reboot"); len(reboot) != 1 || reboot[0].opts.Timeout != 30*time.Second {
-		t.Fatalf("reboot %v", reboot)
-	}
-	if _, err := env.app.reboot(completedReboot()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestRebootReportsSystemdFailure(t *testing.T) {
 	env := newTestEnv(t)
 	job := jobID("b")
@@ -290,7 +257,7 @@ func TestRebootReportsSystemdFailure(t *testing.T) {
 	}
 	env.writeJob(t, job.String(), "complete")
 	env.host.on([]string{"systemctl", "reboot"}, nascommon.CommandResult{ReturnCode: 1}, nil)
-	_, err := env.app.reboot(jobReboot(JobAuthority{job}))
+	_, err := env.app.reboot()
 	wantError(t, err, "Unable to schedule")
 }
 

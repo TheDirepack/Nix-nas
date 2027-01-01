@@ -37,9 +37,6 @@ export HOME="$work/home"
 export TMPDIR="$work/tmp"
 export NAS_CONFIG_DIR="$repo"
 export NAS_STATE_ALLOW_UNPRIVILEGED=1
-export NAS_STATE_RUNTIME_ROOT="$work/state"
-export NAS_STATE_ROLLBACK_ROOT="$work/rollback"
-export NAS_STATE_RESTORE_JOURNAL="$work/rollback/restore-operation.json"
 export NAS_SECRET_ROOT="$work/secrets"
 export NAS_V2_DESIRED="$work/control/services"
 export NAS_V2_EFFECTIVE="$work/control/effective.json"
@@ -53,7 +50,7 @@ export NAS_IDENTITY_LOCK="$work/identity.lock"
 export NAS_PREFLIGHT_STATUS_FILE="$work/preflight.json"
 
 mkdir -p \
-  "$NAS_STATE_RUNTIME_ROOT" "$NAS_STATE_ROLLBACK_ROOT" "$work/control/services" \
+  "$work/control/services" \
   "$NAS_SETUP_STATE_ROOT" "$NAS_OPERATION_ROOT"
 printf 'schemaVersion: 3\nservices: {}\n' >"$NAS_V2_DESIRED/00-default.yaml"
 printf '{}\n' >"$NAS_V2_EFFECTIVE"
@@ -65,9 +62,6 @@ run_appliance() {
     -u TMPDIR \
     -u NAS_CONFIG_DIR \
     -u NAS_STATE_ALLOW_UNPRIVILEGED \
-    -u NAS_STATE_RUNTIME_ROOT \
-    -u NAS_STATE_ROLLBACK_ROOT \
-    -u NAS_STATE_RESTORE_JOURNAL \
     -u NAS_SECRET_ROOT \
     -u NAS_V2_DESIRED \
     -u NAS_V2_EFFECTIVE \

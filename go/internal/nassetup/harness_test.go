@@ -141,8 +141,6 @@ func (r recordingFS) Chown(path, owner, group string) error {
 	return r.record("fs-chown", owner+":"+group, path)
 }
 
-func (r recordingFS) ClearDir(path string) error { return r.record("fs-clear", path) }
-
 const testToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // newTestSetup is a root-run Setup rooted in a temporary directory with a

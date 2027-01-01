@@ -219,3 +219,34 @@ func TestCloudSyncChecks(t *testing.T) {
 	record("exit-code", "25")
 	expect(Critical, "", "The folder is empty")
 }
+
+func TestAlertsThatFailAreReportedHere(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	directory := t.TempDir()
+	d := &Doctor{cfg: Config{Ready: filepath.Join(directory, "ready"), AlertsWork: filepath.Join(directory, "works")}, now: func() time.Time { return now }}
+	touch := func(path string, age time.Duration) {
+		write(t, path, "")
+		if err := os.Chtimes(path, now, now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want ...Status) {
+		t.Helper()
+		var got []Status
+		for _, found := range d.alertCheck() {
+			got = append(got, found.Status)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	expect() // locked
+	touch(d.cfg.Ready, time.Minute)
+	expect() // just unlocked
+	touch(d.cfg.Ready, time.Hour)
+	expect(Critical)
+	touch(d.cfg.AlertsWork, time.Minute)
+	expect(OK)
+	touch(d.cfg.AlertsWork, time.Hour)
+	expect(Critical)
+}

@@ -3,16 +3,9 @@
 const failure = (message, status, refused = false) => Object.assign(new Error(message), { status, refused });
 
 export const fetchJson = async (input, init) => {
-  // Only the sign-in page is ever a redirect target.
-  const response = await fetch(input, { ...init, redirect: 'manual' });
-  if (response.type === 'opaqueredirect') {
-    throw failure(
-      'Your sign-in expired. Sign in to the appliance again in another browser tab, then try again here; ' +
-        'this page keeps what you entered.',
-      undefined,
-      true,
-    );
-  }
+  // The browser sends the setup code by itself, and asks for it again after a restart
+  // of the NAS, which has a new one.
+  const response = await fetch(input, init);
   let value;
   try {
     value = await response.json();

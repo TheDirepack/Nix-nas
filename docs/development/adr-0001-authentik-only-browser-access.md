@@ -44,10 +44,12 @@ mode. Caddy's authentication and authorization checks protect access to it.
     browser also ends the Cockpit connections of the same user in another.
   - While Authentik does not answer, the last good answer counts for ten minutes.
 - Caddy still closes every connection after eight hours (`stream_timeout`).
-- Before setup completes, the bootstrap Authentik instance and authenticated
-  setup wizard form the browser setup path. The `akadmin` password is randomly
-  generated on first boot and obtained through the recovery plane. Setup
-  verifies the chosen administrator before retiring bootstrap authority.
+- Authentik does not run before setup. The setup wizard and its API ask for a
+  code of 12 random letters, which only the console and root can read and which
+  every start replaces until setup completes. The browser sends it as the password
+  of HTTP Basic, so the login needs no page, cookie or token. Nothing but the wizard is served, and
+  the code opens nothing after setup. Setup creates the databases of Authentik and
+  verifies the chosen administrator before it retires the bootstrap authority.
 - After setup, locked boot serves Authentik sign-in (running on a per-boot key)
   and a `nas_admin`-gated `/unlock/` page whose backend feeds
   `nas-secrets activate-stdin`. It exposes no browser management endpoint;
@@ -96,6 +98,11 @@ Cockpit ties them to the connection. Asking the forward-auth outpost again would
 miss a removal from a group: it repeats the groups from the time of the sign-in.
 Restarting Cockpit from the identity synchronizer would disconnect every user and
 would miss a sign-out.
+
+Authentik guarded the setup wizard at first. Setup then replaced the databases of
+the service that it was signed in with, which needed a second login for the
+progress and the final restart, and the first boot waited for a service that was
+thrown away minutes later.
 
 A second PAM login would introduce another browser authentication authority.
 A custom token-to-Unix-session launcher would add token validation and session

@@ -58,10 +58,7 @@ plan and completion history against the surviving storage and identity state:
   documentation. Git is not the authority for the runtime completion report,
   journal, credentials, or data; it cannot recreate lost setup evidence.
 
-A `nas-state` bundle covers runtime-editable control configuration, not these
-setup files. Its `nas-state validate` and `nas-state diff` commands are useful
-for assessing that separate recovery set, but do not establish first-start
-completion. Restore any setup files only from a trusted matching OS backup,
+Restore any setup files only from a trusted matching OS backup,
 preserving root ownership and restrictive permissions. Then inspect
 `sudo nas-setup status`, the journal and storage health; follow the existing
 first-start recovery instructions for an incomplete or contradictory journal.

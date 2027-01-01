@@ -16,8 +16,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A preset can let the NAS create the first administrator of an application, so that nobody else in the network can do it first. `nas-preset administrator NAME` shows the account.
 
+- Cockpit has a page **Monitoring** with charts of the processor, the memory, the space in use and the disk temperatures, over 6 hours to 30 days.
+
+### Removed
+
+- Grafana, its option `nas.observability.grafana` and the address `/metrics/`. The new page of Cockpit replaces it.
+- VictoriaMetrics, Telegraf, vmalert and Alertmanager, with their ports, the pages `/victoriametrics/` and `/alerts/`, the options `nas.memoryProfile`, `nas.observability.retentionTime`, `victoriaMetricsPort`, `vmalertPort`, `alertmanagerPort`, `serviceUid`, `serviceGid` and `diagnosticsWeb`, and the `sudo` rule for `smartctl`. `nas-alert` measures the NAS once a minute, keeps 31 days, and sends alerts straight to ntfy. The page Monitoring lists the open alerts. `nas-doctor` reports when alerts themselves fail, and the request to `nas.alerting.heartbeatUrl` then stops. Alerts can no longer be silenced one by one, and only the values of the charts are kept.
+- The command `nas-state` and the signed state bundles. An update now copies the settings before it starts and puts them back when it fails; the backups hold the same files as before.
+
 ### Changed
 
+- Setup no longer needs a sign-in to Authentik. The browser asks for a setup code, which the NAS shows on its console. Authentik starts during setup and not before.
+- The unlock opens the KeePassXC database once instead of once for each secret, and no longer waits up to 25 seconds for Authentik to finish its tasks.
+- A change of applications that hangs is ended by the time limit of its unit and then rolled back. The second timer for this is gone.
+- A pull request that changes only text does not run the VM tests.
+- The programs of the NAS are built in one step instead of nine, so an update needs about a fifth of the processor time for them. The installer image now carries `nas-preset` as well; a new NAS compiled it during the installation.
 - The licence is GPL version 2 or later. It said neither "only" nor "or later" before. `/etc/nix-nas/licenses` holds the licence texts of the libraries in the programs and pages.
 - The unlock page no longer says "The unlock service does not answer" after an update that restarted the service.
 - After a VPN or another network was added to the configuration or removed from it, the firewall no longer keeps rules that belonged to another network. They could open SSH on the wrong network until the next unlock, or keep the NAS from being reached. A network whose place in the list moved is closed until the NAS is unlocked.
@@ -45,7 +58,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - On Btrfs, btrbk takes, expires and replicates the snapshots, as Sanoid and Syncoid do on ZFS. It replaces code of our own, and also removes old copies on the target, which filled up before. The copies have other names: `nas.<time>`, and `nas@apps@photos.<time>` for a subvolume.
 - An application cannot route to a port of another service of the NAS. After a boot, an application that needs a left-out one is left out too, instead of stopping all applications.
 - Alerts are on by default, through the ntfy server of the NAS. Cockpit can send a test alert, and `nas-doctor` warns while alerts are off. A NAS without any backup or replica for eight days is a critical finding.
-- Alertmanager sends alerts to ntfy itself. The bridge between them, `alertmanager-ntfy`, is gone with its port, its service and about 18 MB of memory, and so is the option `nas.observability.alertNtfyBridgePort`. Critical alerts are urgent on the phone, and resolved ones are quiet.
 - **Breaking:** the settings of a machine live in `/etc/nixos/machine` (`nas.machineDir`) and not in the project checkout, which stays unchanged. `nas-update --sync` therefore works on an installed NAS; before, the edited `local.nix` stopped it. The installer makes the checkout a clone of the project at the version of the image. `nas-rebuild switch` applies changed settings. The default password file of the UPS monitor is `/etc/nixos/secrets/nut-monitor-password`.
 - **Breaking:** Vaultwarden signs its users in itself on all pages except `/vault/admin`; the NAS no longer asks first. `application.vaultwarden.access` still decides who may sign in. The KeePassXC entry `vaultwarden-oidc-client-secret` is replaced by `application-sign-in-key`, which `nas-secrets init` creates.
 - CI no longer breaks the Go code on purpose to see whether Gobra notices. The proofs stay, and the proof jobs need about half the time.

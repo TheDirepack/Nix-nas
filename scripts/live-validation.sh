@@ -425,33 +425,8 @@ observability() {
   need curl
   need jq
   need systemctl
-  local stamp metric alert i
-  stamp=$(date +%s)
-  metric="nas_live_validation,run=$stamp value=1i"
-  curl --fail --silent --show-error --data-binary "$metric" \
-    http://127.0.0.1:8428/victoriametrics/write >/dev/null
-  # Poll for visibility: query on every iteration and sleep only when another
-  # query follows, so a sample that appears late in the window is still seen.
-  for ((i = 1; i <= 11; i++)); do
-    if curl --fail --silent --show-error \
-      "http://127.0.0.1:8428/victoriametrics/api/v1/query?query=nas_live_validation_value%7Brun%3D%22$stamp%22%7D&latency_offset=0" \
-      | jq -e '.status == "success" and (.data.result | length) == 1' >/dev/null; then
-      break
-    fi
-    if ((i == 11)); then
-      fail "victoriaMetrics sample not visible for run $stamp"
-    fi
-    sleep 5
-  done
-  curl --fail --silent --show-error http://127.0.0.1:8880/-/healthy >/dev/null
-  curl --fail --silent --show-error http://127.0.0.1:8880/api/v1/rules \
-    | jq -e '.status == "success"' >/dev/null
-  curl --fail --silent --show-error http://127.0.0.1:9093/-/ready >/dev/null
-  alert=$(jq -nc --arg stamp "$stamp" '[{labels:{alertname:"NasLiveValidation",severity:"info",run:$stamp},annotations:{summary:"NAS live validation"},startsAt:(now|todate),endsAt:(now+300|todate)}]')
-  curl --fail --silent --show-error -H 'Content-Type: application/json' --data "$alert" http://127.0.0.1:9093/api/v2/alerts >/dev/null
-  curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts \
-    | jq -e --arg stamp "$stamp" 'any(.[]; .labels.alertname == "NasLiveValidation" and .labels.run == $stamp)' >/dev/null
-  systemctl show -p ExecStart victoriametrics.service | grep -- '-retentionPeriod=' >/dev/null
+  systemctl start nas-alert-watch.service
+  jq -e --argjson now "$(date +%s)" '.checked > $now - 120' /var/lib/nas-alert/problems.json >/dev/null
   if systemctl is-active --quiet ntfy-sh.service; then
     need_env NAS_NTFY_TOPIC_FILE
     read_secret_file "$NAS_NTFY_TOPIC_FILE"

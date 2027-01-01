@@ -81,13 +81,12 @@ type testEnv struct {
 	app  *App
 	host *fakeHost
 	root string
-	now  int64
 }
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	root := t.TempDir()
-	env := &testEnv{host: &fakeHost{}, root: root, now: 1000}
+	env := &testEnv{host: &fakeHost{}, root: root}
 	app := New(Config{
 		StorageBackend: "zfs", StoragePool: "tank", StorageVolume: "tank/nas", StorageRoot: "/tank",
 		ConfigDir:        filepath.Join(root, "config"),
@@ -99,7 +98,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		V2Authority:      "/var/lib/nas-control/services.yaml",
 		SetupState:       filepath.Join(root, "state.json"),
 		SetupActiveJob:   filepath.Join(root, "run", "active-job.json"),
-		CapabilityDir:    filepath.Join(root, "run", "capabilities"),
+		SetupCode:        filepath.Join(root, "web-code"),
 		CaddyUser:        "root", CaddyGroup: "root",
 		JobsDir:     filepath.Join(root, "jobs"),
 		RequestRoot: filepath.Join(root, "request"),
@@ -110,6 +109,9 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err := os.MkdirAll(app.Cfg.ConfigDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(app.Cfg.SetupCode, []byte(setupCodeFixture+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	app.Runner = env.host.run
 	app.Syslog = func(_ syslog.Priority, message string) error {
 		env.host.mu.Lock()
@@ -117,7 +119,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		env.host.mu.Unlock()
 		return nil
 	}
-	app.Now = func() int64 { return env.now * 1e9 }
 	app.OperationState = func() (oplock.State, error) {
 		return oplock.State{BusyClasses: []string{}, Active: []oplock.ActiveInfo{}}, nil
 	}

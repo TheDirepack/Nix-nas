@@ -35,14 +35,8 @@ let
   prebuiltPackages = with with_documentation; [
     cockpitBundle
     firstStartWizardStatic
-    nasCockpitDispatch
-    nasCockpitGate
-    nasControl
-    nasKeepass
     nasLicenses
-    nasServiceCommands
-    nasUpdateBinary
-    nasV2
+    nasPrograms
   ];
 in
   mergeChecked "documentation tools and the prebuilt list" with_documentation { inherit prebuiltPackages; }

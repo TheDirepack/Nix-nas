@@ -6,7 +6,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 
 | Path | Audience | Authority / purpose |
 |---|---|---|
-| `/setup/` | `nas_admin` (the bootstrap `akadmin` on a fresh appliance), until setup completes | First-start wizard; replaced by the locked-boot routes once setup is complete. |
+| `/setup/` | Holder of the setup code on the console, until setup completes | First-start wizard; replaced by the locked-boot routes once setup is complete. |
 | `/unlock/` | `nas_admin`, while locked | KeePass password entry for the locked appliance; see [Locked-state unlock](../locked-unlock.md). |
 | `/` | Authenticated users | Redirects to the application list of Authentik. The list is filtered, but Caddy makes the decision for each request. |
 | `/identity/` | Users/admins | Authentik account, MFA, session, directory, provider, and application administration. |
@@ -20,9 +20,6 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/syncthing/` | `application.syncthing.admin` or `nas_admin` | Global upstream Syncthing UI. |
 | `/vault/` | Vaultwarden's own sign-in through Authentik, for `application.vaultwarden.access` or `nas_admin` | Vaultwarden web vault and the Bitwarden apps. `/vault/admin` needs `application.vaultwarden.admin` or `nas_admin` instead. |
 | `/ups/` | `application.ups-web.admin` or `nas_admin` | NUT web interface, when enabled. |
-| `/metrics/` | `nas_admin` | Grafana dashboards. |
-| `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs with `nas.observability.diagnosticsWeb.enable`. |
-| `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences with `nas.observability.diagnosticsWeb.enable`. |
 | `/notifications/` | Native ntfy credentials | Redirects to the ntfy UI and client API on port 2443. |
 | `/mcp/<name>` | Token of Authentik for this agent, from an administrator | [Agents](../admin/agents.md), with `nas.mcp.enable`. `/.well-known/oauth-protected-resource/mcp/<name>` names the sign-in and needs no token. |
 | `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |

@@ -9,8 +9,8 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 - File sharing with volumes, ACLs, quotas, share links, and WebDAV through CopyParty.
 - Web administration through Cockpit and guided browser first-start setup.
 - Machine secrets in a KeePassXC database, staged under `/run` only while the system is unlocked.
-- Optional Syncthing, Vaultwarden, virtualization, and a VictoriaMetrics/Telegraf observability stack.
-- Out-of-band cold-boot recovery through console, provisioned SSH recovery access, or hardware KVM; `nas-state` export/restore and Restic backups.
+- Optional Syncthing, Vaultwarden and virtualization, and alerts on the phone with charts in Cockpit.
+- Out-of-band cold-boot recovery through console, provisioned SSH recovery access, or hardware KVM; Restic backups.
 
 ## Release status
 
@@ -24,7 +24,7 @@ An operator starts each release by hand for a `main` commit whose CI run succeed
 
 1. Write the installer image of the [newest release](https://github.com/TheDirepack/Nix-nas/releases) to a USB stick and start the machine from it.
 2. Answer its questions: system disk, network interface, name, recovery administrator. It erases only the disk that you name and confirm.
-3. Reboot and open `https://<hostname>.local/setup/`; sign in with the temporary `akadmin` Authentik password shown at the console.
+3. Reboot and open `https://<hostname>.local/setup/`; enter the setup code that the console shows.
 4. Complete the browser setup wizard (administrator, data disks and pool layout, KeePassXC password). Its CLI backend owns validation and privileged execution.
 5. Reboot, import the pool, unlock, and record your offline recovery material.
 
@@ -42,13 +42,13 @@ Use the interface that owns the setting instead of maintaining duplicate configu
 | Machine secrets and encrypted-storage unlock material | KeePassXC + `nas-secrets` |
 | Declarative installation and service wiring | NixOS |
 | Storage state across snapshot, replication, and backup layers | ZFS (Sanoid/Syncoid) or Btrfs (`nas-storage` + LUKS2) + Restic |
-| Metrics collection, history, and alert evaluation | Telegraf + VictoriaMetrics (+ vmalert) |
+| Measurements, their history and alerts | `nas-alert`, Cockpit page Monitoring |
 
 The complete authority map is in [`docs/src/admin/service-map.md`](docs/src/admin/service-map.md).
 
 ## Recovery model
 
-Protected services stay stopped until secrets and storage checks succeed. No browser management endpoint, including Cockpit, is exposed while locked. Keep local console, a provisioned SSH recovery key, or hardware KVM access for the local PAM administrator; Authentik membership does not grant host access. Mutable appliance state can be exported, validated, compared, and restored with `nas-state`, while storage snapshots/replication (ZFS or Btrfs) and Restic cover different recovery layers.
+Protected services stay stopped until secrets and storage checks succeed. No browser management endpoint, including Cockpit, is exposed while locked. Keep local console, a provisioned SSH recovery key, or hardware KVM access for the local PAM administrator; Authentik membership does not grant host access. Storage snapshots/replication (ZFS or Btrfs) and Restic cover different recovery layers.
 
 Keep an offline copy of the recovery material listed in [`docs/operator/recovery.md`](docs/operator/recovery.md).
 

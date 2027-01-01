@@ -1,6 +1,6 @@
 // Package applyrule holds the decisions of an apply: which edit is accepted, which
-// generation is published or kept, which desired state follows a failure, when the
-// guard rolls a change back, and what the rollback does to each unit. The workflows
+// generation is published or kept, which desired state follows a failure, when
+// a change is rolled back, and what the rollback does to each unit. The workflows
 // gather the facts and act.
 package applyrule
 

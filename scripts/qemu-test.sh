@@ -500,7 +500,7 @@ check_first_boot() {
   log "Waiting for the first-start page on the trusted interface"
   until status="$(curl --silent --insecure --max-time 10 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
     --connect-to "nas-test.local:443:127.0.0.1:$HTTPS_PORT" https://nas-test.local/setup/)" &&
-    [[ "$status" == 200* || "$status" == 302\ https://nas-test.local/* ]]; do
+    [[ "$status" == 401* ]]; do
     ((SECONDS < deadline)) || die "the first-start page did not answer: $status"
     sleep 5
   done
@@ -906,11 +906,8 @@ run_installer() {
           -p "$SSH_PORT" admin@127.0.0.1 \
           "cd /var/lib/nas-test/repo &&
            sudo -n systemctl reset-failed &&
-           sudo -n timeout $(nas_vm_ordinary_wait_seconds)s sh -c 'until systemctl is-active --quiet nas-authentik-proxy-outpost.service; do systemctl is-failed --quiet nas-identity-bootstrap.service && exit 1; sleep 1; done' &&
            sudo -n nas-secrets stop &&
-           sudo -n systemctl start caddy.service authentik-worker.service authentik.service nas-cockpit-sso.service nas-cockpit-gate.service &&
-           (sudo -n systemctl start nas-authentik-proxy-outpost.service || true) &&
-           sudo -n timeout $(nas_vm_ordinary_wait_seconds)s sh -c 'until systemctl is-active --quiet nas-authentik-proxy-outpost.service; do systemctl is-failed --quiet nas-identity-bootstrap.service && exit 1; sleep 1; done' &&
+           sudo -n systemctl start caddy.service nas-cockpit-sso.service nas-cockpit-gate.service &&
            sudo -n env GITHUB_ACTIONS=$github_actions NAS_FULL_SUITE_REPO=/var/lib/nas-test/repo \
              nix develop path:/var/lib/nas-test/repo#test -c \
              bash /var/lib/nas-test/repo/tests/vm/full-suite.sh"

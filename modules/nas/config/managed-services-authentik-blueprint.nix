@@ -2,7 +2,7 @@
 
 let
   cfg = config.nas;
-  v2Go = "${nasInternal.nasV2}/bin/nas-v2";
+  v2Go = "${nasInternal.nasPrograms}/bin/nas-v2";
   effectivePath = "/run/nas-control/settled/effective.json";
   setupState = "/var/lib/nas-setup/state.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
@@ -208,10 +208,9 @@ in
       onFailure = nasInternal.failureAlert;
       # During first start the setup transaction owns base identity bootstrap.
       # The bootstrap unit can finish before that transaction creates nas_admin.
-      requires = [ "authentik.service" "nas-identity-bootstrap.service" ];
+      requires = [ "authentik.service" ];
       after = [
         "authentik.service"
-        "nas-identity-bootstrap.service"
         "nas-managed-services-reconcile.service"
       ];
       unitConfig.ConditionPathExists = [ effectivePath authentikEnvironment setupState ];

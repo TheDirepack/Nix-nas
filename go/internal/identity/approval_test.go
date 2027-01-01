@@ -132,14 +132,14 @@ func TestAnAuthentikWriteWithoutItsApprovalSendsNothing(t *testing.T) {
 		"nil":            client.DeleteUser(nil),
 		"spent":          client.SetPassword(spentOnce, must(newPassword("two"))),
 		"other kind":     client.DeleteUser(passwordFor()),
-		"other provider": client.UpdateProxyProvider(approved(newRead().ApproveProvider(identityplan.UpdateProvider, identityplan.PortalProvider, "1")), ProviderSettings{Name: identityplan.SetupProvider}),
-		"other app":      client.CreateApplication(approved(newRead().ApproveApplication(identityplan.CreateApplication, identityplan.PortalSlug)), ApplicationSettings{Slug: identityplan.SetupSlug}),
+		"other provider": client.UpdateProxyProvider(approved(newRead().ApproveProvider(identityplan.UpdateProvider, identityplan.PortalProvider, "1")), ProviderSettings{Name: identityplan.CockpitProvider}),
+		"other app":      client.CreateApplication(approved(newRead().ApproveApplication(identityplan.CreateApplication, identityplan.PortalSlug)), ApplicationSettings{Slug: identityplan.CockpitSlug}),
 		"other account": func() error {
 			_, err := client.CreateUser(approved(newRead().ApproveCreateUser("alice", true, false, false)), NewUser{Username: "bob"})
 			return err
 		}(),
 		"other provider create": func() error {
-			_, err := client.CreateProxyProvider(approved(newRead().ApproveProvider(identityplan.CreateProvider, identityplan.PortalProvider, "")), ProviderSettings{Name: identityplan.SetupProvider})
+			_, err := client.CreateProxyProvider(approved(newRead().ApproveProvider(identityplan.CreateProvider, identityplan.PortalProvider, "")), ProviderSettings{Name: identityplan.CockpitProvider})
 			return err
 		}(),
 		"non-numeric member": client.AddGroupUser(approved(newRead().ApproveBootstrapMember("nas_admin", "nas_admin", "g", "akadmin", "abc", 0))),

@@ -7,10 +7,6 @@
 
 let
   closureOf = input: [ input.outPath ] ++ lib.concatMap closureOf (lib.attrValues (input.inputs or { }));
-  nasInstallerProgram = nasInternal.buildNasGoModule {
-    pname = "nas-installer";
-    subPackages = [ "cmd/nas-installer" ];
-  };
   nasInstaller = pkgs.writeShellApplication {
     name = "nas-installer";
     runtimeInputs = with pkgs; [
@@ -29,7 +25,7 @@ let
       util-linux
     ];
     text = ''
-      exec ${nasInstallerProgram}/bin/nas-installer ${self} https://github.com/TheDirepack/Nix-nas.git ${lib.escapeShellArg (self.rev or "")}
+      exec ${nasInternal.nasPrograms}/bin/nas-installer ${self} https://github.com/TheDirepack/Nix-nas.git ${lib.escapeShellArg (self.rev or "")}
     '';
   };
 in

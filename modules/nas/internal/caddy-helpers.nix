@@ -99,10 +99,8 @@ let
     }
   '';
   # Caddy never logs a request body, and it redacts Cookie and Authorization.
-  # The setup capability authenticates its holder too, so no log may keep it.
   caddyLogFormat = ''
     format filter {
-      request>headers>X-Nas-Setup-Capability delete
       # ntfy clients that cannot set a header send their login here.
       request>uri query {
         replace auth REDACTED

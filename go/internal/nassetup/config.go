@@ -28,8 +28,6 @@ import (
 )
 
 const (
-	// SetupApplicationSlug is the Authentik application that serves the wizard.
-	SetupApplicationSlug = "nas-setup"
 	// SetupAdministrator names both disposable accounts: the one of Linux and
 	// the one of Authentik.
 	SetupAdministrator = identityrule.BootstrapUser
@@ -79,6 +77,10 @@ type Config struct {
 	ShadowPath             string
 	// FirstLoginIssue is one of the files that agetty prints on a console.
 	FirstLoginIssue string
+	// SetupCode is what the setup page asks for, and SetupCodeIssue shows it.
+	SetupCode      string
+	SetupCodeIssue string
+	PublicHost     string
 }
 
 func envString(name, fallback string) string {
@@ -153,6 +155,9 @@ func ConfigFromEnv() (Config, error) {
 		SysBlockRoot:           storage.SysBlockRoot,
 		ShadowPath:             "/etc/shadow",
 		FirstLoginIssue:        "/run/issue.d/90-nas-first-login.issue",
+		SetupCode:              "/run/nas-first-start/web-code",
+		SetupCodeIssue:         "/run/issue.d/95-nas-setup-code.issue",
+		PublicHost:             envString("NAS_PUBLIC_HOST", ""),
 	}, nil
 }
 

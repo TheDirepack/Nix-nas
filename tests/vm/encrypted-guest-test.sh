@@ -170,12 +170,6 @@ systemctl start nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection executed before unlock"
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
-doctor_status=0
-nas-doctor --json > /tmp/nas-before-setup-doctor.json || doctor_status=$?
-((doctor_status <= 2)) || fail "nas-doctor did not produce a pre-setup report"
-jq -e 'any(.checks[]; .id == "state.authority.copyparty-config" and .status == "info" and .observation == "missing")' \
-  /tmp/nas-before-setup-doctor.json || fail "the doctor reported NAS data authority before storage setup"
-
 for _ in $(seq 1 60); do
   [[ -b "$ZFS_DEVICE" ]] && break
   sleep 1
@@ -235,9 +229,12 @@ plan_refused "already hold a ZFS pool named vault" single "$ZFS_DEVICE"
 wait_active nas-setup-api.service
 setup_sock=/run/nas-setup-api/setup.sock
 setup_api=http://localhost/setup/api
+setup_code_file=/run/nas-first-start/web-code
+setup_curl() {
+  curl --silent --show-error --user ":$(<"$setup_code_file")" --unix-socket "$setup_sock" "$@"
+}
 storage_request() {
-  curl --fail-with-body --silent --show-error --max-time 120 -H 'Content-Type: application/json' --data-binary "$2" \
-    --unix-socket "$setup_sock" "$setup_api/storage/$1"
+  setup_curl --fail-with-body --max-time 120 -H 'Content-Type: application/json' --data-binary "$2" "$setup_api/storage/$1"
 }
 storage_request inspect '{"pool":"vault"}' >/tmp/nas-pool-inspection.json
 jq -e '.blocking == [] and (.volumes | map(.name) | contains(["vault/media/films", "vault/unknown"])) and
@@ -266,14 +263,13 @@ make_setup_api_payload() {
   python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[1], devices=[], allowDestructiveStorage=False, encryptStorage=True); json.dump(value,sys.stdout)' \
     "$1"
 }
-curl --fail --silent --show-error --max-time 60 --unix-socket "$setup_sock" \
-  "$setup_api/first-start" >/tmp/nas-encrypted-api-plan.json
+setup_curl --fail --max-time 60 "$setup_api/first-start" >/tmp/nas-encrypted-api-plan.json
 jq -e --arg digest "$plan_digest" '.status == "ready" and .planDigest == $digest' \
   /tmp/nas-encrypted-api-plan.json >/dev/null || fail "setup API did not expose the CLI-created plan"
 stale_code="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$(printf '0%.0s' {1..64})" | \
-  curl --silent --show-error --max-time 60 -o /tmp/nas-api-stale-plan.json -w '%{http_code}' \
-    -H 'Content-Type: application/json' --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
+  setup_curl --max-time 60 -o /tmp/nas-api-stale-plan.json -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data-binary @- "$setup_api/first-start/run")"
 [[ "$stale_code" == 400 ]] || fail "setup API accepted a stale plan digest (HTTP $stale_code)"
 jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/null || \
   fail "setup API stale plan rejection was not diagnostic"
@@ -289,17 +285,14 @@ fi
 grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected CLI setup created secrets"
 ! zfs list -H vault/box >/dev/null 2>&1 || fail "rejected CLI setup created storage"
-job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
+nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$plan_digest" | \
-  curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
-    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
-job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
+  setup_curl --fail-with-body --max-time 60 -H 'Content-Type: application/json' \
+    --data-binary @- "$setup_api/first-start/run" >/dev/null
 job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstStart)))
 job_status=pending job_result=""
 while ((SECONDS < job_deadline)); do
-  if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
-    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "${setup_sock%/*}/capability.sock" \
-      "$setup_api/first-start/job" 2>&1)"; then
+  if job_result="$(setup_curl --fail-with-body --max-time 30 "$setup_api/first-start/job" 2>&1)"; then
     job_status="$(jq -er .status <<<"$job_result")"
     [[ "$job_status" == complete || "$job_status" == failed ]] && break
   fi
@@ -311,7 +304,6 @@ done
 }
 jq -e '.result | type == "object"' <<<"$job_result" >/dev/null
 jq '.result' <<<"$job_result" >/tmp/nas-encrypted-setup.json
-unset job_submission job_capability
 jq -e '.status == "complete" and (.storage | .createdPool == false and .createdDataset == true) and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
   /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted setup did not complete with verification"
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service

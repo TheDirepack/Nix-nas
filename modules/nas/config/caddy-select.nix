@@ -3,7 +3,6 @@
 let
   inherit (nasInternal)
     adminGroupPattern
-    appliancePages
     authentikOutpostRoute
     authentikRoutes
     caddyForwardAuth
@@ -116,49 +115,28 @@ ${caddySiteHeaders { }}
 ${caddyGlobalOptions}
 https://${siteHost} {
 ${caddySiteHeaders { }}
-  vars authentik_csrf {http.request.header.X-Authentik-Csrf}
-  request_header -Remote-*
-  request_header -X-Authentik-*
-
-  handle / {
-    redir * /setup/ 303
-  }
   # /setup without the slash would make the wizard's relative asset URLs
   # resolve against /, so canonicalise to /setup/ before serving.
   handle /setup {
     redir /setup /setup/ 308
   }
-  ${setupApi.capabilityRoutes}
-  # The wizard's submission API. Authentik-gated like the page itself.
   handle /setup/api/* {
     route {
-      ${caddyForwardAuth { }}
-      @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-      respond @missingSetupApiAdmin 403
+      ${setupApi.login}
       ${setupApi.submissionProxy}
     }
   }
   handle /setup/* {
     route {
-      ${caddyForwardAuth { }}
-      @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-      respond @missingSetupPageAdmin "This page requires a NAS administrator account." 403
+      ${setupApi.login}
       header Content-Security-Policy ${builtins.toJSON wizardCsp}
-      @post method POST
-      handle @post {
-        redir * /setup/ 303
-      }
       uri strip_prefix /setup
       root * ${firstStartWizardStatic}/share/nas-portal-wizard
       file_server
     }
   }
-
-  ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
-  ${authentikOutpostRoute { }}
-  ${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}
   handle {
-    redir * ${cfg.identity.authentikPath}if/user/ 303
+    redir * /setup/ 303
   }
 }
 EOCF

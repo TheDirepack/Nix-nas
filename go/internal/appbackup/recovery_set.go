@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 )
 
 // RecoverySet describes what one backup holds to rebuild the appliance, and
@@ -75,7 +74,7 @@ var notIncluded = []string{
 }
 
 func (part *recoveryPart) measure(root string) error {
-	digest, err := stateio.DigestPath(filepath.Join(root, part.Path))
+	digest, err := digestPath(filepath.Join(root, part.Path))
 	if err != nil {
 		return fmt.Errorf("%s cannot be read: %w", part.Name, err)
 	}

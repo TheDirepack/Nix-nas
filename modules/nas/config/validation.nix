@@ -6,12 +6,9 @@ let
     cfg
     gpuVendors
     rootFilesystemConfigured
-    hasAmdGpu
     hasNvidiaGpu
     hostSystem
     isX86_64
-    observabilityGidCollisions
-    observabilityUidCollisions
     supportedHostSystems
     vmStoragePath
   ;
@@ -129,24 +126,8 @@ in
         message = "nas.networking.firewall.enable requires nas.networking.enable.";
       }
       {
-        assertion = !cfg.observability.enable || cfg.observability.serviceUid >= 100 && cfg.observability.serviceUid < 1000;
-        message = "nas.observability.serviceUid must be a system UID between 100 and 999.";
-      }
-      {
         assertion = accountsInApplicationIds == [ ];
         message = "User and group IDs from ${toString applicationIds.first} to ${toString applicationIds.last} belong to the containers of applications. Change the IDs of: ${lib.concatStringsSep ", " accountsInApplicationIds}.";
-      }
-      {
-        assertion = !cfg.observability.enable || observabilityUidCollisions == [ ];
-        message = "nas.observability.serviceUid collides with another declared account: ${lib.concatStringsSep ", " observabilityUidCollisions}.";
-      }
-      {
-        assertion = !cfg.observability.enable || cfg.observability.serviceGid >= 100 && cfg.observability.serviceGid < 1000;
-        message = "nas.observability.serviceGid must be a system GID between 100 and 999.";
-      }
-      {
-        assertion = !cfg.observability.enable || observabilityGidCollisions == [ ];
-        message = "nas.observability.serviceGid collides with another declared group: ${lib.concatStringsSep ", " observabilityGidCollisions}.";
       }
       {
         assertion = !cfg.observability.ntfy.enable

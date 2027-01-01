@@ -16,7 +16,7 @@ A service may have a block `identity`. It names what the application supports; V
 - **Secrets are derived, not stored one by one.** KeePassXC holds one key for all applications. The client secret is HMAC-SHA-256 of that key over the kind of secret and the name of the provider, so an application that is added while the NAS runs needs no write to the vault. A new key changes the secrets of all applications together.
 - **The document names environment variables, not values.** V2 writes the issuer, the client ID and the client secret into a root-only file under `/run`, with the variable names that the document gives. The file never enters a generation or the Nix store.
 - **A container reaches Authentik and nothing else.** All containers with a sign-in join one internal network with a fixed address of the host. The public name of the NAS leads there. Caddy answers on that network only below `application/o/`. The document needs no setting for it, and the other network settings of the application do not change.
-- **The appliance's own pages stay as they are.** Grafana, Cockpit and the monitoring pages are no V2 services. They keep the sign-in of the appliance.
+- **The appliance's own pages stay as they are.** Cockpit and the monitoring pages are no V2 services. They keep the sign-in of the appliance.
 
 ## Order of work
 

@@ -15,10 +15,10 @@ func TestIdentifierConstructors(t *testing.T) {
 	}{
 		{"job", func(s string) error { _, err := NewJobID(s); return err }, []string{hex(24)}, []string{"", hex(23), hex(25), strings.Repeat("A", 24), "../etc/passwd", strings.Repeat("g", 24), hex(23) + "\n"}},
 		{"digest", func(s string) error { _, err := NewPlanDigest(s); return err }, []string{hex(64)}, []string{"", "bad", hex(63), strings.Repeat("A", 64), hex(65)}},
-		{"capability", func(s string) error { _, err := NewCapability(s); return err }, []string{hex(48)}, []string{"", "short", hex(47), hex(49), strings.Repeat("F", 48)}},
-		{"service", func(s string) error { _, err := NewServiceID(s); return err }, []string{"a", "grafana", "my-job-2", strings.Repeat("a", 64)}, []string{"", "BAD", "../escape", "1abc", "-a", "a_b", "a b", "a;b", strings.Repeat("a", 65), "copyparty;touch${IFS}/tmp/x", "a' OR '1'='1", "<script>alert(1)</script>", "a$(id)", "a`id`", "a|b", "a&b", "a\x00b", "a\nb", "..", "a/b", "%2e%2e"}},
+		{"service", func(s string) error { _, err := NewServiceID(s); return err }, []string{"a", "jellyfin", "my-job-2", strings.Repeat("a", 64)}, []string{"", "BAD", "../escape", "1abc", "-a", "a_b", "a b", "a;b", strings.Repeat("a", 65), "copyparty;touch${IFS}/tmp/x", "a' OR '1'='1", "<script>alert(1)</script>", "a$(id)", "a`id`", "a|b", "a&b", "a\x00b", "a\nb", "..", "a/b", "%2e%2e"}},
 		{"source operation", func(s string) error { _, err := NewSourceOperation(s); return err }, []string{"status", "diff", "log"}, []string{"pull", "rebuild", "pull-rebuild", "reset", "shell", ""}},
 		{"update operation", func(s string) error { _, err := NewUpdateOperation(s); return err }, []string{"preview", "sync", "apply"}, []string{"reset", "diff", "", "Apply"}},
+		{"metrics range", func(s string) error { _, err := NewMetricsRange(s); return err }, []string{"6h", "24h", "7d", "30d"}, []string{"", "1h", "7D", "30d]"}},
 		{"note", func(s string) error { _, err := NewNote(s); return err }, []string{"fixed", strings.Repeat("é", 2048)}, []string{"", strings.Repeat("a", 2049), "a\x00b", "\xff"}},
 		{"device", func(s string) error { _, err := NewDevice(s); return err }, []string{"/dev/disk/by-id/a"}, []string{"", "a\x00", strings.Repeat("a", 257)}},
 		{"action", func(s string) error { _, err := NewActionName(s); return err }, []string{"protected-restart", "snapshot"}, []string{"", "reboot;x", "BAD", "../x"}},

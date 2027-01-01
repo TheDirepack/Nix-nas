@@ -107,6 +107,9 @@ let
   # setup, or behind the mount assertion of the guard.
   allowedConditions = {
     "nas-first-login.service" = [ "ConditionPathExists" ];
+    "authentik-migrate.service" = [ "ConditionPathExists" ];
+    "authentik-worker.service" = [ "ConditionPathExists" ];
+    "authentik.service" = [ "ConditionPathExists" ];
     "nas-storage-mount-guard.service" = [ "ConditionPathExists" ];
     "nas-storage-unlock.service" = [ "ConditionPathExists" ];
     "nas-managed-services-reconcile.service" = [ "ConditionPathExists" ];

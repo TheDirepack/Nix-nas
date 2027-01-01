@@ -206,24 +206,22 @@ phase_setup() {
       "$1" "$2" "$3"
   }
 
-  local job_submission job_capability job_deadline job_status=pending job_result=""
-  job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
+  local setup_login job_deadline job_status=pending job_result=""
+  setup_login=":$(</run/nas-first-start/web-code)"
+  nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
     make_setup_api_payload "$plan_digest" "$DISK_A" "$DISK_B" | \
-    curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
-      --data-binary @- --unix-socket "$SETUP_SOCK" "$SETUP_API/first-start/run")"
-  job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
+    curl --fail-with-body --silent --show-error --max-time 60 --user "$setup_login" -H 'Content-Type: application/json' \
+      --data-binary @- --unix-socket "$SETUP_SOCK" "$SETUP_API/first-start/run" >/dev/null
   job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstStart)))
   while ((SECONDS < job_deadline)); do
-    if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
-      curl --config - --fail-with-body --silent --show-error --max-time 30 \
-        --unix-socket "${SETUP_SOCK%/*}/capability.sock" "$SETUP_API/first-start/job" 2>&1)"; then
+    if job_result="$(curl --fail-with-body --silent --show-error --max-time 30 --user "$setup_login" \
+      --unix-socket "$SETUP_SOCK" "$SETUP_API/first-start/job" 2>&1)"; then
       job_status="$(jq -er .status <<<"$job_result")"
       [[ "$job_status" == complete || "$job_status" == failed ]] && break
     fi
     sleep 2
   done
   [[ "$job_status" == complete ]] || { printf '%s\n' "$job_result" >&2; fail "encrypted Btrfs setup failed ($job_status)"; }
-  unset job_submission job_capability
 
   wait_active nas-protected-services.target
   wait_active nas-storage-unlock.service

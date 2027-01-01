@@ -195,7 +195,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test $(systemctl show -p ConditionResult --value nas-managed-services-reconcile.service) = no")
     machine.succeed("test ! -e /run/nas-control/systemd-reconciled.json")
     machine.succeed("! systemctl is-active --quiet copyparty.service")
-    machine.succeed("test ! -e /run/nas-control/rollback-guard/current-guard-unit")
+    machine.succeed("test ! -e /run/nas-control/apply-started")
     machine.succeed("systemctl start nas-v2-apply-failed.service")
     machine.succeed("test $(systemctl show -p ConditionResult --value nas-v2-apply-failed.service) = no")
     machine.succeed("! systemctl is-failed --quiet nas-v2-apply-failed.service")

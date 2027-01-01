@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Complete appliance first start through the GUI.
 
-Drives the standalone First start wizard (behind the Authentik gate) exactly as an
-operator would: sign in with the documented bootstrap identity, review the
-prepared plan, submit the KeePassXC password plus administrator details, and
+Drives the first-start wizard exactly as an operator would: enter the code that the
+console shows, review the prepared plan, submit the KeePassXC password plus administrator details, and
 wait until the page reports the completed setup.
 """
 
@@ -19,15 +18,19 @@ from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
-from authz import browser, browser_diagnostics, close_browser, first, login, read_secret, search_roots
+from authz import browser, browser_diagnostics, close_browser, first, read_secret, search_roots
 
 # The review warns about the wipe in red. The warning can still be on the page
 # right after "Run setup", and it is not a failure.
 WIPE_WARNING_ID = "wizard-wipe-warning"
 
 
-def open_setup_page(driver: webdriver.Chrome, origin: str) -> WebDriverWait:
-    driver.get(origin.rstrip("/") + "/setup/")
+def open_setup_page(driver: webdriver.Chrome, origin: str, code: str) -> WebDriverWait:
+    # Selenium cannot fill in the password prompt of the browser. The browser keeps the
+    # code of the first address, and a page whose address holds one cannot use fetch.
+    scheme, host = origin.rstrip("/").split("://", 1)
+    driver.get(f"{scheme}://setup:{code}@{host}/setup/")
+    driver.get(f"{scheme}://{host}/setup/")
     wait = WebDriverWait(driver, 60)
     wait.until(lambda current: first(current, ["#wizard-admin-username"]))
     return wait
@@ -134,7 +137,7 @@ def wait_for_completion(driver: webdriver.Chrome, timeout_seconds: int) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True, help="Public NAS origin, e.g. https://nas-test.local:8443")
-    parser.add_argument("--bootstrap-password-file", required=True, help="File with the Authentik bootstrap password")
+    parser.add_argument("--setup-code-file", required=True, help="File with the setup code that the console shows")
     parser.add_argument("--keepass-password-file", required=True, help="File with the KeePassXC database password")
     parser.add_argument("--admin-username", required=True)
     parser.add_argument("--admin-name", required=True)
@@ -149,14 +152,13 @@ def main() -> int:
     parser.add_argument("--job-timeout-seconds", type=int, default=1200)
     args = parser.parse_args()
 
-    bootstrap_password = read_secret(args.bootstrap_password_file)
+    setup_code = read_secret(args.setup_code_file)
     keepass_password = read_secret(args.keepass_password_file)
     admin_password = read_secret(args.admin_password_file)
 
     driver = browser()
     try:
-        login(driver, args.origin, "akadmin", bootstrap_password)
-        wait = open_setup_page(driver, args.origin)
+        wait = open_setup_page(driver, args.origin, setup_code)
         fill_wizard(driver, wait, args, keepass_password, admin_password)
         wait_for_completion(driver, args.job_timeout_seconds)
     except Exception:

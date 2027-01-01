@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pathlib
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,8 +24,7 @@ from tests.v2_cli import nas_v2_history as history  # noqa: E402
 
 class V2TransactionFaultTests(unittest.TestCase):
     def render(self, source, replacements):
-        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 guard", "guard_command")
-        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 generation select", "select_command")
+        source = source.replace("${nasInternal.nasPrograms}/bin/nas-v2 generation select", "select_command")
         for key in sorted(replacements, key=len, reverse=True):
             value = replacements[key]
             source = source.replace("${" + key + "}", value)
@@ -39,12 +37,11 @@ class V2TransactionFaultTests(unittest.TestCase):
 
     def test_transaction_failures_do_not_commit_and_rollback_restores_real_authority(self):
         source = (ROOT / "modules/nas/config/managed-services-transactions.nix").read_text()
-        post = source.split("postStart = ''", 1)[1].split("    '';", 1)[0]
+        post = source.split("pkgs.writeShellScript \"nas-v2-activate\" ''", 1)[1].split("\n  '';", 1)[0]
         rollback = source.split("rollbackToApplied = pkgs.writeShellScript \"nas-v2-rollback-to-applied\" ''", 1)[
             1
         ].split("  '';", 1)[0]
-        clear_guard = source.split("pkgs.writeShellScript \"nas-v2-clear-current-guard\" ''", 1)[1].split("  '';", 1)[0]
-        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "select", "cancel")
+        stages = ("nmstate", "firewalld", "nft", "systemd", "caddy", "mark-applied", "ack-pending", "select")
         for established in (False, True):
             for stage in stages:
                 with self.subTest(established=established, stage=stage), tempfile.TemporaryDirectory() as raw:
@@ -96,31 +93,24 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "pkgs.git": "/usr",
                         "pkgs.jq": str(root / "tools"),
                         "caddyPackage": str(root / "tools"),
-                        "guardUnitShell": "guard_unit=test-guard",
-                        "clearGuardCurrent": "bash " + shlex.quote(str(root / "clear-guard.sh")),
                         "lib.escapeShellArg planPath": shlex.quote(str(plan)),
                         "lib.escapeShellArg caddyActivePath": shlex.quote(str(root / "caddy.conf")),
                         "lib.escapeShellArg reconcilePendingPath": shlex.quote(str(root / "pending")),
                         "lib.escapeShellArg newerEditFile": shlex.quote(str(root / "newer-edit")),
-                        "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
-                        "nasInternal.nasV2": str(root / "tools"),
+                        "lib.escapeShellArg applyStartedFile": shlex.quote(str(root / "apply-started")),
+                        "nasInternal.nasPrograms": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
                         'lib.escapeShellArg "${currentLink}/plan.json"': shlex.quote(str(root / "current/plan.json")),
                         "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
                         "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
                         "lib.escapeShellArg appliedBeforeLink": shlex.quote(str(root / "applied-before")),
                         "lib.escapeShellArg settledLink": shlex.quote(str(root / "settled")),
-                        "lib.escapeShellArg guardStateDir": shlex.quote(str(root / "guard-state")),
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")
                         ),
                         "lib.escapeShellArg historyRepoPath": shlex.quote(str(repo)),
                         "lib.escapeShellArg (builtins.dirOf desiredPath)": shlex.quote(str(root)),
                     }
-                    clear_script = clear_guard.replace(
-                        "${pkgs.util-linux}/bin/flock", shlex.quote(shutil.which("flock") or "flock")
-                    )
-                    (root / "clear-guard.sh").write_text(self.render(clear_script, replacements))
                     post_script = self.render(post, replacements)
                     rollback_script = self.render(rollback, replacements)
                     rollback_script = rollback_script.replace(
@@ -168,7 +158,6 @@ history_command() {{
   [[ "${{FAIL_STAGE:-}}" != "$1" ]] || return 97
   {real_history} "$@"
 }}
-guard_command() {{ dependency cancel; }}
 select_command() {{ dependency select && {shlex.quote(str(binary("nas-v2")))} generation select "$@"; }}
 """
 

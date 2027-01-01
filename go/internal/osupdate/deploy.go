@@ -372,11 +372,8 @@ func (t *transaction) capture() error {
 	}
 	t.say("Capturing the settings of applications, CopyParty and the network...")
 	snapshot := base + ".tar.gz"
-	if err := t.quiet(filepath.Join(t.CurrentSystem, "sw/bin/nas-state"), "export", snapshot, "--include-sensitive"); err != nil {
+	if err := t.copySettings(snapshot); err != nil {
 		return err
-	}
-	if info, err := os.Stat(snapshot); err != nil || info.Size() == 0 {
-		return errors.New("Pre-activation state snapshot is empty.")
 	}
 	t.snapshot = snapshot
 	return t.journal.SetField(fieldSnapshot, snapshot)
@@ -485,19 +482,6 @@ func (t *transaction) reverse() (problems []string) {
 	}
 	try("protected stack restart failed", t.restartProtected())
 	return problems
-}
-
-func (t *transaction) restoreSettings() error {
-	tool := filepath.Join(t.previousSystem, "sw/bin/nas-state")
-	if _, err := os.Stat(tool); err != nil {
-		tool = filepath.Join(t.CurrentSystem, "sw/bin/nas-state")
-	}
-	hostname, err := os.Hostname()
-	if err != nil {
-		return err
-	}
-	return t.updater.run(tool, "restore", t.snapshot, "--apply", "--confirm-host", hostname,
-		"--allow-partial", "--include-sensitive", "--restore-absence", "--allow-network-disconnect")
 }
 
 // shield protects the rollback from the cause of the failure. A lost terminal

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -35,98 +33,6 @@ func (s *Setup) syncSyncthingForSetup() (json.RawMessage, error) {
 func (s *Setup) runtimeSecretsReady() bool {
 	completed, err := s.runRootNoninteractive([]string{"test", "-f", "/run/nas-secrets/ready"}, RunOpts{NoCheck: true})
 	return err == nil && completed.ReturnCode == 0
-}
-
-type regenerated struct {
-	Regenerated bool `json:"regenerated"`
-	BootSide    bool `json:"bootSide"`
-}
-
-// regenerateBootIdentityDatabases replaces all temporary identity state
-// without touching KeePass or ZFS.
-func (s *Setup) regenerateBootIdentityDatabases(controlRoot string) (regenerated, error) {
-	fail := func(err error) (regenerated, error) { return regenerated{}, err }
-	syncUnits := []string{"nas-identity-sync.service"}
-	if s.Cfg.SyncthingEnabled {
-		syncUnits = append(syncUnits, "nas-syncthing-sync.service")
-	}
-	timerSet := map[string]bool{}
-	for _, unit := range syncUnits {
-		shown, err := s.runRoot([]string{"systemctl", "show", "--property=TriggeredBy", "--value", unit}, RunOpts{})
-		if err != nil {
-			return fail(err)
-		}
-		for _, name := range strings.Fields(shown.Stdout) {
-			if strings.HasSuffix(name, ".timer") {
-				timerSet[name] = true
-			}
-		}
-	}
-	timers := make([]string, 0, len(timerSet))
-	for name := range timerSet {
-		timers = append(timers, name)
-	}
-	sort.Strings(timers)
-	var activeTimers []string
-	for _, timer := range timers {
-		active, err := s.runRoot([]string{"systemctl", "is-active", "--quiet", timer}, RunOpts{NoCheck: true})
-		if err != nil {
-			return fail(err)
-		}
-		if active.ReturnCode == 0 {
-			activeTimers = append(activeTimers, timer)
-		}
-	}
-	const bound = 120 * time.Second
-	// Timer dependencies start before their service conditions are evaluated;
-	// skipped sync jobs can therefore replace an in-flight identity stop job.
-	if len(timers) > 0 {
-		s.progress("pausing identity synchronization timers: %s", strings.Join(timers, ", "))
-		previously := strings.Join(activeTimers, ", ")
-		if previously == "" {
-			previously = "none"
-		}
-		s.progress("previously active synchronization timers: %s", previously)
-		if _, err := s.runRoot(append([]string{"systemctl", "stop"}, timers...), RunOpts{Timeout: bound}); err != nil {
-			return fail(err)
-		}
-	}
-	if _, err := s.runRoot(append([]string{"systemctl", "stop"}, syncUnits...), RunOpts{Timeout: bound}); err != nil {
-		return fail(err)
-	}
-	// A deadlocked database must fail fast so the caller reports the stalled
-	// service instead of waiting for the generic command timeout.
-	stop := []string{
-		"systemctl", "stop",
-		"nas-authentik-proxy-outpost.service", "nas-identity-bootstrap.service", "authentik.service",
-		"authentik-worker.service", "authentik-migrate.service", "postgresql.service",
-		"nas-control-plane-prepare.service", "nas-authentik-bootstrap-secrets.service",
-	}
-	if _, err := s.runRoot(stop, RunOpts{Timeout: bound}); err != nil {
-		return fail(err)
-	}
-	for _, name := range []string{"authentik", "authentik-credentials", "postgresql"} {
-		if err := s.FS.ClearDir(filepath.Join(controlRoot, name)); err != nil {
-			return fail(err)
-		}
-	}
-	reset := []string{"systemctl", "reset-failed", "postgresql.service", "authentik-migrate.service", "authentik-worker.service", "authentik.service"}
-	if _, err := s.runRoot(reset, RunOpts{Timeout: 60 * time.Second}); err != nil {
-		return fail(err)
-	}
-	for _, unit := range []string{"nas-authentik-bootstrap-secrets.service", "nas-control-plane-prepare.service"} {
-		if _, err := s.runRoot([]string{"systemctl", "start", unit}, RunOpts{Timeout: bound}); err != nil {
-			return fail(err)
-		}
-	}
-	// A failed regeneration requires manual recovery; do not resume triggers
-	// against partially regenerated identity state.
-	if len(activeTimers) > 0 {
-		if _, err := s.runRoot(append([]string{"systemctl", "start"}, activeTimers...), RunOpts{Timeout: bound}); err != nil {
-			return fail(err)
-		}
-	}
-	return regenerated{Regenerated: true, BootSide: true}, nil
 }
 
 type bootstrapRetired struct {
@@ -167,27 +73,6 @@ func (s *Setup) retireBootstrapAuthority(bootstrapRoot string, administrator Use
 		return bootstrapRetired{}, err
 	}
 	return bootstrapRetired{true}, nil
-}
-
-// retireSetupApplication removes the one-time setup application before
-// bootstrap authority retirement.
-func (s *Setup) retireSetupApplication() (retirementProof, error) {
-	command, err := s.coordinatedChild([]string{"nas-identity-sync", "retire-setup-application"})
-	if err != nil {
-		return retirementProof{}, err
-	}
-	completed, err := s.runRoot(command, RunOpts{})
-	if err != nil {
-		return retirementProof{}, err
-	}
-	var proof retirementProof
-	if err := decodeLenient([]byte(completed.Stdout), &proof); err != nil {
-		return retirementProof{}, setupErrorf("nas-identity-sync returned invalid setup-application JSON")
-	}
-	if !proof.retired() {
-		return retirementProof{}, setupErrorf("nas-identity-sync did not prove the setup application is absent")
-	}
-	return proof, nil
 }
 
 type tokensInstalled struct {

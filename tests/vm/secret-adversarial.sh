@@ -116,11 +116,6 @@ exercise_rejected_vault_value \
   "Authentik API token has an unsafe or unexpected format"
 
 exercise_rejected_vault_value \
-  state-bundle-signing-key \
-  'not-64-hex' \
-  "State bundle signing key has an unsafe or unexpected format"
-
-exercise_rejected_vault_value \
   backup-secrets-key \
   'not-64-hex' \
   "Backup secrets key has an unsafe or unexpected format"

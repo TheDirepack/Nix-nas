@@ -45,10 +45,8 @@ var (
 	unitOutpost         = syspath.MustUnit("nas-authentik-proxy-outpost.service")
 	identityUnits       = []syspath.Unit{unitAuthentik, unitAuthentikWorker, unitCaddy}
 
-	accRoot          = syspath.MustAccount("root")
-	accAuthentik     = syspath.MustAccount("authentik")
-	accGrafana       = syspath.MustAccount("grafana")
-	accObservability = syspath.MustAccount("nas-observability")
+	accRoot      = syspath.MustAccount("root")
+	accAuthentik = syspath.MustAccount("authentik")
 )
 
 // activation holds the state of one activate run.
@@ -408,7 +406,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 
 // @ requires ctx != nil && tx != nil && tx.Token() && tx.Phase() == txn.PhaseInitialized && rootStage.IsClean()
 // @ requires v.filesMem() && v.postMem()
-// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.session().Mem()
 func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage syspath.Abs) txn.Exit {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
@@ -417,11 +415,6 @@ func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage sysp
 	}
 	if err := v.install(ctx, rootStage); err != nil {
 		return a.finish(tx.Abort(a.report(ctx, err)))
-	}
-	// The regenerated database may still be migrating. Stopping the protected
-	// target during a non-atomic Authentik migration can leave a partial schema.
-	if _, setup := v.mode.(SetupMode); setup && !a.systemctl(ctx, unitArgs("start", nil, unitAuthentikMig)...) {
-		return a.finish(tx.Abort(a.report(ctx, fail(ExitServiceStart, "Authentik migration failed before setup activation; inspect authentik-migrate.service."))))
 	}
 	swapped, err := tx.Swap(ctx)
 	if err != nil {

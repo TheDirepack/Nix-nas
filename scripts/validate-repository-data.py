@@ -19,7 +19,6 @@ JSON_FILES = (
     "schemas/managed-services-v3.schema.json",
     "schemas/first-start.schema.json",
     "schemas/account-plan.schema.json",
-    "schemas/state-bundle.schema.json",
 )
 
 
@@ -45,7 +44,6 @@ def main() -> int:
         "schemas/managed-services-v3.schema.json": 3,
         "schemas/first-start.schema.json": 2,
         "schemas/account-plan.schema.json": 1,
-        "schemas/state-bundle.schema.json": 2,
     }
     for relative in JSON_FILES:
         path = ROOT / relative

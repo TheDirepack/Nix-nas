@@ -24,9 +24,6 @@ import (
 // The setup API listens on permissioned Unix sockets only: no TCP listener
 // exists, and only root and the Caddy service user may connect.
 
-// capabilitySocketName is the second socket, beside the configured one.
-const capabilitySocketName = "capability.sock"
-
 func (a *App) caddyUID() (uint32, bool) {
 	account, err := user.Lookup(a.Cfg.CaddyUser)
 	if err != nil {
@@ -114,10 +111,6 @@ func (l *gatedListener) Accept() (net.Conn, error) {
 
 // Server is the bound setup API.
 type Server struct {
-	surfaces []surfaceServer
-}
-
-type surfaceServer struct {
 	http   *http.Server
 	listen net.Listener
 }
@@ -156,31 +149,10 @@ func (a *App) permissionSetupSocket(path string) error {
 	return os.Chmod(path, 0o770)
 }
 
-// NewServer binds the setup socket and the capability socket beside it.
+// NewServer binds the setup socket.
 func (a *App) NewServer(path string) (*Server, error) {
-	server := &Server{}
-	for _, socket := range []struct {
-		surface surface
-		path    string
-	}{
-		{forwardAuthSurface, path},
-		{capabilitySurface, filepath.Join(filepath.Dir(path), capabilitySocketName)},
-	} {
-		bound, err := a.bindSurface(socket.surface, socket.path)
-		if err != nil {
-			for _, other := range server.surfaces {
-				_ = other.listen.Close()
-			}
-			return nil, err
-		}
-		server.surfaces = append(server.surfaces, bound)
-	}
-	return server, nil
-}
-
-func (a *App) bindSurface(served surface, path string) (surfaceServer, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return surfaceServer{}, err
+		return nil, err
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().Type() == os.ModeSocket {
 		_ = os.Remove(path)
@@ -190,11 +162,11 @@ func (a *App) bindSurface(served surface, path string) (surfaceServer, error) {
 	listener, err := net.Listen("unix", path)
 	unix.Umask(previous)
 	if err != nil {
-		return surfaceServer{}, err
+		return nil, err
 	}
 	if err := a.permissionSetupSocket(path); err != nil {
 		_ = listener.Close()
-		return surfaceServer{}, err
+		return nil, err
 	}
 	limit := a.Cfg.MaxConnections
 	if limit < 1 {
@@ -202,7 +174,7 @@ func (a *App) bindSurface(served surface, path string) (surfaceServer, error) {
 	}
 	gate := make(chan struct{}, limit)
 	server := &http.Server{
-		Handler: &setupHandler{app: a, surface: served},
+		Handler: &setupHandler{app: a},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			if c, ok := conn.(*gatedConn); ok {
 				return context.WithValue(ctx, authorizedKey{}, c.auth)
@@ -216,32 +188,22 @@ func (a *App) bindSurface(served surface, path string) (surfaceServer, error) {
 		ErrorLog:    log.New(diagnosticWriter{a}, "", 0),
 	}
 	server.SetKeepAlivesEnabled(false)
-	return surfaceServer{server, &gatedListener{Listener: listener, app: a, gate: gate}}, nil
+	return &Server{server, &gatedListener{Listener: listener, app: a, gate: gate}}, nil
 }
 
-// Serve blocks until Close. When one surface fails, the other one stops too.
+// Serve blocks until Close.
 func (s *Server) Serve() error {
-	results := make(chan error, len(s.surfaces))
-	for _, bound := range s.surfaces {
-		go func() { results <- bound.http.Serve(bound.listen) }()
+	if err := s.http.Serve(s.listen); !errors.Is(err, http.ErrServerClosed) {
+		return errors.Join(err, s.Close())
 	}
-	var failure error
-	for range s.surfaces {
-		if err := <-results; !errors.Is(err, http.ErrServerClosed) {
-			failure = errors.Join(failure, err, s.Close())
-		}
-	}
-	return failure
+	return nil
 }
 
 // Close also closes a listener that is not served yet.
 func (s *Server) Close() error {
-	var failure error
-	for _, bound := range s.surfaces {
-		failure = errors.Join(failure, bound.http.Close())
-		_ = bound.listen.Close()
-	}
-	return failure
+	err := s.http.Close()
+	_ = s.listen.Close()
+	return err
 }
 
 // Serve runs the setup API on an absolute socket path until interrupted.

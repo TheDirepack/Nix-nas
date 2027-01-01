@@ -29,7 +29,7 @@ An entry **Not finished** belongs to a change that runs now, or whose program wa
 
 The NAS keeps its part in `/var/lib/nas-audit`, with one file for each month, and deletes a month after `nas.auditLog.keepDays` days (730). The log is on the system disk, so it also records the attempts to unlock.
 
-Each state bundle, and so each backup of the NAS, contains the log. A state restore adds the entries of the bundle to those of the NAS and removes none.
+Each backup of the NAS contains the log.
 
 Authentik keeps its events for one year; you can change that in Authentik under **System > Settings**. They are in the backup with its database, and are missing from the page while the NAS is locked.
 

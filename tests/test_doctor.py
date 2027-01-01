@@ -32,19 +32,6 @@ class DoctorCommandTests(unittest.TestCase):
         digest = "a" * 64
         (self.root / "setup-state.json").write_text(json.dumps({"status": "complete", "planDigest": digest}))
         (self.root / "setup-journal.json").write_text(json.dumps({"status": "complete"}))
-        registry = [
-            {
-                "name": "test",
-                "source": str(authority),
-                "kind": "path",
-                "sensitive": False,
-                "optional": False,
-                "restoreStrategy": "path-policy",
-                "owner": "root",
-                "group": "root",
-                "rootMode": "0750",
-            }
-        ]
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("NAS_")},
             "NAS_V2_GO_BIN": str(binary("nas-v2")),
@@ -55,7 +42,6 @@ class DoctorCommandTests(unittest.TestCase):
             "NAS_SETUP_STATE": str(self.root / "setup-state.json"),
             "NAS_SETUP_JOURNAL": str(self.root / "setup-journal.json"),
             "NAS_FIRST_START_STATUS": str(self.root / "first-start.json"),
-            "NAS_STATE_REGISTRY_JSON": json.dumps(registry),
             "NAS_VERSION_FILE": str(self.root / "VERSION"),
             "NAS_OPERATION_ROOT": str(operations),
             "NAS_SECRETS_READY": str(self.root / "ready"),
@@ -100,7 +86,6 @@ class DoctorCommandTests(unittest.TestCase):
         self.assertEqual(1, report["schemaVersion"])
         self.assertNotIn("migrations", report)
         self.assertIn("0 services", self.check(report, "runtime.managed-services")["summary"])
-        self.assertEqual(report["registryDigest"], self.check(report, "state.registry")["detail"])
         areas = {area["id"]: area for area in report["areas"]}
         self.assertEqual("ok", areas["access"]["state"])
         self.assertEqual("The NAS is locked", self.check(report, "secrets.runtime")["summary"])
@@ -126,13 +111,6 @@ class DoctorCommandTests(unittest.TestCase):
         code, report = self.report()
         self.assertEqual(1, code)
         self.assertEqual("warning", self.check(report, "runtime.managed-services")["status"])
-
-    def test_missing_registry_is_critical_and_unsafe_authority_is_reported(self) -> None:
-        env = {k: v for k, v in self.env.items() if k != "NAS_STATE_REGISTRY_JSON"}
-        code, report = self.report(env=env)
-        self.assertEqual(2, code)
-        self.assertEqual("critical", self.check(report, "state.registry")["status"])
-        self.assertIsNone(report["registryDigest"])
 
     def test_inherited_coordination_token_is_flagged(self) -> None:
         code, report = self.report(env={**self.env, "NAS_OPERATION_COORDINATION_TOKEN": "f" * 32})

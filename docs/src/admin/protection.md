@@ -52,8 +52,8 @@ If this matters, encrypt the system disk with LUKS in a [manual installation](in
 | Credential | Kept in | Used for | Retired |
 |---|---|---|---|
 | Linux password of `akadmin` | Shown on the local console, in memory only | One console login, which must replace it | Each start replaces it until you choose your own. Setup deletes the account. |
-| Authentik password, API token and secret key of the first start | `/var/lib/nas-control-plane/authentik-credentials/` | Sign-in to the wizard, creation of the identities | Setup replaces the password and retires the `akadmin` identity. The first activation after setup stores a new secret key in KeePassXC and deletes the files `environment` and `api-token`. Until that activation, the key of the first start is on the system disk. |
-| Setup capability | The open wizard page; the NAS stores only a hash | Progress and the final restart | After 30 minutes without use, with a newer one, or with the restart |
+| Authentik password, API token and secret key of the first start | `/var/lib/nas-control-plane/authentik-credentials/` | Creation of the identities | Setup replaces the password and retires the `akadmin` identity. The first activation after setup stores a new secret key in KeePassXC and deletes the files `environment` and `api-token`. Until that activation, the key of the first start is on the system disk. |
+| Setup code | Shown on the local console, in memory only | Everything that the setup wizard does | Each start replaces it until setup is complete; then it opens nothing |
 | Password verifier of the setup journal | `/var/lib/nas-setup/first-start-journal.json` | Detects other passwords when setup resumes | When setup completes. It covers the KeePassXC and the administrator password together, so it does not help to guess one alone. |
 
 ### Credentials of the services
@@ -68,8 +68,6 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | `authentik-api-token` | `nas-identity-sync` | `sudo nas-secrets set-authentik-token`; see [service token](authentik.md#service-token) | Revoke the old token in Authentik |
 | `authentik-outpost-token` | Caddy's forward-auth check, including while locked | Follow [service token](authentik.md#service-token) | Sign-in stops working until it matches Authentik again |
 | `backup-secrets-key` | The database holding backup passwords | Do not replace it; see [Backups](backups.md#where-the-passwords-are) | Repositories must be entered again in Hangar |
-| `state-bundle-signing-key` | `nas-state` | New entry | Bundles authenticated with the old key are refused |
-| `grafana-secret-key` | Grafana | New entry | Passwords of data sources stored in Grafana must be entered again |
 | `ntfy-admin-password`, `ntfy-alert-topic` | ntfy and the alerts | New entry | Subscribe your devices again |
 | `nut-webgui-server-key` | The UPS page | New entry | Its sessions end |
 | `application-sign-in-key` | Applications that sign users in through Authentik (OIDC, LDAP outpost, HTTP Basic proxy outpost) and applications that take their accounts through SCIM | New entry | None after the activation; the secrets of all these applications and the V2 outpost tokens change together |

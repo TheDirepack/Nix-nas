@@ -35,11 +35,6 @@ REQUIRED_UNITS = (
     "copyparty.service",
     "syncthing.service",
     "vaultwarden.service",
-    "victoriametrics.service",
-    "telegraf.service",
-    "alertmanager.service",
-    "vmalert-nas.service",
-    "grafana.service",
     "ntfy-sh.service",
 )
 REQUIRED_SERVICES = {"copyparty", "syncthing", "vaultwarden"}
@@ -421,12 +416,6 @@ def verify_services(stage: str) -> None:
         "Syncthing",
     )
     wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8222/vault/alive"), "Vaultwarden")
-    wait_http(
-        ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8428/victoriametrics/ping"), "VictoriaMetrics"
-    )
-    wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:9093/-/ready"), "Alertmanager")
-    grafana = ("--unix-socket", "/run/grafana/grafana.sock", "http://grafana/api/health")
-    wait_http(("curl", "--fail", "--silent", "--show-error", *grafana), "Grafana")
     wait_http(("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:2586/v1/health"), "ntfy")
     wait_http(
         (

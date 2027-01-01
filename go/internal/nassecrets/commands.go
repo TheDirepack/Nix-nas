@@ -212,7 +212,7 @@ func (a *App) locked(ctx context.Context, src PasswordSource, group bool) (lock 
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _) && s != nil && e.Valid() && n > 0
-// @ preserves acc(s.Mem(), 1/2)
+// @ preserves s.Mem()
 func (a *App) storeRandomIfMissing(ctx context.Context, s *keepass.Session, e keepass.Entry, label string, n int) error {
 	has, err := s.Has(ctx, e)
 	if err != nil {
@@ -235,7 +235,7 @@ func (a *App) storeRandomIfMissing(ctx context.Context, s *keepass.Session, e ke
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _) && s != nil && e.Valid() && n > 0
-// @ preserves acc(s.Mem(), 1/2)
+// @ preserves s.Mem()
 func (a *App) storeRandomIfEnabled(ctx context.Context, s *keepass.Session, on bool, e keepass.Entry, label string, n int) error {
 	if !on {
 		return nil
@@ -247,7 +247,7 @@ func (a *App) storeRandomIfEnabled(ctx context.Context, s *keepass.Session, on b
 // are valid only before setup uses them.
 //
 // @ requires ctx != nil && acc(a.Inv(), _) && s != nil
-// @ preserves acc(s.Mem(), 1/2)
+// @ preserves s.Mem()
 func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikSecretKey, "Authentik secret key", 64); err != nil {
 		return err
@@ -286,13 +286,10 @@ func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 // applications, so an application enabled after setup needs no separate step.
 //
 // @ requires ctx != nil && acc(a.Inv(), _) && s != nil
-// @ preserves acc(s.Mem(), 1/2)
+// @ preserves s.Mem()
 func (a *App) createApplicationSecrets(ctx context.Context, s *keepass.Session) error {
 	// @ unfold acc(a.Inv(), _)
 	f := a.S.Features
-	if err := a.storeRandomIfEnabled(ctx, s, f.Observability && f.Grafana, keepass.GrafanaSecretKey, "Grafana signing and data-source secret key", 32); err != nil {
-		return err
-	}
 	if err := a.storeRandomIfEnabled(ctx, s, f.Ntfy, keepass.NtfyAdminPassword, "ntfy administrator password", 24); err != nil {
 		return err
 	}
@@ -324,9 +321,6 @@ func (a *App) cmdInit(ctx context.Context) error {
 		// Setup retired the bootstrap account, and a new key opens no dataset.
 		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the storage key is missing.")
 	} else if err := a.initAuthority(ctx, s); err != nil {
-		return err
-	}
-	if err := a.storeRandomIfMissing(ctx, s, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32); err != nil {
 		return err
 	}
 	if err := a.createApplicationSecrets(ctx, s); err != nil {

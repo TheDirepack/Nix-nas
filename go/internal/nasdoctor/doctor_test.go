@@ -11,7 +11,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
@@ -289,86 +288,8 @@ func TestSetupChecksRejectLooselyTypedFiles(t *testing.T) {
 	}
 }
 
-func TestAuthorityLstatErrorsAreReportedAndOthersContinue(t *testing.T) {
-	d, root := fixture(t)
-	file := filepath.Join(root, "file")
-	write(t, file, "x")
-	registry := `[
-	 {"name":"broken","source":"` + file + `/child","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"absent","source":"` + root + `/absent","kind":"path","sensitive":false,"optional":true,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"required","source":"` + root + `/required","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"present","source":"` + file + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
-	d.cfg.State.RegistryJSON = &registry
-	checks, digest := d.authorityChecks()
-	if digest == nil {
-		t.Fatal("no digest")
-	}
-	if got := find(checks, "state.authority.required"); got.Status != Info || got.Observation != MissingObservation {
-		t.Errorf("absent while locked: %+v", got)
-	}
-	write(t, d.cfg.Ready, "")
-	checks, _ = d.authorityChecks()
-	for id, status := range map[string]Status{
-		"state.authority.broken": Critical, "state.authority.absent": OK, "state.authority.required": Critical,
-		"state.authority.present": OK, "state.registry": OK,
-	} {
-		if got := find(checks, id); got == nil || got.Status != status {
-			t.Errorf("%s = %+v, want %s", id, got, status)
-		}
-	}
-}
-
-func TestAuthorityUnderStorageRootWaitsForUnlock(t *testing.T) {
-	d, root := fixture(t)
-	d.cfg.StorageRoot = filepath.Join(root, "data")
-	if err := os.Mkdir(d.cfg.StorageRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	shadow := filepath.Join(d.cfg.StorageRoot, "config")
-	write(t, shadow, "root-disk placeholder")
-	local := filepath.Join(root, "data-local")
-	write(t, local, "system configuration")
-	registry := `[
-	  {"name":"dataset","source":"` + shadow + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	  {"name":"local","source":"` + local + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
-	d.cfg.State.RegistryJSON = &registry
-	checks, _ := d.authorityChecks()
-	if got := find(checks, "state.authority.dataset"); got == nil || got.Status != Info || got.Observation != MissingObservation {
-		t.Errorf("data storage before unlock: %+v", got)
-	}
-	if got := find(checks, "state.authority.local"); got == nil || got.Status != OK {
-		t.Errorf("system storage before unlock: %+v", got)
-	}
-	write(t, d.cfg.Ready, "")
-	checks, _ = d.authorityChecks()
-	if got := find(checks, "state.authority.dataset"); got == nil || got.Status != OK {
-		t.Errorf("data storage after unlock: %+v", got)
-	}
-}
-
-func TestAuthoritySymlinksAndInvalidRegistryAreCritical(t *testing.T) {
-	d, root := fixture(t)
-	target := filepath.Join(root, "target")
-	write(t, target, "x")
-	link := filepath.Join(root, "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	registry := `[{"name":"linked","source":"` + link + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
-	d.cfg.State.RegistryJSON = &registry
-	checks, _ := d.authorityChecks()
-	if got := find(checks, "state.authority.linked"); got == nil || got.Status != Critical || !strings.Contains(text(got.Detail), "symlink") {
-		t.Fatalf("link = %+v", got)
-	}
-	d.cfg.State = nasstate.DefaultConfig()
-	checks, digest := d.authorityChecks()
-	if digest != nil || len(checks) != 1 || checks[0].Status != Critical || checks[0].ID != "state.registry" {
-		t.Fatalf("missing registry: %+v", checks)
-	}
-}
-
 func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
-	d, root := fixture(t)
+	d, _ := fixture(t)
 	write(t, d.cfg.VersionFile, "2.1.0-alpha.22\n")
 	digest := strings.Repeat("a", 64)
 	write(t, d.cfg.SetupState, `{"schemaVersion":2,"status":"complete","planDigest":"`+digest+`"}`)
@@ -379,14 +300,8 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	write(t, d.cfg.Ready, "")
 	copyDatabase(t, d)
 	d.run = runningAppliance().run
-	authority := filepath.Join(root, "authority")
-	if err := os.Mkdir(authority, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	registry := `[{"name":"test","source":"` + authority + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
-	d.cfg.State.RegistryJSON = &registry
 	report := d.Build(false)
-	if report.Status != "healthy" || ExitCode(report) != 0 || report.RegistryDigest == nil || find(report.Checks, "state.registry") == nil {
+	if report.Status != "healthy" || ExitCode(report) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
 	if report.Summary.Critical != 0 || report.Summary.OK < 5 {

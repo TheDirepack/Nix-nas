@@ -93,11 +93,6 @@ class GoToolingTests(unittest.TestCase):
         nix = (ROOT / "modules/nas/internal/secret-tools.nix").read_text(encoding="utf-8")
         self.assertRegex(nix, r'vendorHash = "sha256-[A-Za-z0-9+/]{43}=";')
         accounts = (ROOT / "modules/nas/internal/account-tools.nix").read_text(encoding="utf-8")
-        maintenance = (ROOT / "modules/nas/internal/maintenance-tools.nix").read_text(encoding="utf-8")
-        installer = (ROOT / "modules/installer/image.nix").read_text(encoding="utf-8")
-        for command in sorted(os.listdir(ROOT / "go/cmd")):
-            self.assertIn(f'"cmd/{command}"', nix + accounts + maintenance + installer)
-        self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
         self.assertNotIn("main.workerPath", accounts)
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn("program = nasCockpitApiScript;", accounts)
@@ -251,9 +246,7 @@ class GoToolingTests(unittest.TestCase):
             "internal/statefile": {"cleanup.go"},
             "internal/rootedfs": {"rootedfs.go"},
             "internal/applyrule": {
-                "claim.go",
                 "edit.go",
-                "guard.go",
                 "name.go",
                 "publication.go",
                 "restore.go",
@@ -325,7 +318,6 @@ class GoToolingTests(unittest.TestCase):
                 "internal/diskcheck",
                 "internal/hostfs",
                 "internal/secret",
-                "internal/stateio",
                 "internal/storagelife",
             },
         )
@@ -337,7 +329,7 @@ class GoToolingTests(unittest.TestCase):
         load = load_script("gobra-key").sources
         words = (
             r"\b(?:old|before|pure|ghost|pred|fold|unfold|acc|requires|ensures|assert|assume|inhale|exhale"
-            r"|forall|exists)\b"
+            r"|forall|exists|low|critical|match)\b"
         )
         # A partial job reads only the files with the header, also of the packages that it imports.
         waiting = [(job, bool(self.job_config(job).get("only_files_with_header"))) for job in sorted(proof_jobs())]
@@ -383,8 +375,7 @@ class GoToolingTests(unittest.TestCase):
         # for each. A higher count adds something the proofs take on trust.
         expected = {
             "internal/cmdexec/cmdexec.go": 20,
-            "internal/keepass/keepass.go": 8,
-            "internal/stateio/authority.go": 1,
+            "internal/keepass/keepass.go": 10,
             "internal/syspath/syspath.go": 3,
             "verification/stubs-unlock/net/ip.gobra": 1,
             "verification/stubs/errors/errors.gobra": 1,

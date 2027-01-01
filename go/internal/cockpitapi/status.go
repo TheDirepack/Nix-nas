@@ -317,7 +317,6 @@ type Overview struct {
 	FailedUnits           *[]string         `json:"failedUnits"`
 	FailedUnitsStatus     FailedUnitsStatus `json:"failedUnitsStatus"`
 	Links                 map[string]string `json:"links"`
-	DiagnosticsWeb        bool              `json:"diagnosticsWeb"`
 	ManagedServiceLinks   []json.RawMessage `json:"managedServiceLinks"`
 }
 
@@ -363,9 +362,6 @@ func (a *App) overview() (Overview, error) {
 		syspath.MustUnit("cockpit.socket"),
 		syspath.MustUnit("caddy.service"),
 		syspath.MustUnit("nas-storage-snapshots.service"),
-		syspath.MustUnit("grafana.service"),
-		syspath.MustUnit("victoriametrics.service"),
-		syspath.MustUnit("alertmanager.service"),
 		syspath.MustUnit("ntfy-sh.service"),
 	}
 	units = slices.AppendSeq(units, maps.Values(hostJobs))
@@ -445,7 +441,7 @@ func (a *App) overview() (Overview, error) {
 		Storage: report, FailedUnitsStatus: FailedUnitsStatus{"unknown", checkedAt},
 		Health: raw("health"), Setup: raw("setup"), Update: raw("update"), Backup: raw("backup"), Services: raw("services"),
 		ManagedServices: managed, Operations: a.operationState(managed), Links: a.staticLinks(),
-		DiagnosticsWeb: a.Cfg.DiagnosticsWeb, ManagedServiceLinks: a.portalEntries(),
+		ManagedServiceLinks: a.portalEntries(),
 	}
 	if failedOK && results["failed"].err == nil && failed.ReturnCode == 0 {
 		list := []string{}

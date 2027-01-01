@@ -32,7 +32,7 @@ Configure each thing where it is authoritative:
 - **NixOS:** installed software, listeners, units, sandboxes, and declarative defaults.
 - **KeePassXC + `nas-secrets`:** machine secrets and unlock material.
 - **ZFS/Sanoid/Syncoid, Btrfs (`nas-storage` + LUKS2), and Hangar:** storage state and the appropriate snapshot, replication, and backup layer.
-- **Telegraf + VictoriaMetrics + vmalert:** metrics collection, history, and alert evaluation.
+- **`nas-alert`:** measures the NAS each minute, keeps the history for the charts in Cockpit, and sends alerts through ntfy.
 
 When unsure, use [Configuration and management map](admin/service-map.md) before creating duplicate configuration elsewhere.
 

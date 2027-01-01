@@ -13,7 +13,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 	"github.com/TheDirepack/Nix-nas/go/internal/storage"
@@ -75,22 +74,19 @@ type Config struct {
 	InheritedToken   bool
 	// AlertsOff says that no failure of this NAS is sent anywhere.
 	AlertsOff bool
+	// AlertsWork is a file that each successful run of nas-alert --watch touches.
+	AlertsWork string
 	// Database is the password database, and DatabaseCopy the record of its last
 	// copy outside the NAS.
 	Database     string
 	DatabaseCopy string
-	State        nasstate.Config
 }
 
 // Getenv looks up one environment variable.
-type Getenv = nasstate.Getenv
+type Getenv func(name string) (string, bool)
 
 // ConfigFromEnv applies the NAS_* environment over the installed defaults.
-func ConfigFromEnv(getenv Getenv) (Config, error) {
-	state, err := nasstate.ConfigFromEnv(getenv)
-	if err != nil {
-		return Config{}, err
-	}
+func ConfigFromEnv(getenv Getenv) Config {
 	pick := func(key, fallback string) string {
 		if value, ok := getenv(key); ok && value != "" {
 			return value
@@ -122,10 +118,10 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		CompilerPath:     pick("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2"),
 		InheritedToken:   token != "",
 		AlertsOff:        alerting == "0",
+		AlertsWork:       "/run/nas-alert/works",
 		Database:         pick(backupstatus.DatabaseEnv, ""),
 		DatabaseCopy:     backupstatus.DatabaseCopyPath,
-		State:            state,
-	}, nil
+	}
 }
 
 // Doctor runs the checks. The compiler and lock probes are replaceable so the
@@ -183,15 +179,14 @@ type Summary struct {
 
 // Report is the complete diagnostic report.
 type Report struct {
-	SchemaVersion  int             `json:"schemaVersion"`
-	GeneratedAt    int64           `json:"generatedAt"`
-	Status         string          `json:"status"`
-	RegistryDigest *string         `json:"registryDigest"`
-	Pool           *PoolRecord     `json:"pool"`
-	Summary        Summary         `json:"summary"`
-	Areas          []Area          `json:"areas"`
-	Checks         []Check         `json:"checks"`
-	Operations     json.RawMessage `json:"operations"`
+	SchemaVersion int             `json:"schemaVersion"`
+	GeneratedAt   int64           `json:"generatedAt"`
+	Status        string          `json:"status"`
+	Pool          *PoolRecord     `json:"pool"`
+	Summary       Summary         `json:"summary"`
+	Areas         []Area          `json:"areas"`
+	Checks        []Check         `json:"checks"`
+	Operations    json.RawMessage `json:"operations"`
 }
 
 var severity = map[Status]int{OK: 0, Info: 0, Warning: 1, Critical: 2, Indeterminate: 1}
@@ -221,13 +216,13 @@ func (d *Doctor) Build(deep bool) Report {
 	if d.cfg.AlertsOff {
 		add("services", check("services.alerts", Warning, "Alerts are off, so a failure shows only here and in Cockpit").
 			remediation("Set nas.alerting.enable = true and run nas-rebuild switch"))
+	} else {
+		add("services", d.alertCheck()...)
 	}
 	add("identity", d.identitySyncCheck(seen), access)
 	add("backup", d.backupCheck(backup))
 	add("recovery", recoveryCheck(backuprule.Evidence(backup.Evidence.RestoreVerified)), d.updateCheck())
 	add("recovery", d.operationHygieneChecks(deep)...)
-	authority, digest := d.authorityChecks()
-	add("configuration", authority...)
 
 	var operations any
 	state, err := d.operationState()
@@ -266,10 +261,6 @@ func (d *Doctor) Build(deep bool) Report {
 	report := Report{
 		SchemaVersion: 1, GeneratedAt: d.now().Unix(), Pool: pool, Status: []string{"healthy", "degraded", "critical"}[level],
 		Summary: summary, Areas: summarizeAreas(checks), Checks: checks, Operations: encodedOperations,
-	}
-	if digest != nil {
-		text := digest.String()
-		report.RegistryDigest = &text
 	}
 	return report
 }

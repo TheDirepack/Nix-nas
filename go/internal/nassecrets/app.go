@@ -298,7 +298,7 @@ const (
 	FromStdin
 )
 
-// unlock is prompt_unlock: read, bound, then verify with db-info.
+// unlock is prompt_unlock: read, bound, then read the database.
 //
 // @ requires ctx != nil && acc(a.Inv(), _) && (src == FromTerminal || src == FromStdin)
 // @ preserves a.StdinMem()

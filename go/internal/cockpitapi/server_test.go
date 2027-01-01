@@ -2,6 +2,7 @@ package cockpitapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +59,20 @@ type response struct {
 	raw    string
 }
 
+const setupCodeFixture = "bcde-fghj-knpr"
+
+func signIn(name, code string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(name+":"+code))
+}
+
+// rawExchange sends a request as it is, apart from the marker for the login.
 func rawExchange(t *testing.T, socket, request string) string {
+	t.Helper()
+	request = strings.Replace(request, "\r\n", "\r\nAuthorization: "+signIn("", setupCodeFixture)+"\r\n", 1)
+	return rawAnonymous(t, socket, request)
+}
+
+func rawAnonymous(t *testing.T, socket, request string) string {
 	t.Helper()
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
@@ -97,17 +110,17 @@ func exchange(t *testing.T, socket, method, target string, headers map[string]st
 	if host == "" {
 		host = "setup"
 	}
-	if path, _, _ := strings.Cut(target, "?"); capabilitySurface.serves(path) {
-		socket = filepath.Join(filepath.Dir(socket), capabilitySocketName)
-	}
 	lines := []string{method + " " + target + " HTTP/1.0", "Host: " + host}
+	if _, own := headers["Authorization"]; !own {
+		lines = append(lines, "Authorization: "+signIn("", setupCodeFixture))
+	}
 	if method == "POST" {
 		lines = append(lines, fmt.Sprintf("Content-Length: %d", len(body)))
 	}
 	for name, value := range headers {
 		lines = append(lines, name+": "+value)
 	}
-	return parseResponse(rawExchange(t, socket, strings.Join(lines, "\r\n")+"\r\n\r\n"+body))
+	return parseResponse(rawAnonymous(t, socket, strings.Join(lines, "\r\n")+"\r\n\r\n"+body))
 }
 
 func submissionBody(t *testing.T) string {
@@ -257,66 +270,6 @@ func TestRequestFramingRejectsAbusiveBodies(t *testing.T) {
 	}
 }
 
-// Anyone can reach the capability surface through Caddy, so its requests must
-// neither hold a connection nor take one from the signed-in administrator.
-func TestCapabilitySurfaceCannotStarveTheForwardAuthenticatedOne(t *testing.T) {
-	env := newTestEnv(t)
-	env.app.Cfg.MaxConnections = 2
-	_, socket := liveServer(t, env)
-	public := filepath.Join(filepath.Dir(socket), capabilitySocketName)
-	for i := 0; i < 2; i++ {
-		conn, err := net.Dial("unix", public)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-	}
-	time.Sleep(100 * time.Millisecond)
-	if got := rawExchange(t, socket, "GET /setup/api/unknown HTTP/1.0\r\n\r\n"); !strings.Contains(got, "404") {
-		t.Fatalf("held capability connections reached the other surface: %q", got)
-	}
-}
-
-func TestCapabilityRequestsAreDecidedFromTheirHead(t *testing.T) {
-	env := newTestEnv(t)
-	job := jobID("a")
-	env.writeJob(t, job.String(), "complete")
-	env.completedPrepared(t)
-	valid := capabilityHeader + ": " + issue(t, env, job.String()) + "\r\n"
-	_, socket := liveServer(t, env)
-	public := filepath.Join(filepath.Dir(socket), capabilitySocketName)
-	release, err := env.app.submissionGuard()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	for name, test := range map[string]struct{ socket, request, status string }{
-		"no capability":          {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n{", "401"},
-		"chunked, none":          {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", "401"},
-		"poll, none":             {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "401"},
-		"body":                   {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 2\r\n\r\n", "400"},
-		"chunked body":           {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Transfer-Encoding: chunked\r\n\r\n", "400"},
-		"duplicate empty length": {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 0\r\nContent-Length: 1\r\n\r\n", "400"},
-		"poll length":            {public, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 0\r\n\r\n", "400"},
-		"foreign origin":         {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n" + valid + "\r\n", "403"},
-		"method":                 {public, "PUT /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "Content-Length: 9\r\n\r\n", "405"},
-		"guarded submission":     {public, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "409"},
-		"route of the other":     {public, "POST /setup/api/first-start/run HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "404"},
-		"reboot on the other":    {socket, "POST /setup/api/reboot HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
-		"polling on the other":   {socket, "GET /setup/api/first-start/job HTTP/1.1\r\nHost: x\r\n" + valid + "\r\n", "404"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			// rawExchange returns once the server closed the connection, although
-			// the announced body never arrives.
-			started := time.Now()
-			got := rawExchange(t, test.socket, test.request)
-			if !strings.HasPrefix(got, "HTTP/1.1 "+test.status) || time.Since(started) > 3*time.Second {
-				t.Fatalf("after %v: %q", time.Since(started), got)
-			}
-		})
-	}
-}
-
 func TestTruncatedBodyIsRejected(t *testing.T) {
 	env := newTestEnv(t)
 	_, socket := liveServer(t, env)
@@ -325,7 +278,7 @@ func TestTruncatedBodyIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, _ = conn.Write([]byte("POST /setup/api/nope HTTP/1.0\r\nContent-Length: 100\r\n\r\n{\"a\":"))
+	_, _ = conn.Write([]byte("POST /setup/api/nope HTTP/1.0\r\nAuthorization: " + signIn("", setupCodeFixture) + "\r\nContent-Length: 100\r\n\r\n{\"a\":"))
 	if unixConn, ok := conn.(*net.UnixConn); ok {
 		_ = unixConn.CloseWrite()
 	}
@@ -334,27 +287,6 @@ func TestTruncatedBodyIsRejected(t *testing.T) {
 	n, _ := conn.Read(buffer)
 	if !strings.Contains(string(buffer[:n]), "400") || !strings.Contains(string(buffer[:n]), "truncated") {
 		t.Fatalf("response %q", buffer[:n])
-	}
-}
-
-func TestLogsNeverCarryPathsQueriesOrCapabilities(t *testing.T) {
-	env := newTestEnv(t)
-	_, socket := liveServer(t, env)
-	capability := repeat("f", 48)
-	exchange(t, socket, "GET", "/setup/api/first-start/job?capability="+capability, map[string]string{capabilityHeader: capability}, "", "")
-	exchange(t, socket, "GET", "/secret/"+capability, nil, "", "")
-	logs := env.host.logged()
-	if len(logs) == 0 {
-		t.Fatal("no request logged")
-	}
-	for _, line := range logs {
-		if strings.Contains(line, capability) || strings.Contains(line, "?") || strings.Contains(line, "/secret") {
-			t.Fatalf("log leaked request detail: %q", line)
-		}
-	}
-	joined := strings.Join(logs, "\n")
-	if !strings.Contains(joined, "nas-setup-api GET /setup/api/first-start/job") || !strings.Contains(joined, "nas-setup-api GET unknown") {
-		t.Fatalf("logs %q", joined)
 	}
 }
 
@@ -413,9 +345,9 @@ func TestConcurrencyIsBounded(t *testing.T) {
 
 func TestSlowRequestsAreCutOffByTheWallClockDeadline(t *testing.T) {
 	for name, prefix := range map[string]string{
-		"slow body":    "POST /setup/api/nope HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{",
+		"slow body":    "POST /setup/api/nope HTTP/1.1\r\nHost: x\r\nAuthorization: " + signIn("", setupCodeFixture) + "\r\nContent-Length: 100\r\n\r\n{",
 		"trickle head": "POST /setup/api/nope HTTP/1.1\r\nHost: x\r\nX-Trickle: ",
-		"trickle body": "POST /setup/api/nope HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{",
+		"trickle body": "POST /setup/api/nope HTTP/1.1\r\nHost: x\r\nAuthorization: " + signIn("", setupCodeFixture) + "\r\nContent-Length: 100\r\n\r\n{",
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t)
@@ -456,7 +388,7 @@ func TestSlowRequestsAreCutOffByTheWallClockDeadline(t *testing.T) {
 					buffer := make([]byte, 256)
 					n, _ := probe.Read(buffer)
 					probe.Close()
-					if strings.Contains(string(buffer[:n]), "404") {
+					if strings.Contains(string(buffer[:n]), "401") {
 						return
 					}
 				}
@@ -592,39 +524,6 @@ func TestAnExistingPoolIsImportedOnlyAsRequested(t *testing.T) {
 	}
 }
 
-func TestJobPollingRequiresAHeaderCapability(t *testing.T) {
-	env := newTestEnv(t)
-	_, socket := liveServer(t, env)
-	job := jobID("a")
-	env.writeJob(t, job.String(), "running")
-	if got := exchange(t, socket, "GET", "/setup/api/first-start/job/"+job.String(), nil, "", ""); got.status != 404 {
-		t.Fatalf("job id in URL: %d", got.status)
-	}
-	for _, header := range []map[string]string{nil, {capabilityHeader: "short"}, {capabilityHeader: repeat("b", 48)}, {capabilityHeader: strings.ToUpper(repeat("a", 48))}} {
-		if got := exchange(t, socket, "GET", "/setup/api/first-start/job", header, "", ""); got.status != 401 {
-			t.Fatalf("%v: %d", header, got.status)
-		}
-	}
-	token := issue(t, env, job.String())
-	env.idleHost()
-	for live, want := range map[bool]string{true: "running", false: "failed"} {
-		env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return live, nil }
-		got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-		if got.status != 200 || got.body["status"] != want {
-			t.Fatalf("worker live %v: %+v", live, got)
-		}
-	}
-	// A worker that reports and exits between the two reads has not failed.
-	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) {
-		env.writeJob(t, job.String(), "complete")
-		return false, nil
-	}
-	got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-	if got.status != 200 || got.body["status"] != "complete" {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestFirstStartRejectsLooseSubmissionsBeforeAnyState(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.storageHostActiveFn = func() (bool, error) { t.Fatal("state consulted"); return false, nil }
@@ -658,41 +557,6 @@ func TestFirstStartRouteRejectsStaleDigestBeforeTheLockProbe(t *testing.T) {
 	}
 }
 
-func TestTerminalJobCanBeSupersededWithAFreshCapability(t *testing.T) {
-	env := newTestEnv(t)
-	env.idleHost()
-	_, socket := liveServer(t, env)
-	job := jobID("a")
-	calls := 0
-	env.submits(job, &calls)
-	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return true, nil }
-	env.writeJob(t, job.String(), "running")
-	first := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
-	env.writeJob(t, job.String(), "failed")
-	second := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
-	env.writeJob(t, job.String(), "running")
-	if calls != 2 {
-		t.Fatalf("submissions %d", calls)
-	}
-	for _, response := range []response{first, second} {
-		token, _ := response.body["capability"].(string)
-		if !regexp.MustCompile(`^[0-9a-f]{48}$`).MatchString(token) || token == job.String() || response.body["jobId"] != job.String() {
-			t.Fatalf("response %+v", response)
-		}
-	}
-	old := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: first.body["capability"].(string)}, "", "")
-	if old.status != 401 {
-		t.Fatalf("superseded capability still valid: %d", old.status)
-	}
-	fresh := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: second.body["capability"].(string)}, "", "")
-	if fresh.status != 200 || fresh.body["status"] != "running" {
-		t.Fatalf("%+v", fresh)
-	}
-	if got, ok := env.app.readActiveSetupJob(); !ok || got != job {
-		t.Fatal("active job lost")
-	}
-}
-
 func TestSubmissionIsHermeticWithoutASystemdHost(t *testing.T) {
 	env := newTestEnv(t)
 	calls := 0
@@ -708,7 +572,7 @@ func TestSubmissionIsHermeticWithoutASystemdHost(t *testing.T) {
 	}
 }
 
-func TestSlowSubmissionReturnsJobAndCapabilityAfterTheReadDeadline(t *testing.T) {
+func TestSlowSubmissionReturnsTheJobAfterTheReadDeadline(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.Cfg.SocketTimeout = 150 * time.Millisecond
 	env.idleHost()
@@ -723,9 +587,6 @@ func TestSlowSubmissionReturnsJobAndCapabilityAfterTheReadDeadline(t *testing.T)
 		t.Fatalf("%+v", got)
 	}
 	env.writeJob(t, job.String(), "running")
-	if tokenJob, ok := lookupJob(env, got.body["capability"].(string)); !ok || tokenJob != job.String() {
-		t.Fatal("capability not usable")
-	}
 }
 
 func TestConcurrentSubmissionDoesNotReplaceRunningJobTracking(t *testing.T) {
@@ -771,14 +632,13 @@ func TestConcurrentSubmissionDoesNotReplaceRunningJobTracking(t *testing.T) {
 	}
 }
 
-func TestRunningOrPendingJobRejectsNewSubmissionWithoutRevokingCapability(t *testing.T) {
+func TestRunningOrPendingJobRejectsNewSubmission(t *testing.T) {
 	for _, state := range []string{"pending", "submitted", "running", "unknown"} {
 		t.Run(state, func(t *testing.T) {
 			env := newTestEnv(t)
 			env.idleHost()
 			job := jobID("a")
 			env.writeJob(t, job.String(), "running")
-			token := issue(t, env, job.String())
 			_ = env.app.recordActiveSetupJob(job)
 			env.writeJob(t, job.String(), state)
 			var asked []JobID
@@ -791,9 +651,6 @@ func TestRunningOrPendingJobRejectsNewSubmissionWithoutRevokingCapability(t *tes
 				t.Fatalf("%+v asked %v submitted %d", got, asked, submitted)
 			}
 			env.writeJob(t, job.String(), "running")
-			if tokenJob, ok := lookupJob(env, token); !ok || tokenJob != job.String() {
-				t.Fatal("capability revoked")
-			}
 		})
 	}
 }
@@ -806,7 +663,6 @@ func TestStaleRunningJobCanBeResubmittedAfterTheWorkerExits(t *testing.T) {
 			old := jobID("a")
 			env.writeJob(t, old.String(), "running")
 			_ = env.app.recordActiveSetupJob(old)
-			oldToken := issue(t, env, old.String())
 			env.writeJob(t, old.String(), state)
 			env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
 			env.submits(jobID("b"), nil)
@@ -820,12 +676,6 @@ func TestStaleRunningJobCanBeResubmittedAfterTheWorkerExits(t *testing.T) {
 			}
 			env.writeJob(t, old.String(), "running")
 			env.writeJob(t, repeat("b", 24), "running")
-			if _, ok := lookupJob(env, oldToken); ok {
-				t.Fatal("old capability survived")
-			}
-			if tokenJob, ok := lookupJob(env, got.body["capability"].(string)); !ok || tokenJob != repeat("b", 24) {
-				t.Fatal("new capability invalid")
-			}
 		})
 	}
 }
@@ -841,7 +691,6 @@ func TestFirstStartBlocksWhenStorageHostIsActiveOrUnknown(t *testing.T) {
 			job := jobID("a")
 			env.writeJob(t, job.String(), "running")
 			_ = env.app.recordActiveSetupJob(job)
-			token := issue(t, env, job.String())
 			env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
 			env.app.storageHostActiveFn = func() (bool, error) { return test.active, test.err }
 			env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { t.Fatal("submitted"); return StartOutcome{}, nil }
@@ -852,9 +701,6 @@ func TestFirstStartBlocksWhenStorageHostIsActiveOrUnknown(t *testing.T) {
 			}
 			if active, _ := env.app.readActiveSetupJob(); active != job {
 				t.Fatal("tracking replaced")
-			}
-			if _, ok := lookupJob(env, token); !ok {
-				t.Fatal("capability revoked")
 			}
 		})
 	}
@@ -910,7 +756,6 @@ func TestFailedLaunchDoesNotReplacePreviousTerminalJob(t *testing.T) {
 	job := jobID("a")
 	_ = env.app.recordActiveSetupJob(job)
 	env.writeJob(t, job.String(), "running")
-	token := issue(t, env, job.String())
 	env.writeJob(t, job.String(), "failed")
 	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { return StartOutcome{}, errors.New("launch failed") }
 	_, socket := liveServer(t, env)
@@ -920,9 +765,6 @@ func TestFailedLaunchDoesNotReplacePreviousTerminalJob(t *testing.T) {
 	}
 	if active, _ := env.app.readActiveSetupJob(); active != job {
 		t.Fatal("tracking replaced")
-	}
-	if _, ok := lookupJob(env, token); !ok {
-		t.Fatal("capability revoked")
 	}
 }
 
@@ -935,73 +777,7 @@ func (e *testEnv) completedPrepared(t *testing.T) PreparedStart {
 	return prepared(t, state)
 }
 
-func TestCompletedSubmissionReturnsARebootOnlyCapability(t *testing.T) {
-	env := newTestEnv(t)
-	env.idleHost()
-	complete := env.completedPrepared(t)
-	_ = env.app.recordActiveSetupJob(jobID("a"))
-	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
-	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { return StartOutcome{complete: &complete}, nil }
-	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
-	token, _ := got.body["capability"].(string)
-	if got.status != 200 || !regexp.MustCompile(`^[0-9a-f]{48}$`).MatchString(token) || got.body["status"] != "complete" {
-		t.Fatalf("%+v", got)
-	}
-	if _, ok := env.app.readActiveSetupJob(); ok {
-		t.Fatal("active job kept")
-	}
-	if poll := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", ""); poll.status != 401 {
-		t.Fatalf("completed capability polled a job: %d", poll.status)
-	}
-}
-
-func TestCompletedCapabilityAuthorizesRebootWithoutAJobAndIsRevoked(t *testing.T) {
-	env := newTestEnv(t)
-	complete := env.completedPrepared(t)
-	capability, err := env.app.IssueCompletedSetupCapability(complete)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
-	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: capability.String()}, "", "")
-	if got.status != 200 || got.body["rebooting"] != true {
-		t.Fatalf("%+v", got)
-	}
-	if env.app.LookupCompletedSetupCapability(capability) {
-		t.Fatal("capability survived the reboot")
-	}
-}
-
-func TestResumeRecoversActiveJobWithAFreshCapability(t *testing.T) {
-	env := newTestEnv(t)
-	env.host.on([]string{"nas-setup", "prepare-first-start"}, ok(`{"status":"ready"}`), nil)
-	_, socket := liveServer(t, env)
-	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status != 404 {
-		t.Fatalf("%+v", got)
-	}
-	job := jobID("a")
-	env.writeJob(t, job.String(), "running")
-	stale := issue(t, env, job.String())
-	_ = env.app.recordActiveSetupJob(job)
-	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return true, nil }
-	got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
-	if got.status != 200 || got.body["jobId"] != job.String() || got.body["capability"] == nil {
-		t.Fatalf("%+v", got)
-	}
-	if _, ok := lookupJob(env, stale); ok {
-		t.Fatal("stale capability survived")
-	}
-	if tokenJob, ok := lookupJob(env, got.body["capability"].(string)); !ok || tokenJob != job.String() {
-		t.Fatal("fresh capability invalid")
-	}
-	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, `{"extra":1}`, ""); got.status != 400 {
-		t.Fatalf("resume accepted fields: %+v", got)
-	}
-}
-
-func TestResumeKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
+func TestJobStatusKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
 	env := newTestEnv(t)
 	_, socket := liveServer(t, env)
 	job := jobID("a")
@@ -1010,7 +786,7 @@ func TestResumeKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(env.app.Cfg.JobsDir, job.String()+".json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status < 400 || got.status == 404 {
+	if got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", ""); got.status < 400 || got.status == 404 {
 		t.Fatalf("%+v", got)
 	}
 	if _, ok := env.app.readActiveSetupJob(); !ok {
@@ -1018,19 +794,7 @@ func TestResumeKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestResumeOfACompletedSetupIssuesARebootCapability(t *testing.T) {
-	env := newTestEnv(t)
-	complete := env.completedPrepared(t)
-	env.host.on([]string{"nas-setup", "prepare-first-start"}, ok(mustJSON(t, map[string]any{"status": "complete", "planDigest": complete.PlanDigest, "completedAt": 1234})), nil)
-	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
-	token, _ := got.body["capability"].(string)
-	if got.status != 200 || !lookupCompleted(env, token) {
-		t.Fatalf("%+v", got)
-	}
-}
-
-func TestResumeChecksTheMatchingSystemdState(t *testing.T) {
+func TestJobStatusChecksTheMatchingSystemdState(t *testing.T) {
 	job := jobID("a")
 	unit := "nas-first-start-" + job.String() + ".service"
 	for _, test := range []struct{ load, active, want string }{
@@ -1047,7 +811,7 @@ func TestResumeChecksTheMatchingSystemdState(t *testing.T) {
 			_ = os.WriteFile(path, []byte(text), 0o600)
 			env.host.on([]string{"systemctl", "show"}, ok("Id="+unit+"\nLoadState="+test.load+"\nActiveState="+test.active+"\n"), nil)
 			_, socket := liveServer(t, env)
-			got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
+			got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", "")
 			if got.status != 200 || got.body["status"] != test.want || got.body["error"] != "retained diagnostic" {
 				t.Fatalf("%+v", got)
 			}
@@ -1061,7 +825,7 @@ func TestResumeChecksTheMatchingSystemdState(t *testing.T) {
 	}
 }
 
-func TestResumeQueryFailureOrDetachedStoragePreservesTrackingAndCapability(t *testing.T) {
+func TestJobStatusQueryFailureOrDetachedStoragePreservesTracking(t *testing.T) {
 	for name, test := range map[string]struct {
 		workerErr  error
 		storage    bool
@@ -1077,26 +841,21 @@ func TestResumeQueryFailureOrDetachedStoragePreservesTrackingAndCapability(t *te
 			job := jobID("a")
 			env.writeJob(t, job.String(), "running")
 			_ = env.app.recordActiveSetupJob(job)
-			token := issue(t, env, job.String())
-			before, _ := os.ReadFile(capPath(env, token))
 			env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, test.workerErr }
 			env.app.storageHostActiveFn = func() (bool, error) { return test.storage, test.storageErr }
 			_, socket := liveServer(t, env)
-			got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
-			if got.status != test.status || got.body["error"] == nil || got.body["capability"] != nil {
+			got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", "")
+			if got.status != test.status || got.body["error"] == nil {
 				t.Fatalf("%+v", got)
 			}
 			if active, _ := env.app.readActiveSetupJob(); active != job {
 				t.Fatal("tracking cleared")
 			}
-			if after, _ := os.ReadFile(capPath(env, token)); string(after) != string(before) {
-				t.Fatal("capability rewritten")
-			}
 		})
 	}
 }
 
-func TestResumeTerminalStatusDoesNotRequireAWorker(t *testing.T) {
+func TestJobStatusTerminalStatusDoesNotRequireAWorker(t *testing.T) {
 	for _, state := range []string{"failed", "complete"} {
 		env := newTestEnv(t)
 		job := jobID("a")
@@ -1104,83 +863,26 @@ func TestResumeTerminalStatusDoesNotRequireAWorker(t *testing.T) {
 		_ = env.app.recordActiveSetupJob(job)
 		env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { t.Fatal("queried terminal worker"); return false, nil }
 		_, socket := liveServer(t, env)
-		got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
+		got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", "")
 		if got.status != 200 || got.body["status"] != state {
 			t.Fatalf("%s: %+v", state, got)
 		}
 	}
 }
 
-func TestResumeOfAnUnreadableJobClearsTracking(t *testing.T) {
+func TestJobStatusOfAnUnreadableJobClearsTracking(t *testing.T) {
 	env := newTestEnv(t)
 	job := jobID("a")
 	env.writeJob(t, job.String(), "running")
-	token := issue(t, env, job.String())
 	_ = env.app.recordActiveSetupJob(job)
 	_ = os.WriteFile(filepath.Join(env.app.Cfg.JobsDir, job.String()+".json"), []byte("{"), 0o600)
 	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", "")
+	got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", "")
 	if got.status != 404 {
 		t.Fatalf("%+v", got)
 	}
 	if _, ok := env.app.readActiveSetupJob(); ok {
 		t.Fatal("tracking kept")
-	}
-	if _, err := os.Stat(capPath(env, token)); !os.IsNotExist(err) {
-		t.Fatal("capability kept")
-	}
-}
-
-func TestRebootRevokesCapabilitiesAndClearsActiveJob(t *testing.T) {
-	env := newTestEnv(t)
-	job := jobID("a")
-	env.writeJob(t, job.String(), "running")
-	running := issue(t, env, job.String())
-	_ = env.app.recordActiveSetupJob(job)
-	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
-	_, socket := liveServer(t, env)
-	headers := map[string]string{capabilityHeader: running}
-	if got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "", ""); got.status != 400 {
-		t.Fatalf("reboot before completion: %+v", got)
-	}
-	if tokenJob, ok := lookupJob(env, running); !ok || tokenJob != job.String() {
-		t.Fatal("capability revoked by a refused reboot")
-	}
-	env.completedPrepared(t)
-	env.writeJob(t, job.String(), "complete")
-	got := exchange(t, socket, "POST", "/setup/api/reboot", headers, "", "")
-	if got.status != 200 || got.body["rebooting"] != true {
-		t.Fatalf("%+v", got)
-	}
-	if _, ok := env.app.readActiveSetupJob(); ok {
-		t.Fatal("active job kept")
-	}
-	if _, ok := lookupJob(env, running); ok {
-		t.Fatal("capability survived the reboot")
-	}
-	if got := exchange(t, socket, "POST", "/setup/api/reboot", nil, "", ""); got.status != 401 {
-		t.Fatalf("reboot without capability: %+v", got)
-	}
-}
-
-func TestCapabilityBytesNeverReachLogs(t *testing.T) {
-	env := newTestEnv(t)
-	env.idleHost()
-	env.submits(jobID("a"), nil)
-	env.writeJob(t, repeat("a", 24), "running")
-	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
-	_, socket := liveServer(t, env)
-	got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
-	token := got.body["capability"].(string)
-	exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-	exchange(t, socket, "POST", "/setup/api/reboot", map[string]string{capabilityHeader: token}, "", "")
-	if len(env.host.logged()) == 0 {
-		t.Fatal("nothing logged")
-	}
-	for _, line := range env.host.logged() {
-		if strings.Contains(line, token) || strings.Contains(line, keepassFixture) {
-			t.Fatalf("secret in log: %q", line)
-		}
 	}
 }
 
@@ -1199,7 +901,7 @@ func TestManualRecoveryIsVisibleAndBlocksSubmissionUntilAcknowledged(t *testing.
 	if got.status != 400 || !strings.Contains(got.body["error"].(string), "needs manual recovery") {
 		t.Fatalf("%+v", got)
 	}
-	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status != 404 {
+	if got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", ""); got.status != 404 {
 		t.Fatalf("resume: %+v", got)
 	}
 	if _, ok := env.app.readActiveSetupJob(); ok {
@@ -1244,4 +946,145 @@ func mustRequest(t *testing.T, method, target string) *http.Request {
 	}
 	request.RequestURI = target
 	return request
+}
+
+func TestEveryRequestNeedsTheSetupCode(t *testing.T) {
+	env := newTestEnv(t)
+	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
+	_, socket := liveServer(t, env)
+	refused := func(authorization string, targets ...string) {
+		t.Helper()
+		for _, target := range append(targets, "GET /setup/api/login") {
+			// The announced body never arrives, so the head alone decides.
+			started := time.Now()
+			got := rawAnonymous(t, socket, target+" HTTP/1.1\r\nHost: x\r\n"+authorization+"Content-Length: 100000\r\n\r\n{")
+			if !strings.HasPrefix(got, "HTTP/1.1 401") || !strings.Contains(got, "\r\nWww-Authenticate: Basic ") || time.Since(started) > 3*time.Second {
+				t.Fatalf("%s with %q: %q", target, authorization, got)
+			}
+		}
+	}
+	refused("", "GET /setup/api/first-start", "GET /setup/api/first-start/job", "GET /setup/api/unknown",
+		"POST /setup/api/first-start/run", "POST /setup/api/reboot", "PUT /setup/api/reboot")
+	for _, code := range []string{"", "bcde", "bcde-fghj-knps", "bcde-fghj-knpr-b"} {
+		refused("Authorization: " + signIn("", code) + "\r\n")
+	}
+	refused("Authorization: Bearer " + setupCodeFixture + "\r\n")
+	for _, code := range []string{setupCodeFixture, "bcdefghjknpr", "BCDE FGHJ KNPR"} {
+		if got := exchange(t, socket, "GET", "/setup/api/login", map[string]string{"Authorization": signIn("anyone", code)}, "", ""); got.status != 200 {
+			t.Errorf("%q: %+v", code, got)
+		}
+	}
+	for _, content := range []string{"", "\n"} {
+		if err := os.WriteFile(env.app.Cfg.SetupCode, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused("Authorization: " + signIn("", content) + "\r\n")
+	}
+	if err := os.Remove(env.app.Cfg.SetupCode); err != nil {
+		t.Fatal(err)
+	}
+	refused("Authorization: " + signIn("", "") + "\r\n")
+	if len(env.host.calls) != 0 {
+		t.Fatalf("a refused request reached a command: %v", env.host.calls)
+	}
+}
+
+func TestLogsNeverCarryPathsQueriesOrTheCode(t *testing.T) {
+	env := newTestEnv(t)
+	env.idleHost()
+	env.submits(jobID("a"), nil)
+	_, socket := liveServer(t, env)
+	exchange(t, socket, "GET", "/setup/api/first-start/job?code="+setupCodeFixture, nil, "", "")
+	exchange(t, socket, "GET", "/secret/"+setupCodeFixture, nil, "", "")
+	exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), "")
+	logs := env.host.logged()
+	for _, line := range logs {
+		if strings.Contains(line, setupCodeFixture) || strings.Contains(line, "?") || strings.Contains(line, "/secret") || strings.Contains(line, keepassFixture) {
+			t.Fatalf("log leaked request detail: %q", line)
+		}
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "nas-setup-api GET /setup/api/first-start/job") || !strings.Contains(joined, "nas-setup-api GET unknown") {
+		t.Fatalf("logs %q", joined)
+	}
+}
+
+func TestJobStatusFollowsTheRecordedJob(t *testing.T) {
+	env := newTestEnv(t)
+	env.idleHost()
+	env.host.on([]string{"nas-setup", "prepare-first-start"}, ok(`{"status":"ready"}`), nil)
+	_, socket := liveServer(t, env)
+	poll := func() response { return exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", "") }
+	if got := poll(); got.status != 404 {
+		t.Fatalf("%+v", got)
+	}
+	job := jobID("a")
+	env.writeJob(t, job.String(), "running")
+	_ = env.app.recordActiveSetupJob(job)
+	for live, want := range map[bool]string{true: "running", false: "failed"} {
+		env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return live, nil }
+		if got := poll(); got.status != 200 || got.body["status"] != want || got.body["jobId"] != job.String() {
+			t.Fatalf("worker live %v: %+v", live, got)
+		}
+	}
+	// A worker that reports and exits between the two reads has not failed.
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) {
+		env.writeJob(t, job.String(), "complete")
+		return false, nil
+	}
+	if got := poll(); got.status != 200 || got.body["status"] != "complete" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCompletedSetupIsReportedWithoutAJob(t *testing.T) {
+	env := newTestEnv(t)
+	env.idleHost()
+	complete := env.completedPrepared(t)
+	env.host.on([]string{"nas-setup", "prepare-first-start"}, ok(mustJSON(t, map[string]any{"status": "complete", "planDigest": complete.PlanDigest, "completedAt": 1234})), nil)
+	_ = env.app.recordActiveSetupJob(jobID("a"))
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return false, nil }
+	env.app.startFirstStartFn = func(FirstStartRequest) (StartOutcome, error) { return StartOutcome{complete: &complete}, nil }
+	_, socket := liveServer(t, env)
+	if got := exchange(t, socket, "POST", "/setup/api/first-start/run", nil, submissionBody(t), ""); got.status != 200 || got.body["status"] != "complete" {
+		t.Fatalf("%+v", got)
+	}
+	if _, ok := env.app.readActiveSetupJob(); ok {
+		t.Fatal("active job kept")
+	}
+	if got := exchange(t, socket, "GET", "/setup/api/first-start/job", nil, "", ""); got.status != 200 || got.body["status"] != "complete" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestRebootWaitsForTheCompletedJob(t *testing.T) {
+	env := newTestEnv(t)
+	job := jobID("a")
+	env.writeJob(t, job.String(), "running")
+	_ = env.app.recordActiveSetupJob(job)
+	env.host.on([]string{"systemctl", "reboot"}, ok(""), nil)
+	_, socket := liveServer(t, env)
+	reboot := func(headers map[string]string, body string) response {
+		return exchange(t, socket, "POST", "/setup/api/reboot", headers, body, "")
+	}
+	if got := reboot(nil, ""); got.status != 400 {
+		t.Fatalf("reboot before completion: %+v", got)
+	}
+	env.completedPrepared(t)
+	if got := reboot(nil, ""); got.status != 400 {
+		t.Fatalf("reboot during the job: %+v", got)
+	}
+	env.writeJob(t, job.String(), "complete")
+	if got := reboot(map[string]string{"Origin": "https://other"}, ""); got.status != 403 {
+		t.Fatalf("reboot from another site: %+v", got)
+	}
+	if got := reboot(nil, "{}"); got.status != 400 || len(env.host.callsFor("systemctl", "reboot")) != 0 {
+		t.Fatalf("reboot with a body: %+v", got)
+	}
+	if got := reboot(nil, ""); got.status != 200 || got.body["rebooting"] != true {
+		t.Fatalf("%+v", got)
+	}
+	if _, ok := env.app.readActiveSetupJob(); ok {
+		t.Fatal("active job kept")
+	}
 }

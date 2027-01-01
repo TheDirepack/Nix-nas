@@ -73,7 +73,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 			}
 		}
 	}
-	if order != "adopt init adopt setup activate " {
+	if order != "adopt init setup activate " {
 		t.Fatalf("secret steps ran in the order %q", order)
 	}
 

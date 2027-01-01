@@ -19,7 +19,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Backups: Hangar, its secrets, the prepared data, the restore check | `config/backup.nix`, `internal/backup-policy.nix`, `packages/hangar` |
 | Cloud sync | `config/cloud-sync.nix` |
 | Page with previous versions | `config/old-versions.nix` |
-| Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager.nix` |
+| Metrics, alerts, notifications | `config/observability.nix`, `go/internal/monitor`, `go/internal/alert` |
 | Sign-in of an application that supports OIDC | `appspec/identity.go`, `authentik/signin.go` |
 | Packages of the commands | `internal/*-tools.nix` |
 
@@ -41,7 +41,6 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-preset` | `preset` | Installs ready applications from the catalog, a link, or a file. See [presets.md](presets.md). |
 | `nas-mcp` | `mcp`, `agents` | Runs the operations of `cockpitapi` for agents over MCP, within the limits that `agents.json` sets for each |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
-| `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Reads the jobs and records of Hangar: where the backups are and how the last runs ended |
 | `nas-backup-secrets` | `backuprule`, `keepass` | File system for the secrets of Hangar and rclone, kept in a KeePass database |
 | `nas-lan-management` | `lanmanagement`, `firewallrule` | Closes and opens SSH and the administration pages on the LAN |
@@ -68,7 +67,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `identityrule` | changes in Authentik and Syncthing, who may use the root session of Cockpit, and what an outage of Authentik keeps open |
 | `installrule` | the disk that the installer may erase, and the answers that may enter `local.nix` |
 | `setuprule`, `storageplanrule`, `firststartrule` | what a storage backend can do and which disks it accepts, setup steps, resume and recovery |
-| `staterule`, `restorerule` | members of a state bundle and its restore; the version of restored application data and which data is in use |
+| `restorerule` | the version of restored application data and which data is in use |
 | `updaterule` | which image tag follows another, which application may be updated, what is copied for it, and which copy is no longer needed |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `cloudsyncrule` | whether a cloud sync task may run, and how many files it may delete |
@@ -110,7 +109,6 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `appbackup` | Backup list, preparation, clean-up, recovery set, check, and the copies for a data restore and for an update |
 | `projection` | All files of one generation, and their check by the native tools |
 | `reconcile` | Moves systemd from one generation to the next, and back |
-| `guard` | Rollback of a change that is not confirmed in time |
 | `history`, `editor` | Git history of the desired state; edits with a revision |
 | `apply` | Compiles and publishes a generation |
 | `control` | Status and control of the applications, the restore of their data, and the requests that applications send (`application_api.go`) |

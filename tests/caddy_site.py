@@ -70,7 +70,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     options = nix_string(source, "caddyGlobalOptions =").replace("${caddyLog}", log)
     options = options.replace("admin ${caddyAdminAddress}", "admin off\n auto_https off")
     setup_api = SETUP_API_NIX.read_text()
-    capability_routes = nix_string(setup_api, "capabilityRoutes =")
+    job_routes = nix_string(setup_api, "jobRoutes =").replace("${jobProxy}", nix_string(setup_api, "jobProxy ="))
     full_site_directives = re.compile(
         r"^ *\$\{args\.lib\.optionalString full ''\n.*?^ *''\}\n", re.MULTILINE | re.DOTALL
     )
@@ -80,9 +80,8 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     }
     policy_file = "${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}"
     substitutions = {
-        "${setupApi.capabilityRoutes}": capability_routes.replace(
-            "${capabilityProxy}", nix_string(setup_api, "capabilityProxy =")
-        ),
+        "${setupApi.jobRoutes}": job_routes,
+        "${setupApi.login}": nix_string(setup_api, "login ="),
         "${setupApi.submissionProxy}": nix_string(setup_api, "submissionProxy ="),
         '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
         "${caddyGlobalOptions}": options.replace(policy_file, proxy_policy()),
@@ -116,7 +115,6 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
         "root /run\n": f"root {root}\n",
         "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
-        "unix//run/nas-setup-api/capability.sock": f"127.0.0.1:{backend_port}",
         "unix//run/nas-unlock/unlock.sock": f"127.0.0.1:{backend_port}",
     }
     for key, value in substitutions.items():
@@ -124,6 +122,21 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     if "${" in body:
         raise AssertionError(f"unsubstituted Nix interpolation: {body[body.index('${') :][:80]}")
     return body
+
+
+# The parts of the full site that an administrator uses, without its applications.
+ADMINISTRATOR_SITE = """${caddyGlobalOptions}
+https://${siteHost} {
+  ${caddySiteHeaders { }}
+  vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+  request_header -Remote-*
+  request_header -X-Authentik-*
+  ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
+  ${authentikOutpostRoute { }}
+  ${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}
+  ${setupApi.jobRoutes}
+}
+"""
 
 
 def free_ports(count: int) -> list[int]:

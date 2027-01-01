@@ -225,27 +225,20 @@ func (p ProviderRecord) Settings() (ProviderSettings, error) {
 	}, nil
 }
 
-// ApplicationSettings are the application fields this appliance owns. The
-// optional metadata fields are omitted when nil.
+// ApplicationSettings are the application fields this appliance owns.
 type ApplicationSettings struct {
-	Name            string  `json:"name"`
-	Slug            string  `json:"slug"`
-	Provider        *PK     `json:"provider"`
-	MetaLaunchURL   string  `json:"meta_launch_url"`
-	MetaDescription *string `json:"meta_description,omitempty"`
-	MetaPublisher   *string `json:"meta_publisher,omitempty"`
-	OpenInNewTab    *bool   `json:"open_in_new_tab,omitempty"`
+	Name          string `json:"name"`
+	Slug          string `json:"slug"`
+	Provider      *PK    `json:"provider"`
+	MetaLaunchURL string `json:"meta_launch_url"`
 }
 
 // ApplicationRecord is an existing application.
 type ApplicationRecord struct {
-	Name            string `json:"name"`
-	Slug            string `json:"slug"`
-	Provider        *PK    `json:"provider"`
-	MetaLaunchURL   string `json:"meta_launch_url"`
-	MetaDescription string `json:"meta_description"`
-	MetaPublisher   string `json:"meta_publisher"`
-	OpenInNewTab    bool   `json:"open_in_new_tab"`
+	Name          string `json:"name"`
+	Slug          string `json:"slug"`
+	Provider      *PK    `json:"provider"`
+	MetaLaunchURL string `json:"meta_launch_url"`
 }
 
 // OutpostConfig is the opaque configuration object of an outpost.

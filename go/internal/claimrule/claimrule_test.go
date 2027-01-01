@@ -172,7 +172,7 @@ func TestReservedPrefixes(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]bool{
-		"/": true, "/cockpit": true, "/cockpit/x": true, "/metrics": true, "/unlock/api": true, "/cockpitx": false, "/x/cockpit": false,
+		"/": true, "/cockpit": true, "/cockpit/x": true, "/metrics": false, "/alerts": false, "/notifications/x": true, "/unlock/api": true, "/cockpitx": false, "/x/cockpit": false,
 	} {
 		if got := Appliance(path); got != want {
 			t.Errorf("Appliance(%q) = %v, want %v", path, got, want)

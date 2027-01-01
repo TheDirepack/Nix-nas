@@ -240,8 +240,7 @@ pure func ReservedUnitSpec(s string) bool {
 		 strings.HasPrefix(s, "authentik") ||
 		strings.HasPrefix(s, "nas-") || strings.HasPrefix(s, "libvirt") || strings.HasPrefix(s, "virt") ||
 		strings.HasPrefix(s, "hangar-") || strings.HasPrefix(s, "backup-vaultwarden") || strings.HasPrefix(s, "sanoid") ||
-		strings.HasPrefix(s, "syncoid") || strings.HasPrefix(s, "grafana") || strings.HasPrefix(s, "victoriametrics") ||
-		strings.HasPrefix(s, "telegraf") || strings.HasPrefix(s, "vmalert") || strings.HasPrefix(s, "alertmanager") ||
+		strings.HasPrefix(s, "syncoid") ||
 		strings.HasPrefix(s, "ntfy") || strings.HasPrefix(s, "smartd") || strings.HasPrefix(s, "ups")
 }
 @*/
@@ -274,8 +273,7 @@ func ReservedUnit(unit string) (res bool) {
 		strings.HasPrefix(unit, "authentik") ||
 		strings.HasPrefix(unit, "nas-") || strings.HasPrefix(unit, "libvirt") || strings.HasPrefix(unit, "virt") ||
 		strings.HasPrefix(unit, "hangar-") || strings.HasPrefix(unit, "backup-vaultwarden") || strings.HasPrefix(unit, "sanoid") ||
-		strings.HasPrefix(unit, "syncoid") || strings.HasPrefix(unit, "grafana") || strings.HasPrefix(unit, "victoriametrics") ||
-		strings.HasPrefix(unit, "telegraf") || strings.HasPrefix(unit, "vmalert") || strings.HasPrefix(unit, "alertmanager") ||
+		strings.HasPrefix(unit, "syncoid") ||
 		strings.HasPrefix(unit, "ntfy") || strings.HasPrefix(unit, "smartd") || strings.HasPrefix(unit, "ups")
 }
 

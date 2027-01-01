@@ -76,31 +76,25 @@ The system disk has no redundancy: when it fails, the NAS is down until you rein
 
 ## Step 3: Complete guided setup
 
-On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
+On first boot the NAS creates a temporary Linux login `akadmin`, which setup removes, and a setup code for the browser. The console shows both above the login prompt.
 
 1. **Find the address.** At the NAS console sign in as `akadmin`. The console shows the random Linux password above the login prompt. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
 
 2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves in `/etc/nixos/machine/local.nix` and run `sudo nas-rebuild switch`.
 
-3. **Read the Authentik bootstrap password** at the console (it is random per installation):
+3. **Read the setup code** on the console: 12 letters above the login prompt. Every restart makes a new one. See [First start](first-start.md#the-setup-code).
 
-   ```console
-   sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
-   ```
-
-   Do not share the whole file; see [First start](first-start.md) for what it contains.
-
-4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file, which the **Operations** page of Cockpit offers later as a download: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
+4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** you enter the code: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file, which the **Operations** page of Cockpit offers later as a download: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the administrator and KeePassXC passwords on this connection. Then enter the code from step 3 as the password and leave the user name empty.
 
 5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters with at least 6 different characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
 
 6. **Step 2, Storage.** The wizard proposes ZFS or Btrfs pools for empty disks (including mixed-size Btrfs RAID1 presets), showing usable space and how many disks may fail, and selects the recommended one. Open **Advanced** to choose the backend (`zfs` or `btrfs`), other disks, another layout (`single`, `mirror`/`raid1`, `raidz1/2/3`, `raid1c3`, `raid1c4`, `raid10`, `stripe`), the pool name, the dataset or subvolume, or the cipher. A combination that cannot work is refused with the reason and the disk. Mounted, swap-backed, and read-only disks are unavailable, and a disk that holds data is never part of a proposal. If the disks hold a ZFS pool already, see [Use an existing ZFS pool](existing-pool.md). Select **Review storage plan**, check the listed devices, keep **Encrypt the data** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
 
-7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
+7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress, also after you reload the page. When it completes, select **Reboot now**. If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
 
 The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-start.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-start.example.json` (see [First start](first-start.md)). The wizard still collects the passwords.
 
-Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and data-pool-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
+Setup starts Authentik and PostgreSQL on the system partition, creates your permanent Authentik and data-pool-backed Linux administrator, and removes the temporary login. The permanent administrator's home is `/tank/homes/<username>`.
 
 ## Step 4: Reboot and unlock
 
